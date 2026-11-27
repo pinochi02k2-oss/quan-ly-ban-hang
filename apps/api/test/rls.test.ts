@@ -7,11 +7,14 @@ import { createWorld, type World } from './support/world';
 /** Tables that intentionally have no tenant_id. Any new table must be added here or be tenant-scoped. */
 const GLOBAL_TABLES = [
   'delegable_scopes',
+  'deployment_environment',
   'operator_role_permissions',
   'operator_roles',
   'permissions',
+  'integration_readiness',
   'platform_operators',
   'schema_migrations',
+  'sim_guard_probe',
   'system_role_template_permissions',
   'system_role_templates',
   'tenants',

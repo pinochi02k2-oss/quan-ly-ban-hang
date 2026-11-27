@@ -24,7 +24,7 @@ export const PERMISSIONS = [
   'shipments.dispatch',
   'shipments.read',
   'reconciliation.manage',
-  'service_authorizations.manage',
+  'tenant.authorize_operations',
   'analytics.read',
 ] as const;
 

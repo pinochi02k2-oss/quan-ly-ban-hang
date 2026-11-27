@@ -8,16 +8,16 @@ ALTER TABLE tenants ADD COLUMN kind text NOT NULL DEFAULT 'shop' CHECK (kind IN 
 CREATE UNIQUE INDEX tenants_single_platform_uq ON tenants ((kind)) WHERE kind = 'platform';
 
 INSERT INTO permissions (code, description, is_privileged) VALUES
-  ('service_authorizations.manage', 'Grant or revoke managed-operations access to our company', true),
+  ('tenant.authorize_operations', 'Grant or revoke managed-operations access to our company', true),
   ('analytics.read', 'View dashboards and reports', false);
 
 INSERT INTO system_role_template_permissions (role_code, permission_code) VALUES
-  ('shop_owner', 'service_authorizations.manage'), ('shop_owner', 'analytics.read'),
+  ('shop_owner', 'tenant.authorize_operations'), ('shop_owner', 'analytics.read'),
   ('shop_admin', 'analytics.read'), ('shop_manager', 'analytics.read'), ('auditor', 'analytics.read');
 INSERT INTO role_permissions (tenant_id, role_id, permission_code)
 SELECT ro.tenant_id, ro.id, tp.permission_code
   FROM roles ro JOIN system_role_template_permissions tp ON tp.role_code = ro.code
- WHERE ro.is_system AND tp.permission_code IN ('service_authorizations.manage', 'analytics.read')
+ WHERE ro.is_system AND tp.permission_code IN ('tenant.authorize_operations', 'analytics.read')
 ON CONFLICT DO NOTHING;
 
 -- Scopes a shop may delegate. Owner-level powers (staff, roles, settings, integrations, carrier

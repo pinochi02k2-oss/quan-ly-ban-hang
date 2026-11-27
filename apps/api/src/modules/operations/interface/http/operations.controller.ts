@@ -41,7 +41,7 @@ export class ServiceAuthorizationsController {
 
   @Get()
   @TenantCollection()
-  @RequirePermission('service_authorizations.manage')
+  @RequirePermission('tenant.authorize_operations')
   async index(@Auth() auth: AuthContext) {
     return { items: await this.list.execute(auth) };
   }
@@ -49,7 +49,7 @@ export class ServiceAuthorizationsController {
   @Post()
   @ApiZodBody(grantBody)
   @TenantCreate()
-  @RequirePermission('service_authorizations.manage')
+  @RequirePermission('tenant.authorize_operations')
   create(@Auth() auth: AuthContext, @Body() body: unknown) {
     const b = parseInput(grantBody, body);
     return this.grant.execute(auth, { scopes: b.scopes, validUntil: new Date(b.validUntil), termsVersion: b.termsVersion });
@@ -58,7 +58,7 @@ export class ServiceAuthorizationsController {
   @Post(':id/revoke')
   @HttpCode(200)
   @TenantResource('service_authorization', { exampleBody: {} })
-  @RequirePermission('service_authorizations.manage')
+  @RequirePermission('tenant.authorize_operations')
   revokeOne(@Auth() auth: AuthContext, @Param('id', ParseUUIDPipe) id: string) {
     return this.revoke.execute(auth, id);
   }

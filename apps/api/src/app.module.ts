@@ -17,6 +17,7 @@ import { IdempotencyInterceptor } from './shared/interface/idempotency.intercept
 import { TransactionRunner } from './shared/application/transaction';
 import { MemoryRateLimiter, RedisRateLimiter } from './shared/infrastructure/rate-limiters';
 import { RateLimitGuard } from './shared/interface/rate-limit.guard';
+import { AdapterRegistry } from './shared/infrastructure/adapter-registry';
 import { Db } from './shared/infrastructure/db/db';
 
 export interface AppOverrides {
@@ -24,6 +25,8 @@ export interface AppOverrides {
   clock?: () => number;
   /** Test hook: capture structured logs. */
   logDestination?: DestinationStream;
+  /** Adapter bindings (later phases register carriers, comment sources, AI, …). */
+  adapters?: AdapterRegistry;
 }
 
 /** Shared kernel: configuration, database unit of work, clock. */
@@ -36,6 +39,14 @@ class SharedModule {
       imports: [loggingModule({ level: config.LOG_LEVEL, destination: overrides.logDestination })],
       providers: [
         { provide: APP_CONFIG, useValue: config },
+        {
+          provide: AdapterRegistry,
+          useFactory: (): AdapterRegistry => {
+            const registry = overrides.adapters ?? new AdapterRegistry();
+            registry.assertSafeFor(config.NODE_ENV); // SIM-01: never boot production with a simulator
+            return registry;
+          },
+        },
         { provide: Clock, useValue: overrides.clock ? new FunctionClock(overrides.clock) : new SystemClock() },
         Db,
         { provide: TransactionRunner, useExisting: Db },
@@ -43,7 +54,7 @@ class SharedModule {
           provide: RateLimiter,
           inject: [Clock],
           useFactory: (clock: Clock): RateLimiter =>
-            config.REDIS_URL ? new RedisRateLimiter(new Redis(config.REDIS_URL, { maxRetriesPerRequest: 2 })) : new MemoryRateLimiter(clock),
+            config.REDIS_URL ? new RedisRateLimiter(new Redis(config.REDIS_URL, { maxRetriesPerRequest: 2, lazyConnect: true })) : new MemoryRateLimiter(clock),
         },
         // Registered before the identity module's AuthGuard, so IP limits apply before any auth work.
         { provide: APP_GUARD, useClass: RateLimitGuard },
@@ -51,7 +62,7 @@ class SharedModule {
         Idempotency,
         { provide: APP_INTERCEPTOR, useClass: IdempotencyInterceptor },
       ],
-      exports: [APP_CONFIG, Clock, Db, TransactionRunner, RateLimiter],
+      exports: [APP_CONFIG, Clock, Db, TransactionRunner, RateLimiter, AdapterRegistry],
     };
   }
 }

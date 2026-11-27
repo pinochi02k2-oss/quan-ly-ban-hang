@@ -23,7 +23,8 @@
     "audit:verify": "npm run audit:verify -w @lsc/api --",
     "arch": "depcruise apps/api/src --config .dependency-cruiser.cjs",
     "openapi": "npm run openapi -w @lsc/api --",
-    "openapi:check": "npm run openapi -w @lsc/api -- --check"
+    "openapi:check": "npm run openapi -w @lsc/api -- --check",
+    "db:verify-migrations": "npm run verify-migrations -w @lsc/db"
   },
   "devDependencies": {
     "@types/node": "^24.19.4",
