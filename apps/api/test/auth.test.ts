@@ -1,7 +1,7 @@
 import type pg from 'pg';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
-import { signJwt } from '../src/auth/jwt';
-import { totp } from '../src/auth/totp';
+import { signJwt } from '../src/shared/infrastructure/security/jwt';
+import { totp } from '../src/shared/infrastructure/security/totp';
 import { adminPool, bearer, createHarness, login, type Harness } from './support/harness';
 import { createWorld, type World } from './support/world';
 
@@ -31,7 +31,8 @@ describe('authentication, sessions and mandatory 2FA', () => {
     const otherTenant = await post('/auth/login', { email: world.a.staff.email, password: world.a.staff.password, tenant: world.b.slug });
     for (const r of [wrongPw, unknown, otherTenant]) {
       expect(r.status).toBe(401);
-      expect(r.body.message ?? r.body).toEqual({ error: 'invalid_credentials' });
+      expect(r.body.code).toBe('INVALID_CREDENTIALS');
+      expect(r.headers['content-type']).toContain('application/problem+json');
     }
   });
 
@@ -54,7 +55,7 @@ describe('authentication, sessions and mandatory 2FA', () => {
 
     const blocked = await h.http().get('/members').set(bearer(restricted));
     expect(blocked.status).toBe(403);
-    expect(blocked.body.message ?? blocked.body).toMatchObject({ error: 'mfa_enrollment_required' });
+    expect(blocked.body.code).toBe('MFA_ENROLLMENT_REQUIRED');
 
     const enroll = await post('/auth/mfa/enroll', {}, restricted);
     expect(enroll.status).toBe(200);
@@ -96,7 +97,7 @@ describe('authentication, sessions and mandatory 2FA', () => {
     // The legitimate-looking newest token is now revoked too.
     expect((await post('/auth/refresh', { refreshToken: r1.body.refreshToken })).status).toBe(401);
 
-    const evt = await admin.query("SELECT 1 FROM audit_events WHERE tenant_id = $1 AND action = 'auth.refresh.reuse_detected'", [world.b.id]);
+    const evt = await admin.query("SELECT 1 FROM audit_logs WHERE tenant_id = $1 AND action = 'auth.refresh.reuse_detected'", [world.b.id]);
     // Both presentations of a revoked token (the stolen old one, then the family-revoked new one) are logged.
     expect(evt.rowCount).toBe(2);
   });
@@ -111,9 +112,9 @@ describe('authentication, sessions and mandatory 2FA', () => {
   it('disabling a membership cuts off an already-issued access token immediately', async () => {
     const s = await login(h, world.b.admin, world.b.slug);
     expect((await h.http().get('/me').set(bearer(s.accessToken))).status).toBe(200);
-    await admin.query("UPDATE memberships SET status = 'disabled' WHERE id = $1", [world.b.admin.membershipId]);
+    await admin.query("UPDATE tenant_members SET status = 'disabled' WHERE id = $1", [world.b.admin.membershipId]);
     expect((await h.http().get('/me').set(bearer(s.accessToken))).status).toBe(401);
-    await admin.query("UPDATE memberships SET status = 'active' WHERE id = $1", [world.b.admin.membershipId]);
+    await admin.query("UPDATE tenant_members SET status = 'active' WHERE id = $1", [world.b.admin.membershipId]);
   });
 
   it('gaining a privileged role forces 2FA enrollment on the next request', async () => {
@@ -126,9 +127,9 @@ describe('authentication, sessions and mandatory 2FA', () => {
       .set(bearer(ownerSession.accessToken))
       .send({ roles: ['order_staff', 'accountant'] });
     expect(grant.status).toBe(200);
-    const res = await h.http().get('/audit-events').set(bearer(s.accessToken));
+    const res = await h.http().get('/audit-logs').set(bearer(s.accessToken));
     expect(res.status).toBe(403);
-    expect(res.body.message ?? res.body).toMatchObject({ error: 'mfa_enrollment_required' });
+    expect(res.body.code).toBe('MFA_ENROLLMENT_REQUIRED');
     // restore
     await h.http().put(`/members/${staff.membershipId}/roles`).set(bearer(ownerSession.accessToken)).send({ roles: ['order_staff'] });
   });

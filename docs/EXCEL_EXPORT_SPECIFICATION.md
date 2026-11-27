@@ -1,0 +1,102 @@
+# Excel Export Specification
+
+> **Authoritative document** for post-livestream consolidation outputs (Directive §9). Amounts come **only** from frozen `order_export_items` (FINANCIAL_AND_COD_RULES.md). Nothing in the exporter computes money.
+
+## 1. Batch and version model
+- **Batch:** `order_export_batches` holds one row per (tenant, livestream, consolidation run).
+- **Version:** `order_export_versions` (immutable) holds `version_no`, status, `content_hash`, `calc_version`, `generated_by`, `generated_at`, `order_count`, `order_ids uuid[]`, and the source run.
+- **Items:** `order_export_items` (immutable) holds one row per order, with every §9.1 field frozen as values plus `order_version`, `exception_codes[]` and `item_hash`.
+- **Files:** `export_files` holds `kind` (SHOP_SUMMARY | CARRIER_IMPORT), `carrier_code`, `template_id`, `template_version`, `storage_key`, `sha256`, `byte_size`, `generated_at` and `status`.
+- **Integrity record** (directive §9.3): tenant, livestream, batch, timestamp, export version, order count, order IDs, financial calculation version, checksum, status, creator and approval status. All of these come from the version + files + approval tables.
+- **Hashes:** `content_hash = sha256(canonical JSON of the ordered items)`. File checksums are SHA-256 of the exact bytes stored.
+
+## 2. Consolidation (input to a version)
+1. **Scope:** all orders with `livestream_id = X` whose status is not CANCELLED. Orders that are on hold are still included, with their exception codes.
+2. **Merge proposals:** orders from the same customer with the same normalized address are proposed for merging only when policy `consolidation.merge_same_customer = true`, and a staff member must accept the proposal. Payments move with TRANSFER events (FIN L-6).
+3. **Money:** each order's summary comes from `OrderFinancialCalculator` (`calc_version` recorded).
+4. **Addresses:** each address is validated against the official administrative dataset (post-2025 structure) and each carrier's mapping. Results go to `address_validation_logs` (`VALID`, `NEEDS_REVIEW`, `INVALID`, plus reasons).
+5. **Exception codes:** `ADDRESS_INVALID`, `ADDRESS_NEEDS_REVIEW`, `PHONE_INVALID`, `PAYMENT_REVIEW_REQUIRED`, `REFUND_PENDING`, `DEPOSIT_REQUIRED_MISSING`, `STOCK_CONFLICT`, `DUPLICATE_ORDER_SUSPECTED`, `ZERO_VALUE_ORDER`.
+
+## 3. File A — Shop Order Summary (`.xlsx`)
+**Invariant X-1:** every order of the version appears **exactly once** in *All Orders*, whatever its payment status. The category sheets are filtered views. Their counts and totals reconcile to *Statistics*, and this is tested.
+
+| Sheet | Rows | Notes |
+|---|---|---|
+| Tất cả đơn / All Orders | every item | primary sheet |
+| Đã thanh toán đủ / Fully Paid | `payment_status = FULLY_PAID` | COD shown as 0 |
+| Đơn đặt cọc / Deposit Orders | DEPOSIT_PAID, PARTIALLY_PAID | shows deposit, total paid, outstanding, COD |
+| Chưa thanh toán / Unpaid | UNPAID, DEPOSIT_PENDING, PAYMENT_FAILED | |
+| Lỗi địa chỉ / Address Issues | ADDRESS_INVALID or NEEDS_REVIEW | includes validation reasons |
+| Cần xem xét thanh toán / Payment Review | PAYMENT_REVIEW_REQUIRED, REFUND_PENDING, REFUNDED, PARTIALLY_REFUNDED, overpayment | includes reason codes |
+| Thống kê / Statistics | aggregates | counts per status, Σ merchandise, Σ verified paid, Σ outstanding, Σ COD, per-carrier counts, excluded-from-File-B list |
+
+**Columns (All Orders and category sheets)** — directive §9.1, in this order:
+1. STT (row no.)
+2. Mã đơn / order reference
+3. Khách hàng / customer name
+4. Số điện thoại / phone (**text cell**, leading 0 kept)
+5. Tỉnh/Thành phố / province or city
+6. Quận/Huyện / district (if applicable)
+7. Phường/Xã / ward
+8. Địa chỉ chi tiết / detailed address
+9. Sản phẩm / product names
+10. Biến thể / variants
+11. Số lượng / quantity
+12. Tổng tiền hàng / merchandise total
+13. Đã cọc (xác minh) / verified deposit
+14. Tổng đã thanh toán (xác minh) / total verified paid
+15. Còn lại / outstanding
+16. **COD**
+17. Trạng thái thanh toán / payment status (Vietnamese label + code)
+18. Hình thức giao / shipping preference
+19. Ghi chú giao hàng / delivery notes
+20. Trạng thái địa chỉ / address validation status
+21. Ngoại lệ / exception codes
+22. Lý do tính tiền / financial reason codes
+
+Multi-item orders are shown as **one row per order**, with items joined by line breaks in columns 9–11 (`A12 Đỏ/M ×2`). An optional *Order Lines* sheet lists one row per item.
+
+**Header block:** shop name, livestream title and time, batch ID, version, generated at (Asia/Ho_Chi_Minh), calc version, content hash (first 12 characters), approval status at generation time. When `is_simulated` is set, the header shows the banner **"DỮ LIỆU MÔ PHỎNG — SIMULATED — NOT REAL"**.
+
+## 4. File B — Carrier Import Workbook
+- **Per carrier:** one file per carrier selected in the batch, built from `carrier_templates` (versioned, immutable once published). A template contains:
+  - `columns[]`: header, source field, transform (e.g. `phone_e164_to_local`, `province_to_carrier_code`), required flag, max length, allowed values;
+  - sheet name, header row index, date and number formats;
+  - carrier-specific rules (e.g. COD max, weight required);
+  - `schema_version`, `valid_from`, and the source of the template (link / sample file / carrier contact, with date).
+- **Validation:** every row is validated against the template before writing. Invalid orders are **excluded from File B** and listed (with reasons) in File A *Statistics*, Excluded section. They are never silently dropped.
+- **COD column:** the carrier COD column = frozen `final_cod`. Fully paid → 0 (Rule B).
+- **Template changes:** they need a new template version plus a golden-file test, i.e. an expected workbook compared cell by cell.
+- **Reality check:** **no carrier template is verified against a real carrier portal yet** (readiness `NOT_VERIFIED`). The templates come from carrier sample files once the founder obtains them.
+
+## 5. Formatting and safety
+- **Formula injection:** cells whose text starts with `= + - @ \t \r` are prefixed with `'`.
+- **Types:** phones and references are text cells. Money cells are integer number cells with the `#,##0` format and no decimals. The values are written from strings, and conversion to an Excel number is exact for |x| < 2^53 (VND amounts are far below that; asserted).
+- **Text:** Unicode NFC normalization for Vietnamese.
+- **Layout:** frozen header row, autofilter, sheet protection on calculated columns (a deterrent, not security).
+- **Streaming:** the writer streams, so 10,000+ orders work without loading everything in memory (EXP perf test).
+- **Storage:** tenant-prefixed key `t/{tenant_id}/exports/{batch}/{version}/{kind}-{carrier}.xlsx`. Downloads use presigned URLs valid ≤ 5 min, and every download is audited.
+
+## 6. Staleness and regeneration
+A version becomes **STALE** when any included order's data or financial summary changes, or a new order joins the livestream scope (see ORDER_APPROVAL_WORKFLOW §6).
+- **Regeneration** creates v(n+1) and marks vn SUPERSEDED. Old files are retained as the audit reference.
+- **Explicit reconciliation:** a manager may instead accept a **reconciliation** for a non-financial change (e.g. delivery-note text). This creates v(n+1) carrying the change, and v(n+1) still needs a decision. An approved version is never edited in place.
+
+## 7. Import (tracking codes from a carrier portal, the manual fallback)
+- Upload a carrier result file → parse it against the template's import mapping.
+- Match rows by our order reference (client order code) → create `carrier_batch_results` with `source = MANUAL_IMPORT`. This is only possible for items that are APPROVED and not yet submitted.
+- Unmatched or duplicate rows go to review. The import is audited, and the uploaded file and its checksum are retained.
+
+## 8. Tests
+- EXP-01: X-1 partition invariant.
+- EXP-02: fully paid present, COD 0 (COD-09).
+- EXP-03: deposit COD correct (COD-10).
+- EXP-04: golden file per template.
+- EXP-05: formula-injection cases.
+- EXP-06: phone leading zero preserved.
+- EXP-07: checksum stored = bytes in storage.
+- EXP-08: change after generation → STALE.
+- EXP-09: 10,000-order streaming under a memory budget.
+- EXP-10: an invalid row is excluded and listed.
+- EXP-11: the simulated banner is present.
+- EXP-12: import matches only approved items.

@@ -1,0 +1,112 @@
+# Integration Specification
+
+Version 1.0 · 2026-11-27 · ADR-009 (AI), ADR-010 (simulators, readiness). Evidence for each classification: [phase-0/INTEGRATION_VERIFICATION.md](phase-0/INTEGRATION_VERIFICATION.md).
+
+> **Honesty rule (directive §2, §11):** no integration below is above `DOCUMENTED`. No real credentials have been used. Simulated data is always marked `isSimulated`.
+
+## 1. Readiness register (current)
+| Integration | Class | Readiness | Fallback | Founder action needed |
+|---|---|---|---|---|
+| GHN | Requires credentials | DOCUMENTED | File B Excel | Staging account + token |
+| GHTK | Requires credentials | DOCUMENTED | File B Excel | Staging account + token |
+| Viettel Post | Not verified (likely contract) | NOT_VERIFIED | File B Excel | Contact business team |
+| J&T Express, SPX Express | Not verified | NOT_VERIFIED | File B Excel | Obtain docs/templates |
+| Facebook Page live comments | Requires app review + business verification | DOCUMENTED | Manual / CSV | Meta Business Verification |
+| Facebook profile/group lives | Not available | — | Manual | — |
+| Messenger messaging | Not verified (policy windows) | NOT_VERIFIED | Copy-to-clipboard | — |
+| TikTok Shop Open API | Requires partner approval; VN not verified | NOT_VERIFIED | Manual | Partner registration |
+| TikTok LIVE comments | No official API found | NOT_VERIFIED | Manual / assisted | — |
+| VietQR | Technically available (EMVCo); NAPAS spec version unverified | DOCUMENTED | — | Obtain NAPAS spec |
+| Bank statement import (file) | Technically available (file upload) | — | — | Sample statements per bank |
+| Bank / aggregator API | Not verified | NOT_VERIFIED | Manual verification | Commercial decision |
+| AI provider (OpenAI or other) | Requires credentials | NOT_VERIFIED | Rules-only | API account + data review |
+| Zalo ZNS / SMS / voice | Requires commercial agreement | NOT_VERIFIED | In-app + email | Commercial decision |
+| Carrier shipper contact channel | Not verified per carrier | NOT_VERIFIED | Notify staff (manual call) | — |
+
+## 2. Common adapter rules
+1. **Layering:** ports live in `application/ports`; adapters live in `infrastructure/adapters/<provider>`; simulators live in `packages/adapters/<provider>/simulator`.
+2. **Types:** vendor DTOs never leave the adapter. Responses are normalized and validated with Zod. Unknown fields are ignored, and unknown enum values are mapped to `UNKNOWN`, which goes to review.
+3. **Timeouts:** every call has a timeout (default 10 s), a retry only for idempotent or explicitly safe operations, and a circuit breaker per (provider, tenant account).
+4. **Recording:** request and response **references** and redacted bodies are stored for 90 days (for disputes). Credentials and PII are redacted.
+5. **Credentials:** they come from `integration_credentials`, decrypted per call. They are never logged and never returned to clients.
+
+## 3. Carrier port
+```ts
+interface CarrierAdapter {
+  readonly carrier: CarrierCode;                       // 'GHN' | 'GHTK' | 'JNT' | 'SPX' | 'VTP' | …
+  readonly capabilities: { quote: boolean; idempotencyKey: boolean; lookupByClientCode: boolean; cancel: boolean; label: boolean; webhook: boolean; codReadback: boolean };
+  validate(order: CarrierOrderDraft): ValidationIssue[];
+  quote(order: CarrierOrderDraft): Promise<Quote>;
+  createOrder(order: CarrierOrderDraft, idempotencyKey: string): Promise<CarrierCreateResult>;   // ONLY called by SubmitApprovedItem
+  findByClientCode(clientOrderCode: string): Promise<CarrierOrderRef | null>;
+  cancel(ref: CarrierOrderRef): Promise<void>;
+  getLabel(ref: CarrierOrderRef): Promise<FileRef>;
+  parseWebhook(req: RawWebhook): Promise<NormalizedShipmentEvent[]>;   // verifies signature
+  mapStatus(raw: string): ShipmentStatus | 'UNKNOWN';
+}
+type CarrierCreateResult =
+  | { kind: 'SUCCEEDED'; ref: CarrierOrderRef; codAccepted: Money }
+  | { kind: 'REJECTED'; code: string; message: string; retryable: false }
+  | { kind: 'FAILED'; code: string; retryable: boolean }
+  | { kind: 'UNKNOWN'; reason: 'TIMEOUT' | 'NETWORK' | 'MALFORMED' };     // never blindly retried
+```
+
+### Submission algorithm (`SubmitApprovedItem`, one export item)
+1. Guard checks (ORDER_APPROVAL_WORKFLOW §7, layers 1–2). Any failure → abort with no call.
+2. Insert or lock `carrier_batch_results` (status REQUESTING, `idempotency_key = export_item_id`), and commit **before** the network call.
+3. Use the client order code = `LSC-{tenantShort}-{exportItemShort}` (stable across retries).
+4. Handle the result:
+   - SUCCEEDED → save the waybill and set status SUCCEEDED (DB-5). If `codAccepted` ≠ `cod_sent` → exception `CARRIER_COD_MISMATCH` and alert;
+   - REJECTED / FAILED (non-retryable) → FAILED_FINAL with the reason;
+   - FAILED (retryable) → FAILED_RETRYABLE, then backoff;
+   - UNKNOWN → `UNKNOWN_NEEDS_RECONCILIATION` → a job calls `findByClientCode`:
+     - found → SUCCEEDED;
+     - confirmed absent → retryable;
+     - lookup unsupported → manual reconciliation task, **never an automatic resend**.
+5. Retries touch only items in FAILED_RETRYABLE (APR-05/06).
+
+### Carrier-specific notes (from public docs, to be confirmed in sandbox)
+- **GHN:** headers `Token`, `ShopId`; staging `dev-online-gateway.ghn.vn`, production `online-gateway.ghn.vn`; uses GHN's own district/ward IDs, so a mapping table is required.
+- **GHTK:** headers `Token`, `X-Client-Source`; staging `services-staging.ghtklab.com`; the token has scopes and an expiry.
+
+## 4. Social / comment ingestion port
+```ts
+interface CommentSource {
+  readonly platform: 'FACEBOOK_PAGE' | 'TIKTOK' | 'MANUAL';
+  readonly mode: 'WEBHOOK' | 'SSE' | 'POLL' | 'MANUAL';
+  start(live: LivestreamRef): Promise<void>;
+  stop(live: LivestreamRef): Promise<void>;
+  // emits NormalizedComment { platformCommentId, platformCreatedAt?, authorPlatformId, authorName, text, editedAt? }
+}
+```
+- **Facebook (once approved):**
+  - read `/{live-video-id}/comments` for backfill, and SSE `live_comments` for real time (per the docs);
+  - the permission set is to be confirmed in the Phase 6 spike;
+  - webhook delivery of live comments is **not assumed**.
+- **TikTok:** `MANUAL` only. Unofficial libraries are **prohibited**.
+- **Manual / CSV:**
+  - staff type or paste; the system assigns `ordering_source = ARRIVAL` unless the CSV supplies platform timestamps;
+  - the UI shows that ordering is approximate.
+
+## 5. Payment & reconciliation ports
+- `BankStatementParser` (per bank file format) → normalized lines `{ bankRef, amount, occurredAt, description }`. Matching uses the VietQR order reference in the description first, then amount + time window. **Matches are proposals until a finance reviewer confirms them**, unless the tenant enables auto-match for exact reference + exact amount. In that case reconciliation_status = MATCHED, while VERIFIED still needs a verifier unless the policy `auto_verify_exact_bank_match` is approved by the owner (audited).
+- `VietQrGenerator`: EMVCo payload with bank BIN, account and amount, and the add-info `LSC {orderRef}`. Verified against at least 3 banking apps before go-live.
+
+## 6. AI port (ADR-009)
+```ts
+interface AiPort {
+  extractOrderIntent(input: { text: string; liveCodes: LiveCodeInfo[]; locale: 'vi' }): Promise<AiResult<OrderIntent>>;
+  draftMessage(input: { templateKey: string; context: MessageContext }): Promise<AiResult<{ text: string }>>;
+  classifyException(input: ExceptionContext): Promise<AiResult<{ code: string }>>;
+  detectAddressAnomaly(input: AddressInput): Promise<AiResult<{ anomalies: string[] }>>;
+}
+type AiResult<T> = { ok: true; value: T; confidence: number; provider: string; model: string; promptVersion: string } | { ok: false; reason: 'SCHEMA_INVALID' | 'PROVIDER_ERROR' | 'DISABLED' };
+```
+
+## 7. Messaging, voice and notification ports
+`MessageChannel.send(to, templateKey, vars)` returns `{ status, providerRef }`. Channels must check consent (`consent_records`) and the platform's messaging policy before sending. `NotificationChannel` covers in-app and email first.
+
+## 8. Simulators (ADR-010)
+- **Per port:** every port has a simulator.
+- **Failure injection:** simulators accept scenario headers or config: `timeout`, `5xx`, `malformed`, `duplicate_webhook`, `delayed_status`, `cod_mismatch`.
+- **Carriers:** the carrier simulator keeps an in-memory waybill store so that `findByClientCode` works. This is required by APR-05.

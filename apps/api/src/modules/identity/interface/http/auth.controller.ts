@@ -1,0 +1,100 @@
+import { Body, Controller, Get, HttpCode, Post } from '@nestjs/common';
+import { z } from 'zod';
+import { ApiTags } from '@nestjs/swagger';
+import { ApiProblems, ApiZodBody } from '../../../../shared/interface/openapi';
+import type { AuthContext } from '../../../../shared/domain/auth-context';
+import { Auth, MfaEnrollmentAllowed, Public, SelfScoped } from '../../../../shared/interface/decorators';
+import { parseInput } from '../../../../shared/interface/validation';
+import { CompleteMfaLogin } from '../../application/use-cases/complete-mfa-login';
+import { Login } from '../../application/use-cases/login';
+import { GetMe } from '../../application/use-cases/members';
+import { ActivateMfa, BeginMfaEnrollment } from '../../application/use-cases/mfa-enrollment';
+import { Logout, RefreshSession } from '../../application/use-cases/sessions';
+
+const loginBody = z.object({
+  email: z.string().email().max(320),
+  password: z.string().min(1).max(1024),
+  tenant: z.string().min(1).max(63),
+});
+const mfaBody = z.object({ mfaToken: z.string().min(1), code: z.string().regex(/^\d{6}$/) });
+const codeBody = z.object({ code: z.string().regex(/^\d{6}$/) });
+const refreshBody = z.object({ refreshToken: z.string().min(1).max(200) });
+
+@ApiTags('auth')
+@ApiProblems(400, 401, 403, 409, 429)
+@Controller('auth')
+export class AuthController {
+  constructor(
+    private readonly loginUseCase: Login,
+    private readonly completeMfa: CompleteMfaLogin,
+    private readonly refreshSession: RefreshSession,
+    private readonly beginEnrollment: BeginMfaEnrollment,
+    private readonly activateMfa: ActivateMfa,
+    private readonly logoutUseCase: Logout,
+  ) {}
+
+  @Post('login')
+  @ApiZodBody(loginBody)
+  @HttpCode(200)
+  @Public()
+  login(@Body() body: unknown) {
+    const b = parseInput(loginBody, body);
+    return this.loginUseCase.execute(b.email, b.password, b.tenant);
+  }
+
+  @Post('login/mfa')
+  @ApiZodBody(mfaBody)
+  @HttpCode(200)
+  @Public()
+  loginMfa(@Body() body: unknown) {
+    const b = parseInput(mfaBody, body);
+    return this.completeMfa.execute(b.mfaToken, b.code);
+  }
+
+  @Post('refresh')
+  @ApiZodBody(refreshBody)
+  @HttpCode(200)
+  @Public()
+  refresh(@Body() body: unknown) {
+    return this.refreshSession.execute(parseInput(refreshBody, body).refreshToken);
+  }
+
+  @Post('mfa/enroll')
+  @HttpCode(200)
+  @SelfScoped()
+  @MfaEnrollmentAllowed()
+  enroll(@Auth() auth: AuthContext) {
+    return this.beginEnrollment.execute(auth);
+  }
+
+  @Post('mfa/activate')
+  @ApiZodBody(codeBody)
+  @HttpCode(200)
+  @SelfScoped()
+  @MfaEnrollmentAllowed()
+  activate(@Auth() auth: AuthContext, @Body() body: unknown) {
+    return this.activateMfa.execute(auth, parseInput(codeBody, body).code);
+  }
+
+  @Post('logout')
+  @HttpCode(204)
+  @SelfScoped()
+  @MfaEnrollmentAllowed()
+  logout(@Auth() auth: AuthContext) {
+    return this.logoutUseCase.execute(auth);
+  }
+}
+
+@ApiTags('auth')
+@ApiProblems(401, 403)
+@Controller('me')
+export class MeController {
+  constructor(private readonly getMe: GetMe) {}
+
+  @Get()
+  @SelfScoped()
+  @MfaEnrollmentAllowed()
+  me(@Auth() auth: AuthContext) {
+    return this.getMe.execute(auth);
+  }
+}

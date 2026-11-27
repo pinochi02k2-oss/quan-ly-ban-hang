@@ -1,0 +1,20 @@
+# Architecture Decision Records (ADR)
+
+An ADR records one significant decision: its context, the decision itself, the alternatives considered and the consequences. ADRs are immutable once **Accepted**. To change a decision, write a new ADR that supersedes the old one.
+
+| ADR | Title | Status | Date |
+|---|---|---|---|
+| [001](ADR-001-modular-monolith.md) | Modular monolith on NestJS | Accepted | 2026-11-27 |
+| [002](ADR-002-clean-architecture-layering.md) | Clean Architecture layering and module boundaries | Accepted | 2026-11-27 |
+| [003](ADR-003-money-representation.md) | Money: `numeric(19,0)` + bigint `Money` value object | Accepted | 2026-11-27 |
+| [004](ADR-004-table-naming.md) | Table names aligned with the Master Directive | Accepted | 2026-11-27 |
+| [005](ADR-005-central-operations-model.md) | Central Operations Mode: shop authorizations + operator assignments | Accepted | 2026-11-27 |
+| [006](ADR-006-nextjs-frontend.md) | Next.js frontend | Accepted | 2026-11-27 |
+| [007](ADR-007-code-first-openapi.md) | Code-first OpenAPI with contract tests | Accepted | 2026-11-27 |
+| [008](ADR-008-outbox-and-bullmq.md) | Transactional outbox + Redis/BullMQ | Accepted | 2026-11-27 |
+| [009](ADR-009-ai-adapter-and-guardrails.md) | Provider-independent AI adapter and guardrails | Accepted | 2026-11-27 |
+| [010](ADR-010-simulators-and-readiness-levels.md) | Simulators and integration readiness levels | Accepted | 2026-11-27 |
+| [011](ADR-011-data-access.md) | Data access: SQL migrations + Drizzle query builder behind repositories | Accepted | 2026-11-27 |
+| [012](ADR-012-dependency-versions.md) | Dependency versions, upgrade to NestJS 12, Excel library evaluation | Accepted | 2026-11-27 |
+
+Template: Context → Decision → Alternatives → Consequences → Verification.

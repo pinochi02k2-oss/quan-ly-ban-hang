@@ -1,0 +1,60 @@
+import { Inject, Injectable, type OnModuleDestroy } from '@nestjs/common';
+import { Pool, type PoolClient } from 'pg';
+import { APP_CONFIG, type AppConfig } from '../../../config';
+import { TransactionRunner, type TenantScope, type Tx } from '../../application/transaction';
+
+/** Unwraps the opaque transaction handle. Infrastructure only. */
+export function pgClient(tx: Tx): PoolClient {
+  return tx as unknown as PoolClient;
+}
+
+const asTx = (client: PoolClient): Tx => client as unknown as Tx;
+
+/**
+ * The only way the application reaches PostgreSQL. Each unit of work is a transaction;
+ * inTenant() sets the RLS context with transaction-local settings, so a pooled connection
+ * never leaks one request's tenant into another.
+ */
+@Injectable()
+export class Db extends TransactionRunner implements OnModuleDestroy {
+  readonly pool: Pool;
+
+  constructor(@Inject(APP_CONFIG) config: AppConfig) {
+    super();
+    this.pool = new Pool({ connectionString: config.DATABASE_URL, max: 10 });
+  }
+
+  inTenant<T>(scope: TenantScope, fn: (tx: Tx) => Promise<T>): Promise<T> {
+    if (!scope.tenantId) throw new Error('inTenant requires a tenantId');
+    return this.transaction(fn, async (client) => {
+      await client.query("SELECT set_config('app.tenant_id', $1, true), set_config('app.user_id', $2, true)", [
+        scope.tenantId,
+        scope.userId ?? '',
+      ]);
+    });
+  }
+
+  withoutTenant<T>(fn: (tx: Tx) => Promise<T>): Promise<T> {
+    return this.transaction(fn);
+  }
+
+  private async transaction<T>(fn: (tx: Tx) => Promise<T>, init?: (client: PoolClient) => Promise<void>): Promise<T> {
+    const client = await this.pool.connect();
+    try {
+      await client.query('BEGIN');
+      if (init) await init(client);
+      const result = await fn(asTx(client));
+      await client.query('COMMIT');
+      return result;
+    } catch (err) {
+      await client.query('ROLLBACK').catch(() => undefined);
+      throw err;
+    } finally {
+      client.release();
+    }
+  }
+
+  async onModuleDestroy(): Promise<void> {
+    await this.pool.end();
+  }
+}

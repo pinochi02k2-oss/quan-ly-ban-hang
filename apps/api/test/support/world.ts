@@ -1,7 +1,7 @@
 import { randomBytes } from 'node:crypto';
 import type pg from 'pg';
-import type { TenantEntityKind } from '../../src/common/decorators';
-import { addMember, createUser, provisionTenant } from '../../src/platform/provisioning';
+import type { TenantEntityKind } from '../../src/shared/interface/decorators';
+import { addMember, createUser, provisionTenant } from '../../src/modules/tenancy/infrastructure/provisioning';
 
 export interface TestUser {
   id: string;
@@ -39,7 +39,7 @@ async function makeTenant(admin: pg.Pool, prefix: string, sfx: string): Promise<
   const slug = `${prefix}-${sfx}`;
   const ownerU = await makeUser(admin, `owner-${prefix}`, sfx);
   const id = await provisionTenant(admin, { slug, name: `Tenant ${slug}`, ownerUserId: ownerU.id });
-  const ownerMid = (await admin.query('SELECT id FROM memberships WHERE tenant_id = $1 AND user_id = $2', [id, ownerU.id])).rows[0].id;
+  const ownerMid = (await admin.query('SELECT id FROM tenant_members WHERE tenant_id = $1 AND user_id = $2', [id, ownerU.id])).rows[0].id;
   const staffU = await makeUser(admin, `staff-${prefix}`, sfx);
   const staffMid = await addMember(admin, { tenantId: id, userId: staffU.id, roleCodes: ['order_staff'] });
   const adminU = await makeUser(admin, `admin-${prefix}`, sfx);

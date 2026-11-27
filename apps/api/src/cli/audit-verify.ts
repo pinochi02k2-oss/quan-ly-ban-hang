@@ -12,7 +12,7 @@ async function main() {
   const client = new Client({ connectionString: adminUrl });
   await client.connect();
   try {
-    const { rows } = await client.query(
+    const { rows } = await client.query<{ slug: string; ok: boolean; events_checked: string; first_bad_seq: string | null; reason: string | null; head_hash: string | null }>(
       `SELECT t.slug, v.* FROM tenants t CROSS JOIN LATERAL audit_verify_chain(t.id) v
         WHERE $1::text IS NULL OR t.slug = $1 ORDER BY t.slug`,
       [slug ?? null],
@@ -32,7 +32,7 @@ async function main() {
   }
 }
 
-main().catch((err) => {
-  console.error(err.message);
+main().catch((err: unknown) => {
+  console.error(err instanceof Error ? err.message : String(err));
   process.exit(1);
 });

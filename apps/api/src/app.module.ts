@@ -1,21 +1,39 @@
-import { Module, type DynamicModule } from '@nestjs/common';
-import { APP_GUARD } from '@nestjs/core';
-import { AuditController } from './audit/audit.controller';
-import { AuditService } from './audit/audit.service';
-import { TOTP_CLOCK, type Clock } from './auth/auth-context';
-import { AuthController, MeController } from './auth/auth.controller';
-import { AuthGuard } from './auth/auth.guard';
-import { AuthService } from './auth/auth.service';
-import { TokenService } from './auth/token.service';
+import { Global, Module, type DynamicModule } from '@nestjs/common';
+import type { DestinationStream } from 'pino';
 import { APP_CONFIG, type AppConfig } from './config';
-import { Db } from './db/db.service';
-import { HealthController } from './health.controller';
-import { MembersController, RolesController } from './members/members.controller';
-import { MembersService } from './members/members.service';
-import { OutboxService } from './outbox/outbox.service';
+import { loggingModule } from './shared/infrastructure/observability/logging';
+import { AuditModule } from './modules/audit/audit.module';
+import { IdentityModule } from './modules/identity/identity.module';
+import { OutboxModule } from './modules/outbox/outbox.module';
+import { PlatformModule } from './modules/platform/platform.module';
+import { Clock, FunctionClock, SystemClock } from './shared/application/clock';
+import { TransactionRunner } from './shared/application/transaction';
+import { Db } from './shared/infrastructure/db/db';
 
 export interface AppOverrides {
-  totpClock?: Clock;
+  /** Test hook: controllable time source (TOTP). */
+  clock?: () => number;
+  /** Test hook: capture structured logs. */
+  logDestination?: DestinationStream;
+}
+
+/** Shared kernel: configuration, database unit of work, clock. */
+@Global()
+@Module({})
+class SharedModule {
+  static register(config: AppConfig, overrides: AppOverrides): DynamicModule {
+    return {
+      module: SharedModule,
+      imports: [loggingModule({ level: config.LOG_LEVEL, destination: overrides.logDestination })],
+      providers: [
+        { provide: APP_CONFIG, useValue: config },
+        { provide: Clock, useValue: overrides.clock ? new FunctionClock(overrides.clock) : new SystemClock() },
+        Db,
+        { provide: TransactionRunner, useExisting: Db },
+      ],
+      exports: [APP_CONFIG, Clock, Db, TransactionRunner],
+    };
+  }
 }
 
 @Module({})
@@ -23,20 +41,7 @@ export class AppModule {
   static register(config: AppConfig, overrides: AppOverrides = {}): DynamicModule {
     return {
       module: AppModule,
-      global: true,
-      controllers: [HealthController, AuthController, MeController, MembersController, RolesController, AuditController],
-      providers: [
-        { provide: APP_CONFIG, useValue: config },
-        { provide: TOTP_CLOCK, useValue: overrides.totpClock ?? Date.now },
-        Db,
-        TokenService,
-        AuthService,
-        AuditService,
-        OutboxService,
-        MembersService,
-        { provide: APP_GUARD, useClass: AuthGuard },
-      ],
-      exports: [Db, AuditService, OutboxService, APP_CONFIG],
+      imports: [SharedModule.register(config, overrides), PlatformModule, AuditModule, OutboxModule, IdentityModule],
     };
   }
 }

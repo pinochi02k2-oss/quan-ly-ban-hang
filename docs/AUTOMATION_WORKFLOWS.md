@@ -1,0 +1,93 @@
+# Automation Workflows
+
+Version 1.0 · 2026-11-27 · Directive §6, §9–§13 · Every workflow is deterministic and auditable. Configurable thresholds live in `automation_policies` (versioned). **Hard rules (marked 🔒) are not configurable.**
+
+## 1. Comment → order
+```
+comment.received
+ └─ dedupe on (platform, platform_comment_id) ─ duplicate? → mark DUPLICATE, stop
+ └─ edited? → record edit; if already linked to an order item → re-parse → change? → flag the order for review (never auto-modify a confirmed order)
+ └─ order key = platform_created_at (fallback: received_at, flagged ARRIVAL)
+ └─ RuleParser (codes, variants, qty, phone) ─ confident? ──yes──► create/extend draft order (idempotent on comment id)
+                                              └─no──► AI extraction (if enabled)
+                                                        ├─ confidence ≥ t_high → draft order (marked ai_assisted)
+                                                        ├─ t_low ≤ c < t_high → review queue
+                                                        └─ < t_low / schema invalid → review queue (or IGNORED if no purchase intent)
+ └─ stock reservation in comment order; overflow → waitlist
+```
+- **🔒 One comment never creates more than one order item.** Enforced by a unique key on `order_items.source_comment_id`.
+- Defaults: `t_high = 0.90`, `t_low = 0.60` (per tenant).
+
+## 2. Payment verification
+```
+record (staff / statement import / provider) ─► PENDING
+   ├─ finance reviewer verifies (SoD) with evidence ─► VERIFIED + reconciliation (MATCHED via statement | MANUALLY_CONFIRMED)
+   ├─ reject ─► REJECTED      ├─ dispute ─► DISPUTED
+financial summary recomputed on every ledger event ─► payment status (FINANCIAL §4) ─► stale-check on export versions
+```
+**🔒 AI, chat messages and screenshots cannot move a transaction to VERIFIED or MATCHED.**
+
+## 3. Livestream end → consolidation → export → approval
+1. The trigger is `livestream.ended`: either platform end, or staff pressing "End".
+2. The consolidation job runs (idempotent per livestream + run). It:
+   - waits for in-flight comment processing to drain, with a configurable grace period (default 2 min);
+   - collects orders, recomputes financial summaries and validates addresses;
+   - creates merge proposals (if the policy allows).
+3. It generates version v1, File A and File B (EXCEL spec), then notifies the approver(s).
+4. Approval follows ORDER_APPROVAL_WORKFLOW.md. **🔒 Approval is always human.**
+5. `approval.decided` → carrier submission queue for approved items.
+
+## 4. Carrier submission and tracking
+- Submission per item follows INTEGRATION_SPECIFICATION §3. Concurrency is limited per carrier account (default 3).
+- Tracking takes webhooks or polls (default every 30 min for active shipments). Raw statuses are mapped to normalized ones, and the state machine validates the transition:
+
+| From | Allowed to |
+|---|---|
+| CREATED | PICKUP_PENDING, PICKED_UP, CANCELLED |
+| PICKUP_PENDING | PICKED_UP, CANCELLED |
+| PICKED_UP | IN_TRANSIT, AT_DELIVERY_HUB, RETURNING |
+| IN_TRANSIT | AT_DELIVERY_HUB, OUT_FOR_DELIVERY, RETURNING |
+| AT_DELIVERY_HUB | OUT_FOR_DELIVERY, IN_TRANSIT, RETURNING |
+| OUT_FOR_DELIVERY | DELIVERED, DELIVERY_FAILED |
+| DELIVERY_FAILED | OUT_FOR_DELIVERY, AT_DELIVERY_HUB, RETURNING |
+| RETURNING | RETURNED |
+| DELIVERED, RETURNED, CANCELLED | (terminal) |
+
+Out-of-order events (by carrier `occurred_at`) are stored, but they move the status only forward in this graph. Invalid transitions go to review, and the shipment is not corrupted.
+
+## 5. Shipper follow-up (directive §12)
+```
+trigger: shipment enters AT_DELIVERY_HUB (or configured status) and no progress for policy.idle_hours (default 12h)
+ level 1: send authorized message via carrier-supported channel / legitimately provided contact  → wait policy.wait1 (default 4h)
+ level 2: second message (different template)                                                     → wait policy.wait2 (default 6h)
+ level 3: third message (if configured)                                                           → wait policy.wait3
+ unresolved: notify shop manager / operations team (followup.escalation_required) → HANDED_TO_STAFF
+stop immediately (and cancel all pending timers) when: DELIVERED | CANCELLED | RETURNED | resolved by staff | authorization or consent withdrawn
+```
+- **🔒 Never impersonate carrier personnel.** Messages identify the shop or operations center.
+- **🔒 No contact after a stop condition.** Every send re-checks the shipment status and the stop flags inside the same transaction that records the attempt (FUP tests).
+- If no authorized channel exists for a carrier, level 1 is a staff task (manual call), not an automated message.
+
+## 6. Customer risk (directive §7)
+- Indicators are explainable events, e.g. `DELIVERY_FAILED` (with the reason), `RETURNED`, `UNREACHABLE_CONFIRMATION` and `PAID_ON_TIME` (positive), each weighted per policy.
+- The score is the sum of weighted events in a window. The output shows every contributing event.
+- **🔒 A single failed delivery never yields "high risk".** Defaults: minimum 3 orders observed, and high risk requires ≥ 2 negative events.
+- **🔒 No automatic "fraud" label.** High risk can only *suggest* actions (require a deposit, call before shipping), and a human decides.
+
+## 7. Customer messaging
+Templates are per tenant and per locale. AI may draft. Sending requires a human, unless the tenant enables auto-send for a specific low-risk template (order confirmation, payment instructions). Consent and platform policy are checked on every send.
+
+## 8. Notifications (directive §16)
+| Event | Default recipients |
+|---|---|
+| livestream ended | Shop Manager, Order staff |
+| export complete / approval required | Approvers |
+| address verification needed | CS agents |
+| payment discrepancy | Finance reviewers |
+| carrier submission complete / failed | Approver, Order staff |
+| follow-up intervention | Shop Manager / operator |
+
+Channels: in-app + email (MVP); others via adapters later.
+
+## 9. Policy catalog (excerpt)
+`deposit_required`, `block_without_required_deposit`, `block_on_payment_failed`, `shipping_fee.*`, `consolidation.merge_same_customer`, `ai.thresholds.*`, `ai.enabled`, `messaging.auto_send.*`, `followup.*`, `risk.*`, `auto_verify_exact_bank_match` (owner-approved), `sod2_waiver` (owner-only).

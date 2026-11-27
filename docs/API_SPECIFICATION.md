@@ -1,0 +1,112 @@
+# API Specification
+
+Version 1.0 · 2026-11-27 · REST over HTTPS, JSON · OpenAPI 3.1 is **generated from code** (ADR-007) at `docs/api/openapi.json` (from Phase 5). This document defines the conventions and the endpoint catalog.
+
+## 1. Conventions
+| Topic | Rule |
+|---|---|
+| Base path | `/api/v1`. Breaking changes → `/api/v2`, with the previous version kept ≥ 6 months |
+| Auth | `Authorization: Bearer <access token>` (15 min). Refresh via `/auth/refresh`. The web app uses httpOnly cookies through its BFF |
+| Tenant | **Implied by the token.** Operators select a shop with `X-Tenant-Id`, which is honored **only** if the operator has an active assignment (otherwise 404) |
+| Money | **Decimal strings** of whole đồng, e.g. `"600000"`, plus a `currency` field. JSON numbers are rejected for money |
+| Time | ISO 8601 UTC (`2026-11-27T03:15:00.000Z`). Platform timestamps in separate fields |
+| IDs | UUID strings. Unknown or foreign IDs → **404** (never 403, to avoid leaking existence) |
+| Pagination | Cursor-based: `?limit=50&cursor=…`, response `{ items, nextCursor }` |
+| Idempotency | `Idempotency-Key` header **required** on POSTs that create orders, payments, refunds, batches, decisions or carrier jobs. Same key + same body → same response. Same key + different body → 409 `IDEMPOTENCY_CONFLICT` |
+| Concurrency | Mutable resources return `ETag: "<version>"`. Updates require `If-Match`; a mismatch → 412 `VERSION_CONFLICT` |
+| Rate limits | 429 with `Retry-After`. The login and MFA limits are stricter |
+| Language | `Accept-Language: vi` (default) or `en` for messages; codes are language-neutral |
+
+## 2. Simulation marking
+Any resource produced through a simulator includes `"isSimulated": true`. Clients must display it.
+
+## 3. Errors (RFC 9457 problem+json)
+```json
+{ "type": "https://errors.lsc.example/STALE_VERSION", "title": "Export version has changed",
+  "status": 409, "code": "STALE_VERSION", "detail": "…", "requestId": "…", "errors": [ { "path": "items[3]", "code": "ITEM_NOT_ELIGIBLE" } ] }
+```
+Code catalog (excerpt):
+- **Access:** `UNAUTHENTICATED`, `MFA_REQUIRED`, `MFA_ENROLLMENT_REQUIRED`, `FORBIDDEN`, `NOT_FOUND`.
+- **Request:** `VALIDATION_FAILED`, `IDEMPOTENCY_CONFLICT`, `VERSION_CONFLICT`, `RATE_LIMITED`.
+- **Payments:** `DUPLICATE_PROVIDER_REF`, `SOD_VIOLATION`.
+- **Approval:** `STALE_VERSION`, `VERSION_NOT_CURRENT`, `ITEM_NOT_ELIGIBLE`, `FILES_MISSING`.
+- **Integrations:** `CARRIER_NOT_READY`, `INTEGRATION_UNAVAILABLE`.
+
+## 4. Endpoint catalog
+`P` = required permission. `IK` = Idempotency-Key required. Phase in brackets.
+
+### Auth & identity [P0 ✅ / P5]
+| Method | Path | P | Notes |
+|---|---|---|---|
+| POST | /auth/login · /auth/login/mfa · /auth/refresh | public | ✅ |
+| POST | /auth/mfa/enroll · /auth/mfa/activate · /auth/logout | self | ✅ |
+| GET | /me | self | ✅ |
+| GET/PUT | /members, /members/:id, /members/:id/roles | members.* | ✅ |
+| GET | /roles, /roles/:id | members.read | ✅ |
+| POST | /members/invitations | members.manage, IK | P5 |
+
+### Tenant & Central Ops [P5]
+| Method | Path | P |
+|---|---|---|
+| GET/POST | /service-authorizations | tenant.settings_manage (owner role for POST), IK |
+| POST | /service-authorizations/:id/revoke | owner |
+| GET | /ops/shops | operator — lists assigned, authorized shops only |
+| GET | /ops/dashboard/summary | operator analytics.read — multi-tenant summary views |
+| POST | /ops/assignments | platform operations admin, IK |
+
+### Social, livestreams, comments [P6]
+| Method | Path | P |
+|---|---|---|
+| GET/POST | /social-accounts (OAuth start/callback under /social-accounts/:platform/oauth/*) | integrations.manage |
+| POST | /webhooks/:provider | public + signature (no auth token) |
+| GET/POST | /livestreams · POST /livestreams/:id/start · /end | live.manage |
+| GET | /livestreams/:id/comments?cursor | live.manage, orders.read |
+| POST | /livestreams/:id/comments:import (manual/CSV) | live.manage, IK |
+| GET | /review-queue · POST /review-queue/:id/resolve | orders.manage |
+
+### Catalog, customers, orders [P6]
+| Method | Path | P |
+|---|---|---|
+| CRUD | /products, /products/:id/variants | catalog.* |
+| CRUD | /customers, /customers/:id/addresses | orders.* |
+| GET | /customers/:id/history | orders.read |
+| GET/POST | /orders (POST: IK) · PATCH /orders/:id (If-Match) · POST /orders/:id/cancel | orders.* |
+| GET | /orders/:id/financial-summary | payments.read — the calculator output with reason codes |
+
+### Payments & reconciliation [P6]
+| Method | Path | P |
+|---|---|---|
+| POST | /orders/:id/payments | payments.record, IK |
+| POST | /payments/:id/verify · /reject · /dispute | payments.verify (SoD) |
+| POST | /payments/:id/refunds | payments.reverse, IK |
+| POST | /payments/:id/reversals | payments.reverse, IK |
+| GET | /orders/:id/vietqr | payments.read |
+| POST | /reconciliation/runs (upload statement) · GET /reconciliation/runs/:id | reconciliation.manage, IK |
+
+### Export & approval [P7]
+| Method | Path | P |
+|---|---|---|
+| GET | /livestreams/:id/export-batches · /export-batches/:id | batches.read |
+| POST | /export-batches/:id/regenerate | batches.generate, IK |
+| GET | /export-versions/:id · /export-versions/:id/items?filter | batches.read |
+| GET | /export-versions/:id/files/:fileId/download → 302 presigned | batches.read (audited) |
+| POST | /export-versions/:id/decisions body `{ decision, approvedItemIds[], rejected[{itemId, reason}], contentHashSeen }` | batches.approve, IK |
+| GET | /export-batches/:id/approval-history | batches.read |
+| POST | /carrier-results:import (manual tracking import) | shipments.dispatch, IK |
+
+### Shipping & tracking [P8]
+| Method | Path | P |
+|---|---|---|
+| CRUD | /shipping-accounts | carriers.manage |
+| GET | /carrier-jobs/:id · /carrier-jobs/:id/results | shipments.read |
+| POST | /carrier-jobs/:id/retry-failed | shipments.dispatch, IK — failed items only |
+| GET | /shipments?status · /shipments/:id/events | shipments.read |
+
+### Automation, messaging, analytics, billing, privacy [P9–P10]
+`/policies` (versioned) · `/message-templates` · `/conversations` · `/followups` · `/notifications` · `/analytics/*` · `/subscription` · `/usage` · `/privacy/dsr-requests` · `/audit-logs` (✅ as `/audit-events`, renamed in P5) · `/audit-logs/verify` ✅.
+
+## 5. Webhook intake rules
+1. Verify the signature using the provider's documented method. Failure → 401, logged, nothing stored beyond a hash.
+2. Store the event in `webhook_events` (deduplicated on the provider event ID) → respond 200 quickly.
+3. Process asynchronously through the outbox. Handlers are idempotent.
+4. Reject events outside the provider's timestamp tolerance (replay window).

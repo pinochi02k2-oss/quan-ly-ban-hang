@@ -3,10 +3,11 @@ import type { INestApplication, Provider, Type } from '@nestjs/common';
 import { DiscoveryModule } from '@nestjs/core';
 import { Test } from '@nestjs/testing';
 import pg from 'pg';
+import type { DestinationStream } from 'pino';
 import request from 'supertest';
 import { expect, inject } from 'vitest';
 import { AppModule } from '../../src/app.module';
-import { base32Decode, totp } from '../../src/auth/totp';
+import { base32Decode, totp } from '../../src/shared/infrastructure/security/totp';
 import { configureApp } from '../../src/bootstrap';
 import { loadConfig, type AppConfig } from '../../src/config';
 import type { TestUser } from './world';
@@ -15,6 +16,7 @@ export function testConfig(): AppConfig {
   return loadConfig({
     NODE_ENV: 'test',
     DATABASE_URL: inject('appUrl'),
+    LOG_LEVEL: process.env.TEST_LOG_LEVEL ?? 'silent',
     JWT_SECRET: `test-jwt-secret-${'x'.repeat(32)}`,
     TOTP_ENCRYPTION_KEY: Buffer.alloc(32, 7).toString('base64'),
   });
@@ -35,20 +37,49 @@ export class TestClock {
 export interface Harness {
   app: INestApplication;
   clock: TestClock;
-  http: () => ReturnType<typeof request>;
+  /** HTTP client rooted at the API prefix (/api/v1). */
+  http: () => ApiClient;
   close: () => Promise<void>;
 }
 
-export async function createHarness(opts: { controllers?: Type[]; providers?: Provider[] } = {}): Promise<Harness> {
+type Agent = ReturnType<typeof request>;
+export interface ApiClient {
+  get: (path: string) => ReturnType<Agent['get']>;
+  post: (path: string) => ReturnType<Agent['post']>;
+  put: (path: string) => ReturnType<Agent['put']>;
+  patch: (path: string) => ReturnType<Agent['patch']>;
+  delete: (path: string) => ReturnType<Agent['delete']>;
+}
+const PREFIX = '/api/v1';
+function apiClient(agent: Agent): ApiClient {
+  return {
+    get: (p) => agent.get(PREFIX + p),
+    post: (p) => agent.post(PREFIX + p),
+    put: (p) => agent.put(PREFIX + p),
+    patch: (p) => agent.patch(PREFIX + p),
+    delete: (p) => agent.delete(PREFIX + p),
+  };
+}
+
+export async function createHarness(
+  opts: { controllers?: Type[]; providers?: Provider[]; logDestination?: DestinationStream; logLevel?: string } = {},
+): Promise<Harness> {
   const clock = new TestClock();
   const moduleRef = await Test.createTestingModule({
-    imports: [AppModule.register(testConfig(), { totpClock: clock.now }), DiscoveryModule],
+    imports: [
+      AppModule.register(opts.logLevel ? { ...testConfig(), LOG_LEVEL: opts.logLevel as AppConfig['LOG_LEVEL'] } : testConfig(), {
+        clock: clock.now,
+        logDestination: opts.logDestination,
+      }),
+      DiscoveryModule,
+    ],
     controllers: opts.controllers ?? [],
     providers: opts.providers ?? [],
   }).compile();
   const app = configureApp(moduleRef.createNestApplication({ logger: false }));
   await app.init();
-  return { app, clock, http: () => request(app.getHttpServer()), close: () => app.close() };
+  const server = app.getHttpServer() as Parameters<typeof request>[0];
+  return { app, clock, http: () => apiClient(request(server)), close: () => app.close() };
 }
 
 export const bearer = (token: string) => ({ Authorization: `Bearer ${token}` });

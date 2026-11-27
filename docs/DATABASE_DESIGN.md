@@ -1,0 +1,139 @@
+# Database Design
+
+Version 1.0 · 2026-11-27 · PostgreSQL 16+ · Decisions: ADR-003 (money), ADR-004 (names), ADR-005 (operators), ADR-011 (data access)
+
+## 1. Conventions
+- **Keys and tenancy:**
+  - PK `id uuid` (UUIDv7, generated in the app, or `gen_random_uuid()` for platform rows);
+  - tenant-owned tables have `tenant_id uuid NOT NULL`, `UNIQUE (tenant_id, id)`, and **composite FKs** `(tenant_id, x_id) → x(tenant_id, id)`.
+- **Money:** `numeric(19,0)` plus a `currency char(3) DEFAULT 'VND' CHECK (currency = 'VND')` column on the same table.
+- **Timestamps:** `timestamptz`. Platform-origin times are kept separately (`platform_created_at`).
+- **Common columns:** `created_at`, `updated_at` (trigger), `created_by`, `version int` (optimistic locking) on mutable aggregates.
+- **Append-only tables** (marked **AO** below) get INSERT/SELECT grants only, plus the `forbid_mutation` trigger.
+- **RLS classes** (enforced by the classification test):
+  - **T** — tenant-isolated, the standard policy;
+  - **G** — global or platform tables;
+  - **TV** — tenant-isolated base table that also has an operator multi-tenant summary view.
+- **Simulation:** tables that can receive external or simulated data carry `is_simulated boolean NOT NULL DEFAULT false` (ADR-010).
+
+## 2. Table catalog
+Status: ✅ exists (Phase 0) · 🔁 rename (ADR-004) · 🆕 to create (phase noted).
+
+### 2.1 Tenancy, identity, access
+| Table | RLS | Key columns / constraints | Status |
+|---|---|---|---|
+| tenants | G (self-row policy) | slug UNIQUE, status | ✅ |
+| users | G (self + same-tenant read) | lower(email) UNIQUE, password_hash/totp_secret_enc not grantable | ✅ |
+| tenant_members | T | UNIQUE(tenant_id,user_id), status | 🔁 memberships |
+| roles / permissions / role_permissions | T / G / T | catalog-driven; `is_privileged` | ✅ |
+| tenant_member_roles | T | composite FKs | 🔁 membership_roles |
+| refresh_tokens | T | token_hash UNIQUE, family_id | ✅ |
+| platform_operators | G | user_id UNIQUE, status | 🆕 P5 |
+| operator_roles / operator_role_permissions | G | — | 🆕 P5 |
+| service_authorizations | T | scopes text[], valid_from/until, status, granted_by, revoked_by/at, terms_version; CHECK valid_until > valid_from | 🆕 P5 |
+| operator_assignments | T | (tenant_id, operator_id, service_authorization_id) FK; validity within the authorization (trigger) | 🆕 P5 |
+| break_glass_grants | T | requested_by, approved_by, reason, expires_at ≤ 2 h | 🆕 P10 |
+| idempotency_keys | T | UNIQUE(tenant_id, scope, key), request_hash, response jsonb, expires_at | 🆕 P5 |
+| audit_logs | T **AO** | hash chain (seq, prev_hash, hash), actor_kind | 🔁 audit_events |
+| outbox_events | T | status, attempts, available_at | 🔁 outbox |
+
+### 2.2 Integrations and livestreams
+| Table | RLS | Key columns / constraints | Status |
+|---|---|---|---|
+| social_accounts | T | platform (FACEBOOK_PAGE, TIKTOK_SHOP, MANUAL), external_id, UNIQUE(tenant_id, platform, external_id), status, is_simulated | 🆕 P6 |
+| integration_credentials | T | owner (social/shipping/payment), ciphertext, key_id, expires_at; **never selectable by lsc_app except through a decrypt function audited per call** | 🆕 P6 |
+| integration_readiness | G | provider, level (ADR-010), evidence, verified_at | 🆕 P5 |
+| webhook_events | T (nullable tenant until resolved → G staging table) | provider, provider_event_id UNIQUE per provider, signature_valid, received_at, payload_hash, processed_at | 🆕 P6 |
+| livestreams | T | social_account_id, platform_live_id, status, started_at, ended_at, UNIQUE(tenant_id, social_account_id, platform_live_id) | 🆕 P6 |
+| livestream_items | T | livestream_id, variant_id, live_code, UNIQUE(tenant_id, livestream_id, live_code) | 🆕 P6 |
+| live_comments | T | livestream_id, platform, platform_comment_id, author_platform_id, raw_text, platform_created_at, received_at, ordering_source (PLATFORM \| ARRIVAL), edit_seq, parse_status, UNIQUE(tenant_id, platform, platform_comment_id) | 🆕 P6 |
+| live_comment_edits | T **AO** | comment_id, previous_text, edited_at | 🆕 P6 |
+
+### 2.3 Catalog, customers, risk
+| Table | RLS | Key columns / constraints | Status |
+|---|---|---|---|
+| products | T | name, status | 🆕 P6 |
+| product_variants | T | product_id, sku, attributes jsonb (color/size), price numeric(19,0), weight_g, sellable_qty int ≥ 0, UNIQUE(tenant_id, sku) | 🆕 P6 |
+| stock_reservations | T | variant_id, order_item_id, qty, status | 🆕 P6 |
+| customers | T | display_name, phone_enc, phone_hmac (index), status | 🆕 P6 |
+| customer_identities | T | customer_id, platform, platform_user_id, UNIQUE(tenant_id, platform, platform_user_id) | 🆕 P6 |
+| customer_addresses | T | recipient_name, phone_enc, province_code, district_code (nullable), ward_code, line_enc, validation_status | 🆕 P6 |
+| customer_risk_events | T **AO** | customer_id, kind, weight, source_ref, explanation | 🆕 P9 |
+| consent_records | T **AO** | subject (customer), purpose, channel, granted/withdrawn, notice_version, evidence | 🆕 P6 |
+
+### 2.4 Orders and money
+| Table | RLS | Key columns / constraints | Status |
+|---|---|---|---|
+| orders | T | customer_id, livestream_id, status, ship_address_snapshot (encrypted jsonb), shipping_preference, notes, exception_codes text[], version, source_comment_id UNIQUE per tenant (idempotent creation) | 🆕 P6 |
+| order_items | T | order_id, variant_id, qty > 0, unit_price numeric(19,0) ≥ 0, line_discount ≥ 0 and ≤ qty×price | 🆕 P6 |
+| payment_transactions | T (row immutable; projection columns updated only by function) | see FINANCIAL §3; UNIQUE(tenant_id, provider, provider_transaction_ref) WHERE ref IS NOT NULL; amount > 0 | 🆕 P6 |
+| payment_transaction_events | T **AO** | transaction_id, from/to status, from/to reconciliation, actor, reason, evidence_file_id | 🆕 P6 |
+| refunds | T | original_transaction_id, refund_transaction_id, amount, reason; CHECK Σ refunds ≤ counted original (trigger) | 🆕 P6 |
+| order_payment_summaries | T | order_id PK, all FinancialSummary fields, calc_version, input_hash, computed_at (projection rebuilt by the calculator) | 🆕 P6 |
+| reconciliation_runs / reconciliation_items | T | source (BANK_STATEMENT, PROVIDER, CARRIER_REMITTANCE), file checksum, match status | 🆕 P6/P8 |
+| automation_policies | T | key, version, value jsonb (Zod-validated), active_from, approved_by; UNIQUE(tenant_id, key, version) | 🆕 P6 |
+
+### 2.5 Export, approval, shipping
+| Table | RLS | Key columns / constraints | Status |
+|---|---|---|---|
+| order_export_batches | T | livestream_id, run_no, current_version_id, status | 🆕 P7 |
+| order_export_versions | T **AO** (status via events) | batch_id, version_no, content_hash, calc_version, order_count, order_ids uuid[], generated_by | 🆕 P7 |
+| order_export_version_events | T **AO** | version_id, status change, reason | 🆕 P7 |
+| order_export_items | T **AO** | version_id, order_id, order_version, frozen fields (EXCEL §3), final_cod numeric(19,0), payment_status, exception_codes, item_hash | 🆕 P7 |
+| export_files | T **AO** | version_id, kind, carrier_code, template_id/version, storage_key, sha256, byte_size | 🆕 P7 |
+| carrier_templates | G (platform-published) + T overrides | carrier_code, schema_version, definition jsonb, published_at | 🆕 P7 |
+| address_validation_logs | T **AO** | order_id, dataset_version, result, reasons | 🆕 P7 |
+| order_approval_requests | T | version_id, requested_at, notified_to | 🆕 P7 |
+| approval_decisions | T **AO** | see APPROVAL §5 | 🆕 P7 |
+| approval_items | T **AO** | decision_id, export_item_id, outcome, reason; UNIQUE(decision_id, export_item_id) | 🆕 P7 |
+| approval_invalidations | T **AO** | decision_id, export_item_id (nullable = whole), cause event | 🆕 P7 |
+| shipping_accounts | T | carrier_code, credential_id, pickup address, default service, is_simulated | 🆕 P8 |
+| carrier_batch_jobs | T | decision_id NOT NULL, carrier_code, status | 🆕 P8 |
+| carrier_batch_results | T | job_id, approval_item_id NOT NULL, export_item_id, idempotency_key UNIQUE, status, cod_sent, carrier_order_code, request_ref, response_ref, attempts; **partial UNIQUE(tenant_id, export_item_id) WHERE status = 'SUCCEEDED'**; trigger DB-4/DB-6 | 🆕 P8 |
+| shipments | T | result_id, carrier_code, waybill UNIQUE per carrier, status, cod_amount | 🆕 P8 |
+| shipment_events | T **AO** | shipment_id, carrier_status_raw, normalized_status, occurred_at, source (WEBHOOK/POLL/MANUAL), dedupe key UNIQUE | 🆕 P8 |
+| carrier_status_mappings | G | carrier_code, raw_status → normalized | 🆕 P8 |
+
+### 2.6 Automation, messaging, notifications, billing, privacy
+| Table | RLS | Key columns / constraints | Status |
+|---|---|---|---|
+| followup_policies / followup_tasks / followup_attempts | T (attempts **AO**) | trigger status, wait durations, level 1–3, stop reason; UNIQUE active task per shipment | 🆕 P9 |
+| message_templates | T | channel, locale, body, variables, approved_by | 🆕 P9 |
+| conversations / messages | T | channel, direction, status, ai_drafted, approved_by | 🆕 P9 |
+| notifications | T | recipient, kind, payload ref, read_at | 🆕 P7 |
+| ai_requests / ai_extractions / review_queue_items | T | task, provider, model, prompt_version, confidence, outcome, reviewer | 🆕 P9 |
+| subscription_plans | G | limits jsonb, price | 🆕 P9 |
+| subscriptions / usage_records | T (usage **AO**) | plan, period; metric, quantity, occurred_at | 🆕 P9 |
+| data_retention_records | T **AO** | entity, rule, executed_at, outcome | 🆕 P10 |
+| dsr_requests | T | type (EXPORT/CORRECT/ERASE), subject, status, handled_by | 🆕 P10 |
+
+## 3. Key invariants enforced in the database
+| ID | Invariant | Mechanism |
+|---|---|---|
+| DB-1 | No cross-tenant references | composite FKs |
+| DB-2 | One record per provider transaction | partial unique index |
+| DB-3 | Ledger, audit, snapshots, decisions immutable | grants + trigger |
+| DB-4 | Carrier result requires an APPROVED, non-invalidated approval item of the **current**, non-stale version | trigger on `carrier_batch_results` |
+| DB-5 | At most one successful waybill per export item | partial unique index |
+| DB-6 | `cod_sent = order_export_items.final_cod` | trigger |
+| DB-7 | Comment uniqueness | unique index |
+| DB-8 | No simulated rows in production | trigger reading `app.environment` |
+| DB-9 | Refunds never exceed the counted original | trigger |
+| DB-10 | Operator assignment valid only within an active authorization | trigger + guard re-check |
+
+## 4. Indexing strategy (initial)
+- Every FK is indexed, prefixed with `tenant_id`.
+- `live_comments (tenant_id, livestream_id, platform_created_at, platform_comment_id)` supports ordered replay.
+- `orders (tenant_id, livestream_id, status)`.
+- `payment_transactions (tenant_id, order_id)`, `(tenant_id, status) WHERE status <> 'VERIFIED'`.
+- `shipments (tenant_id, status)`; `followup_tasks (status, due_at)` for schedulers.
+- `customers (tenant_id, phone_hmac)`.
+
+## 5. Migrations
+- Plain SQL, forward-only, one transaction per file; `schema_migrations` records them.
+- **Expand/contract** for zero-downtime changes; destructive steps need an explicit founder-approved migration.
+- Every migration is covered by the RLS classification test, so a new table without tenant classification fails CI.
+- **Next migration:** `0006_rename_to_directive_names.sql` (ADR-004), then `0007_operator_access.sql` (ADR-005), in Phase 5.
+
+## 6. Backup
+Managed PITR (point-in-time recovery) ≥ 14 days, daily snapshots for 35 days, and a quarterly restore drill (DEPLOYMENT_AND_OPERATIONS.md §5).

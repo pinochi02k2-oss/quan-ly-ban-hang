@@ -1,8 +1,8 @@
 import { describe, expect, it } from 'vitest';
-import { signJwt, verifyJwt } from '../src/auth/jwt';
-import { hashPassword, verifyPassword } from '../src/auth/password';
-import { SecretBox } from '../src/auth/secretbox';
-import { base32Decode, base32Encode, totp, verifyTotp } from '../src/auth/totp';
+import { signJwt, verifyJwt } from '../src/shared/infrastructure/security/jwt';
+import { hashPassword, verifyPassword } from '../src/shared/infrastructure/security/password';
+import { SecretBox } from '../src/shared/infrastructure/security/secretbox';
+import { base32Decode, base32Encode, totp, verifyTotp } from '../src/shared/infrastructure/security/totp';
 
 describe('TOTP (RFC 6238 test vectors, SHA-1)', () => {
   const secret = Buffer.from('12345678901234567890', 'ascii');

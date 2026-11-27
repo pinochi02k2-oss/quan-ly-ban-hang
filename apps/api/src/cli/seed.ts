@@ -6,7 +6,7 @@ import { randomBytes } from 'node:crypto';
 import { writeFileSync } from 'node:fs';
 import path from 'node:path';
 import { Client } from 'pg';
-import { addMember, createUser, provisionTenant } from '../platform/provisioning';
+import { addMember, createUser, provisionTenant } from '../modules/tenancy/infrastructure/provisioning';
 
 const TENANTS = [
   { slug: 'demo-a', name: 'Demo Shop A', staff: ['tenant_admin', 'ops_manager', 'live_operator', 'order_staff', 'accountant', 'warehouse', 'auditor'] },
@@ -46,7 +46,7 @@ async function main() {
   console.log(`Seeded ${TENANTS.length} tenants and ${credentials.length} users. Credentials written to ${file}`);
 }
 
-main().catch((err) => {
-  console.error(err.message);
+main().catch((err: unknown) => {
+  console.error(err instanceof Error ? err.message : String(err));
   process.exit(1);
 });

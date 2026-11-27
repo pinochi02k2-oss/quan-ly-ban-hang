@@ -1,7 +1,7 @@
 import { Controller, Get, Inject, NotFoundException, Param } from '@nestjs/common';
 import type pg from 'pg';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
-import { RequirePermission, TenantResource } from '../src/common/decorators';
+import { RequirePermission, TenantResource } from '../src/shared/interface/decorators';
 import { crossTenantViolations, listRoutes } from './support/cross-tenant';
 import { adminPool, createHarness, login, type Harness } from './support/harness';
 import { createWorld, type World } from './support/world';
@@ -25,7 +25,7 @@ describe('cross-tenant isolation (generated from the live route table)', () => {
 
   it('discovers the application routes', () => {
     const routes = listRoutes(h.app).map((r) => `${r.method} ${r.path}`);
-    expect(routes).toEqual(expect.arrayContaining(['GET /members/:id', 'PUT /members/:id/roles', 'GET /roles/:id', 'GET /audit-events']));
+    expect(routes).toEqual(expect.arrayContaining(['GET /members/:id', 'PUT /members/:id/roles', 'GET /roles/:id', 'GET /audit-logs']));
   });
 
   it('no route exposes, leaks or modifies tenant B data for a tenant A owner', async () => {
@@ -52,7 +52,7 @@ class BuggyController {
   @TenantResource('membership')
   @RequirePermission('members.read')
   async get(@Param('id') id: string) {
-    const { rows } = await this.pool.query('SELECT id, tenant_id FROM memberships WHERE id = $1', [id]);
+    const { rows } = await this.pool.query('SELECT id, tenant_id FROM tenant_members WHERE id = $1', [id]);
     if (!rows[0]) throw new NotFoundException();
     return rows[0];
   }

@@ -1,0 +1,103 @@
+# Test Strategy
+
+Version 1.0 · 2026-11-27 · Directive §17
+
+> **Evidence rule:** a test counts as passed only when it was **executed** and its result is recorded in PROJECT_STATUS.md (date, command, counts, environment). A test that is planned but not written is listed as such. Never "assumed passing".
+
+## 1. Levels and tools
+| Level | Tool | Scope | Gate |
+|---|---|---|---|
+| Unit | Vitest 5 | Domain services, value objects, parsers, state machines | 100 % line + branch on `financial`, `approval`, `shipment-state`, `money` |
+| Property-based | fast-check 4 | Financial invariants F-1..F-8, Money, parser robustness | ≥ 10,000 runs per property in CI |
+| Mutation | Stryker 10 | `financial`, `approval` domain | score ≥ 90 % |
+| Integration | Vitest + real PostgreSQL (embedded locally / service container in CI) + Redis | Repositories, RLS, triggers, use cases, queues | all green |
+| Contract | Recorded and live sandbox (when credentials exist) per adapter; OpenAPI response validation | Adapters, API | all green; sandbox job nightly |
+| Security | Generated cross-tenant suite, operator suite, RLS classification, authz matrix, secret scan, SAST (Semgrep), dependency audit | whole app | block merge |
+| End-to-end | Playwright 1.65 | Golden path + refusal paths in the web app | all green on staging |
+| Load / concurrency | k6 (binary) + Vitest concurrency tests | Comment ingestion, approval races, ledger races | NFR-2 met |
+| Recovery | Scripted restore drill | Backups | quarterly + before go-live |
+
+## 2. Test catalog
+Status legend: ✅ exists and passed (date) · 📝 specified, not yet written · phase in brackets.
+
+### 2.1 Financial / COD — mandatory (FINANCIAL_AND_COD_RULES §11)
+COD-01 … COD-14 📝 [P6]. Plus F-1 … F-8 property tests 📝 [P6]. Plus MONEY-01..05 (allocation without loss, currency mismatch, overflow, string round-trip, no-float lint) 📝 [P5].
+
+### 2.2 Approval — mandatory (ORDER_APPROVAL_WORKFLOW §9)
+APR-01 … APR-10 📝 [P7/P8]. Carrier calls are counted by a spy adapter that asserts **zero requests** for the refusal cases.
+
+### 2.3 Tenant isolation and access
+| ID | Test | Status |
+|---|---|---|
+| XT-01 | Generated cross-tenant suite over every route (resource → 404, no leaks, no B-state change) | ✅ 2026-11-27 |
+| XT-02 | Negative control: an injected RLS bypass and an undeclared route are detected | ✅ 2026-11-27 |
+| RLS-01..10 | Role attributes, table classification, zero rows without context, WITH CHECK, secret columns, composite FKs, transaction-local context | ✅ 2026-11-27 |
+| OPS-01 | Operator without an assignment → 404 for that shop | 📝 P5 |
+| OPS-02 | Revoked authorization → refused on the next request | 📝 P5 |
+| OPS-03 | Expired authorization → refused | 📝 P5 |
+| OPS-04 | Action outside the authorized scopes → 403 | 📝 P5 |
+| OPS-05 | Dashboard summary includes only authorized shops | 📝 P5 |
+| OPS-06 | `app.tenant_ids` ignored by base tables | 📝 P5 |
+| OPS-07 | Every operator action and dashboard read is audited in each affected tenant | 📝 P5 |
+| OPS-08 | System administrator has no tenant data access | 📝 P5 |
+| AUTH-01..09 | Login, 2FA enforcement, TOTP replay, refresh rotation/reuse, logout, immediate disable, privilege gain → enrollment, forged/alg-none tokens | ✅ 2026-11-27 |
+| RBAC-01..08 | Catalog parity, system roles, owner-only owner grant, last owner, validation | ✅ 2026-11-27 |
+| RATE-01..03 | Login lockout, MFA attempt limit, webhook rate limit | 📝 P5 |
+
+### 2.4 Audit, outbox, queues
+| ID | Test | Status |
+|---|---|---|
+| AUD-01..07 | Chain, gap-free under concurrency, forged fields ignored, append-only (app and superuser), tamper (edit, delete) detection | ✅ 2026-11-27 |
+| OBX-01..03 | Rollback discards; exactly-once with concurrent relays in the right tenant context; retry → dead letter | ✅ 2026-11-27 |
+| QUE-01 | Relay crash between publish and mark → no duplicate job (BullMQ jobId = event ID) | 📝 P5 |
+| QUE-02 | DLQ after max attempts; audited manual replay | 📝 P5 |
+| QUE-03 | Job re-establishes the tenant context; a payload for tenant B can't touch A | 📝 P5 |
+| QUE-04 | Scheduled job runs once per schedule under multiple workers | 📝 P5 |
+| QUE-05 | Redis loss → jobs rebuilt from the outbox | 📝 P5 |
+
+### 2.5 Ingestion, orders, export, shipping, automation
+| ID | Test | Phase |
+|---|---|---|
+| CMT-01 | Duplicate webhook/comment event → one record | P6 |
+| CMT-02 | Ordering uses the platform timestamp, not arrival | P6 |
+| CMT-03 | An edited comment does not create a second order | P6 |
+| CMT-04 | Webhook replay outside the window → rejected; bad signature → 401 | P6 |
+| CMT-05 | Stock allocated by comment order under concurrency | P6 |
+| ORD-01 | Idempotent order creation per comment | P6 |
+| ORD-02 | An order edit invalidates the affected export version | P6 |
+| EXP-01..12 | See EXCEL_EXPORT_SPECIFICATION §8 | P7 |
+| ADDR-01..04 | Valid / needs review / invalid / carrier mapping missing | P7 |
+| SHP-01 | Timeout → UNKNOWN → lookup → no duplicate | P8 |
+| SHP-02 | 5xx retry only when retryable | P8 |
+| SHP-03 | Malformed response → UNKNOWN | P8 |
+| SHP-04 | COD readback mismatch alert | P8 |
+| TRK-01..03 | Valid transitions, invalid → review, out-of-order events | P8 |
+| FUP-01 | Escalation 1 → 2 → 3 → staff | P9 |
+| FUP-02 | Stop on delivered/cancelled/returned/resolved | P9 |
+| FUP-03 | No send after stop (race test) | P9 |
+| FUP-04 | No authorized channel → staff task | P9 |
+| AI-01 | "Paid" message/screenshot doesn't change payment status | P9 |
+| AI-02 | AI cannot approve | P9 |
+| AI-03 | Low confidence → review | P9 |
+| AI-04 | Schema-invalid output rejected | P9 |
+| AI-05 | Provider missing → rules fallback | P9 |
+| AI-06 | PII masked in prompts | P9 |
+| RSK-01 | One failed delivery ≠ high risk | P9 |
+| RSK-02 | The score explanation lists its events | P9 |
+| RSK-03 | No automatic fraud label | P9 |
+| SIM-01 | Production boot refuses simulators | P5 |
+| SIM-02 | DB rejects simulated rows in production | P5 |
+| SIM-03 | Exports show the simulated banner | P7 |
+| BKP-01 | Restore drill: data and audit chain verify after restore | P10 |
+
+## 3. Test data
+- **Isolated worlds:** each test file builds its own (tenant A, tenant B, users per role) with random suffixes (existing `createWorld`), so files can run in parallel.
+- **Fixtures:** builders for orders and ledgers. Golden COD tables are kept as JSON fixtures shared by unit and E2E tests.
+- **No real PII:** test data uses `.example.test` emails and generated phone numbers from reserved ranges.
+
+## 4. CI pipeline gates
+lint (incl. type-aware no-unsafe rules) → typecheck → unit + property → integration → security suites → contract (recorded) → build → (nightly) mutation, sandbox contracts, load smoke.
+Merge is blocked if any gate fails. The coverage thresholds above are enforced per package.
+
+## 5. Reporting
+After every phase, PROJECT_STATUS.md records: the commands run, pass/fail counts, the environment (OS, Node, PostgreSQL), failures and their resolution, and skipped tests with reasons.

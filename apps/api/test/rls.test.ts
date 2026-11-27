@@ -64,6 +64,14 @@ describe('database row-level security', () => {
     }
   });
 
+  it('ADR-004: no function body still references a pre-rename table name', async () => {
+    const { rows } = await admin.query<{ proname: string }>(
+      `SELECT proname FROM pg_proc WHERE pronamespace = 'public'::regnamespace
+          AND prosrc ~ '\m(memberships|membership_roles|audit_events|outbox)\M'`,
+    );
+    expect(rows.map((r) => r.proname)).toEqual([]);
+  });
+
   it('platform-only tables are not readable by the runtime role', async () => {
     for (const t of ['schema_migrations', 'system_role_templates', 'system_role_template_permissions']) {
       const r = await admin.query("SELECT has_table_privilege('lsc_app', $1, 'SELECT') AS ok", [t]);
@@ -105,8 +113,8 @@ describe('database row-level security', () => {
 
   it('cannot update or delete tenant B rows from tenant A (silently matches nothing)', async () => {
     await asTenant(world.a.id, async () => {
-      expect((await app.query("UPDATE memberships SET status = 'disabled' WHERE tenant_id = $1", [world.b.id])).rowCount).toBe(0);
-      expect((await app.query('DELETE FROM membership_roles WHERE tenant_id = $1', [world.b.id])).rowCount).toBe(0);
+      expect((await app.query("UPDATE tenant_members SET status = 'disabled' WHERE tenant_id = $1", [world.b.id])).rowCount).toBe(0);
+      expect((await app.query('DELETE FROM tenant_member_roles WHERE tenant_id = $1', [world.b.id])).rowCount).toBe(0);
     });
   });
 
@@ -125,15 +133,15 @@ describe('database row-level security', () => {
   it('composite foreign keys reject cross-tenant references even for the admin connection', async () => {
     const bRole = world.bEntities.role[0];
     await expect(
-      admin.query('INSERT INTO membership_roles (tenant_id, membership_id, role_id) VALUES ($1, $2, $3)', [world.a.id, world.a.staff.membershipId, bRole]),
+      admin.query('INSERT INTO tenant_member_roles (tenant_id, membership_id, role_id) VALUES ($1, $2, $3)', [world.a.id, world.a.staff.membershipId, bRole]),
     ).rejects.toMatchObject({ code: '23503' });
   });
 
   it('tenant context is transaction-local and never leaks to the next transaction on the same connection', async () => {
     await app.query('BEGIN');
     await app.query("SELECT set_config('app.tenant_id', $1, true)", [world.a.id]);
-    expect((await app.query('SELECT count(*)::int AS n FROM memberships')).rows[0].n).toBe(3);
+    expect((await app.query('SELECT count(*)::int AS n FROM tenant_members')).rows[0].n).toBe(3);
     await app.query('COMMIT');
-    expect((await app.query('SELECT count(*)::int AS n FROM memberships')).rows[0].n).toBe(0);
+    expect((await app.query('SELECT count(*)::int AS n FROM tenant_members')).rows[0].n).toBe(0);
   });
 });

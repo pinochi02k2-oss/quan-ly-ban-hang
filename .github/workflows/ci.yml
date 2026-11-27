@@ -2,7 +2,7 @@ name: ci
 
 on:
   push:
-    branches: [main]
+    branches: [main, 'phase-*/**']
   pull_request:
 
 permissions:
@@ -29,14 +29,29 @@ jobs:
     env:
       # Tests create a fresh database per run on this server instead of starting embedded PostgreSQL.
       TEST_DATABASE_ADMIN_URL: postgres://postgres:postgres@localhost:5432/postgres
+      VITE_CONFIG_NATIVE_IGNORE_WARNING: "true"
     steps:
       - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
       - uses: actions/setup-node@v4
         with:
           node-version-file: .nvmrc
           cache: npm
+      - name: Secret scan
+        uses: gitleaks/gitleaks-action@v2
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
       - run: npm ci
-      - run: npm audit --audit-level=high --omit=dev
-      - run: npm run lint
-      - run: npm run typecheck
-      - run: npm test
+      - name: Dependency audit (production deps, high+)
+        run: npm audit --audit-level=high --omit=dev
+      - name: Lint (type-aware)
+        run: npm run lint
+      - name: Architecture rules
+        run: npm run arch
+      - name: Typecheck
+        run: npm run typecheck
+      - name: OpenAPI drift check (also boots the compiled CommonJS app)
+        run: npm run openapi:check
+      - name: Tests
+        run: npm test

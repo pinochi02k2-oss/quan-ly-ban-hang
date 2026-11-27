@@ -2,7 +2,7 @@ import { RequestMethod, type INestApplication } from '@nestjs/common';
 import { METHOD_METADATA, PATH_METADATA } from '@nestjs/common/constants';
 import { DiscoveryService, MetadataScanner } from '@nestjs/core';
 import type pg from 'pg';
-import { TENANT_SCOPE, type TenantScopeMeta } from '../../src/common/decorators';
+import { TENANT_SCOPE, type TenantScopeMeta } from '../../src/shared/interface/decorators';
 import { bearer, type Harness } from './harness';
 import type { World } from './world';
 
@@ -58,7 +58,7 @@ function call(h: Harness, method: string, path: string, token: string, body?: un
 export async function crossTenantViolations(h: Harness, world: World, tokenA: string, admin: pg.Pool): Promise<string[]> {
   const violations: string[] = [];
   const bAuditCount = async () =>
-    (await admin.query<{ n: number }>('SELECT count(*)::int AS n FROM audit_events WHERE tenant_id = $1', [world.b.id])).rows[0]!.n;
+    (await admin.query<{ n: number }>('SELECT count(*)::int AS n FROM audit_logs WHERE tenant_id = $1', [world.b.id])).rows[0]!.n;
   const leaked = (text: string) => world.bIdentifiers.filter((id) => text.toLowerCase().includes(id.toLowerCase()));
 
   for (const r of listRoutes(h.app)) {

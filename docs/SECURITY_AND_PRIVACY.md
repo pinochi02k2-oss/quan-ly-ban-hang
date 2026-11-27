@@ -1,0 +1,96 @@
+# Security and Privacy
+
+Version 1.0 · 2026-11-27 · Directive §4, §15 · **Not legal advice: professional Vietnamese legal review is required before commercial deployment.**
+
+## 1. Security objectives
+1. **Isolation:** no cross-tenant data access. A leak is a critical incident (Sev-1).
+2. **Financial integrity:** money and COD cannot be altered without an authorized, audited action.
+3. **Approval integrity:** no carrier order without valid approval.
+4. **Credential safety:** social, banking and carrier credentials are never in plaintext, never in Git, never in logs.
+5. **Accountability:** every sensitive action is attributable and tamper-evident.
+
+## 2. Threat model (STRIDE: spoofing, tampering, repudiation, information disclosure, denial of service, elevation of privilege)
+| Threat | Example | Controls |
+|---|---|---|
+| Spoofing | Stolen password; forged webhook | 2FA for privileged roles; refresh-token reuse detection; webhook signatures + replay window |
+| Tampering | Edit COD after approval; edit the ledger | Append-only ledger/snapshots; DB-4/DB-6 triggers; content hashes; STALE/INVALIDATED |
+| Repudiation | "I didn't approve that" | Hash-chained audit with actor, IP, session, hash seen |
+| Information disclosure | Tenant A reads B; operator browses an unauthorized shop; PII in logs | RLS + composite FKs + generated suites; operator assignment ∩ authorization; log redaction tests |
+| Denial of service | Login brute force; webhook flood | Redis rate limits; queue buffering; per-tenant quotas |
+| Elevation of privilege | Staff grants self owner; AI approves a batch | Owner-only owner grants; permission reload per request; AI has no write ports (ADR-009) |
+
+## 3. Controls
+### 3.1 Identity and access
+- **Passwords:** scrypt (N = 2^15, r = 8, p = 1), minimum 10 characters, breached-password check (k-anonymity API or offline list, Phase 5).
+- **2FA:** TOTP is mandatory for roles holding privileged permissions; codes cannot be replayed. WebAuthn is later.
+- **Tokens:** access 15 min; refresh 14 days, rotating, with family revocation on reuse.
+- **Lockout:** after 10 failed logins in 15 min per account+IP, block for 15 min with progressive delays. MFA: 5 attempts per MFA token.
+- **Central Ops:** ADR-005. Break-glass grants are time-boxed (≤ 2 h), owner-approved, read-only by default, and the tenant is notified.
+
+### 3.2 Tenant isolation
+- RLS on every tenant table. The runtime role `lsc_app` is NOSUPERUSER and NOBYPASSRLS and owns nothing.
+- The context is transaction-local and comes only from the signed token or the validated operator selection.
+- CI suites: generated cross-tenant (with negative control), RLS classification, operator scoping (OPS-*).
+
+### 3.3 Data protection
+| Data | At rest | Access |
+|---|---|---|
+| Phone numbers | AES-256-GCM column encryption + HMAC-SHA256 lookup column | Decrypt only in the customer/order use cases that need it |
+| Addresses (detail line) | Encrypted; province/ward codes clear | Same |
+| Integration credentials | Envelope encryption (per-tenant data key wrapped by KMS / Vault), write-only via the API | Decrypted per call inside adapters |
+| TOTP seeds | AES-256-GCM (static key now → KMS, Phase 10) | Auth only |
+| Files (evidence, exports) | Encrypted bucket; tenant-prefixed keys; presigned URLs ≤ 5 min | Download audited |
+| Backups | Encrypted; access restricted to ops | Restore drills logged |
+
+TLS 1.2+ everywhere. HSTS on the web app. Secure cookies (httpOnly, Secure, SameSite=Strict).
+
+### 3.4 Application security
+- **Input:** Zod at every boundary. Output encoding is React's default. CSP with nonces.
+- **Uploads:** MIME sniffing, size limits, extension allow-list, malware-scan hook.
+- **Secrets:** a secret manager in staging/production; `.env` only locally, with generated values (git-ignored). CI secret scanning (gitleaks) and a pre-commit hook.
+- **Dependencies:** `npm audit` gate (high severity), Renovate, SBOM (software bill of materials) generation in CI.
+- **Logging:** structured logs with PII redaction (phone, address, email, tokens). The redaction itself is tested.
+
+### 3.5 Audit
+Hash chain per tenant (Phase 0). Covered actions:
+- auth events;
+- role changes and authorization grants/revokes;
+- operator access, including dashboard reads;
+- payment record/verify/reject/refund/reversal;
+- policy changes;
+- export generation and downloads;
+- approval decisions and invalidations;
+- carrier submissions;
+- DSR actions;
+- break-glass.
+
+Periodic head-hash anchoring to external write-once storage is planned for Phase 10.
+
+## 4. Vietnamese legal considerations (questions for counsel)
+- **Law 91/2025/QH15 on Personal Data Protection + Decree 356/2025/NĐ-CP** (effective 2026-01-01):
+  - who is controller and who is processor: shop = controller of buyer data; platform = processor, and controller for its own staff/operator data;
+  - consent requirements for buyer data collected from comments and messages;
+  - impact assessment dossiers (processing, and cross-border transfer if hosted abroad);
+  - breach notification timelines;
+  - data-subject rights handling;
+  - any SME exemptions.
+- **Cybersecurity Law 2018 + Decree 53/2022/NĐ-CP:** data localisation for in-scope data → drives the hosting decision.
+- **E-commerce and tax rules:** whether the platform is classed as an e-commerce service; obligations if Central Ops acts on behalf of shops; platform tax-reporting duties (to be confirmed).
+- **Messaging rules:** spam/advertising message rules for SMS/Zalo; platform messaging policies (Meta, TikTok).
+
+## 5. Privacy workflows
+- **Consent:** `consent_records` store purpose, channel, notice version and evidence. Messaging checks consent before sending.
+- **Retention:** configurable per tenant, within legal minimums; defaults are proposed to counsel:
+  - orders and financial records 10 years (accounting rule, to confirm);
+  - live comments raw text 12 months;
+  - chat logs 24 months;
+  - audit 10 years.
+
+  Retention jobs log each run in `data_retention_records`.
+- **DSR (export / correct / erase):** export produces a JSON+XLSX package. Erase pseudonymises the customer while keeping financial and audit records with tokens, as the law allows (to confirm).
+- **Cross-tenant:** customer history is never shared across unrelated tenants (directive §7).
+
+## 6. Incident response
+- **Severities:** Sev-1 (data leak, financial integrity) through Sev-4.
+- **Process:** on-call → contain → assess → notify (tenant, and authorities per the PDP law timelines) → post-mortem.
+- **Runbooks** live in DEPLOYMENT_AND_OPERATIONS.md §7.
