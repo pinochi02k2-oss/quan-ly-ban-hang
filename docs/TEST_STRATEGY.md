@@ -76,7 +76,7 @@ Also executed in Phase 5 (all ✅ CI #4): OPS-09 (assignment rules), OPS-10 (ope
 | CMT-03 | An edited comment does not create a second order | P6 |
 | CMT-04 | Webhook replay outside the window → rejected; bad signature → 401 | P6 |
 | CMT-05 | Stock allocated by comment order under concurrency | P6 |
-| ORD-01 | Idempotent order creation per comment | ✅ P6 (6.5) |
+| ORD-01 | Idempotent order creation per comment | ✅ CI #15 |
 | ORD-03 | One comment never becomes two items; the losing order rolls back | P6 (6.5) |
 | ORD-04 | Delivery address is a frozen encrypted snapshot; no PII in rows or lists | P6 (6.5) |
 | ORD-05 | Confirm needs If-Match, address, items; versions bump; outbox events | P6 (6.5) |
