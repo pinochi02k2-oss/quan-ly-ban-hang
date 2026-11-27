@@ -7,3 +7,7 @@ coverage/
 !.env.example
 .seed-credentials.local.json
 *.log
+.next/
+playwright-report/
+test-results/
+*.tsbuildinfo

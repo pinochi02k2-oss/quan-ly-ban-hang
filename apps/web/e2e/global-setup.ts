@@ -1,0 +1,43 @@
+import { randomBytes } from 'node:crypto';
+import { createRequire } from 'node:module';
+import pg from 'pg';
+
+/**
+ * Creates an isolated shop with an owner (privileged → must enroll 2FA) and an order-staff user
+ * (password only). Credentials are generated per run and passed to tests via environment variables.
+ * Uses the compiled platform provisioning code (admin connection), exactly like the seed CLI.
+ */
+const require = createRequire(import.meta.url);
+type Provisioning = {
+  createUser: (db: pg.Client, u: { email: string; displayName: string; password: string }) => Promise<string>;
+  provisionTenant: (db: pg.Client, t: { slug: string; name: string; ownerUserId: string }) => Promise<string>;
+  addMember: (db: pg.Client, m: { tenantId: string; userId: string; roleCodes: string[] }) => Promise<string>;
+};
+
+export default async function globalSetup() {
+  const { createUser, provisionTenant, addMember } = require('../../api/dist/modules/tenancy/infrastructure/provisioning.js') as Provisioning;
+  const adminUrl = process.env.DATABASE_ADMIN_URL;
+  if (!adminUrl) throw new Error('DATABASE_ADMIN_URL is required for e2e');
+  const sfx = randomBytes(3).toString('hex');
+  const pw = () => `Pw-${randomBytes(9).toString('base64url')}`;
+  const client = new pg.Client({ connectionString: adminUrl });
+  await client.connect();
+  try {
+    const owner = { email: `e2e-owner.${sfx}@example.test`, password: pw() };
+    const staff = { email: `e2e-staff.${sfx}@example.test`, password: pw() };
+    const ownerId = await createUser(client, { ...owner, displayName: 'Chủ shop E2E' });
+    const slug = `e2e-${sfx}`;
+    const tenantId = await provisionTenant(client, { slug, name: `Shop E2E ${sfx}`, ownerUserId: ownerId });
+    const staffId = await createUser(client, { ...staff, displayName: 'Nhân viên E2E' });
+    await addMember(client, { tenantId, userId: staffId, roleCodes: ['order_staff'] });
+    Object.assign(process.env, {
+      E2E_TENANT: slug,
+      E2E_OWNER_EMAIL: owner.email,
+      E2E_OWNER_PASSWORD: owner.password,
+      E2E_STAFF_EMAIL: staff.email,
+      E2E_STAFF_PASSWORD: staff.password,
+    });
+  } finally {
+    await client.end();
+  }
+}

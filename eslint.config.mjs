@@ -4,7 +4,7 @@ const API_SRC = 'apps/api/src/**/*.ts';
 const MONEY_NAME = '/(amount|total|cod|fee|price|balance|deposit|refund)$/i';
 
 export default tseslint.config(
-  { ignores: ['**/dist/**', '**/node_modules/**', '.local/**', '**/coverage/**', '.dependency-cruiser.cjs'] },
+  { ignores: ['**/dist/**', '**/node_modules/**', '.local/**', '**/coverage/**', '.dependency-cruiser.cjs', '**/.next/**', 'apps/web/next-env.d.ts', 'apps/web/src/lib/api-types.ts', '**/playwright-report/**', '**/test-results/**'] },
   ...tseslint.configs.recommended,
   {
     rules: {
