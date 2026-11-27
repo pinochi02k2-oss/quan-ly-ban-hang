@@ -6,13 +6,15 @@ import { Auth, RequirePermission, TenantCollection, TenantCreate, TenantResource
 import { ApiProblems, ApiZodBody } from '../../../../shared/interface/openapi';
 import { parseInput } from '../../../../shared/interface/validation';
 import { DecidePolicy, ListPolicies, ProposePolicy } from '../../application/policies';
+import { POLICY_KEYS, type PolicyKey } from '../../domain/policies';
 
 const proposeBody = z.object({
   /** Validated against the key's strict schema (see GET /policies for the current values). */
   value: z.record(z.string(), z.unknown()),
   reason: z.string().trim().min(1).max(500),
 });
-const keyParam = z.enum(['shipping_fee', 'payment_rules', 'reconciliation']);
+// The domain catalog is the only list of keys (a second hard-coded list drifted in 7.6).
+const keyParam = z.enum(POLICY_KEYS as [PolicyKey, ...PolicyKey[]]);
 
 @ApiTags('policies')
 @ApiProblems(400, 401, 403, 404, 409)
