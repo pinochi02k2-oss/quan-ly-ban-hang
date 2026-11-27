@@ -113,7 +113,8 @@ Code catalog (excerpt):
 ### Export & approval [P7]
 | Method | Path | P |
 |---|---|---|
-| GET | /livestreams/:id/export-batches · /export-batches/:id | batches.read |
+| GET | /livestreams/:id/export-batches · /export-batches/:id (with versions) · /export-versions/:id (items with decrypted rows, events) · /export-versions/:id/freshness (stored vs live hash) | batches.read |
+| POST | /export-batches/:id/regenerate (next version from live data; the current one is SUPERSEDED) | batches.generate |
 | POST | /export-batches/:id/regenerate | batches.generate, IK |
 | GET | /export-versions/:id · /export-versions/:id/items?filter | batches.read |
 | GET | /export-versions/:id/files/:fileId/download → 302 presigned | batches.read (audited) |

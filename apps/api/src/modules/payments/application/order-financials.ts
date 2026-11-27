@@ -9,6 +9,8 @@ import {
 
 export type { FinancialPolicy, FinancialSummary, LedgerTransaction, OrderLine, PaymentStatus, ReasonCode } from '../domain/order-financial-calculator';
 export { CALC_VERSION } from '../domain/order-financial-calculator';
+/** The order reference customers write in transfers ("LSC <ref>"); exports show the same reference. */
+export { orderRef } from '../domain/vietqr';
 
 /**
  * The only entry point other modules use to compute order money (FINANCIAL_AND_COD_RULES §1).

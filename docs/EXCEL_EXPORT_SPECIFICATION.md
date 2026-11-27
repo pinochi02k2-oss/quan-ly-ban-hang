@@ -85,6 +85,11 @@ Multi-item orders are shown as **one row per order**, with items joined by line 
 - **Storage:** tenant-prefixed key `t/{tenant_id}/exports/{batch}/{version}/{kind}-{carrier}.xlsx`. Downloads use presigned URLs valid ≤ 5 min, and every download is audited.
 
 ## 6. Staleness and regeneration
+**Built in 7.4:**
+- **Generation:** `consolidation.completed` creates one batch per run with v1.
+- **Hashes:** `content_hash` = SHA-256 of the canonical (order id, item hash) list. `item_hash` covers the frozen row, the money, address result, exception codes and order version.
+- **Invalidation:** order and ledger events (`order.*`, `payment.*`) re-check the current version of the order's livestream; `policy.activated` re-checks all versions. If the live hash moved, the version becomes STALE with the cause, and v(n+1) is generated at once (the old one becomes SUPERSEDED). Unchanged versions are left alone.
+
 A version becomes **STALE** when any included order's data or financial summary changes, or a new order joins the livestream scope (see ORDER_APPROVAL_WORKFLOW §6).
 - **Regeneration** creates v(n+1) and marks vn SUPERSEDED. Old files are retained as the audit reference.
 - **Explicit reconciliation:** a manager may instead accept a **reconciliation** for a non-financial change (e.g. delivery-note text). This creates v(n+1) carrying the change, and v(n+1) still needs a decision. An approved version is never edited in place.

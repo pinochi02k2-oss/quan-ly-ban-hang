@@ -14,24 +14,31 @@ import { InlineDispatcher, OutboxRelay, type OutboxHandlers } from './modules/ou
 import { ProcessWebhookEvent } from './modules/live/application/use-cases';
 import { ConsolidateLivestream } from './modules/live/application/consolidation';
 import { RefreshOrderSummaries } from './modules/orders/application/use-cases';
+import { CreateBatchForRun, MarkStaleVersions } from './modules/exports/application/versions';
 import { TransactionRunner } from './shared/application/transaction';
 
 /** Outbox consumers. Most are still no-ops; real consumers (Excel, carrier submission, …) arrive in later phases. */
 function buildHandlers(app: INestApplicationContext): OutboxHandlers {
   const webhookEvent = z.object({ webhookEventId: z.uuid() });
   const livestreamEvent = z.object({ livestreamId: z.uuid() });
+  const orderEvent = z.object({ orderId: z.uuid() });
+  const runEvent = z.object({ runId: z.uuid(), livestreamId: z.uuid() });
+  // 7.4: any order or ledger change re-checks the export version of the order's livestream (ORD-02).
+  const recheck = (cause: string) => async (event: { tenantId: string; payload: unknown }) => {
+    await app.get(MarkStaleVersions).execute({ tenantId: event.tenantId, userId: null }, { orderId: orderEvent.parse(event.payload).orderId }, cause);
+  };
   return {
     'membership.roles_changed': () => Promise.resolve(),
     // Phase 7 consumers: invalidate affected export versions (ORDER_APPROVAL_WORKFLOW), refresh projections.
-    'order.created': () => Promise.resolve(),
-    'order.changed': () => Promise.resolve(),
-    'order.confirmed': () => Promise.resolve(),
-    'order.cancelled': () => Promise.resolve(),
+    'order.created': recheck('order created'),
+    'order.changed': recheck('order changed'),
+    'order.confirmed': recheck('order confirmed'),
+    'order.cancelled': recheck('order cancelled'),
     // Phase 7: a ledger change marks affected export/approval versions stale (COD-12).
-    'payment.recorded': () => Promise.resolve(),
-    'payment.verified': () => Promise.resolve(),
-    'payment.rejected': () => Promise.resolve(),
-    'payment.refund_recorded': () => Promise.resolve(),
+    'payment.recorded': recheck('payment recorded'),
+    'payment.verified': recheck('payment verified'),
+    'payment.rejected': recheck('payment rejected'),
+    'payment.refund_recorded': recheck('refund recorded'),
     // Step 6.4: stored webhook events become comments, then orders or review items (idempotent).
     'webhook.received': async (event) => {
       await app.get(ProcessWebhookEvent).execute(event.tenantId, webhookEvent.parse(event.payload).webhookEventId);
@@ -39,13 +46,19 @@ function buildHandlers(app: INestApplicationContext): OutboxHandlers {
     // Step 6.9: open orders' payment summaries follow the newly approved policy.
     'policy.activated': async (event) => {
       await app.get(RefreshOrderSummaries).execute(event.tenantId);
+      await app.get(MarkStaleVersions).execute({ tenantId: event.tenantId, userId: null }, { all: true }, 'policy activated');
     },
     // 7.1: consolidation of the livestream's orders (FR-LIVE-3); idempotent per livestream.
     'livestream.ended': async (event) => {
       await app.get(ConsolidateLivestream).execute({ tenantId: event.tenantId, userId: null }, livestreamEvent.parse(event.payload).livestreamId, 'LIVESTREAM_ENDED');
     },
-    // 7.4: export-version generation.
-    'consolidation.completed': () => Promise.resolve(),
+    // 7.4: one export batch per consolidation run, with v1.
+    'consolidation.completed': async (event) => {
+      await app.get(CreateBatchForRun).execute({ tenantId: event.tenantId, userId: null }, runEvent.parse(event.payload));
+    },
+    // 7.5–7.6: files and approval requests; approval invalidation.
+    'export.version_generated': () => Promise.resolve(),
+    'export.version_stale': () => Promise.resolve(),
   };
 }
 

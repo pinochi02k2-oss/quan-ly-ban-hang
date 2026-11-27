@@ -58,6 +58,17 @@ export class PgAddressRepository extends AddressRepository {
     );
   }
 
+  async unitNames(tx: Tx, version: string, provinceCode: string, wardCode: string): Promise<{ province: string | null; ward: string | null }> {
+    const r = await queryOne(
+      tx,
+      z.object({ province: z.string().nullable(), ward: z.string().nullable() }),
+      `SELECT (SELECT full_name FROM admin_provinces WHERE dataset_version = $1 AND code = $2) AS province,
+              (SELECT full_name FROM admin_wards WHERE dataset_version = $1 AND code = $3) AS ward`,
+      [version, provinceCode, wardCode],
+    );
+    return { province: r?.province ?? null, ward: r?.ward ?? null };
+  }
+
   async insertLog(tx: Tx, l: Omit<ValidationLog, 'id' | 'validatedAt'> & { tenantId: string }): Promise<ValidationLog> {
     const r = await queryOne(
       tx,

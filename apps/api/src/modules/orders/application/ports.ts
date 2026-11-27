@@ -82,6 +82,8 @@ export abstract class OrderRepository {
   abstract getOrder(tx: Tx, id: string, lock?: boolean): Promise<OrderRow | undefined>;
   /** DRAFT and CONFIRMED orders (their payment summaries follow policy changes). */
   abstract openOrderIds(tx: Tx): Promise<string[]>;
+  /** Non-cancelled orders of a livestream, oldest first (the export scope, EXCEL §2.1). */
+  abstract livestreamOrderIds(tx: Tx, livestreamId: string): Promise<string[]>;
   abstract listOrders(tx: Tx, p: { status?: OrderStatus; customerId?: string; limit: number }): Promise<OrderRow[]>;
   /** Returns false on a version mismatch. Always bumps the version. */
   abstract updateOrder(

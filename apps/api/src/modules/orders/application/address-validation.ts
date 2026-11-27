@@ -32,6 +32,7 @@ export abstract class AddressRepository {
   abstract provinceExists(tx: Tx, version: string, code: string): Promise<boolean>;
   abstract wardProvince(tx: Tx, version: string, wardCode: string): Promise<string | null>;
   abstract carrierMapped(tx: Tx, carrierCode: string, version: string, wardCode: string): Promise<boolean>;
+  abstract unitNames(tx: Tx, version: string, provinceCode: string, wardCode: string): Promise<{ province: string | null; ward: string | null }>;
   abstract insertLog(tx: Tx, l: Omit<ValidationLog, 'id' | 'validatedAt'> & { tenantId: string }): Promise<ValidationLog>;
   abstract latestLog(tx: Tx, orderId: string): Promise<ValidationLog | undefined>;
 }
@@ -48,6 +49,26 @@ export class AddressValidator {
   ) {}
 
   async validateOrder(tx: Tx, auth: TenantRef, orderId: string, p: { runId?: string | null; carrierCode?: string | null } = {}): Promise<ValidationLog> {
+    const j = await this.judgeOrder(tx, auth, orderId, p.carrierCode ?? null);
+    return this.repo.insertLog(tx, {
+      tenantId: auth.tenantId,
+      orderId,
+      orderVersion: j.orderVersion,
+      runId: p.runId ?? null,
+      datasetVersion: j.datasetVersion,
+      carrierCode: p.carrierCode ?? null,
+      result: j.result,
+      reasons: j.reasons,
+    });
+  }
+
+  /** The same judgement without writing a log (staleness checks recompute it repeatedly). */
+  async judgeOrder(
+    tx: Tx,
+    auth: TenantRef,
+    orderId: string,
+    carrierCode: string | null = null,
+  ): Promise<{ result: AddressResult; reasons: AddressReason[]; datasetVersion: string | null; orderVersion: number; provinceName: string | null; wardName: string | null }> {
     const order = await this.service.view(tx, auth, orderId);
     if (!order) throw notFound();
     const dataset = await this.repo.activeDataset(tx);
@@ -56,19 +77,11 @@ export class AddressValidator {
       datasetVersion: dataset?.version ?? null,
       provinceKnown: Boolean(dataset && a && (await this.repo.provinceExists(tx, dataset.version, a.provinceCode))),
       wardProvinceCode: dataset && a ? await this.repo.wardProvince(tx, dataset.version, a.wardCode) : null,
-      ...(p.carrierCode && dataset && a ? { carrierMapped: await this.repo.carrierMapped(tx, p.carrierCode, dataset.version, a.wardCode) } : {}),
+      ...(carrierCode && dataset && a ? { carrierMapped: await this.repo.carrierMapped(tx, carrierCode, dataset.version, a.wardCode) } : {}),
     };
     const judged = judgeAddress(a ? { provinceCode: a.provinceCode, districtCode: a.districtCode, wardCode: a.wardCode, line: a.line } : null, facts);
-    return this.repo.insertLog(tx, {
-      tenantId: auth.tenantId,
-      orderId,
-      orderVersion: order.version,
-      runId: p.runId ?? null,
-      datasetVersion: dataset?.version ?? null,
-      carrierCode: p.carrierCode ?? null,
-      result: judged.result,
-      reasons: judged.reasons,
-    });
+    const names = dataset && a ? await this.repo.unitNames(tx, dataset.version, a.provinceCode, a.wardCode) : { province: null, ward: null };
+    return { ...judged, datasetVersion: dataset?.version ?? null, orderVersion: order.version, provinceName: names.province, wardName: names.ward };
   }
 }
 

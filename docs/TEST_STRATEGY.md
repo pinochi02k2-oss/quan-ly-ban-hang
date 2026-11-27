@@ -125,7 +125,8 @@ Also executed in Phase 5 (all ✅ CI #4): OPS-09 (assignment rules), OPS-10 (ope
 | STK-02 | Short stock → WAITLISTED (no partial), confirmation blocked, retry on quantity change | P6 (6.5) |
 | STK-03 | 12 concurrent orders on 5 units → exactly 5 reserved, never negative | P6 (6.5) |
 | STK-04 | Quantity change, removal, cancel return stock; short increase changes nothing | P6 (6.5) |
-| ORD-02 | An order edit invalidates the affected export version | P6 |
+| ORD-02 | An order edit invalidates the affected export version | P7 (7.4; moved from P6 at acceptance) |
+| EXP-01..03, EXP-08 (version level) | Every order exactly once; fully paid COD 0 (COD-09); deposit remaining (COD-10); change → STALE → v(n+1); payment, cancellation and policy re-checks; immutable, sealed rows | P7 (7.4) |
 | CON-01..05 | Consolidation: late arrival wins stock back by platform time, once per livestream; CONFIRMED keeps stock; needs ENDED + manual runs; pending comments processed; summaries refreshed | ✅ CI #29 |
 | EXP-05, EXP-06, EXP-09, EXP-11 | Writer level: formula injection stored as text; phone leading zero; 10k rows within time and heap budget; simulated banner; read back with an independent library | ✅ CI #35 (writer level) |
 | EXP-01..12 | See EXCEL_EXPORT_SPECIFICATION §8 (file-level and batch-level cases with 7.4–7.5) | P7 |

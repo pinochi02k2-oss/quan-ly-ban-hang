@@ -116,6 +116,10 @@ export class PgOrderRepository extends OrderRepository {
     return (await queryMany(tx, z.object({ id: z.string() }), "SELECT id FROM orders WHERE status IN ('DRAFT', 'CONFIRMED') ORDER BY created_at, id")).map((r) => r.id);
   }
 
+  async livestreamOrderIds(tx: Tx, livestreamId: string): Promise<string[]> {
+    return (await queryMany(tx, z.object({ id: z.string() }), "SELECT id FROM orders WHERE livestream_id = $1 AND status <> 'CANCELLED' ORDER BY created_at, id", [livestreamId])).map((r) => r.id);
+  }
+
   listOrders(tx: Tx, p: { status?: OrderStatus; customerId?: string; limit: number }): Promise<OrderRow[]> {
     return queryMany(
       tx,
