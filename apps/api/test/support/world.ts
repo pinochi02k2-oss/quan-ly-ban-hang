@@ -98,11 +98,23 @@ export async function createWorld(admin: pg.Pool, label: string): Promise<World>
       [b.id, `b-page-${sfx}`],
     )
   ).rows[0]!.id;
+  const bLive = (
+    await admin.query<{ id: string }>("INSERT INTO livestreams (tenant_id, social_account_id, title) VALUES ($1, $2, 'B secret live') RETURNING id", [b.id, bSocial])
+  ).rows[0]!.id;
+  const bComment = (
+    await admin.query<{ id: string }>(
+      "INSERT INTO live_comments (tenant_id, livestream_id, platform, platform_comment_id, author_platform_id, author_name, raw_text, ordering_source) VALUES ($1, $2, 'MANUAL', $3, 'b-author', 'B secret author', 'B secret comment', 'ARRIVAL') RETURNING id",
+      [b.id, bLive, `b-c-${sfx}`],
+    )
+  ).rows[0]!.id;
+  const bReview = (
+    await admin.query<{ id: string }>("INSERT INTO review_queue_items (tenant_id, kind, comment_id, reasons) VALUES ($1, 'COMMENT_PARSE', $2, '{UNKNOWN_CODE}') RETURNING id", [b.id, bComment])
+  ).rows[0]!.id;
   const bUsers = [b.owner, b.staff, b.admin];
   return {
     a,
     b,
-    bEntities: { membership: bUsers.map((u) => u.membershipId), role: bRoles, service_authorization: [bAuthorization], product: [bProduct], variant: [bVariant], customer: [bCustomer], address: [bAddress], order: [bOrder], order_item: [bOrderItem], payment: [bPayment], social_account: [bSocial] },
-    bIdentifiers: [b.id, b.slug, ...bUsers.flatMap((u) => [u.id, u.email, u.membershipId]), ...bRoles, bAuthorization, bProduct, bVariant, 'B secret product', bCustomer, bAddress, 'B secret customer', bOrder, bOrderItem, 'B secret order', bPayment, bSocial, 'B secret page'],
+    bEntities: { membership: bUsers.map((u) => u.membershipId), role: bRoles, service_authorization: [bAuthorization], product: [bProduct], variant: [bVariant], customer: [bCustomer], address: [bAddress], order: [bOrder], order_item: [bOrderItem], payment: [bPayment], social_account: [bSocial], livestream: [bLive], review_item: [bReview] },
+    bIdentifiers: [b.id, b.slug, ...bUsers.flatMap((u) => [u.id, u.email, u.membershipId]), ...bRoles, bAuthorization, bProduct, bVariant, 'B secret product', bCustomer, bAddress, 'B secret customer', bOrder, bOrderItem, 'B secret order', bPayment, bSocial, 'B secret page', bLive, 'B secret live', bReview, 'B secret comment', 'B secret author'],
   };
 }

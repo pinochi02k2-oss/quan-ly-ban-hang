@@ -1,0 +1,112 @@
+import type { Tx } from '../../../shared/application/transaction';
+import type { SocialPlatform } from '../../integrations/application/ports';
+
+export type LivestreamStatus = 'SCHEDULED' | 'LIVE' | 'ENDED';
+export type ParseStatus = 'PENDING' | 'NO_INTENT' | 'NEEDS_REVIEW' | 'ORDERED' | 'DISMISSED';
+export type ReviewKind = 'COMMENT_PARSE' | 'COMMENT_EDITED';
+export type ReviewStatus = 'OPEN' | 'RESOLVED' | 'DISMISSED';
+
+export interface LivestreamRow {
+  id: string;
+  socialAccountId: string;
+  platformLiveId: string | null;
+  title: string;
+  status: LivestreamStatus;
+  scheduledAt: Date | null;
+  startedAt: Date | null;
+  endedAt: Date | null;
+  createdAt: Date;
+}
+
+export interface LineupRow {
+  id: string;
+  liveCode: string;
+  productId: string;
+}
+
+export interface CommentRow {
+  id: string;
+  livestreamId: string;
+  platform: SocialPlatform;
+  platformCommentId: string;
+  authorPlatformId: string;
+  authorName: string;
+  rawText: string;
+  platformCreatedAt: Date | null;
+  receivedAt: Date;
+  orderingSource: 'PLATFORM' | 'ARRIVAL';
+  orderKey: Date;
+  editSeq: number;
+  parseStatus: ParseStatus;
+  parseResult: unknown;
+  customerId: string | null;
+  orderItemId: string | null;
+  isSimulated: boolean;
+}
+
+export interface NewComment {
+  tenantId: string;
+  livestreamId: string;
+  platform: SocialPlatform;
+  platformCommentId: string;
+  authorPlatformId: string;
+  authorName: string;
+  rawText: string;
+  platformCreatedAt: Date | null;
+  webhookEventId: string | null;
+  isSimulated: boolean;
+}
+
+export interface ReviewItemRow {
+  id: string;
+  kind: ReviewKind;
+  commentId: string;
+  reasons: string[];
+  status: ReviewStatus;
+  resolution: unknown;
+  resolvedBy: string | null;
+  resolvedAt: Date | null;
+  createdAt: Date;
+}
+
+export interface WebhookEventRow {
+  id: string;
+  socialAccountId: string;
+  eventType: string;
+  payload: unknown;
+  status: 'received' | 'processed' | 'failed';
+  isSimulated: boolean;
+}
+
+export abstract class LiveRepository {
+  abstract createLivestream(tx: Tx, p: { tenantId: string; socialAccountId: string; platformLiveId: string | null; title: string; scheduledAt: Date | null; createdBy: string }): Promise<string>;
+  abstract getLivestream(tx: Tx, id: string, lock?: boolean): Promise<LivestreamRow | undefined>;
+  abstract findByPlatformLive(tx: Tx, socialAccountId: string, platformLiveId: string): Promise<LivestreamRow | undefined>;
+  abstract listLivestreams(tx: Tx, p: { status?: LivestreamStatus; limit: number }): Promise<LivestreamRow[]>;
+  abstract setStatus(tx: Tx, id: string, status: 'LIVE' | 'ENDED'): Promise<void>;
+
+  /** Throws a conflict when the code is already used in this livestream. */
+  abstract addLineup(tx: Tx, p: { tenantId: string; livestreamId: string; productId: string; liveCode: string }): Promise<string>;
+  abstract lineup(tx: Tx, livestreamId: string): Promise<LineupRow[]>;
+
+  /** Undefined when the platform comment is already stored. */
+  abstract insertComment(tx: Tx, c: NewComment): Promise<string | undefined>;
+  abstract getComment(tx: Tx, id: string, lock?: boolean): Promise<CommentRow | undefined>;
+  abstract findComment(tx: Tx, platform: SocialPlatform, platformCommentId: string, lock?: boolean): Promise<CommentRow | undefined>;
+  /** Appends to live_comment_edits and updates the text; `reparse` puts the comment back to PENDING. */
+  abstract applyEdit(tx: Tx, p: { tenantId: string; comment: CommentRow; newText: string; editedAt: Date; reparse: boolean }): Promise<void>;
+  /** PENDING comments in replay order: platform time (or flagged arrival time), then platform id. */
+  abstract pendingComments(tx: Tx, livestreamId: string): Promise<CommentRow[]>;
+  abstract setParse(tx: Tx, id: string, p: { status: ParseStatus; result: unknown; customerId?: string | null; orderItemId?: string | null }): Promise<void>;
+  abstract listComments(tx: Tx, p: { livestreamId: string; status?: ParseStatus; limit: number }): Promise<CommentRow[]>;
+
+  /** No-op when an OPEN item of that kind already exists for the comment. */
+  abstract openReview(tx: Tx, p: { tenantId: string; kind: ReviewKind; commentId: string; reasons: string[] }): Promise<void>;
+  abstract listReview(tx: Tx, p: { status: ReviewStatus; limit: number }): Promise<ReviewItemRow[]>;
+  abstract getReview(tx: Tx, id: string, lock?: boolean): Promise<ReviewItemRow | undefined>;
+  abstract closeReview(tx: Tx, id: string, p: { status: 'RESOLVED' | 'DISMISSED'; resolution: unknown; resolvedBy: string | null }): Promise<void>;
+  abstract closeOpenReviewsFor(tx: Tx, commentId: string, kind: ReviewKind, resolution: unknown): Promise<void>;
+
+  abstract getWebhookEvent(tx: Tx, id: string): Promise<WebhookEventRow | undefined>;
+  abstract markWebhookEvent(tx: Tx, id: string, status: 'processed' | 'failed'): Promise<void>;
+}

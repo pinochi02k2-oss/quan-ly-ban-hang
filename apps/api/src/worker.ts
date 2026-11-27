@@ -2,31 +2,41 @@ import 'reflect-metadata';
 import { startTracing } from './shared/infrastructure/observability/tracing';
 startTracing('lsc-worker');
 
+import type { INestApplicationContext } from '@nestjs/common';
 import { NestFactory } from '@nestjs/core';
+import { z } from 'zod';
 import type { Worker } from 'bullmq';
 import { Logger } from 'nestjs-pino';
 import { AppModule } from './app.module';
 import { loadConfig } from './config';
 import { BullmqDispatcher, QUEUES, redisConnection, startEventWorker, type QueueSettings } from './modules/outbox/infrastructure/bullmq';
 import { InlineDispatcher, OutboxRelay, type OutboxHandlers } from './modules/outbox/infrastructure/outbox-relay';
+import { ProcessWebhookEvent } from './modules/live/application/use-cases';
 import { TransactionRunner } from './shared/application/transaction';
 
-/** Phase 5 consumers are no-ops; real consumers (Excel, carrier submission, …) arrive in later phases. */
-const handlers: OutboxHandlers = {
-  'membership.roles_changed': () => Promise.resolve(),
-  // Phase 7 consumers: invalidate affected export versions (ORDER_APPROVAL_WORKFLOW), refresh projections.
-  'order.created': () => Promise.resolve(),
-  'order.changed': () => Promise.resolve(),
-  'order.confirmed': () => Promise.resolve(),
-  'order.cancelled': () => Promise.resolve(),
-  // Phase 7: a ledger change marks affected export/approval versions stale (COD-12).
-  'payment.recorded': () => Promise.resolve(),
-  'payment.verified': () => Promise.resolve(),
-  'payment.rejected': () => Promise.resolve(),
-  'payment.refund_recorded': () => Promise.resolve(),
-  // Step 6.4: turns stored webhook events into comments.
-  'webhook.received': () => Promise.resolve(),
-};
+/** Outbox consumers. Most are still no-ops; real consumers (Excel, carrier submission, …) arrive in later phases. */
+function buildHandlers(app: INestApplicationContext): OutboxHandlers {
+  const webhookEvent = z.object({ webhookEventId: z.uuid() });
+  return {
+    'membership.roles_changed': () => Promise.resolve(),
+    // Phase 7 consumers: invalidate affected export versions (ORDER_APPROVAL_WORKFLOW), refresh projections.
+    'order.created': () => Promise.resolve(),
+    'order.changed': () => Promise.resolve(),
+    'order.confirmed': () => Promise.resolve(),
+    'order.cancelled': () => Promise.resolve(),
+    // Phase 7: a ledger change marks affected export/approval versions stale (COD-12).
+    'payment.recorded': () => Promise.resolve(),
+    'payment.verified': () => Promise.resolve(),
+    'payment.rejected': () => Promise.resolve(),
+    'payment.refund_recorded': () => Promise.resolve(),
+    // Step 6.4: stored webhook events become comments, then orders or review items (idempotent).
+    'webhook.received': async (event) => {
+      await app.get(ProcessWebhookEvent).execute(event.tenantId, webhookEvent.parse(event.payload).webhookEventId);
+    },
+    // Phase 7: consolidation of the livestream's orders (FR-LIVE-3).
+    'livestream.ended': () => Promise.resolve(),
+  };
+}
 
 async function main() {
   const config = loadConfig();
@@ -35,6 +45,7 @@ async function main() {
   app.enableShutdownHooks();
   const log = app.get(Logger);
   const tx = app.get(TransactionRunner);
+  const handlers = buildHandlers(app);
 
   const workers: Worker[] = [];
   let dispatcher: BullmqDispatcher | InlineDispatcher;

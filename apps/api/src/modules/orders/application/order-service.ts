@@ -1,6 +1,6 @@
 import { Injectable } from '@nestjs/common';
 import { z } from 'zod';
-import type { Money } from '../../../shared/domain/money';
+import { Money } from '../../../shared/domain/money';
 import type { AuthContext } from '../../../shared/domain/auth-context';
 import { AppError, conflict, invalid } from '../../../shared/application/errors';
 import { PiiCipher } from '../../../shared/application/pii';
@@ -89,6 +89,9 @@ const shipToSnapshot = z.object({
   line: z.string(),
 });
 
+/** Order mechanics need only the tenant, so system processing (webhooks) can use them without a user. */
+export type TenantRef = Pick<AuthContext, 'tenantId'>;
+
 export const versionConflict = () => new AppError('PRECONDITION_FAILED', 'VERSION_CONFLICT', 'The resource was changed by someone else');
 
 /**
@@ -122,7 +125,7 @@ export class OrderService {
     if (!(await this.orders.updateOrder(tx, o.id, o.version, {}))) throw versionConflict();
   }
 
-  async snapshotAddress(tx: Tx, auth: AuthContext, customerId: string, addressId: string): Promise<ShipAddressSnapshot> {
+  async snapshotAddress(tx: Tx, auth: TenantRef, customerId: string, addressId: string): Promise<ShipAddressSnapshot> {
     const a = await this.customers.getAddress(tx, addressId);
     if (!a || a.customerId !== customerId || a.status !== 'active') throw invalid('ADDRESS_NOT_USABLE', { addressId });
     const v = this.customerPii.address(auth.tenantId, a);
@@ -143,6 +146,36 @@ export class OrderService {
     };
   }
 
+  /**
+   * The one draft order per (customer, livestream) that comment items go into (AUTOMATION_WORKFLOWS §1).
+   * Idempotent through (source COMMENT, sourceRef live:<livestream>:<customer>). Returned locked.
+   */
+  async ensureLiveDraft(tx: Tx, auth: TenantRef & { userId: string | null }, customerId: string, livestreamId: string): Promise<OrderRow> {
+    const sourceRef = `live:${livestreamId}:${customerId}`;
+    let found = await this.orders.findBySource(tx, 'COMMENT', sourceRef);
+    if (!found) {
+      const addressId = await this.defaultAddressId(tx, customerId);
+      const shipAddress = addressId ? await this.snapshotAddress(tx, auth, customerId, addressId) : null;
+      await this.orders.insertOrder(tx, {
+        tenantId: auth.tenantId,
+        customerId,
+        livestreamId,
+        source: 'COMMENT',
+        sourceRef,
+        shipAddress,
+        shippingFee: Money.zero(),
+        orderDiscount: Money.zero(),
+        notes: null,
+        createdBy: auth.userId,
+      });
+      found = await this.orders.findBySource(tx, 'COMMENT', sourceRef);
+      if (!found) throw new Error('live draft order vanished after insert');
+    }
+    const locked = await this.orders.getOrder(tx, found.id, true);
+    if (!locked) throw new Error('live draft order vanished');
+    return locked;
+  }
+
   async defaultAddressId(tx: Tx, customerId: string): Promise<string | undefined> {
     return (await this.customers.addressesFor(tx, customerId)).find((a) => a.isDefault && a.status === 'active')?.id;
   }
@@ -151,7 +184,7 @@ export class OrderService {
    * Adds an item at the variant's current price and reserves its full quantity. When the stock is
    * short the item is WAITLISTED with no reservation (FR-PRD-2); partial reservations are not made.
    */
-  async addItem(tx: Tx, auth: AuthContext, orderId: string, input: NewItemInput): Promise<{ id: string; status: ItemStatus }> {
+  async addItem(tx: Tx, auth: TenantRef, orderId: string, input: NewItemInput): Promise<{ id: string; status: ItemStatus }> {
     const variant = await this.catalog.getVariant(tx, input.variantId);
     const product = variant ? await this.catalog.getProduct(tx, variant.productId) : undefined;
     if (!variant || !product || variant.status !== 'active' || product.status !== 'active') throw invalid('VARIANT_NOT_SELLABLE', { variantId: input.variantId });
@@ -175,7 +208,7 @@ export class OrderService {
   }
 
   /** Changes an item's quantity and its reservation together. A short stock refuses the increase (409). */
-  async changeQuantity(tx: Tx, auth: AuthContext, item: ItemRow, quantity: number): Promise<ItemStatus> {
+  async changeQuantity(tx: Tx, auth: TenantRef, item: ItemRow, quantity: number): Promise<ItemStatus> {
     if (item.status === 'WAITLISTED') {
       // A waitlisted item tries again with the new quantity.
       const reserved = await this.catalog.takeStock(tx, item.variantId, quantity);
@@ -212,7 +245,7 @@ export class OrderService {
   }
 
   /** Recomputes the summary of an order and stores the projection (same transaction as the change). */
-  async refresh(tx: Tx, auth: AuthContext, orderId: string): Promise<FinancialSummary> {
+  async refresh(tx: Tx, auth: TenantRef, orderId: string): Promise<FinancialSummary> {
     const o = await this.orders.getOrder(tx, orderId);
     if (!o) throw new Error(`order ${orderId} vanished during refresh`);
     const s = this.summarize(o, await this.orders.itemsFor(tx, [orderId]), await this.orders.ledgerFor(tx, [orderId]));
@@ -242,7 +275,7 @@ export class OrderService {
     return w;
   }
 
-  async view(tx: Tx, auth: AuthContext, id: string): Promise<OrderView | undefined> {
+  async view(tx: Tx, auth: TenantRef, id: string): Promise<OrderView | undefined> {
     const o = await this.orders.getOrder(tx, id);
     if (!o) return undefined;
     const items = await this.orders.itemsFor(tx, [o.id]);

@@ -1,0 +1,360 @@
+import { randomUUID } from 'node:crypto';
+import { Injectable } from '@nestjs/common';
+import { z } from 'zod';
+import type { AuthContext } from '../../../shared/domain/auth-context';
+import { Clock } from '../../../shared/application/clock';
+import { conflict, invalid, notFound } from '../../../shared/application/errors';
+import { TransactionRunner } from '../../../shared/application/transaction';
+import { AuditLog } from '../../audit/application/audit-log.port';
+import { CatalogRepository } from '../../catalog/application/ports';
+import { SocialAccountRepository } from '../../integrations/application/ports';
+import { Outbox } from '../../outbox/application/outbox.port';
+import { fold } from '../domain/comment-parser';
+import { CommentProcessor, type Actor, type IntakeOutcome } from './comment-processor';
+import { LiveRepository, type CommentRow, type LineupRow, type LivestreamRow, type LivestreamStatus, type ParseStatus, type ReviewItemRow } from './ports';
+
+export type LivestreamView = LivestreamRow & { lineup: LineupRow[] };
+
+@Injectable()
+export class CreateLivestream {
+  constructor(
+    private readonly tx: TransactionRunner,
+    private readonly live: LiveRepository,
+    private readonly accounts: SocialAccountRepository,
+    private readonly audit: AuditLog,
+  ) {}
+
+  execute(auth: AuthContext, p: { socialAccountId: string; title: string; platformLiveId: string | null; scheduledAt: Date | null }): Promise<LivestreamView> {
+    return this.tx.inTenant(auth, async (t) => {
+      const account = await this.accounts.get(t, p.socialAccountId);
+      if (!account || account.status !== 'active') throw invalid('SOCIAL_ACCOUNT_NOT_ACTIVE', { socialAccountId: p.socialAccountId });
+      const id = await this.live.createLivestream(t, { ...p, tenantId: auth.tenantId, createdBy: auth.userId });
+      await this.audit.record(t, { tenantId: auth.tenantId, actorUserId: auth.userId, action: 'live.created', entityType: 'livestream', entityId: id, data: { socialAccountId: p.socialAccountId } });
+      const row = await this.live.getLivestream(t, id);
+      if (!row) throw notFound();
+      return { ...row, lineup: [] };
+    });
+  }
+}
+
+@Injectable()
+export class ListLivestreams {
+  constructor(
+    private readonly tx: TransactionRunner,
+    private readonly live: LiveRepository,
+  ) {}
+
+  execute(auth: AuthContext, p: { status?: LivestreamStatus; limit: number }): Promise<LivestreamRow[]> {
+    return this.tx.inTenant(auth, (t) => this.live.listLivestreams(t, p));
+  }
+}
+
+@Injectable()
+export class GetLivestream {
+  constructor(
+    private readonly tx: TransactionRunner,
+    private readonly live: LiveRepository,
+  ) {}
+
+  execute(auth: AuthContext, id: string): Promise<LivestreamView> {
+    return this.tx.inTenant(auth, async (t) => {
+      const row = await this.live.getLivestream(t, id);
+      if (!row) throw notFound();
+      return { ...row, lineup: await this.live.lineup(t, id) };
+    });
+  }
+}
+
+/** SCHEDULED → LIVE → ENDED. Ending emits `livestream.ended` for consolidation (FR-LIVE-3, Phase 7). */
+@Injectable()
+export class ChangeLivestreamStatus {
+  constructor(
+    private readonly tx: TransactionRunner,
+    private readonly live: LiveRepository,
+    private readonly audit: AuditLog,
+    private readonly outbox: Outbox,
+  ) {}
+
+  execute(auth: AuthContext, id: string, to: 'LIVE' | 'ENDED'): Promise<LivestreamView> {
+    return this.tx.inTenant(auth, async (t) => {
+      const row = await this.live.getLivestream(t, id, true);
+      if (!row) throw notFound();
+      const from = to === 'LIVE' ? 'SCHEDULED' : 'LIVE';
+      if (row.status !== from) throw conflict('INVALID_LIVESTREAM_TRANSITION', { from: row.status, to });
+      await this.live.setStatus(t, id, to);
+      await this.audit.record(t, { tenantId: auth.tenantId, actorUserId: auth.userId, action: to === 'LIVE' ? 'live.started' : 'live.ended', entityType: 'livestream', entityId: id, data: {} });
+      if (to === 'ENDED') await this.outbox.enqueue(t, auth.tenantId, 'livestream.ended', { livestreamId: id });
+      const after = await this.live.getLivestream(t, id);
+      if (!after) throw notFound();
+      return { ...after, lineup: await this.live.lineup(t, id) };
+    });
+  }
+}
+
+@Injectable()
+export class AddLiveCode {
+  constructor(
+    private readonly tx: TransactionRunner,
+    private readonly live: LiveRepository,
+    private readonly catalog: CatalogRepository,
+    private readonly audit: AuditLog,
+  ) {}
+
+  execute(auth: AuthContext, livestreamId: string, p: { liveCode: string; productId: string }): Promise<LivestreamView> {
+    return this.tx.inTenant(auth, async (t) => {
+      const row = await this.live.getLivestream(t, livestreamId);
+      if (!row) throw notFound();
+      if (row.status === 'ENDED') throw conflict('LIVESTREAM_ENDED');
+      const product = await this.catalog.getProduct(t, p.productId);
+      if (!product || product.status !== 'active') throw invalid('PRODUCT_NOT_SELLABLE', { productId: p.productId });
+      const id = await this.live.addLineup(t, { tenantId: auth.tenantId, livestreamId, productId: p.productId, liveCode: p.liveCode });
+      await this.audit.record(t, { tenantId: auth.tenantId, actorUserId: auth.userId, action: 'live.code_added', entityType: 'livestream', entityId: livestreamId, data: { lineupId: id, liveCode: p.liveCode, productId: p.productId } });
+      return { ...row, lineup: await this.live.lineup(t, livestreamId) };
+    });
+  }
+}
+
+export interface ImportedComment {
+  /** The platform's comment id when known (CSV export); otherwise a manual id is assigned. */
+  platformCommentId: string | null;
+  authorPlatformId: string | null;
+  authorName: string;
+  text: string;
+  /** The platform timestamp when known; otherwise ordering falls back to arrival (flagged ARRIVAL). */
+  platformCreatedAt: Date | null;
+}
+
+/** CSV columns: comment_id, author_id, author_name, text, created_at (header row required). */
+export function parseCommentsCsv(csv: string): ImportedComment[] {
+  const rows: string[][] = [];
+  let field = '';
+  let row: string[] = [];
+  let quoted = false;
+  for (let i = 0; i < csv.length; i++) {
+    const ch = csv[i]!;
+    if (quoted) {
+      if (ch === '"' && csv[i + 1] === '"') {
+        field += '"';
+        i++;
+      } else if (ch === '"') quoted = false;
+      else field += ch;
+    } else if (ch === '"') quoted = true;
+    else if (ch === ',') {
+      row.push(field);
+      field = '';
+    } else if (ch === '\n' || ch === '\r') {
+      if (ch === '\r' && csv[i + 1] === '\n') i++;
+      row.push(field);
+      field = '';
+      if (row.some((f) => f.trim() !== '')) rows.push(row);
+      row = [];
+    } else field += ch;
+  }
+  row.push(field);
+  if (row.some((f) => f.trim() !== '')) rows.push(row);
+  const [header, ...data] = rows;
+  const cols = (header ?? []).map((h) => h.trim().toLowerCase());
+  const at = (name: string) => cols.indexOf(name);
+  if (at('author_name') < 0 || at('text') < 0) throw invalid('CSV_HEADER_INVALID', { required: ['author_name', 'text'], optional: ['comment_id', 'author_id', 'created_at'] });
+  const created = z.iso.datetime({ offset: true });
+  return data.map((r, n) => {
+    const get = (name: string) => (at(name) >= 0 ? (r[at(name)] ?? '').trim() : '');
+    const createdAt = get('created_at');
+    if (createdAt && !created.safeParse(createdAt).success) throw invalid('CSV_ROW_INVALID', { row: n + 2, column: 'created_at' });
+    if (!get('author_name') || !get('text')) throw invalid('CSV_ROW_INVALID', { row: n + 2 });
+    return {
+      platformCommentId: get('comment_id') || null,
+      authorPlatformId: get('author_id') || null,
+      authorName: get('author_name'),
+      text: get('text'),
+      platformCreatedAt: createdAt ? new Date(createdAt) : null,
+    };
+  });
+}
+
+/** Manual entry and CSV paste (FR-CMT-1). Stored, de-duplicated, then processed in platform-time order. */
+@Injectable()
+export class ImportComments {
+  constructor(
+    private readonly tx: TransactionRunner,
+    private readonly live: LiveRepository,
+    private readonly accounts: SocialAccountRepository,
+    private readonly processor: CommentProcessor,
+    private readonly clock: Clock,
+  ) {}
+
+  execute(auth: AuthContext, livestreamId: string, comments: ImportedComment[]): Promise<{ outcomes: IntakeOutcome[]; ordered: number; review: number; noIntent: number }> {
+    return this.tx.inTenant(auth, async (t) => {
+      const row = await this.live.getLivestream(t, livestreamId, true);
+      if (!row) throw notFound();
+      if (row.status !== 'LIVE') throw conflict(row.status === 'SCHEDULED' ? 'LIVESTREAM_NOT_STARTED' : 'LIVESTREAM_ENDED');
+      const account = await this.accounts.get(t, row.socialAccountId);
+      if (!account) throw notFound();
+      const actor: Actor = { tenantId: auth.tenantId, userId: auth.userId };
+      const outcomes: IntakeOutcome[] = [];
+      for (const c of comments) {
+        // Without a platform id the comment is a manual one; the author is keyed by name within the shop.
+        const platform = c.platformCommentId ? account.platform : 'MANUAL';
+        const r = await this.processor.intake(
+          t,
+          actor,
+          {
+            livestreamId,
+            platform,
+            platformCommentId: c.platformCommentId ?? `manual:${randomUUID()}`,
+            authorPlatformId: c.authorPlatformId ?? `name:${fold(c.authorName).trim().replace(/\s+/g, ' ')}`,
+            authorName: c.authorName,
+            rawText: c.text,
+            platformCreatedAt: c.platformCreatedAt,
+            webhookEventId: null,
+            isSimulated: false,
+          },
+          new Date(this.clock.now()),
+        );
+        outcomes.push(r.outcome);
+      }
+      const stats = await this.processor.processPending(t, actor, livestreamId);
+      return { outcomes, ...stats };
+    });
+  }
+}
+
+const simComment = z.object({
+  liveId: z.string().min(1).max(128),
+  commentId: z.string().min(1).max(200),
+  authorId: z.string().min(1).max(200),
+  authorName: z.string().min(1).max(200),
+  text: z.string().min(1).max(2000),
+  createdAt: z.iso.datetime({ offset: true }),
+});
+
+/** Outbox consumer for `webhook.received` (simulated Facebook live comments). Idempotent. */
+@Injectable()
+export class ProcessWebhookEvent {
+  constructor(
+    private readonly tx: TransactionRunner,
+    private readonly live: LiveRepository,
+    private readonly processor: CommentProcessor,
+    private readonly clock: Clock,
+  ) {}
+
+  execute(tenantId: string, webhookEventId: string): Promise<'processed' | 'failed' | 'skipped'> {
+    const actor: Actor = { tenantId, userId: null };
+    return this.tx.inTenant({ tenantId, userId: null }, async (t) => {
+      const e = await this.live.getWebhookEvent(t, webhookEventId);
+      if (!e || e.status !== 'received') return 'skipped';
+      const payload = z.object({ data: simComment }).safeParse(e.payload);
+      if (e.eventType !== 'live_comment' || !payload.success) {
+        await this.live.markWebhookEvent(t, e.id, 'failed');
+        return 'failed';
+      }
+      const d = payload.data.data;
+      const row = await this.live.findByPlatformLive(t, e.socialAccountId, d.liveId);
+      if (!row) {
+        await this.live.markWebhookEvent(t, e.id, 'failed');
+        return 'failed';
+      }
+      await this.processor.intake(
+        t,
+        actor,
+        {
+          livestreamId: row.id,
+          platform: 'FACEBOOK_PAGE',
+          platformCommentId: d.commentId,
+          authorPlatformId: d.authorId,
+          authorName: d.authorName,
+          rawText: d.text,
+          platformCreatedAt: new Date(d.createdAt),
+          webhookEventId: e.id,
+          isSimulated: e.isSimulated,
+        },
+        new Date(this.clock.now()),
+      );
+      await this.processor.processPending(t, actor, row.id);
+      await this.live.markWebhookEvent(t, e.id, 'processed');
+      return 'processed';
+    });
+  }
+}
+
+@Injectable()
+export class ListComments {
+  constructor(
+    private readonly tx: TransactionRunner,
+    private readonly live: LiveRepository,
+  ) {}
+
+  execute(auth: AuthContext, livestreamId: string, p: { status?: ParseStatus; limit: number }): Promise<CommentRow[]> {
+    return this.tx.inTenant(auth, async (t) => {
+      if (!(await this.live.getLivestream(t, livestreamId))) throw notFound();
+      return this.live.listComments(t, { livestreamId, ...p });
+    });
+  }
+}
+
+export type ReviewView = ReviewItemRow & { comment: CommentRow };
+
+@Injectable()
+export class ListReviewQueue {
+  constructor(
+    private readonly tx: TransactionRunner,
+    private readonly live: LiveRepository,
+  ) {}
+
+  execute(auth: AuthContext, p: { status: 'OPEN' | 'RESOLVED' | 'DISMISSED'; limit: number }): Promise<ReviewView[]> {
+    return this.tx.inTenant(auth, async (t) => {
+      const items = await this.live.listReview(t, p);
+      const out: ReviewView[] = [];
+      for (const i of items) {
+        const comment = await this.live.getComment(t, i.commentId);
+        if (comment) out.push({ ...i, comment });
+      }
+      return out;
+    });
+  }
+}
+
+/** A person decides: create the order line the parser could not, or dismiss. AI never resolves (ADR-009). */
+@Injectable()
+export class ResolveReviewItem {
+  constructor(
+    private readonly tx: TransactionRunner,
+    private readonly live: LiveRepository,
+    private readonly processor: CommentProcessor,
+    private readonly audit: AuditLog,
+  ) {}
+
+  execute(auth: AuthContext, id: string, decision: { action: 'CREATE_ITEM'; variantId: string; quantity: number } | { action: 'DISMISS'; note: string | null }): Promise<ReviewView> {
+    return this.tx.inTenant(auth, async (t) => {
+      const item = await this.live.getReview(t, id, true);
+      if (!item) throw notFound();
+      if (item.status !== 'OPEN') throw conflict('REVIEW_ALREADY_CLOSED', { status: item.status });
+      const comment = await this.live.getComment(t, item.commentId, true);
+      if (!comment) throw notFound();
+      const actor: Actor = { tenantId: auth.tenantId, userId: auth.userId };
+      if (decision.action === 'CREATE_ITEM') {
+        if (item.kind !== 'COMMENT_PARSE' || comment.parseStatus === 'ORDERED') throw conflict('REVIEW_NOT_ORDERABLE');
+        const live = await this.live.getLivestream(t, comment.livestreamId, true);
+        if (!live) throw notFound();
+        const done = await this.processor.orderLine(t, actor, live, comment, { variantId: decision.variantId, quantity: decision.quantity }, 'review');
+        if (!done.ok) throw conflict(done.reason);
+        await this.live.closeReview(t, id, { status: 'RESOLVED', resolution: decision, resolvedBy: auth.userId });
+      } else {
+        await this.live.closeReview(t, id, { status: 'DISMISSED', resolution: decision, resolvedBy: auth.userId });
+        if (comment.parseStatus === 'NEEDS_REVIEW') await this.live.setParse(t, comment.id, { status: 'DISMISSED', result: comment.parseResult });
+      }
+      await this.audit.record(t, {
+        tenantId: auth.tenantId,
+        actorUserId: auth.userId,
+        action: decision.action === 'CREATE_ITEM' ? 'review.resolved' : 'review.dismissed',
+        entityType: 'review_item',
+        entityId: id,
+        data: { kind: item.kind, commentId: comment.id, ...(decision.action === 'CREATE_ITEM' ? { variantId: decision.variantId, quantity: decision.quantity } : {}) },
+      });
+      const after = await this.live.getReview(t, id);
+      const c = await this.live.getComment(t, item.commentId);
+      if (!after || !c) throw notFound();
+      return { ...after, comment: c };
+    });
+  }
+}

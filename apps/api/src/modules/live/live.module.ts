@@ -1,0 +1,45 @@
+import { Module } from '@nestjs/common';
+import { AuditModule } from '../audit/audit.module';
+import { CatalogModule } from '../catalog/catalog.module';
+import { CustomersModule } from '../customers/customers.module';
+import { IntegrationsModule } from '../integrations/integrations.module';
+import { OrdersModule } from '../orders/orders.module';
+import { OutboxModule } from '../outbox/outbox.module';
+import { CommentProcessor } from './application/comment-processor';
+import { LiveRepository } from './application/ports';
+import {
+  AddLiveCode,
+  ChangeLivestreamStatus,
+  CreateLivestream,
+  GetLivestream,
+  ImportComments,
+  ListComments,
+  ListLivestreams,
+  ListReviewQueue,
+  ProcessWebhookEvent,
+  ResolveReviewItem,
+} from './application/use-cases';
+import { PgLiveRepository } from './infrastructure/pg-live.repository';
+import { LiveController } from './interface/http/live.controller';
+
+/** Livestreams, live codes, comment intake (manual, CSV, webhook), the rule parser and the review queue. */
+@Module({
+  imports: [AuditModule, OutboxModule, CatalogModule, CustomersModule, IntegrationsModule, OrdersModule],
+  controllers: [LiveController],
+  providers: [
+    { provide: LiveRepository, useClass: PgLiveRepository },
+    CommentProcessor,
+    CreateLivestream,
+    ListLivestreams,
+    GetLivestream,
+    ChangeLivestreamStatus,
+    AddLiveCode,
+    ImportComments,
+    ProcessWebhookEvent,
+    ListComments,
+    ListReviewQueue,
+    ResolveReviewItem,
+  ],
+  exports: [ProcessWebhookEvent],
+})
+export class LiveModule {}

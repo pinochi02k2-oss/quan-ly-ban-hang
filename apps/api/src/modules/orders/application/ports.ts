@@ -58,7 +58,7 @@ export interface NewOrderRow {
   shippingFee: Money;
   orderDiscount: Money;
   notes: string | null;
-  createdBy: string;
+  createdBy: string | null;
 }
 
 export interface NewItemRow {

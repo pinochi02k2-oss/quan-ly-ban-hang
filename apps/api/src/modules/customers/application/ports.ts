@@ -69,7 +69,9 @@ export interface NewAddressRow {
 }
 
 export abstract class CustomerRepository {
-  abstract createCustomer(tx: Tx, p: { tenantId: string; displayName: string; phone: SealedPhone | null; note: string | null; createdBy: string }): Promise<string>;
+  abstract createCustomer(tx: Tx, p: { tenantId: string; displayName: string; phone: SealedPhone | null; note: string | null; createdBy: string | null }): Promise<string>;
+  /** The customer a platform account is linked to in this shop (comment → customer resolution). */
+  abstract findByIdentity(tx: Tx, platform: IdentityPlatform, platformUserId: string): Promise<string | undefined>;
   abstract getCustomer(tx: Tx, id: string): Promise<CustomerRow | undefined>;
   abstract listCustomers(tx: Tx, p: { phoneHmac?: string; nameContains?: string; status?: CustomerStatus; limit: number }): Promise<CustomerRow[]>;
   /** `phone: null` clears it; `undefined` keeps it. Returns false on a version mismatch. */

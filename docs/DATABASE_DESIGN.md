@@ -45,10 +45,59 @@ Status: ✅ exists (Phase 0) · 🔁 rename (ADR-004) · 🆕 to create (phase n
 | credential_access_log | T **AO** | credential_id, actor_user_id (null for webhooks), reason, accessed_at | ✅ 0016 |
 | integration_readiness | G | provider, level (ADR-010), evidence, verified_at | 🆕 P5 |
 | webhook_events | T | provider, provider_event_id UNIQUE per (tenant, provider), social_account_id, event_type, sent_at, payload_hash, payload, is_simulated, status, processed_at. **Changed (6.3):** only verified, routed events are stored, so tenant_id is NOT NULL; unknown accounts and bad signatures are logged and rate-limited, never stored (flood protection) | ✅ 0016 |
-| livestreams | T | social_account_id, platform_live_id, status, started_at, ended_at, UNIQUE(tenant_id, social_account_id, platform_live_id) | 🆕 P6 |
-| livestream_items | T | livestream_id, variant_id, live_code, UNIQUE(tenant_id, livestream_id, live_code) | 🆕 P6 |
-| live_comments | T | livestream_id, platform, platform_comment_id, author_platform_id, raw_text, platform_created_at, received_at, ordering_source (PLATFORM \| ARRIVAL), edit_seq, parse_status, UNIQUE(tenant_id, platform, platform_comment_id) | 🆕 P6 |
-| live_comment_edits | T **AO** | comment_id, previous_text, edited_at | 🆕 P6 |
+| livestreams | T | social_account_id, platform_live_id, title, status SCHEDULED/LIVE/ENDED, scheduled/started/ended_at, UNIQUE(tenant_id, social_account_id, platform_live_id); `orders.livestream_id` FK added | ✅ 0017 |
+| livestream_items | T | livestream_id, **product_id** (changed: a code names a product; the parser picks the variant from size/colour words), live_code `^[A-Z]{1,3}[0-9]{1,4}# Database Design
+
+Version 1.0 · 2026-11-27 · PostgreSQL 16+ · Decisions: ADR-003 (money), ADR-004 (names), ADR-005 (operators), ADR-011 (data access)
+
+## 1. Conventions
+- **Keys and tenancy:**
+  - PK `id uuid` (UUIDv7, generated in the app, or `gen_random_uuid()` for platform rows);
+  - tenant-owned tables have `tenant_id uuid NOT NULL`, `UNIQUE (tenant_id, id)`, and **composite FKs** `(tenant_id, x_id) → x(tenant_id, id)`.
+- **Money:** `numeric(19,0)` plus a `currency char(3) DEFAULT 'VND' CHECK (currency = 'VND')` column on the same table.
+- **Timestamps:** `timestamptz`. Platform-origin times are kept separately (`platform_created_at`).
+- **Common columns:** `created_at`, `updated_at` (trigger), `created_by`, `version int` (optimistic locking) on mutable aggregates.
+- **Append-only tables** (marked **AO** below) get INSERT/SELECT grants only, plus the `forbid_mutation` trigger.
+- **RLS classes** (enforced by the classification test):
+  - **T** — tenant-isolated, the standard policy;
+  - **G** — global or platform tables;
+  - **TV** — tenant-isolated base table that also has an operator multi-tenant summary view.
+- **Simulation:** tables that can receive external or simulated data carry `is_simulated boolean NOT NULL DEFAULT false` (ADR-010).
+
+## 2. Table catalog
+Status: ✅ exists (Phase 0) · 🔁 rename (ADR-004) · 🆕 to create (phase noted).
+
+### 2.1 Tenancy, identity, access
+| Table | RLS | Key columns / constraints | Status |
+|---|---|---|---|
+| tenants | G (self-row policy) | slug UNIQUE, status | ✅ |
+| users | G (self + same-tenant read) | lower(email) UNIQUE, password_hash/totp_secret_enc not grantable | ✅ |
+| tenant_members | T | UNIQUE(tenant_id,user_id), status | 🔁 memberships |
+| roles / permissions / role_permissions | T / G / T | catalog-driven; `is_privileged` | ✅ |
+| tenant_member_roles | T | composite FKs | 🔁 membership_roles |
+| refresh_tokens | T | token_hash UNIQUE, family_id | ✅ |
+| platform_operators | G | user_id UNIQUE, status | 🆕 P5 |
+| operator_roles / operator_role_permissions | G | — | 🆕 P5 |
+| service_authorizations | T | scopes text[], valid_from/until, status, granted_by, revoked_by/at, terms_version; CHECK valid_until > valid_from | 🆕 P5 |
+| operator_assignments | T | (tenant_id, operator_id, service_authorization_id) FK; validity within the authorization (trigger) | 🆕 P5 |
+| break_glass_grants | T | requested_by, approved_by, reason, expires_at ≤ 2 h | 🆕 P10 |
+| idempotency_keys | T | UNIQUE(tenant_id, scope, key), request_hash, response jsonb, expires_at | 🆕 P5 |
+| audit_logs | T **AO** | hash chain (seq, prev_hash, hash), actor_kind | 🔁 audit_events |
+| outbox_events | T | status, attempts, available_at | 🔁 outbox |
+
+### 2.2 Integrations and livestreams
+| Table | RLS | Key columns / constraints | Status |
+|---|---|---|---|
+| social_accounts | T | platform (FACEBOOK_PAGE, TIKTOK_SHOP, MANUAL), external_id, display_name, status active/disconnected, is_simulated (SIM-02 guard); **UNIQUE(platform, external_id) among active accounts across shops** (webhook routing) | ✅ 0016 |
+| integration_credentials | T | owner_kind + owner_id, purpose, ciphertext (AES-256-GCM, `CREDENTIAL_ENCRYPTION_KEY`, AAD = tenant + id), key_id, expires_at, revoked_at; one live secret per owner+purpose. lsc_app has **column-level** SELECT without `ciphertext`; only `credential_reveal()` returns it and writes `credential_access_log` | ✅ 0016 |
+| credential_access_log | T **AO** | credential_id, actor_user_id (null for webhooks), reason, accessed_at | ✅ 0016 |
+| integration_readiness | G | provider, level (ADR-010), evidence, verified_at | 🆕 P5 |
+| webhook_events | T | provider, provider_event_id UNIQUE per (tenant, provider), social_account_id, event_type, sent_at, payload_hash, payload, is_simulated, status, processed_at. **Changed (6.3):** only verified, routed events are stored, so tenant_id is NOT NULL; unknown accounts and bad signatures are logged and rate-limited, never stored (flood protection) | ✅ 0016 |
+| livestreams | T | social_account_id, platform_live_id, title, status SCHEDULED/LIVE/ENDED, scheduled/started/ended_at, UNIQUE(tenant_id, social_account_id, platform_live_id); `orders.livestream_id` FK added | ✅ 0017 |
+, UNIQUE(tenant_id, livestream_id, live_code) | ✅ 0017 |
+| live_comments | T | livestream_id, platform, platform_comment_id, author_platform_id, author_name, raw_text, platform_created_at, received_at, ordering_source (PLATFORM \| ARRIVAL), order_key (generated), edit_seq, parse_status PENDING/NO_INTENT/NEEDS_REVIEW/ORDERED/DISMISSED, parse_result, customer_id, order_item_id, webhook_event_id, is_simulated; UNIQUE(tenant_id, platform, platform_comment_id) | ✅ 0017 |
+| live_comment_edits | T **AO** | comment_id, edit_seq, previous_text, new_text, edited_at | ✅ 0017 |
+| review_queue_items | T | kind COMMENT_PARSE/COMMENT_EDITED, comment_id, reasons, status OPEN/RESOLVED/DISMISSED, resolution, resolved_by; one OPEN item per (comment, kind). **Moved forward from P9** (the parser needs it); AI review items join it in P9 | ✅ 0017 |
 
 ### 2.3 Catalog, customers, risk
 | Table | RLS | Key columns / constraints | Status |

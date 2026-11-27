@@ -1,0 +1,150 @@
+import { Body, Controller, Get, HttpCode, Param, ParseUUIDPipe, Post, Query } from '@nestjs/common';
+import { ApiTags } from '@nestjs/swagger';
+import { z } from 'zod';
+import type { AuthContext } from '../../../../shared/domain/auth-context';
+import { Auth, RequirePermission, TenantCollection, TenantCreate, TenantResource } from '../../../../shared/interface/decorators';
+import { Idempotent } from '../../../../shared/interface/idempotency.interceptor';
+import { ApiProblems, ApiZodBody } from '../../../../shared/interface/openapi';
+import { parseInput } from '../../../../shared/interface/validation';
+import {
+  AddLiveCode,
+  ChangeLivestreamStatus,
+  CreateLivestream,
+  GetLivestream,
+  ImportComments,
+  ListComments,
+  ListLivestreams,
+  ListReviewQueue,
+  parseCommentsCsv,
+  ResolveReviewItem,
+} from '../../application/use-cases';
+
+const createBody = z.object({
+  socialAccountId: z.uuid(),
+  title: z.string().trim().min(1).max(200),
+  platformLiveId: z.string().regex(/^[A-Za-z0-9._:-]{1,128}$/).nullable().default(null),
+  scheduledAt: z.iso.datetime({ offset: true }).transform((s) => new Date(s)).nullable().default(null),
+});
+const codeBody = z.object({
+  /** Normalized to upper case, e.g. "a12" → "A12". */
+  liveCode: z.string().trim().transform((s) => s.toUpperCase()).pipe(z.string().regex(/^[A-Z]{1,3}[0-9]{1,4}$/, 'live code like A12')),
+  productId: z.uuid(),
+});
+const commentInput = z.object({
+  platformCommentId: z.string().trim().min(1).max(200).nullable().default(null),
+  authorPlatformId: z.string().trim().min(1).max(200).nullable().default(null),
+  authorName: z.string().trim().min(1).max(200),
+  text: z.string().trim().min(1).max(2000),
+  platformCreatedAt: z.iso.datetime({ offset: true }).transform((s) => new Date(s)).nullable().default(null),
+});
+const importBody = z.union([
+  z.object({ comments: z.array(commentInput).min(1).max(500) }),
+  /** CSV with a header row: comment_id, author_id, author_name, text, created_at (ISO-8601). */
+  z.object({ csv: z.string().min(1).max(500_000) }),
+]);
+const listQuery = z.object({ status: z.enum(['SCHEDULED', 'LIVE', 'ENDED']).optional(), limit: z.coerce.number().int().min(1).max(200).default(50) });
+const commentsQuery = z.object({ status: z.enum(['PENDING', 'NO_INTENT', 'NEEDS_REVIEW', 'ORDERED', 'DISMISSED']).optional(), limit: z.coerce.number().int().min(1).max(500).default(200) });
+const reviewQuery = z.object({ status: z.enum(['OPEN', 'RESOLVED', 'DISMISSED']).default('OPEN'), limit: z.coerce.number().int().min(1).max(200).default(100) });
+const resolveBody = z.discriminatedUnion('action', [
+  z.object({ action: z.literal('CREATE_ITEM'), variantId: z.uuid(), quantity: z.number().int().min(1).max(10_000) }),
+  z.object({ action: z.literal('DISMISS'), note: z.string().max(500).nullable().default(null) }),
+]);
+
+@ApiTags('live')
+@ApiProblems(400, 401, 403, 404, 409)
+@Controller()
+export class LiveController {
+  constructor(
+    private readonly createLivestream: CreateLivestream,
+    private readonly listLivestreams: ListLivestreams,
+    private readonly getLivestream: GetLivestream,
+    private readonly changeStatus: ChangeLivestreamStatus,
+    private readonly addCode: AddLiveCode,
+    private readonly importComments: ImportComments,
+    private readonly listComments: ListComments,
+    private readonly listReview: ListReviewQueue,
+    private readonly resolveReview: ResolveReviewItem,
+  ) {}
+
+  @Get('livestreams')
+  @TenantCollection()
+  @RequirePermission('live.manage')
+  async list(@Auth() auth: AuthContext, @Query() query: unknown) {
+    return { items: await this.listLivestreams.execute(auth, parseInput(listQuery, query)) };
+  }
+
+  @Post('livestreams')
+  @ApiZodBody(createBody)
+  @TenantCreate()
+  @RequirePermission('live.manage')
+  create(@Auth() auth: AuthContext, @Body() body: unknown) {
+    return this.createLivestream.execute(auth, parseInput(createBody, body));
+  }
+
+  @Get('livestreams/:id')
+  @TenantResource('livestream')
+  @RequirePermission('live.manage')
+  get(@Auth() auth: AuthContext, @Param('id', ParseUUIDPipe) id: string) {
+    return this.getLivestream.execute(auth, id);
+  }
+
+  @Post('livestreams/:id/start')
+  @HttpCode(200)
+  @TenantResource('livestream')
+  @RequirePermission('live.manage')
+  start(@Auth() auth: AuthContext, @Param('id', ParseUUIDPipe) id: string) {
+    return this.changeStatus.execute(auth, id, 'LIVE');
+  }
+
+  /** Ends the livestream and emits `livestream.ended` (consolidation, Phase 7). */
+  @Post('livestreams/:id/end')
+  @HttpCode(200)
+  @TenantResource('livestream')
+  @RequirePermission('live.manage')
+  end(@Auth() auth: AuthContext, @Param('id', ParseUUIDPipe) id: string) {
+    return this.changeStatus.execute(auth, id, 'ENDED');
+  }
+
+  @Post('livestreams/:id/items')
+  @ApiZodBody(codeBody)
+  @TenantResource('livestream', { exampleBody: { liveCode: 'Z9', productId: '00000000-0000-4000-8000-000000000000' } })
+  @RequirePermission('live.manage')
+  addLiveCode(@Auth() auth: AuthContext, @Param('id', ParseUUIDPipe) id: string, @Body() body: unknown) {
+    return this.addCode.execute(auth, id, parseInput(codeBody, body));
+  }
+
+  /** Manual entry or CSV paste. Duplicates are ignored, edits recorded; then processed in platform-time order. */
+  @Post('livestreams/:id/comments/import')
+  @HttpCode(200)
+  @Idempotent()
+  @ApiZodBody(importBody)
+  @TenantResource('livestream', { exampleBody: { comments: [{ authorName: 'x', text: 'x' }] }, exampleHeaders: { 'Idempotency-Key': 'xt-probe-import' } })
+  @RequirePermission('live.manage')
+  import(@Auth() auth: AuthContext, @Param('id', ParseUUIDPipe) id: string, @Body() body: unknown) {
+    const b = parseInput(importBody, body);
+    return this.importComments.execute(auth, id, 'csv' in b ? parseCommentsCsv(b.csv) : b.comments.map((c) => ({ ...c })));
+  }
+
+  @Get('livestreams/:id/comments')
+  @TenantResource('livestream')
+  @RequirePermission('live.manage')
+  async comments(@Auth() auth: AuthContext, @Param('id', ParseUUIDPipe) id: string, @Query() query: unknown) {
+    return { items: await this.listComments.execute(auth, id, parseInput(commentsQuery, query)) };
+  }
+
+  @Get('review-queue')
+  @TenantCollection()
+  @RequirePermission('orders.manage')
+  async review(@Auth() auth: AuthContext, @Query() query: unknown) {
+    return { items: await this.listReview.execute(auth, parseInput(reviewQuery, query)) };
+  }
+
+  @Post('review-queue/:id/resolve')
+  @HttpCode(200)
+  @ApiZodBody(resolveBody)
+  @TenantResource('review_item', { exampleBody: { action: 'DISMISS' } })
+  @RequirePermission('orders.manage')
+  resolve(@Auth() auth: AuthContext, @Param('id', ParseUUIDPipe) id: string, @Body() body: unknown) {
+    return this.resolveReview.execute(auth, id, parseInput(resolveBody, body));
+  }
+}

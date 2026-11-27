@@ -79,7 +79,7 @@ const containsPattern = (s: string) => `%${s.replace(/[\\%_]/g, (c) => `\\${c}`)
 
 @Injectable()
 export class PgCustomerRepository extends CustomerRepository {
-  async createCustomer(tx: Tx, p: { tenantId: string; displayName: string; phone: SealedPhone | null; note: string | null; createdBy: string }): Promise<string> {
+  async createCustomer(tx: Tx, p: { tenantId: string; displayName: string; phone: SealedPhone | null; note: string | null; createdBy: string | null }): Promise<string> {
     const r = await queryOne(
       tx,
       idRow,
@@ -88,6 +88,14 @@ export class PgCustomerRepository extends CustomerRepository {
     );
     if (!r) throw new Error('customer insert returned no id');
     return r.id;
+  }
+
+  async findByIdentity(tx: Tx, platform: IdentityPlatform, platformUserId: string): Promise<string | undefined> {
+    const r = await queryOne(tx, z.object({ customerId: z.string() }), 'SELECT customer_id AS "customerId" FROM customer_identities WHERE platform = $1 AND platform_user_id = $2', [
+      platform,
+      platformUserId,
+    ]);
+    return r?.customerId;
   }
 
   getCustomer(tx: Tx, id: string): Promise<CustomerRow | undefined> {
