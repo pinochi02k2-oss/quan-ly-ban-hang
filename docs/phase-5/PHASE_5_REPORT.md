@@ -18,8 +18,8 @@ Status: **presented for founder acceptance**. The acceptance criteria are those 
 | 5.10 Central Operations | OPS-01..08 | ✅ (+OPS-09/10) | CI #4 (10/10) |
 | 5.11 Roles | RBAC tests updated | ✅ | CI #4; the migration also upgraded the populated dev database correctly |
 | 5.12 Simulators | SIM-01, SIM-02 | ✅ (+SIM-03, INT-01) | CI #4 |
-| 5.13 Next.js shell | Playwright: login + 2FA + role nav | see §2 (CI #5) | Manual end-to-end smoke on the dev machine passed 12/12 steps (real API + web + PostgreSQL) |
-| 5.14 CI on GitHub | One recorded successful run | ✅ | Runs #1 and #4 green; run #5 adds web build + E2E (see §2) |
+| 5.13 Next.js shell | Playwright: login + 2FA + role nav | ✅ | **E2E-01..03 passed in CI #7** (Chromium, real API + web + PostgreSQL); NAV-01/02 unit tests; manual local smoke 12/12 |
+| 5.14 CI on GitHub | One recorded successful run | ✅ | Runs #1, #4 and #7 green. #7 covers every gate: verify (lint, arch, typecheck, OpenAPI and web-types drift, 96 api + 2 web tests, web build) and e2e |
 
 ## 2. CI run history (all runs of this phase)
 | Run | Commit | Result | Notes |
@@ -28,7 +28,9 @@ Status: **presented for founder acceptance**. The acceptance criteria are those 
 | #2 | `ec79fca` | ❌ 78/82 | 4 queue tests used topic names with digits, which violates the DB topic constraint (a test bug; the constraint behaved correctly) |
 | #3 | `7a73dcc` | ❌ 0 tests | Migration 0010 used a permission code violating `permissions_code_check`; migrations rolled back |
 | #4 | `c72f261` | ✅ **96/96** (14 files, 0 skipped) | Includes QUE with Redis, OPS, SIM |
-| #5 | `12fd597` | _pending_ | Adds web unit tests, web build, Playwright E2E job |
+| #5 | `12fd597` | ❌ verify ✅ (96/96 + 2/2, web build) · e2e ❌ 0 tests | Playwright loaded the e2e files as CommonJS, so `import.meta` was not allowed |
+| #6 | `e0ff871` | ❌ verify ✅ · e2e 1/3 | E2E-01/02: `getByRole('alert')` also matched Next.js's own route announcer (test selector bug; app output correct) |
+| #7 | `8ad1126` | ✅ **verify + e2e (3/3)** | [run 45950040618](https://github.com/pinochi02k2-oss/quan-ly-ban-hang/actions/runs/45950040618) |
 
 ## 3. Migrations added in Phase 5
 `0006_rename_to_directive_names` · `0007_outbox_queue_lifecycle` · `0008_idempotency_keys` · `0009_roles_per_directive` · `0010_central_operations` · `0011_simulation_guard_readiness`.
@@ -43,7 +45,7 @@ All 11 migrations apply to a fresh database (`npm run db:verify-migrations`, run
    - No security setting was changed.
    - Tests run in GitHub Actions instead.
    - Migrations, the web build and end-to-end smoke tests still run locally.
-3. **Two CI failures caused by my own mistakes** (runs #2 and #3).
+3. **Four CI failures caused by my own mistakes** (runs #2, #3, #5, #6).
    - **Countermeasure:** `npm run db:verify-migrations` runs locally before every push that touches migrations.
 4. **Stale background process:** an API process from the Phase 0 smoke test kept port 3000. It was verified as our own process and stopped. Smoke tests now stop servers by port.
 5. **Dependency hygiene:** new dependencies are pinned to versions published at least 2 weeks earlier; GitHub Actions are pinned by commit SHA.

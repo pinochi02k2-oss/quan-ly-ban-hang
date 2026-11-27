@@ -37,7 +37,8 @@ Branch `phase-5/foundation` is pushed to `github.com/pinochi02k2-oss/quan-ly-ban
 | 2026-11-27 | CI #3 | `7a73dcc` | ❌ migration 0010 failed (invalid permission code); 0 tests ran |
 | 2026-11-27 | CI #4 | `c72f261` | ✅ **96/96 (14 files, 0 skipped)**, gitleaks clean, audit 0 vulnerabilities, arch 0 violations |
 | 2026-11-27 | local | `12fd597` (pre-push) | `db:verify-migrations` 11/11 on a fresh DB; `next build` OK; manual web+API+DB smoke 12/12 |
-| 2026-11-27 | CI #5 | `12fd597` | see PHASE_5_REPORT §2 |
+| 2026-11-27 | CI #5 / #6 | `12fd597` / `e0ff871` | ❌ e2e (test-harness bugs, see report §2); verify ✅ |
+| 2026-11-27 | CI #7 | `8ad1126` | ✅ **all gates**: 96 api + 2 web unit tests, web build, **E2E 3/3** (Chromium) |
 
 ## Known technical debt / open risks
 - OpenTelemetry export not verified (no collector yet).
