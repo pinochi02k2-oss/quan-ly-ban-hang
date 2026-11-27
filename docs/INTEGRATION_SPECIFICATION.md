@@ -91,6 +91,11 @@ interface CommentSource {
 ## 5. Payment & reconciliation ports
 - `BankStatementParser` (per bank file format) → normalized lines `{ bankRef, amount, occurredAt, description }`. Matching uses the VietQR order reference in the description first, then amount + time window. **Matches are proposals until a finance reviewer confirms them**, unless the tenant enables auto-match for exact reference + exact amount. In that case reconciliation_status = MATCHED, while VERIFIED still needs a verifier unless the policy `auto_verify_exact_bank_match` is approved by the owner (audited).
 - `VietQrGenerator`: EMVCo payload with bank BIN, account and amount, and the add-info `LSC {orderRef}`. Verified against at least 3 banking apps before go-live.
+- **Built in 6.8:**
+  - **Statement format:** `GENERIC_CSV` only (`date,amount,description[,reference]`; dd/mm/yyyy in UTC+7 or ISO; "." or "," thousands separators; debits ignored). Bank-specific formats wait for real sample files (founder action).
+  - **Matching:** proposals only. `LSC <ref>` matches the order's open payment of the same amount, or records a PENDING `BANK_STATEMENT` payment from the line. Without a reference, it takes exactly one open BANK_TRANSFER payment of the same amount within ±2 days. Each confirmation is a finance reviewer's (SoD); auto-match waits for an owner-approved policy (6.9).
+  - **Order reference:** the first 10 hex digits of the order id. A reference shared by two orders is a MISMATCH, never a guess.
+  - **VietQR:** payload per public EMVCo MPM / NAPAS guides (GUID A000000727, service QRIBFTTA, CRC-16/CCITT-FALSE). Readiness stays **DOCUMENTED** until checked in ≥ 3 banking apps. The API returns the payload string; rendering the QR image is the web app's job.
 
 ## 6. AI port (ADR-009)
 ```ts

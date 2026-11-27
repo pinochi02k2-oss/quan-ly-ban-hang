@@ -81,6 +81,14 @@ Also executed in Phase 5 (all ✅ CI #4): OPS-09 (assignment rules), OPS-10 (ope
 | PAY-08 | An order holding money cannot be cancelled (FR-ORD-4) | P6 (6.6) |
 | PAY-09 | Idempotency-Key required and replayed (L-3); money input validation | P6 (6.6) |
 | PAY-10 | Summary lists counted and ignored transactions with reasons | P6 (6.6) |
+| QR-01..04 | CRC-16 check value; payload TLV/fields/CRC (property, 1k); order reference extraction; VietQR through the API (payee required, outstanding default, cap) | P6 (6.8) |
+| REC-00 | GENERIC_CSV parsing: UTC+7 dates, separators, debits, row-numbered errors | P6 (6.8) |
+| REC-01 | LSC ref → proposal; nothing counts until a different person confirms; COD drops after | P6 (6.8) |
+| REC-02 | Amount + time proposal of an existing pending payment | P6 (6.8) |
+| REC-03 | Same file once; overlapping lines skipped (D-3) | P6 (6.8) |
+| REC-04 | Unknown ref → MISMATCH; several candidates → UNMATCHED; debits ignored | P6 (6.8) |
+| REC-05 | Rejecting a proposal rejects the import-created payment | P6 (6.8) |
+| REC-06 | Malformed statement refused with the line; nothing stored | P6 (6.8) |
 | CMT-01 | Duplicate webhook/comment event → one record | P6 (6.3 webhook, 6.4 comment) |
 | CMT-02 | Ordering uses the platform timestamp, not arrival | P6 (6.4) |
 | CMT-03 | An edited comment does not create a second order | P6 (6.4) |

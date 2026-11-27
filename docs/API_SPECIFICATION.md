@@ -90,8 +90,11 @@ Code catalog (excerpt):
 | Method | Path | P |
 |---|---|---|
 | — | Recording, verify/reject and refunds: see *Catalog, customers, orders* above (✅ 6.6). Reversals use /payments/:id/refunds with type REVERSAL; /payments/:id/dispute comes with reconciliation (6.8) | — |
-| GET | /orders/:id/vietqr | payments.read |
-| POST | /reconciliation/runs (upload statement) · GET /reconciliation/runs/:id | reconciliation.manage, IK |
+| GET | /orders/:id/vietqr?amount — EMVCo payload with `LSC <orderRef>`; default amount = outstanding merchandise; 409 PAYEE_ACCOUNT_REQUIRED / NOTHING_TO_PAY | payments.read |
+| GET/POST | /payee-accounts (POST: tenant.settings_manage) | payments.read |
+| POST | /reconciliation/statements `{format: GENERIC_CSV, filename, content}` (409 STATEMENT_ALREADY_IMPORTED; 400 STATEMENT_FORMAT_INVALID with the line) · GET /reconciliation/runs/:id · GET /reconciliation/items?status | reconciliation.manage, IK |
+| POST | /reconciliation/items/:id/confirm (VERIFIED + MATCHED; 403 SEPARATION_OF_DUTIES) | payments.verify |
+| POST | /reconciliation/items/:id/reject (an import-created payment is rejected too) | reconciliation.manage |
 
 ### Export & approval [P7]
 | Method | Path | P |

@@ -120,7 +120,9 @@ Status: ✅ exists (Phase 0) · 🔁 rename (ADR-004) · 🆕 to create (phase n
 | payment_transaction_events | T **AO** | transaction_id, from/to status, from/to reconciliation, actor, reason, evidence_ref (text until the files table exists) | ✅ 0015 |
 | ~~refunds~~ | — | **Folded into `payment_transactions.original_transaction_id`** (6.6): a refund is itself a ledger row, so a separate link table added nothing; the cap Σ undo ≤ original is the refund-cap trigger | ✅ 0015 (changed) |
 | order_payment_summaries | T | (tenant_id, order_id) PK, merchandise_total, net_verified_paid, outstanding_merchandise, final_cod, payment_status, blocks_submission, reason_codes, calc_version, input_hash, computed_at — rebuilt by `OrderService.refresh` in the same transaction as every order or ledger change | ✅ 0015 |
-| reconciliation_runs / reconciliation_items | T | source (BANK_STATEMENT, PROVIDER, CARRIER_REMITTANCE), file checksum, match status | 🆕 P6/P8 |
+| reconciliation_runs | T | source (BANK_STATEMENT now; PROVIDER, CARRIER_REMITTANCE later), format, filename, file_sha256 UNIQUE per tenant, line/credit/proposed/duplicate counts, uploaded_by | ✅ 0018 (carrier remittance P8) |
+| reconciliation_items | T | run_id, line_no, line_key UNIQUE per tenant (bank ref, or hash) = D-3, bank_ref, amount > 0, occurred_at, description, status UNMATCHED/PROPOSED/CONFIRMED/REJECTED/MISMATCH, match_rule ORDER_REF/AMOUNT_TIME, order_id, transaction_id (one live line per transaction), created_transaction, decided_by/at | ✅ 0018 |
+| payee_accounts | T | bank_bin (6), account_number, account_name (upper-case ASCII), is_default (one per shop), status — printed in VietQR | ✅ 0018 |
 | automation_policies | T | key, version, value jsonb (Zod-validated), active_from, approved_by; UNIQUE(tenant_id, key, version) | 🆕 P6 |
 
 ### 2.5 Export, approval, shipping

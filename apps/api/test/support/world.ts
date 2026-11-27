@@ -110,11 +110,23 @@ export async function createWorld(admin: pg.Pool, label: string): Promise<World>
   const bReview = (
     await admin.query<{ id: string }>("INSERT INTO review_queue_items (tenant_id, kind, comment_id, reasons) VALUES ($1, 'COMMENT_PARSE', $2, '{UNKNOWN_CODE}') RETURNING id", [b.id, bComment])
   ).rows[0]!.id;
+  const bRun = (
+    await admin.query<{ id: string }>(
+      "INSERT INTO reconciliation_runs (tenant_id, source, format, filename, file_sha256, line_count, credit_count, proposed_count, duplicate_count, uploaded_by) VALUES ($1, 'BANK_STATEMENT', 'GENERIC_CSV', 'b-secret.csv', repeat('b', 64), 1, 1, 0, 0, $2) RETURNING id",
+      [b.id, b.owner.id],
+    )
+  ).rows[0]!.id;
+  const bRecItem = (
+    await admin.query<{ id: string }>(
+      "INSERT INTO reconciliation_items (tenant_id, run_id, line_no, line_key, amount, occurred_at, description, status) VALUES ($1, $2, 2, $3, 1000, now(), 'B secret transfer', 'UNMATCHED') RETURNING id",
+      [b.id, bRun, `ref:b-${sfx}`],
+    )
+  ).rows[0]!.id;
   const bUsers = [b.owner, b.staff, b.admin];
   return {
     a,
     b,
-    bEntities: { membership: bUsers.map((u) => u.membershipId), role: bRoles, service_authorization: [bAuthorization], product: [bProduct], variant: [bVariant], customer: [bCustomer], address: [bAddress], order: [bOrder], order_item: [bOrderItem], payment: [bPayment], social_account: [bSocial], livestream: [bLive], review_item: [bReview] },
-    bIdentifiers: [b.id, b.slug, ...bUsers.flatMap((u) => [u.id, u.email, u.membershipId]), ...bRoles, bAuthorization, bProduct, bVariant, 'B secret product', bCustomer, bAddress, 'B secret customer', bOrder, bOrderItem, 'B secret order', bPayment, bSocial, 'B secret page', bLive, 'B secret live', bReview, 'B secret comment', 'B secret author'],
+    bEntities: { membership: bUsers.map((u) => u.membershipId), role: bRoles, service_authorization: [bAuthorization], product: [bProduct], variant: [bVariant], customer: [bCustomer], address: [bAddress], order: [bOrder], order_item: [bOrderItem], payment: [bPayment], social_account: [bSocial], livestream: [bLive], review_item: [bReview], reconciliation_run: [bRun], reconciliation_item: [bRecItem] },
+    bIdentifiers: [b.id, b.slug, ...bUsers.flatMap((u) => [u.id, u.email, u.membershipId]), ...bRoles, bAuthorization, bProduct, bVariant, 'B secret product', bCustomer, bAddress, 'B secret customer', bOrder, bOrderItem, 'B secret order', bPayment, bSocial, 'B secret page', bLive, 'B secret live', bReview, 'B secret comment', 'B secret author', bRun, bRecItem, 'B secret transfer', 'b-secret.csv'],
   };
 }
