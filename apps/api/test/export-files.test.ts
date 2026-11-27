@@ -275,7 +275,7 @@ describe('export files of a version: generation, storage, checksum, audited down
       const stored = (await admin.query('SELECT sha256, byte_size FROM stored_files WHERE tenant_id = $1 AND storage_key = $2', [world.a.id, f.storageKey])).rows[0];
       expect(stored).toEqual({ sha256: f.sha256, byte_size: f.byteSize });
     }
-    const audits = await admin.query("SELECT entity_id FROM audit_logs WHERE tenant_id = $1 AND action = 'export.file_downloaded' AND entity_id = ANY($2::uuid[])", [world.a.id, g.files.map((f) => f.id)]);
+    const audits = await admin.query("SELECT entity_id FROM audit_logs WHERE tenant_id = $1 AND action = 'export.file_downloaded' AND entity_id = ANY($2::text[])", [world.a.id, g.files.map((f) => f.id)]);
     expect(audits.rowCount).toBe(2);
     // Idempotent: the consumer may run again; the files are not rebuilt.
     const again = await h.app.get(GenerateExportFiles).execute(actor(), s.versionId);
