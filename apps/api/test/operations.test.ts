@@ -115,6 +115,19 @@ describe('Central Operations Mode', () => {
     expect(viaOperator.status).toBe(403);
   });
 
+  it('APR-08 an operator without the batches.approve scope cannot decide an approval (refused before any lookup)', async () => {
+    const r = await h
+      .http()
+      .post(`/export-versions/${crypto.randomUUID()}/approval-decisions`)
+      .set(bearer(operatorToken))
+      .set('X-Tenant-Id', world.a.id)
+      .set('Idempotency-Key', crypto.randomUUID())
+      .send({ decision: 'APPROVE_ALL', contentHashSeen: 'a'.repeat(64) });
+    expect([r.status, r.body.code]).toEqual([403, 'FORBIDDEN']);
+    const me = await asOperator('/me', world.a.id);
+    expect(me.body.permissions).not.toContain('batches.approve');
+  });
+
   it('OPS-05/07 the dashboard aggregates only authorized shops and records the read in each of them', async () => {
     const res = await h.http().get('/ops/dashboard/summary').set(bearer(operatorToken));
     expect(res.status).toBe(200);

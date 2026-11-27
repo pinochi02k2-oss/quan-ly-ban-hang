@@ -13,7 +13,8 @@ const { totp, base32Decode } = require('../../api/dist/shared/infrastructure/sec
 /**
  * E2E-04/05 (7.7): livestream → consolidation → version + File A/B → approval request (all by the real
  * outbox worker) → a shop manager reviews the snapshot in the browser and approves; order staff can only look.
- * Data is prepared through the public API by a second owner, exactly as a shop would.
+ * Data is prepared through the public API by a second owner, exactly as a shop would, on a SIMULATED
+ * channel: the Phase 7 gate demo ("simulated data clearly marked") — the version, the page and the files carry the banner.
  */
 const env = (k: string) => {
   const v = process.env[k];
@@ -64,7 +65,7 @@ test.beforeAll(async () => {
     return (await r.json()) as T;
   };
   const sfx = randomUUID().slice(0, 6);
-  const account = await post<{ id: string }>('social-accounts', { platform: 'MANUAL', externalId: `e2e-${sfx}`, displayName: 'Bán tay E2E' });
+  const account = await post<{ id: string }>('social-accounts', { platform: 'MANUAL', externalId: `e2e-${sfx}`, displayName: 'Kênh mô phỏng E2E', simulated: true });
   const product = await post<{ id: string }>('products', { name: `Áo E2E ${sfx}`, variants: [{ sku: `AO-${sfx}`, price: '500000', sellableQty: 10 }] });
   const title = `Live duyệt E2E ${sfx}`;
   const ls = await post<{ id: string }>('livestreams', { socialAccountId: account.id, title });
@@ -147,6 +148,7 @@ test('E2E-04 a shop manager reviews the frozen snapshot, downloads File A with i
   await expect(page).toHaveURL(new RegExp(`/app/batches/${live.batchId}$`));
   await expect(page.getByTestId('unread-count')).toHaveCount(0);
   await expect(page.getByTestId('version-status')).toHaveText('Chờ duyệt');
+  await expect(page.getByTestId('simulated-banner')).toHaveText('DỮ LIỆU MÔ PHỎNG — SIMULATED — NOT REAL');
 
   const table = page.getByTestId('review-table');
   await expect(table.getByRole('row')).toHaveCount(4); // header + 3 orders

@@ -124,7 +124,9 @@ describe('bank-statement reconciliation and VietQR through the API (FR-REC-1, FR
     const d = new Date(Date.now() + 7 * 3_600_000);
     return `${d.getUTCDate()}/${d.getUTCMonth() + 1}/${d.getUTCFullYear()} ${String(d.getUTCHours()).padStart(2, '0')}:${String(d.getUTCMinutes()).padStart(2, '0')}`;
   };
-  const uniqueAmount = () => String(randomInt(100_001, 899_999));
+  // Below the 800,000đ test order price: a larger random deposit overpays the order and is (correctly) PAYMENT_REVIEW_REQUIRED.
+  // The old upper bound 899,999 made REC-02 fail about 1 run in 8 (CI #34).
+  const uniqueAmount = () => String(randomInt(100_001, 799_999));
 
   it('QR-04 VietQR for an order: needs a payee account; amount defaults to the outstanding merchandise', async () => {
     const o = await order();
