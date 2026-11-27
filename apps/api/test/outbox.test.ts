@@ -2,7 +2,7 @@ import type pg from 'pg';
 import { z } from 'zod';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { PgOutbox } from '../src/modules/outbox/infrastructure/pg-outbox';
-import { OutboxRelay, type OutboxHandler } from '../src/modules/outbox/infrastructure/outbox-relay';
+import { InlineDispatcher, OutboxRelay, type OutboxHandler } from '../src/modules/outbox/infrastructure/outbox-relay';
 import { Db } from '../src/shared/infrastructure/db/db';
 import { queryOne } from '../src/shared/infrastructure/db/sql';
 import { adminPool, testConfig } from './support/harness';
@@ -56,7 +56,7 @@ describe('transactional outbox', () => {
       if (ctx?.t !== event.tenantId) throw new Error('wrong tenant context');
       seen.push(event.id);
     };
-    const mk = () => new OutboxRelay(db, { ...passthrough, 'test.deliver': handler }, { batchSize: 4 });
+    const mk = () => new OutboxRelay(db, new InlineDispatcher(db, { ...passthrough, 'test.deliver': handler }), { batchSize: 4 });
     await Promise.all([drain(mk()), drain(mk())]);
 
     const ours = seen.filter((id) => ids.includes(id));
@@ -67,7 +67,10 @@ describe('transactional outbox', () => {
 
   it('failing events are retried with backoff and dead-lettered after max attempts', async () => {
     const id = await db.inTenant({ tenantId: world.a.id }, (tx) => outbox.enqueue(tx, world.a.id, 'test.fail', {}));
-    const relay = new OutboxRelay(db, { ...passthrough, 'test.fail': () => Promise.reject(new Error('carrier down')) }, { maxAttempts: 2, backoffSeconds: 0 });
+    const relay = new OutboxRelay(
+      db,
+      new InlineDispatcher(db, { ...passthrough, 'test.fail': () => Promise.reject(new Error('carrier down')) }, { maxAttempts: 2, backoffSeconds: 0 }),
+    );
     await relay.runOnce();
     expect(await statusOf([id])).toEqual([{ id, status: 'pending', attempts: 1 }]);
     await drain(relay);

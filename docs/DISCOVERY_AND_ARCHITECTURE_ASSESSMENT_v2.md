@@ -117,7 +117,7 @@ The company operates as a **platform operator organization**. Operators are plat
                   ┌──────────── Next.js web (tenant app + central ops console) ────────────┐
                   │  role-based UI · Vietnamese-first i18n · calls REST API only            │
                   └───────────────────────────────┬────────────────────────────────────────┘
-                                                  │ HTTPS (REST, OpenAPI 3.1)
+                                                  │ HTTPS (REST, OpenAPI 3.0)
 ┌─────────────────────────────── NestJS modular monolith (apps/api) ───────────────────────────────┐
 │ interface layer   controllers · DTO validation (Zod) · guards (auth, tenant, permission, rate)   │
 │ application layer use cases · transactions · policies · publishes domain events → outbox         │

@@ -9,7 +9,7 @@ A **modular monolith** (ADR-001) built on **Clean Architecture** layers (ADR-002
 | Component | Tech | Responsibility |
 |---|---|---|
 | `apps/web` | Next.js 16, React 19 | Tenant workspace + Central Ops console (ADR-006). No business logic |
-| `apps/api` | NestJS 12, REST, OpenAPI 3.1 | HTTP interface, authentication, authorization, use cases |
+| `apps/api` | NestJS 12, REST, OpenAPI 3.0 (generated) | HTTP interface, authentication, authorization, use cases |
 | `apps/worker` | NestJS application context + BullMQ | Outbox relay, background jobs, schedules |
 | PostgreSQL 16+ | RLS, numeric money, triggers | System of record |
 | Redis 7+ | BullMQ, rate limits, short caches | Not a system of record |

@@ -5,6 +5,8 @@ const schema = z.object({
   PORT: z.coerce.number().int().positive().default(3000),
   LOG_LEVEL: z.enum(['fatal', 'error', 'warn', 'info', 'debug', 'trace', 'silent']).default('info'),
   DATABASE_URL: z.string().min(1),
+  /** Redis for BullMQ queues and rate limits. Required in production; optional in development/tests. */
+  REDIS_URL: z.string().min(1).optional(),
   JWT_SECRET: z.string().min(32, 'must be at least 32 characters'),
   TOTP_ENCRYPTION_KEY: z
     .string()
@@ -23,6 +25,9 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): AppConfig {
   if (!result.success) {
     const issues = result.error.issues.map((i) => `${i.path.join('.')}: ${i.message}`).join('; ');
     throw new Error(`Invalid configuration: ${issues}`);
+  }
+  if (result.data.NODE_ENV === 'production' && !result.data.REDIS_URL) {
+    throw new Error('REDIS_URL is required in production');
   }
   if (result.data.NODE_ENV === 'production' && /postgres:\/\/postgres[:@]/.test(result.data.DATABASE_URL)) {
     throw new Error('DATABASE_URL must use the least-privilege lsc_app role, not the superuser');

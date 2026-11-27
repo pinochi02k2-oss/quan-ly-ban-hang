@@ -1,6 +1,6 @@
 # API Specification
 
-Version 1.0 · 2026-11-27 · REST over HTTPS, JSON · OpenAPI 3.1 is **generated from code** (ADR-007) at `docs/api/openapi.json` (from Phase 5). This document defines the conventions and the endpoint catalog.
+Version 1.0 · 2026-11-27 · REST over HTTPS, JSON · OpenAPI **3.0** (what @nestjs/swagger 12 emits) is **generated from code** (ADR-007) at `docs/api/openapi.json` (from Phase 5). This document defines the conventions and the endpoint catalog.
 
 ## 1. Conventions
 | Topic | Rule |

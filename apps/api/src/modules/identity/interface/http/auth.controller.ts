@@ -1,9 +1,10 @@
-import { Body, Controller, Get, HttpCode, Post } from '@nestjs/common';
+import { Body, Controller, Get, HttpCode, Ip, Post } from '@nestjs/common';
 import { z } from 'zod';
 import { ApiTags } from '@nestjs/swagger';
 import { ApiProblems, ApiZodBody } from '../../../../shared/interface/openapi';
 import type { AuthContext } from '../../../../shared/domain/auth-context';
 import { Auth, MfaEnrollmentAllowed, Public, SelfScoped } from '../../../../shared/interface/decorators';
+import { RateLimit } from '../../../../shared/interface/rate-limit.guard';
 import { parseInput } from '../../../../shared/interface/validation';
 import { CompleteMfaLogin } from '../../application/use-cases/complete-mfa-login';
 import { Login } from '../../application/use-cases/login';
@@ -37,12 +38,13 @@ export class AuthController {
   @ApiZodBody(loginBody)
   @HttpCode(200)
   @Public()
-  login(@Body() body: unknown) {
+  login(@Body() body: unknown, @Ip() ip: string) {
     const b = parseInput(loginBody, body);
-    return this.loginUseCase.execute(b.email, b.password, b.tenant);
+    return this.loginUseCase.execute(b.email, b.password, b.tenant, ip);
   }
 
   @Post('login/mfa')
+  @RateLimit(30, 60)
   @ApiZodBody(mfaBody)
   @HttpCode(200)
   @Public()
@@ -52,6 +54,7 @@ export class AuthController {
   }
 
   @Post('refresh')
+  @RateLimit(60, 60)
   @ApiZodBody(refreshBody)
   @HttpCode(200)
   @Public()

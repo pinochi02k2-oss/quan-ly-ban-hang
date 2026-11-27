@@ -35,6 +35,8 @@
     "@opentelemetry/instrumentation-http": "^0.301.2",
     "@opentelemetry/instrumentation-pg": "^0.78.0",
     "@opentelemetry/sdk-node": "^0.301.2",
+    "bullmq": "6.7.6",
+    "ioredis": "5.11.1",
     "nestjs-pino": "^5.3.2",
     "pg": "^8.23.1",
     "pino": "^10.4.0",

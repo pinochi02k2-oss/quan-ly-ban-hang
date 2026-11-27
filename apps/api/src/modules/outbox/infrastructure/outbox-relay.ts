@@ -1,70 +1,72 @@
-import { z } from 'zod';
-import type { TransactionRunner, Tx } from '../../../shared/application/transaction';
-import { execute, queryMany } from '../../../shared/infrastructure/db/sql';
+import type { TransactionRunner } from '../../../shared/application/transaction';
+import { OutboxDispatcher, type OutboxEvent, type OutboxHandler, type OutboxHandlers } from '../application/outbox-dispatcher.port';
+import { OutboxStore } from './outbox-store';
 
-export interface OutboxEvent {
-  id: string;
-  tenantId: string;
-  topic: string;
-  payload: Record<string, unknown>;
-  attempts: number;
-}
-
-/** Handlers run inside a tenant-scoped transaction. Delivery is at-least-once: be idempotent. */
-export type OutboxHandler = (event: OutboxEvent, tx: Tx) => Promise<void>;
+export type { OutboxEvent, OutboxHandler, OutboxHandlers };
 
 export interface RelayOptions {
   batchSize?: number;
+  /** How long a claimed event may stay "processing" before it is reclaimed and re-dispatched. */
   leaseSeconds?: number;
   maxAttempts?: number;
   backoffSeconds?: number;
 }
 
-const eventRow = z.object({
-  id: z.string(),
-  tenantId: z.string(),
-  topic: z.string(),
-  payload: z.record(z.string(), z.unknown()),
-  attempts: z.number().int(),
-});
-
+/** Claims outbox events and hands them to the dispatcher. Dispatch failures return the event to the queue. */
 export class OutboxRelay {
   private readonly opts: Required<RelayOptions>;
+  private readonly store: OutboxStore;
 
   constructor(
-    private readonly tx: TransactionRunner,
-    private readonly handlers: Record<string, OutboxHandler>,
+    tx: TransactionRunner,
+    private readonly dispatcher: OutboxDispatcher,
     opts: RelayOptions = {},
   ) {
-    this.opts = { batchSize: 20, leaseSeconds: 60, maxAttempts: 8, backoffSeconds: 15, ...opts };
+    this.opts = { batchSize: 20, leaseSeconds: 600, maxAttempts: 8, backoffSeconds: 15, ...opts };
+    this.store = new OutboxStore(tx);
   }
 
-  /** Claims and processes one batch. */
-  async runOnce(): Promise<{ claimed: number; completed: number; failed: number }> {
-    const claimed = await this.tx.withoutTenant((t) =>
-      queryMany(t, eventRow, `SELECT id, tenant_id AS "tenantId", topic, payload, attempts FROM outbox_claim($1, $2)`, [
-        this.opts.batchSize,
-        this.opts.leaseSeconds,
-      ]),
-    );
-
-    let completed = 0;
+  async runOnce(): Promise<{ claimed: number; dispatched: number; failed: number }> {
+    const claimed = await this.store.claim(this.opts.batchSize, this.opts.leaseSeconds);
+    let dispatched = 0;
     let failed = 0;
     for (const event of claimed) {
       try {
-        const handler = this.handlers[event.topic];
-        if (!handler) throw new Error(`no handler for topic ${event.topic}`);
-        await this.tx.inTenant({ tenantId: event.tenantId }, (t) => handler(event, t));
-        await this.tx.withoutTenant((t) => execute(t, 'SELECT outbox_complete($1)', [event.id]));
-        completed++;
+        await this.dispatcher.dispatch(event);
+        dispatched++;
       } catch (err) {
         failed++;
-        const message = err instanceof Error ? err.message : String(err);
-        await this.tx.withoutTenant((t) =>
-          execute(t, 'SELECT outbox_fail($1, $2, $3, $4)', [event.id, message, this.opts.maxAttempts, this.opts.backoffSeconds]),
-        );
+        await this.store.fail(event.id, err instanceof Error ? err.message : String(err), this.opts.maxAttempts, this.opts.backoffSeconds);
       }
     }
-    return { claimed: claimed.length, completed, failed };
+    return { claimed: claimed.length, dispatched, failed };
+  }
+}
+
+/**
+ * Executes handlers immediately in-process (tests, single-process tools). Completion and failure
+ * are recorded on the outbox row exactly as the BullMQ worker does.
+ */
+export class InlineDispatcher extends OutboxDispatcher {
+  private readonly store: OutboxStore;
+
+  constructor(
+    private readonly tx: TransactionRunner,
+    private readonly handlers: OutboxHandlers,
+    private readonly retry: { maxAttempts: number; backoffSeconds: number } = { maxAttempts: 8, backoffSeconds: 15 },
+  ) {
+    super();
+    this.store = new OutboxStore(tx);
+  }
+
+  async dispatch(event: OutboxEvent): Promise<void> {
+    try {
+      const handler = this.handlers[event.topic];
+      if (!handler) throw new Error(`no handler for topic ${event.topic}`);
+      await this.tx.inTenant({ tenantId: event.tenantId }, (t) => handler(event, t));
+      await this.store.complete(event.id);
+    } catch (err) {
+      await this.store.fail(event.id, err instanceof Error ? err.message : String(err), this.retry.maxAttempts, this.retry.backoffSeconds);
+    }
   }
 }

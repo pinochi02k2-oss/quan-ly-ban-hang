@@ -1,30 +1,54 @@
 import 'reflect-metadata';
+import { startTracing } from './shared/infrastructure/observability/tracing';
+startTracing('lsc-worker');
+
 import { NestFactory } from '@nestjs/core';
+import type { Worker } from 'bullmq';
+import { Logger } from 'nestjs-pino';
 import { AppModule } from './app.module';
 import { loadConfig } from './config';
-import { OutboxRelay, type OutboxHandler } from './modules/outbox/infrastructure/outbox-relay';
+import { BullmqDispatcher, QUEUES, redisConnection, startEventWorker, type QueueSettings } from './modules/outbox/infrastructure/bullmq';
+import { InlineDispatcher, OutboxRelay, type OutboxHandlers } from './modules/outbox/infrastructure/outbox-relay';
 import { TransactionRunner } from './shared/application/transaction';
 
-/** Phase 0 handlers are no-ops; real consumers (Excel generation, carrier dispatch) come later. */
-const handlers: Record<string, OutboxHandler> = {
+/** Phase 5 consumers are no-ops; real consumers (Excel, carrier submission, …) arrive in later phases. */
+const handlers: OutboxHandlers = {
   'membership.roles_changed': () => Promise.resolve(),
 };
 
 async function main() {
-  const app = await NestFactory.createApplicationContext(AppModule.register(loadConfig()));
+  const config = loadConfig();
+  const app = await NestFactory.createApplicationContext(AppModule.register(config), { bufferLogs: true });
+  app.useLogger(app.get(Logger));
   app.enableShutdownHooks();
-  const relay = new OutboxRelay(app.get(TransactionRunner), handlers);
+  const log = app.get(Logger);
+  const tx = app.get(TransactionRunner);
+
+  const workers: Worker[] = [];
+  let dispatcher: BullmqDispatcher | InlineDispatcher;
+  if (config.REDIS_URL) {
+    const settings: QueueSettings = { connection: redisConnection(config.REDIS_URL) };
+    dispatcher = new BullmqDispatcher(settings);
+    for (const q of QUEUES) workers.push(startEventWorker(q, tx, handlers, settings));
+    log.log(`Outbox relay + ${workers.length} BullMQ workers started`);
+  } else {
+    dispatcher = new InlineDispatcher(tx, handlers);
+    log.warn('REDIS_URL not set: running outbox handlers inline (development only)');
+  }
+  const relay = new OutboxRelay(tx, dispatcher);
+
   let stopping = false;
   process.on('SIGINT', () => (stopping = true));
   process.on('SIGTERM', () => (stopping = true));
-  console.log('Outbox relay started.');
   while (!stopping) {
     const r = await relay.runOnce().catch((err: unknown) => {
-      console.error('relay error', err);
-      return { claimed: 0, completed: 0, failed: 0 };
+      log.error({ err }, 'outbox relay error');
+      return { claimed: 0, dispatched: 0, failed: 0 };
     });
     if (r.claimed === 0) await new Promise((res) => setTimeout(res, 1000));
   }
+  await Promise.all(workers.map((w) => w.close()));
+  if (dispatcher instanceof BullmqDispatcher) await dispatcher.close();
   await app.close();
 }
 

@@ -3,8 +3,8 @@
 _Last updated: 2026-11-27_
 
 ## Current gate
-**Directive Phase 5 — Foundation: in progress on branch `phase-5/foundation` (nothing committed yet).**
-⚠ **Blocked locally:** Windows Application Control blocks the rolldown native module that vitest needs, so tests cannot currently run on the dev machine (details below). Phases 2–4 were accepted on 2026-11-27.
+**Directive Phase 5 — Foundation: in progress on branch `phase-5/foundation`** (commit `f9996a0`, pushed to `github.com/pinochi02k2-oss/quan-ly-ban-hang`, private).
+Tests now run in **GitHub Actions CI** (Linux), because Windows Application Control blocks vitest's rolldown module on the dev machine (Findings 2). Phases 2–4 were accepted on 2026-11-27.
 
 ## Phase tracker (Master Engineering Directive §19)
 | Phase | Status | Evidence |
@@ -21,8 +21,8 @@ _Last updated: 2026-11-27_
 | 5.2 Clean Architecture refactor + typed repositories | ✅ | Modules `identity`, `audit`, `outbox`, `platform`, `tenancy`; ports as abstract classes; Zod-parsed rows (0 untyped query sites in src); problem+json errors. Type-aware lint 0 errors; dependency-cruiser 0 violations; **negative control**: an injected cross-module + `pg` import in an application file was reported as 3 violations. 52/52 tests passed |
 | 5.3 Money value object | ✅ | `apps/api/src/shared/domain/money.ts` (moved from the planned `packages/money`: the API's tsc `rootDir` cannot compile a sibling TS package; the web app never does money arithmetic). MONEY-01..06 passed (property tests at 10,000 runs; DB round trip at ±(10^19−1)). No-float lint rule; **negative control**: 3 violations reported (interface field, parameter, class field), `qty: number` not flagged |
 | 5.4 Rename tables (ADR-004) | ✅ | Migration `0006_rename_to_directive_names.sql` (4 tables renamed, 8 functions recreated, because PostgreSQL stores function bodies as text). New regression test: no function body references an old table name. 60/60 tests passed |
-| 5.5 Structured logging, request IDs, problem+json, OpenTelemetry | 🟡 Implemented, **tests not executed** | pino via nestjs-pino with redaction; request ID middleware; `/api/v1` prefix; OTel wiring (enabled only with `OTEL_EXPORTER_OTLP_ENDPOINT`; export **not verified**, no collector). Lint, typecheck and arch pass. Tests LOG-01, ERR-01/02 written, **not run** (blocker) |
-| 5.6 Code-first OpenAPI + drift check | 🟡 Implemented, **tests not executed** | `docs/api/openapi.json` generated (15 paths). `npm run openapi:check` passes (it is in `npm run ci`). Tests API-01/02 written, **not run**. Note: @nestjs/swagger emits **OpenAPI 3.0.0**, not 3.1 as API_SPECIFICATION.md said; schemas generated with Zod's `openapi-3.0` target. Doc correction pending |
+| 5.5 Structured logging, request IDs, problem+json, OpenTelemetry | ✅ (OTel export not verified) | pino via nestjs-pino with redaction; request ID middleware; `/api/v1` prefix; OTel wiring (enabled only with `OTEL_EXPORTER_OTLP_ENDPOINT`; export **not verified**, no collector). Lint, typecheck and arch pass. LOG-01, ERR-01, ERR-02 and the /health test **passed in CI run #1** |
+| 5.6 Code-first OpenAPI + drift check | ✅ | `docs/api/openapi.json` generated (15 paths). `npm run openapi:check` passes (it is in `npm run ci`). API-01/02 **passed in CI run #1**. Note: @nestjs/swagger emits **OpenAPI 3.0.0**, not 3.1 as API_SPECIFICATION.md said; schemas generated with Zod's `openapi-3.0` target. Docs corrected |
 | 5.7–5.14 | Not started | |
 
 ## Findings during Phase 5
@@ -48,18 +48,18 @@ _Last updated: 2026-11-27_
 | 2026-11-27 | Phase 5 after step 5.4 (lint, arch, typecheck, vitest) | **60 passed, 0 failed (8 files)** |
 | 2026-11-27 | Phase 5 after step 5.6: lint, arch, typecheck, openapi:check | All pass |
 | 2026-11-27 | Phase 5 after step 5.6: vitest | **Did not start**: rolldown binding blocked by Windows Application Control (see Findings 2). 0 tests executed |
-| — | GitHub Actions CI | Never executed (no remote repository) |
+| 2026-11-27 | GitHub Actions CI run #1 ([45937252818](https://github.com/pinochi02k2-oss/quan-ly-ban-hang/actions/runs/45937252818)), commit `f9996a0`, ubuntu-latest, Node 24, PostgreSQL 16 service | **Passed in 1m19s**: gitleaks no leaks · npm audit 0 vulnerabilities · lint ✔ · arch 0 violations (67 modules) · typecheck ✔ · OpenAPI up to date (compiled CJS app booted) · **66/66 tests passed (9 files)** |
 
 ## Known technical debt / open risks
-- Local test execution is blocked (Findings 2).
-- API_SPECIFICATION.md / ADR-007 say OpenAPI 3.1; the reality is 3.0.0 → docs to correct.
+- Local test execution is blocked (Findings 2); CI is the test runner for now.
+- CI warning: actions/checkout@v4, setup-node@v4 and gitleaks-action@v2 target the deprecated Node.js 20 runtime → upgrade the action versions (to be verified before changing).
 - Static TOTP key (KMS in Phase 10); audit-chain tail truncation not detectable (anchoring in Phase 10).
 - Local machine: no WSL2/Docker; the repository path exceeds the Windows 260-character limit (workaround in place).
 - **The repository lives in a temporary session folder: move it to a permanent location.**
 - No third-party integration exercised against a real sandbox.
 
 ## Founder actions outstanding
-1. Decide how to unblock local tests (options presented 2026-11-27).
-2. Create a remote git repository (also gives a Linux CI where tests run unaffected).
+1. (Optional) Look into the Windows Application Control block for local test runs.
+2. ✅ Remote repository created 2026-11-27.
 3. Hosting decision + Vietnamese counsel (before Phase 10).
 4. Sandbox / partner accounts per IMPLEMENTATION_PLAN "Founder dependencies".

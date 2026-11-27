@@ -1,4 +1,6 @@
 import { Global, Module, type DynamicModule } from '@nestjs/common';
+import { APP_GUARD, APP_INTERCEPTOR } from '@nestjs/core';
+import { Redis } from 'ioredis';
 import type { DestinationStream } from 'pino';
 import { APP_CONFIG, type AppConfig } from './config';
 import { loggingModule } from './shared/infrastructure/observability/logging';
@@ -7,7 +9,13 @@ import { IdentityModule } from './modules/identity/identity.module';
 import { OutboxModule } from './modules/outbox/outbox.module';
 import { PlatformModule } from './modules/platform/platform.module';
 import { Clock, FunctionClock, SystemClock } from './shared/application/clock';
+import { Idempotency, IdempotencyStore } from './shared/application/idempotency';
+import { RateLimiter } from './shared/application/rate-limiter';
+import { PgIdempotencyStore } from './shared/infrastructure/pg-idempotency.store';
+import { IdempotencyInterceptor } from './shared/interface/idempotency.interceptor';
 import { TransactionRunner } from './shared/application/transaction';
+import { MemoryRateLimiter, RedisRateLimiter } from './shared/infrastructure/rate-limiters';
+import { RateLimitGuard } from './shared/interface/rate-limit.guard';
 import { Db } from './shared/infrastructure/db/db';
 
 export interface AppOverrides {
@@ -30,8 +38,19 @@ class SharedModule {
         { provide: Clock, useValue: overrides.clock ? new FunctionClock(overrides.clock) : new SystemClock() },
         Db,
         { provide: TransactionRunner, useExisting: Db },
+        {
+          provide: RateLimiter,
+          inject: [Clock],
+          useFactory: (clock: Clock): RateLimiter =>
+            config.REDIS_URL ? new RedisRateLimiter(new Redis(config.REDIS_URL, { maxRetriesPerRequest: 2 })) : new MemoryRateLimiter(clock),
+        },
+        // Registered before the identity module's AuthGuard, so IP limits apply before any auth work.
+        { provide: APP_GUARD, useClass: RateLimitGuard },
+        { provide: IdempotencyStore, useClass: PgIdempotencyStore },
+        Idempotency,
+        { provide: APP_INTERCEPTOR, useClass: IdempotencyInterceptor },
       ],
-      exports: [APP_CONFIG, Clock, Db, TransactionRunner],
+      exports: [APP_CONFIG, Clock, Db, TransactionRunner, RateLimiter],
     };
   }
 }
