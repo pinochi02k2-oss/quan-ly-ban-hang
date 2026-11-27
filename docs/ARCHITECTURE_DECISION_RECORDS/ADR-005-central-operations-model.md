@@ -31,3 +31,23 @@ New tables: `platform_operators`, `service_authorizations`, `operator_assignment
 
 ## Verification
 The operator cross-tenant suite (OPS-01..08 in TEST_STRATEGY.md) proves each of these is refused: unassigned shop, revoked authorization, expired authorization, out-of-scope action, a dashboard aggregate including an unauthorized shop, direct base-table access with `app.tenant_ids`.
+
+## Refinement — 2026-11-27 (implemented in Phase 5.10; migration 0010)
+Two implementation details differ from the original text. The intent (explicit shop consent, scope ∩ role, per-request evaluation, audit in the shop) is unchanged.
+
+1. **Operators are members of a single platform tenant** (`tenants.kind = 'platform'`), not a separate organization concept.
+   - They log in like any user, reusing sessions, 2FA and audit.
+   - Platform operators are always forced into 2FA (`auth_find_membership`).
+   - To act in a shop they send `X-Tenant-Id`. The guard then calls `auth_operator_access(user, home, target)`, which requires: home tenant = platform, active operator, active assignment in validity, active authorization in validity, and target `kind = 'shop'`.
+2. **No `app.tenant_ids` multi-tenant context.**
+   - `ops_operator_shops()` and `ops_shop_summaries()` are SECURITY DEFINER functions that derive the allowed shops **from the caller (`app.user_id`) alone**, so a bug that passes a wrong tenant list cannot widen access.
+   - Base tables keep single-tenant policies only.
+   - OPS-06 asserts that setting `app.tenant_ids` has no effect.
+
+**Additional decisions:**
+- **Delegable scopes:** a fixed `delegable_scopes` catalog. Owner-level powers (members, roles, settings, integrations, carrier credentials, authorizations) are never delegable.
+- **Operator roles:** `ops_shop_manager`, `ops_cs_agent`, `ops_order_staff`, `ops_finance_reviewer`, `ops_auditor`.
+- **Assignments:** only operations admins (`platform_operators.is_operations_admin`) can create them.
+- **Audit:** every operator request writes an `ops.request` audit record in the shop.
+
+**Verification:** OPS-01..10, passed in CI run #4 (2026-11-27).

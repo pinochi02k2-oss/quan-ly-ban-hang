@@ -21,7 +21,7 @@ Version 1.0 · 2026-11-27 · Directive §17
 Status legend: ✅ exists and passed (date) · 📝 specified, not yet written · phase in brackets.
 
 ### 2.1 Financial / COD — mandatory (FINANCIAL_AND_COD_RULES §11)
-COD-01 … COD-14 📝 [P6]. Plus F-1 … F-8 property tests 📝 [P6]. Plus MONEY-01..05 (allocation without loss, currency mismatch, overflow, string round-trip, no-float lint) 📝 [P5].
+COD-01 … COD-14 📝 [P6]. Plus F-1 … F-8 property tests 📝 [P6]. Plus MONEY-01..06 (allocation without loss, currency mismatch, overflow, string round-trip, algebra, DB numeric round-trip) ✅ CI #1–#4; no-float lint rule verified by negative control.
 
 ### 2.2 Approval — mandatory (ORDER_APPROVAL_WORKFLOW §9)
 APR-01 … APR-10 📝 [P7/P8]. Carrier calls are counted by a spy adapter that asserts **zero requests** for the refusal cases.
@@ -32,28 +32,30 @@ APR-01 … APR-10 📝 [P7/P8]. Carrier calls are counted by a spy adapter that 
 | XT-01 | Generated cross-tenant suite over every route (resource → 404, no leaks, no B-state change) | ✅ 2026-11-27 |
 | XT-02 | Negative control: an injected RLS bypass and an undeclared route are detected | ✅ 2026-11-27 |
 | RLS-01..10 | Role attributes, table classification, zero rows without context, WITH CHECK, secret columns, composite FKs, transaction-local context | ✅ 2026-11-27 |
-| OPS-01 | Operator without an assignment → 404 for that shop | 📝 P5 |
-| OPS-02 | Revoked authorization → refused on the next request | 📝 P5 |
-| OPS-03 | Expired authorization → refused | 📝 P5 |
-| OPS-04 | Action outside the authorized scopes → 403 | 📝 P5 |
-| OPS-05 | Dashboard summary includes only authorized shops | 📝 P5 |
-| OPS-06 | `app.tenant_ids` ignored by base tables | 📝 P5 |
-| OPS-07 | Every operator action and dashboard read is audited in each affected tenant | 📝 P5 |
-| OPS-08 | System administrator has no tenant data access | 📝 P5 |
+| OPS-01 | Operator without an assignment → 404 for that shop | ✅ CI #4 2026-11-27 |
+| OPS-02 | Revoked authorization → refused on the next request | ✅ CI #4 2026-11-27 |
+| OPS-03 | Expired authorization → refused | ✅ CI #4 2026-11-27 |
+| OPS-04 | Action outside the authorized scopes → 403 | ✅ CI #4 2026-11-27 |
+| OPS-05 | Dashboard summary includes only authorized shops | ✅ CI #4 2026-11-27 |
+| OPS-06 | `app.tenant_ids` ignored by base tables | ✅ CI #4 2026-11-27 |
+| OPS-07 | Every operator action and dashboard read is audited in each affected tenant | ✅ CI #4 2026-11-27 |
+| OPS-08 | System administrator has no tenant data access | ✅ CI #4 2026-11-27 |
 | AUTH-01..09 | Login, 2FA enforcement, TOTP replay, refresh rotation/reuse, logout, immediate disable, privilege gain → enrollment, forged/alg-none tokens | ✅ 2026-11-27 |
 | RBAC-01..08 | Catalog parity, system roles, owner-only owner grant, last owner, validation | ✅ 2026-11-27 |
-| RATE-01..03 | Login lockout, MFA attempt limit, webhook rate limit | 📝 P5 |
+| RATE-01..03 | Login lockout, MFA attempt limit, webhook rate limit | ✅ CI #4 2026-11-27 |
+
+Also executed in Phase 5 (all ✅ CI #4): OPS-09 (assignment rules), OPS-10 (operator 2FA), RATE-04 (Redis limiter across instances), IDEM-01..07 (Idempotency-Key), LOG-01, ERR-01/02, API-01/02, SIM-03 (app role cannot change environment), INT-01 (readiness endpoint).
 
 ### 2.4 Audit, outbox, queues
 | ID | Test | Status |
 |---|---|---|
 | AUD-01..07 | Chain, gap-free under concurrency, forged fields ignored, append-only (app and superuser), tamper (edit, delete) detection | ✅ 2026-11-27 |
 | OBX-01..03 | Rollback discards; exactly-once with concurrent relays in the right tenant context; retry → dead letter | ✅ 2026-11-27 |
-| QUE-01 | Relay crash between publish and mark → no duplicate job (BullMQ jobId = event ID) | 📝 P5 |
-| QUE-02 | DLQ after max attempts; audited manual replay | 📝 P5 |
-| QUE-03 | Job re-establishes the tenant context; a payload for tenant B can't touch A | 📝 P5 |
-| QUE-04 | Scheduled job runs once per schedule under multiple workers | 📝 P5 |
-| QUE-05 | Redis loss → jobs rebuilt from the outbox | 📝 P5 |
+| QUE-01 | Relay crash between publish and mark → no duplicate job (BullMQ jobId = event ID) | ✅ CI #4 2026-11-27 |
+| QUE-02 | DLQ after max attempts; audited manual replay | ✅ CI #4 2026-11-27 |
+| QUE-03 | Job re-establishes the tenant context; a payload for tenant B can't touch A | ✅ CI #4 2026-11-27 |
+| QUE-04 | Scheduled job runs once per schedule under multiple workers | ✅ CI #4 2026-11-27 |
+| QUE-05 | Redis loss → jobs rebuilt from the outbox | ✅ CI #4 2026-11-27 |
 
 ### 2.5 Ingestion, orders, export, shipping, automation
 | ID | Test | Phase |
@@ -85,8 +87,8 @@ APR-01 … APR-10 📝 [P7/P8]. Carrier calls are counted by a spy adapter that 
 | RSK-01 | One failed delivery ≠ high risk | P9 |
 | RSK-02 | The score explanation lists its events | P9 |
 | RSK-03 | No automatic fraud label | P9 |
-| SIM-01 | Production boot refuses simulators | P5 |
-| SIM-02 | DB rejects simulated rows in production | P5 |
+| SIM-01 | Production boot refuses simulators | ✅ CI #4 |
+| SIM-02 | DB rejects simulated rows in production | ✅ CI #4 |
 | SIM-03 | Exports show the simulated banner | P7 |
 | BKP-01 | Restore drill: data and audit chain verify after restore | P10 |
 

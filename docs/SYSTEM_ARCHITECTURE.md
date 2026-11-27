@@ -42,7 +42,7 @@ apps/api/src/modules/<module>/
   infrastructure/    repositories/*.ts, adapters/*.ts
   interface/         http/*.controller.ts, dto/*.ts, jobs/*.handler.ts
   <module>.module.ts Nest wiring only
-packages/domain-shared/   Money (packages/money), Result type, DomainEvent base, ids
+apps/api/src/shared/       shared kernel: domain (Money, AuthContext, permissions), application (TransactionRunner, errors, rate limiter, idempotency), infrastructure (Db, security, observability), interface (decorators, problem+json, guards)
 ```
 
 ## 5. Request lifecycle
@@ -87,12 +87,12 @@ Every queue has a dead-letter queue, alerting on its depth, and an audited manua
 |---|---|---|
 | Node.js | 24 LTS (target); 26 on dev machine | |
 | TypeScript | 5.9 | TS 6 evaluated in Phase 5 |
-| NestJS | 12.6.3 | **Phase 0 uses 11.2.12 (legacy) → upgrade in Phase 5** |
+| NestJS | 12.6.3 | upgraded in Phase 5.1 |
 | @nestjs/swagger | 12.1.3 | requires NestJS 12 |
-| Next.js / React | 16.4.6 / 19.3.1 | |
+| Next.js / React | 16.4.6 / 19.3.1 (pinned) | |
 | PostgreSQL | 16 (CI), 19 beta binaries locally | production target 16 or 17 managed |
 | Drizzle ORM | 0.45.4 | 1.0 in RC |
-| BullMQ / ioredis | 6.7.10 / 6.1.0 | |
+| BullMQ / ioredis | 6.7.6 / 5.11.1 (pinned) | chosen ≥ 2 weeks old after the rolldown incident (PROJECT_STATUS) |
 | zod | 4.6.7 | |
 | pino / nestjs-pino | 10.4.0 / 5.3.2 | |
 | OpenTelemetry SDK | 0.301.2 | |

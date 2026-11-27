@@ -1,5 +1,4 @@
 import { randomBytes } from 'node:crypto';
-import { createRequire } from 'node:module';
 import pg from 'pg';
 
 /**
@@ -7,7 +6,6 @@ import pg from 'pg';
  * (password only). Credentials are generated per run and passed to tests via environment variables.
  * Uses the compiled platform provisioning code (admin connection), exactly like the seed CLI.
  */
-const require = createRequire(import.meta.url);
 type Provisioning = {
   createUser: (db: pg.Client, u: { email: string; displayName: string; password: string }) => Promise<string>;
   provisionTenant: (db: pg.Client, t: { slug: string; name: string; ownerUserId: string }) => Promise<string>;
@@ -15,6 +13,7 @@ type Provisioning = {
 };
 
 export default async function globalSetup() {
+  // eslint-disable-next-line @typescript-eslint/no-require-imports -- reason: Playwright loads e2e files as CommonJS; this reuses the compiled API code (CJS) instead of duplicating it.
   const { createUser, provisionTenant, addMember } = require('../../api/dist/modules/tenancy/infrastructure/provisioning.js') as Provisioning;
   const adminUrl = process.env.DATABASE_ADMIN_URL;
   if (!adminUrl) throw new Error('DATABASE_ADMIN_URL is required for e2e');

@@ -1,7 +1,6 @@
-import { createRequire } from 'node:module';
 import { expect, test, type Page } from '@playwright/test';
 
-const require = createRequire(import.meta.url);
+// eslint-disable-next-line @typescript-eslint/no-require-imports -- reason: Playwright loads e2e files as CommonJS; this reuses the compiled API code (CJS) instead of duplicating it.
 const { totp, base32Decode } = require('../../api/dist/shared/infrastructure/security/totp.js') as {
   totp: (secret: Buffer, nowMs: number) => string;
   base32Decode: (s: string) => Buffer;
