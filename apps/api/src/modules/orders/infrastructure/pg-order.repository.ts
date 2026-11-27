@@ -4,6 +4,7 @@ import { Money } from '../../../shared/domain/money';
 import { conflict } from '../../../shared/application/errors';
 import type { Tx } from '../../../shared/application/transaction';
 import { execute, queryMany, queryOne } from '../../../shared/infrastructure/db/sql';
+import type { FinancialSummary, LedgerTransaction } from '../../payments/application/order-financials';
 import { OrderRepository, type ItemRow, type ItemStatus, type NewItemRow, type NewOrderRow, type OrderRow, type OrderSource, type OrderStatus, type ShipAddressSnapshot } from '../application/ports';
 
 const orderRow = z
@@ -42,6 +43,21 @@ const itemRow = z
     status: z.enum(['ACTIVE', 'WAITLISTED', 'REMOVED']),
   })
   .transform((r): ItemRow => ({ ...r, unitPrice: Money.parse(r.unitPrice), lineDiscount: Money.parse(r.lineDiscount) }));
+
+const ledgerRow = z
+  .object({
+    id: z.string(),
+    orderId: z.string(),
+    type: z.enum(['PAYMENT', 'REFUND', 'REVERSAL', 'CHARGEBACK', 'TRANSFER_IN', 'TRANSFER_OUT']),
+    purpose: z.enum(['DEPOSIT', 'BALANCE', 'FULL', 'OTHER']),
+    status: z.enum(['PENDING', 'VERIFIED', 'FAILED', 'REJECTED', 'DISPUTED']),
+    reconciliationStatus: z.enum(['UNRECONCILED', 'MATCHED', 'MISMATCH', 'MANUALLY_CONFIRMED']),
+    amount: z.string(),
+    method: z.string(),
+    providerRef: z.string().nullable(),
+    occurredAt: z.date(),
+  })
+  .transform((r): LedgerTransaction & { orderId: string } => ({ ...r, amount: Money.parse(r.amount) }));
 
 const ORDER_SELECT = `SELECT id, customer_id AS "customerId", livestream_id AS "livestreamId", source, source_ref AS "sourceRef", status,
   ship_address_id AS "shipAddressId", ship_address_enc AS "shipAddressEnc", shipping_fee::text AS "shippingFee",
@@ -195,5 +211,43 @@ export class PgOrderRepository extends OrderRepository {
 
   async releaseReservation(tx: Tx, reservationId: string): Promise<void> {
     await execute(tx, "UPDATE stock_reservations SET status = 'RELEASED', released_at = now() WHERE id = $1 AND status = 'RESERVED'", [reservationId]);
+  }
+
+  async ledgerFor(tx: Tx, orderIds: string[]): Promise<(LedgerTransaction & { orderId: string })[]> {
+    if (orderIds.length === 0) return [];
+    return queryMany(
+      tx,
+      ledgerRow,
+      `SELECT id, order_id AS "orderId", type, purpose, status, reconciliation_status AS "reconciliationStatus", amount::text AS amount,
+              method, provider_transaction_ref AS "providerRef", occurred_at AS "occurredAt"
+         FROM payment_transactions WHERE order_id = ANY($1) ORDER BY occurred_at, id`,
+      [orderIds],
+    );
+  }
+
+  async saveSummary(tx: Tx, tenantId: string, orderId: string, s: FinancialSummary): Promise<void> {
+    await execute(
+      tx,
+      `INSERT INTO order_payment_summaries (tenant_id, order_id, calc_version, merchandise_total, net_verified_paid, outstanding_merchandise,
+                                            final_cod, payment_status, blocks_submission, reason_codes, input_hash, computed_at)
+       VALUES ($1, $2, $3, $4::numeric, $5::numeric, $6::numeric, $7::numeric, $8, $9, $10, $11, now())
+       ON CONFLICT (tenant_id, order_id) DO UPDATE SET calc_version = EXCLUDED.calc_version, merchandise_total = EXCLUDED.merchandise_total,
+         net_verified_paid = EXCLUDED.net_verified_paid, outstanding_merchandise = EXCLUDED.outstanding_merchandise, final_cod = EXCLUDED.final_cod,
+         payment_status = EXCLUDED.payment_status, blocks_submission = EXCLUDED.blocks_submission, reason_codes = EXCLUDED.reason_codes,
+         input_hash = EXCLUDED.input_hash, computed_at = now()`,
+      [
+        tenantId,
+        orderId,
+        s.calcVersion,
+        s.merchandiseTotal.toString(),
+        s.netVerifiedPaid.toString(),
+        s.outstandingMerchandise.toString(),
+        s.finalCod.toString(),
+        s.paymentStatus,
+        s.blocksSubmission,
+        s.reasonCodes,
+        s.inputHash,
+      ],
+    );
   }
 }

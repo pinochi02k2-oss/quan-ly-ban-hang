@@ -25,6 +25,6 @@ import { OrdersController } from './interface/http/orders.controller';
     ConfirmOrder,
     CancelOrder,
   ],
-  exports: [OrderRepository],
+  exports: [OrderRepository, OrderService],
 })
 export class OrdersModule {}

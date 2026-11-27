@@ -74,15 +74,15 @@ Code catalog (excerpt):
 | GET/POST | /orders (POST: IK; 201 created, 200 = existing order for the same source + sourceRef) · GET /orders/:id · PATCH /orders/:id (If-Match) | orders.read / orders.manage |
 | POST/PATCH | POST /orders/:id/items · PATCH /order-items/:id · POST /order-items/:id/remove — If-Match = the **order** version; 409 INSUFFICIENT_STOCK, COMMENT_ALREADY_ORDERED | orders.manage |
 | POST | /orders/:id/confirm (409 ORDER_NOT_CONFIRMABLE with reasons) · /orders/:id/cancel (releases stock) — If-Match | orders.manage |
-| GET | /orders/:id/financial-summary | payments.read — the calculator output with reason codes |
+| GET | /orders/:id/financial-summary | payments.read — the calculator output with reason codes, counted and ignored transactions |
+| POST/GET | /orders/:id/payments (POST: IK; PENDING; 409 DUPLICATE_PROVIDER_REF) | payments.record / payments.read |
+| POST | /payments/:id/verify (evidenceRef required → VERIFIED + MANUALLY_CONFIRMED; 403 SEPARATION_OF_DUTIES) · /payments/:id/reject | payments.verify |
+| POST | /payments/:id/refunds (IK; REFUND or REVERSAL; 409 PAYMENT_NOT_COUNTED, REFUND_EXCEEDS_PAYMENT) | payments.reverse |
 
 ### Payments & reconciliation [P6]
 | Method | Path | P |
 |---|---|---|
-| POST | /orders/:id/payments | payments.record, IK |
-| POST | /payments/:id/verify · /reject · /dispute | payments.verify (SoD) |
-| POST | /payments/:id/refunds | payments.reverse, IK |
-| POST | /payments/:id/reversals | payments.reverse, IK |
+| — | Recording, verify/reject and refunds: see *Catalog, customers, orders* above (✅ 6.6). Reversals use /payments/:id/refunds with type REVERSAL; /payments/:id/dispute comes with reconciliation (6.8) | — |
 | GET | /orders/:id/vietqr | payments.read |
 | POST | /reconciliation/runs (upload statement) · GET /reconciliation/runs/:id | reconciliation.manage, IK |
 

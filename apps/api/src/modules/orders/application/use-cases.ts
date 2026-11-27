@@ -21,6 +21,7 @@ async function finish(
 ): Promise<OrderView> {
   // Computing the view also runs the financial calculator, which rejects inconsistent money
   // (e.g. an order discount above the subtotal) and so rolls the whole change back.
+  await deps.service.refresh(tx, auth, orderId);
   const view = await deps.service.view(tx, auth, orderId);
   if (!view) throw notFound();
   await deps.audit.record(tx, { tenantId: auth.tenantId, actorUserId: auth.userId, action, entityType: 'order', entityId: orderId, data });
@@ -263,15 +264,17 @@ export class CancelOrder {
     private readonly outbox: Outbox,
   ) {}
 
-  /**
-   * Cancels and returns every reserved unit to stock. Step 6.6 adds the money rule: an order with
-   * counted payments needs a refund decision first (FR-ORD-4).
-   */
+  /** Cancels and returns every reserved unit to stock. Refused while the order holds money (FR-ORD-4). */
   execute(auth: AuthContext, id: string, expectedVersion: number, reason: string): Promise<OrderView> {
     return this.tx.inTenant(auth, async (t) => {
       const o = await this.service.lockForChange(t, id, expectedVersion);
       if (!o) throw notFound();
       const items = await this.orders.itemsFor(t, [id]);
+      // FR-ORD-4: money received (or waiting for verification) must be refunded or rejected first.
+      const money = this.service.summarize(o, items, await this.orders.ledgerFor(t, [id]));
+      if (money.netVerifiedPaid.isPositive() || money.pendingAmount.isPositive() || money.paymentStatus === 'REFUND_PENDING') {
+        throw conflict('ORDER_HAS_PAYMENTS', { netVerifiedPaid: money.netVerifiedPaid.toString(), pendingAmount: money.pendingAmount.toString() });
+      }
       for (const item of items.filter((i) => i.status === 'ACTIVE')) await this.service.release(t, item);
       if (!(await this.orders.updateOrder(t, id, expectedVersion, { status: 'CANCELLED', cancelReason: reason }))) throw versionConflict();
       return finish(t, auth, { audit: this.audit, outbox: this.outbox, service: this.service }, id, 'order.cancelled', 'order.cancelled', { reason, releasedItems: items.filter((i) => i.status === 'ACTIVE').length });

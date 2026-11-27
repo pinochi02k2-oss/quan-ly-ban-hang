@@ -71,6 +71,16 @@ Also executed in Phase 5 (all ✅ CI #4): OPS-09 (assignment rules), OPS-10 (ope
 | CUS-08 | One default address; archive clears it; If-Match; location change resets validation | P6 (6.2) |
 | CUS-09 | Detail read audited; phone update re-encrypts; stale version 412; phone can be cleared | P6 (6.2) |
 | CUS-10 | Ciphertext copied into another shop fails closed (no data returned) | P6 (6.2) |
+| PAY-01 | Recorded payment is PENDING and never reduces COD; projection stored (COD-04) | P6 (6.6) |
+| PAY-02 | Deposit → remaining balance; fully paid → 0; unpaid → full, through the API (COD-01..03) | P6 (6.6) |
+| PAY-03 | Separation of duties in the use case and in the database (L-4) | P6 (6.6) |
+| PAY-04 | Provider reference once per shop (L-2, COD-05) | P6 (6.6) |
+| PAY-05 | Refund pending blocks; verified refund (COD-07); reversal to zero (COD-06); cap in use case and trigger (L-7) | P6 (6.6) |
+| PAY-06 | Ledger append-only: immutable facts, forward-only status, events, no DELETE (L-1) | P6 (6.6) |
+| PAY-07 | Rejected payment ignored; overpayment flagged (COD-08) | P6 (6.6) |
+| PAY-08 | An order holding money cannot be cancelled (FR-ORD-4) | P6 (6.6) |
+| PAY-09 | Idempotency-Key required and replayed (L-3); money input validation | P6 (6.6) |
+| PAY-10 | Summary lists counted and ignored transactions with reasons | P6 (6.6) |
 | CMT-01 | Duplicate webhook/comment event → one record | P6 |
 | CMT-02 | Ordering uses the platform timestamp, not arrival | P6 |
 | CMT-03 | An edited comment does not create a second order | P6 |

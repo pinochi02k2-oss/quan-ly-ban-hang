@@ -1,5 +1,6 @@
 import type { Money } from '../../../shared/domain/money';
 import type { Tx } from '../../../shared/application/transaction';
+import type { FinancialSummary, LedgerTransaction } from '../../payments/application/order-financials';
 
 export type OrderStatus = 'DRAFT' | 'CONFIRMED' | 'CANCELLED';
 export type OrderSource = 'MANUAL' | 'COMMENT' | 'REVIEW';
@@ -105,4 +106,9 @@ export abstract class OrderRepository {
   abstract createReservation(tx: Tx, p: { tenantId: string; variantId: string; itemId: string; quantity: number }): Promise<void>;
   abstract setReservationQuantity(tx: Tx, reservationId: string, quantity: number): Promise<void>;
   abstract releaseReservation(tx: Tx, reservationId: string): Promise<void>;
+
+  /** The payment ledger of the given orders (all statuses), as calculator input. Read-only here. */
+  abstract ledgerFor(tx: Tx, orderIds: string[]): Promise<(LedgerTransaction & { orderId: string })[]>;
+  /** Upserts the order_payment_summaries projection (FINANCIAL §4). */
+  abstract saveSummary(tx: Tx, tenantId: string, orderId: string, s: FinancialSummary): Promise<void>;
 }

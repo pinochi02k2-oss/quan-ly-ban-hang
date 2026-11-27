@@ -19,6 +19,11 @@ const handlers: OutboxHandlers = {
   'order.changed': () => Promise.resolve(),
   'order.confirmed': () => Promise.resolve(),
   'order.cancelled': () => Promise.resolve(),
+  // Phase 7: a ledger change marks affected export/approval versions stale (COD-12).
+  'payment.recorded': () => Promise.resolve(),
+  'payment.verified': () => Promise.resolve(),
+  'payment.rejected': () => Promise.resolve(),
+  'payment.refund_recorded': () => Promise.resolve(),
 };
 
 async function main() {

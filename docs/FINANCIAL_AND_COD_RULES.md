@@ -43,6 +43,14 @@ Required fields (directive §8.2):
 - **L-6 (merging and splitting orders):** money moves between orders only as a TRANSFER_OUT on the source plus a TRANSFER_IN on the target, created in one transaction with a shared `transfer_group_id`. Changing a transaction's `order_id` is never allowed.
 - **L-7 (refunds):** a refund is a new REFUND row, linked to its original payment (`refunds.original_transaction_id`), with its own lifecycle. A refund can never exceed that payment's counted amount minus earlier refunds.
 
+**Implementation notes (6.6, 2026-11-27):**
+- L-1 is enforced by a database trigger: the recorded facts cannot change, and status may only move PENDING → VERIFIED/REJECTED/FAILED, VERIFIED → DISPUTED, DISPUTED → VERIFIED/REJECTED.
+- L-4 is a CHECK constraint (`verified_by ≠ recorded_by`) as well as a use-case rule.
+- L-7: refunds and reversals are ledger rows with `original_transaction_id`. Only a counted PAYMENT can be undone, and the sum of non-rejected undos never exceeds it (trigger + use case). Pending refunds count against the cap.
+- MATCHED is set only by statement reconciliation (6.8). Manual verification always gives MANUALLY_CONFIRMED and requires `evidence_ref`.
+- L-6 transfers are not built yet; they come with order merge/split. The columns and CHECKs (`transfer_group_id`) are already in place.
+- Cancelling an order that holds counted or pending money is refused with `ORDER_HAS_PAYMENTS` (FR-ORD-4).
+
 ## 4. Payment status derivation
 Payment status is **derived only**. It is stored in `order_payment_summaries` as a projection and is never user-editable. Evaluate top to bottom; the first match wins:
 

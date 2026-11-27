@@ -66,10 +66,10 @@ Status: ✅ exists (Phase 0) · 🔁 rename (ADR-004) · 🆕 to create (phase n
 |---|---|---|---|
 | orders | T | customer_id, livestream_id (FK added in 6.4), source MANUAL/COMMENT/REVIEW + source_ref UNIQUE per tenant (idempotent creation), status DRAFT/CONFIRMED/CANCELLED, ship_address_enc (frozen encrypted snapshot) + clear province/ward codes + phone HMAC, shipping_fee, order_discount, notes, exception_codes text[], cancel_reason/cancelled_at, version | ✅ 0014 |
 | order_items | T | order_id, variant_id, sku + product_name snapshots, quantity 1..10000, unit_price numeric(19,0) (copied from the variant, never from the client), line_discount ≤ qty×price, source_comment_id UNIQUE per tenant (🔒 one comment → one item), status ACTIVE/WAITLISTED/REMOVED | ✅ 0014 |
-| payment_transactions | T (row immutable; projection columns updated only by function) | see FINANCIAL §3; UNIQUE(tenant_id, provider, provider_transaction_ref) WHERE ref IS NOT NULL; amount > 0 | 🆕 P6 |
-| payment_transaction_events | T **AO** | transaction_id, from/to status, from/to reconciliation, actor, reason, evidence_file_id | 🆕 P6 |
-| refunds | T | original_transaction_id, refund_transaction_id, amount, reason; CHECK Σ refunds ≤ counted original (trigger) | 🆕 P6 |
-| order_payment_summaries | T | order_id PK, all FinancialSummary fields, calc_version, input_hash, computed_at (projection rebuilt by the calculator) | 🆕 P6 |
+| payment_transactions | T (facts immutable — trigger `payment_transactions_guard`; only status/reconciliation/verification/evidence change, along allowed transitions; no DELETE) | see FINANCIAL §3; UNIQUE(tenant_id, provider, provider_transaction_ref) WHERE ref IS NOT NULL; amount > 0; CHECK verified_by ≠ recorded_by; refunds/reversals carry `original_transaction_id`, capped by trigger `payment_transactions_refund_cap` | ✅ 0015 |
+| payment_transaction_events | T **AO** | transaction_id, from/to status, from/to reconciliation, actor, reason, evidence_ref (text until the files table exists) | ✅ 0015 |
+| ~~refunds~~ | — | **Folded into `payment_transactions.original_transaction_id`** (6.6): a refund is itself a ledger row, so a separate link table added nothing; the cap Σ undo ≤ original is the refund-cap trigger | ✅ 0015 (changed) |
+| order_payment_summaries | T | (tenant_id, order_id) PK, merchandise_total, net_verified_paid, outstanding_merchandise, final_cod, payment_status, blocks_submission, reason_codes, calc_version, input_hash, computed_at — rebuilt by `OrderService.refresh` in the same transaction as every order or ledger change | ✅ 0015 |
 | reconciliation_runs / reconciliation_items | T | source (BANK_STATEMENT, PROVIDER, CARRIER_REMITTANCE), file checksum, match status | 🆕 P6/P8 |
 | automation_policies | T | key, version, value jsonb (Zod-validated), active_from, approved_by; UNIQUE(tenant_id, key, version) | 🆕 P6 |
 
