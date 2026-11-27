@@ -128,8 +128,8 @@ Also executed in Phase 5 (all ✅ CI #4): OPS-09 (assignment rules), OPS-10 (ope
 | ORD-02 | An order edit invalidates the affected export version | P6 |
 | CON-01..05 | Consolidation: late arrival wins stock back by platform time, once per livestream; CONFIRMED keeps stock; needs ENDED + manual runs; pending comments processed; summaries refreshed | ✅ CI #29 |
 | EXP-01..12 | See EXCEL_EXPORT_SPECIFICATION §8 | P7 |
-| ADDR-01..04 | Valid / needs review / invalid / carrier mapping missing (pure rules) | P7 (7.2) |
-| ADDR-05..08 | Bundled dataset (34 / 3,321, NOT_VERIFIED); real orders validated and logged; per-carrier mapping; reference data read-only, logs append-only | P7 (7.2) |
+| ADDR-01..04 | Valid / needs review / invalid / carrier mapping missing (pure rules) | ✅ CI #33 |
+| ADDR-05..08 | Bundled dataset (34 / 3,321, NOT_VERIFIED); real orders validated and logged; per-carrier mapping; reference data read-only, logs append-only | ✅ CI #33 |
 | SHP-01 | Timeout → UNKNOWN → lookup → no duplicate | P8 |
 | SHP-02 | 5xx retry only when retryable | P8 |
 | SHP-03 | Malformed response → UNKNOWN | P8 |
