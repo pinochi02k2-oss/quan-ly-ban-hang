@@ -14,7 +14,7 @@ Status: **presented for founder acceptance.** Acceptance criteria: [IMPLEMENTATI
 | 7.6 Approval gate | Requests, append-only decisions and items, invalidations. V-1..V-9 in one transaction with the same lock order as invalidation. SoD-2 with an owner-approved waiver. A DB trigger refuses a decision unless the version is current, pending and has the same hash | ✅ | APR-02/07/09/10 (basis), V-9, SoD-2, CI #45 |
 | 7.7 Approval UI | Inbox with status filters; read-only snapshot review; totals and eligibility from the API; File A/B with SHA-256; approve all / selected / reject the version; decision and history | ✅ · no version diff yet | E2E-04/05, FMT-01/02, NAV-03, CI #47 |
 | 7.8 Notifications | In-app notifications from the approval events (once per event and recipient); unread badge; inbox | ✅ · in-app only (no email) | NTF-01/02, E2E-04, CI #49 |
-| Gate | Live end → approval demo with simulated data clearly marked | ✅ (see §2) | E2E-04 on a simulated channel |
+| Gate | Live end → approval demo with simulated data clearly marked | ✅ (see §2) | E2E-04 on a simulated channel, CI #52 |
 
 ## 2. Acceptance criteria (IMPLEMENTATION_PLAN §Phase 7)
 | Criterion | Result |
@@ -62,7 +62,7 @@ Status: **presented for founder acceptance.** Acceptance criteria: [IMPLEMENTATI
 | #47 | `6a7725d` | ✅ 292 + 5, 5 E2E, mutation 95.01 % | 7.7 (E2E-04/05 confirmed in the job log) |
 | #49 | `4ffce34` | ✅ 294 + 5, 5 E2E, mutation 95.01 % | 7.8 |
 | #51 | `176a449` | ❌ E2E 4/5 (verify ✅ 295 + 5, mutation ✅) | Report commit. My gate-demo change asked for a simulated **MANUAL** account, which the API correctly refuses (`MANUAL_ACCOUNTS_ARE_REAL`) |
-| #52 | see PROJECT_STATUS | | The demo uses a simulated FACEBOOK_PAGE account |
+| #52 | `2d9ae49` | ✅ **295 + 5, 5 E2E, mutation 94.78 %** | Gate run. The demo uses a simulated FACEBOOK_PAGE account; E2E-04 asserts the banner. APR-08 and the REC-02 fix are included. [run 46048902376](https://github.com/pinochi02k2-oss/quan-ly-ban-hang/actions/runs/46048902376) |
 
 Status-only commits (#32, #36, #39, #43, #46, #48, #50) were green, except #34, which is listed above. The mutation score moves between 94.78 % and 95.01 % from run to run: one mutant sometimes times out, and a timeout counts as killed. Either value is above the 90 % gate.
 
