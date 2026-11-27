@@ -10,6 +10,7 @@ const GLOBAL_TABLES = [
   'admin_unit_datasets',
   'admin_wards',
   'carrier_area_mappings',
+  'carrier_templates',
   'delegable_scopes',
   'deployment_environment',
   'operator_role_permissions',

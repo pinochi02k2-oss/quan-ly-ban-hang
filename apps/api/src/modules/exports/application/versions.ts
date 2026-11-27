@@ -46,6 +46,11 @@ export class VersionService {
     private readonly outbox: Outbox,
   ) {}
 
+  /** The frozen items of a version with their sealed rows opened (for File A/B and the API view). */
+  async openItems(tx: Tx, tenantId: string, versionId: string): Promise<OpenedItem[]> {
+    return (await this.repo.itemsOf(tx, versionId)).map(({ rowEnc, ...i }) => ({ ...i, row: frozenRow.parse(JSON.parse(this.pii.open(tenantId, 'export.row', rowEnc))) }));
+  }
+
   async liveHash(tx: Tx, actor: Actor, livestreamId: string): Promise<string> {
     return contentHash(await this.builder.build(tx, actor, livestreamId));
   }
@@ -190,8 +195,10 @@ export class RegenerateVersion {
   }
 }
 
+export type OpenedItem = Omit<StoredItem, 'rowEnc'> & { row: FrozenRow };
+
 export interface VersionView extends VersionRow {
-  items: (Omit<StoredItem, 'rowEnc'> & { row: FrozenRow })[];
+  items: OpenedItem[];
   events: VersionEventRow[];
 }
 
@@ -201,7 +208,6 @@ export class ReadExports {
     private readonly tx: TransactionRunner,
     private readonly repo: ExportRepository,
     private readonly versions: VersionService,
-    private readonly pii: PiiCipher,
   ) {}
 
   /** 404 for a livestream that is not this shop's (found by the cross-tenant suite: an empty 200 revealed existence). */
@@ -224,8 +230,7 @@ export class ReadExports {
     return this.tx.inTenant(auth, async (t) => {
       const v = await this.repo.getVersion(t, id);
       if (!v) throw notFound();
-      const items = (await this.repo.itemsOf(t, id)).map(({ rowEnc, ...i }) => ({ ...i, row: frozenRow.parse(JSON.parse(this.pii.open(auth.tenantId, 'export.row', rowEnc))) }));
-      return { ...v, items, events: await this.repo.eventsOf(t, id) };
+      return { ...v, items: await this.versions.openItems(t, auth.tenantId, id), events: await this.repo.eventsOf(t, id) };
     });
   }
 

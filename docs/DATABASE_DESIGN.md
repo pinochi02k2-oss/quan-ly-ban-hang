@@ -133,7 +133,9 @@ Status: ✅ exists (Phase 0) · 🔁 rename (ADR-004) · 🆕 to create (phase n
 | order_export_versions | T (facts immutable by trigger; status along ORDER_APPROVAL §3.1 only) | batch_id, version_no, status, content_hash, calc_version, order_count, order_ids uuid[], is_simulated (SIM-02 guard), generated_by | ✅ 0022 |
 | order_export_version_events | T **AO** | version_id, from/to status, reason, actor | ✅ 0022 |
 | order_export_items | T **AO** (no UPDATE/DELETE grant) | version_id, position, order_id, order_version, order_ref, frozen money (merchandise, deposits, net paid, outstanding, final_cod numeric(19,0)), payment_status, blocks_submission, calc_version, address_result, exception_codes, reason_codes, row_enc (EXCEL §3 row sealed: PII field `export.row`), item_hash | ✅ 0022 |
-| export_files | T **AO** | version_id, kind, carrier_code, template_id/version, storage_key, sha256, byte_size | 🆕 P7 |
+| export_files | T **AO** (no UPDATE/DELETE grant) | version_id, kind (SHOP_SUMMARY/CARRIER_IMPORT), carrier_code, template_id/version, storage_key, sha256, byte_size, row_count, excluded_count; one per (version, kind, carrier) | ✅ 0023 |
+| stored_files | T **AO** (no UPDATE/DELETE grant) | storage_key `t/{tenant}/…` (PK with tenant), content bytea, sha256, byte_size; interim store behind `FileStore` until an object store exists | ✅ 0023 |
+| carrier_templates | G (SELECT only) | (template_id, version) PK, carrier_code, definition jsonb (sheetName, codMax, columns), readiness, source; seeded GENERIC_CARRIER v1 (NOT_VERIFIED) | ✅ 0023 |
 | carrier_templates | G (platform-published) + T overrides | carrier_code, schema_version, definition jsonb, published_at | 🆕 P7 |
 | admin_unit_datasets / admin_provinces / admin_wards | G | versioned post-2025 dataset (34 provinces, 3,321 wards in vnpd-v5.2.0), source, licence, SHA-256, readiness NOT_VERIFIED/VERIFIED, one active; loaded by `npm run db:load-admin-units`; read-only for lsc_app | ✅ 0021 |
 | carrier_area_mappings | G | carrier_code, dataset_version, ward_code → carrier ids, verified; empty until a carrier mapping is obtained (Phase 8) | ✅ 0021 |

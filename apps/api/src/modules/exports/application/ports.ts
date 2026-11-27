@@ -1,4 +1,5 @@
 import type { Tx } from '../../../shared/application/transaction';
+import type { CarrierTemplate, ExportContext } from '../domain/workbooks';
 
 export type VersionStatus =
   | 'GENERATED'
@@ -88,4 +89,39 @@ export abstract class ExportRepository {
   /** RLS-scoped existence check: another shop's livestream does not exist here. */
   abstract livestreamExists(tx: Tx, livestreamId: string): Promise<boolean>;
   abstract livestreamIsSimulated(tx: Tx, livestreamId: string): Promise<boolean>;
+
+  // 7.5: files of a version.
+  /** Shop name and livestream title/time for the header block. */
+  abstract headerFacts(tx: Tx, livestreamId: string): Promise<Pick<ExportContext, 'shopName' | 'livestreamTitle' | 'livestreamStartedAt'>>;
+  /** The latest version of every published carrier template. */
+  abstract carrierTemplates(tx: Tx): Promise<CarrierTemplate[]>;
+  abstract insertFile(tx: Tx, f: Omit<ExportFileRow, 'id' | 'generatedAt'> & { tenantId: string }): Promise<string>;
+  abstract filesOf(tx: Tx, versionId: string): Promise<ExportFileRow[]>;
+  abstract getFile(tx: Tx, id: string): Promise<ExportFileRow | undefined>;
+}
+
+export type ExportFileKind = 'SHOP_SUMMARY' | 'CARRIER_IMPORT';
+
+export interface ExportFileRow {
+  id: string;
+  versionId: string;
+  kind: ExportFileKind;
+  carrierCode: string | null;
+  templateId: string | null;
+  templateVersion: number | null;
+  storageKey: string;
+  sha256: string;
+  byteSize: number;
+  rowCount: number;
+  excludedCount: number;
+  generatedAt: Date;
+}
+
+/**
+ * Bytes of generated files under a tenant-prefixed key (EXCEL §5). Write-once: putting an existing key
+ * is refused. The Pg adapter keeps bytes in `stored_files`; an object-store adapter can replace it.
+ */
+export abstract class FileStore {
+  abstract put(tx: Tx, tenantId: string, key: string, bytes: Buffer): Promise<{ sha256: string; byteSize: number }>;
+  abstract get(tx: Tx, key: string): Promise<Buffer | undefined>;
 }

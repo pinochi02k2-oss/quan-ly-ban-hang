@@ -2,7 +2,8 @@ import { Injectable } from '@nestjs/common';
 import { z } from 'zod';
 import type { Tx } from '../../../shared/application/transaction';
 import { execute, queryMany, queryOne } from '../../../shared/infrastructure/db/sql';
-import { ExportRepository, LIVE_STATUSES, type BatchRow, type StoredItem, type VersionEventRow, type VersionRow, type VersionStatus } from '../application/ports';
+import { ExportRepository, LIVE_STATUSES, type BatchRow, type ExportFileRow, type StoredItem, type VersionEventRow, type VersionRow, type VersionStatus } from '../application/ports';
+import type { CarrierTemplate, ExportContext } from '../domain/workbooks';
 
 const status = z.enum(['GENERATED', 'PENDING_APPROVAL', 'APPROVED', 'PARTIALLY_APPROVED', 'REJECTED', 'SUBMITTING', 'SUBMITTED', 'PARTIALLY_SUBMITTED', 'STALE', 'SUPERSEDED']);
 const batchRow: z.ZodType<BatchRow> = z.object({ id: z.string(), livestreamId: z.string(), runId: z.string(), currentVersionId: z.string().nullable(), createdAt: z.date() });
@@ -50,6 +51,31 @@ const ITEM_SELECT = `SELECT id, position, order_id AS "orderId", order_version A
   address_result AS "addressResult", exception_codes AS "exceptionCodes", reason_codes AS "reasonCodes", row_enc AS "rowEnc", item_hash AS "itemHash"
   FROM order_export_items`;
 const idRow = z.object({ id: z.string() });
+
+const CARRIER_FIELDS = ['orderRef', 'customerName', 'phone', 'addressLine', 'wardName', 'provinceName', 'productsText', 'totalQuantity', 'finalCod', 'merchandiseTotal', 'deliveryNotes'] as const;
+/** carrier_templates.definition, validated: a malformed published template fails loudly, never silently. */
+const definition = z.object({
+  sheetName: z.string().min(1).max(31),
+  codMax: z.string().regex(/^\d{1,19}$/),
+  columns: z.array(z.object({ header: z.string().min(1), field: z.enum(CARRIER_FIELDS), required: z.boolean(), maxLength: z.number().int().positive().optional() })).min(1),
+});
+const templateRow = z.object({ templateId: z.string(), version: z.number().int(), carrierCode: z.string(), readiness: z.enum(['NOT_VERIFIED', 'VERIFIED']), definition: z.unknown() });
+const fileRow: z.ZodType<ExportFileRow> = z.object({
+  id: z.string(),
+  versionId: z.string(),
+  kind: z.enum(['SHOP_SUMMARY', 'CARRIER_IMPORT']),
+  carrierCode: z.string().nullable(),
+  templateId: z.string().nullable(),
+  templateVersion: z.number().int().nullable(),
+  storageKey: z.string(),
+  sha256: z.string(),
+  byteSize: z.number().int(),
+  rowCount: z.number().int(),
+  excludedCount: z.number().int(),
+  generatedAt: z.date(),
+});
+const FILE_SELECT = `SELECT id, version_id AS "versionId", kind, carrier_code AS "carrierCode", template_id AS "templateId", template_version AS "templateVersion",
+  storage_key AS "storageKey", sha256, byte_size AS "byteSize", row_count AS "rowCount", excluded_count AS "excludedCount", generated_at AS "generatedAt" FROM export_files`;
 
 @Injectable()
 export class PgExportRepository extends ExportRepository {
@@ -189,5 +215,49 @@ export class PgExportRepository extends ExportRepository {
       (await queryOne(tx, z.object({ s: z.boolean() }), 'SELECT s.is_simulated AS s FROM livestreams l JOIN social_accounts s ON s.tenant_id = l.tenant_id AND s.id = l.social_account_id WHERE l.id = $1', [livestreamId]))
         ?.s ?? false
     );
+  }
+
+  async headerFacts(tx: Tx, livestreamId: string): Promise<Pick<ExportContext, 'shopName' | 'livestreamTitle' | 'livestreamStartedAt'>> {
+    const r = await queryOne(
+      tx,
+      z.object({ shopName: z.string(), livestreamTitle: z.string(), livestreamStartedAt: z.date().nullable() }),
+      'SELECT t.name AS "shopName", l.title AS "livestreamTitle", l.started_at AS "livestreamStartedAt" FROM livestreams l JOIN tenants t ON t.id = l.tenant_id WHERE l.id = $1',
+      [livestreamId],
+    );
+    if (!r) throw new Error('livestream not found for export header');
+    return r;
+  }
+
+  async carrierTemplates(tx: Tx): Promise<CarrierTemplate[]> {
+    const rows = await queryMany(
+      tx,
+      templateRow,
+      `SELECT DISTINCT ON (template_id) template_id AS "templateId", version, carrier_code AS "carrierCode", readiness, definition
+         FROM carrier_templates ORDER BY template_id, version DESC`,
+    );
+    return rows.map((r) => {
+      const d = definition.parse(r.definition);
+      return { templateId: r.templateId, version: r.version, carrierCode: r.carrierCode, readiness: r.readiness, sheetName: d.sheetName, codMax: d.codMax, columns: d.columns };
+    });
+  }
+
+  async insertFile(tx: Tx, f: Omit<ExportFileRow, 'id' | 'generatedAt'> & { tenantId: string }): Promise<string> {
+    const r = await queryOne(
+      tx,
+      idRow,
+      `INSERT INTO export_files (tenant_id, version_id, kind, carrier_code, template_id, template_version, storage_key, sha256, byte_size, row_count, excluded_count)
+       VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11) RETURNING id`,
+      [f.tenantId, f.versionId, f.kind, f.carrierCode, f.templateId, f.templateVersion, f.storageKey, f.sha256, f.byteSize, f.rowCount, f.excludedCount],
+    );
+    if (!r) throw new Error('file insert returned no id');
+    return r.id;
+  }
+
+  filesOf(tx: Tx, versionId: string): Promise<ExportFileRow[]> {
+    return queryMany(tx, fileRow, `${FILE_SELECT} WHERE version_id = $1 ORDER BY kind DESC, carrier_code NULLS FIRST`, [versionId]);
+  }
+
+  getFile(tx: Tx, id: string): Promise<ExportFileRow | undefined> {
+    return queryOne(tx, fileRow, `${FILE_SELECT} WHERE id = $1`, [id]);
   }
 }

@@ -15,6 +15,7 @@ import { ProcessWebhookEvent } from './modules/live/application/use-cases';
 import { ConsolidateLivestream } from './modules/live/application/consolidation';
 import { RefreshOrderSummaries } from './modules/orders/application/use-cases';
 import { CreateBatchForRun, MarkStaleVersions } from './modules/exports/application/versions';
+import { GenerateExportFiles } from './modules/exports/application/files';
 import { TransactionRunner } from './shared/application/transaction';
 
 /** Outbox consumers. Most are still no-ops; real consumers (Excel, carrier submission, …) arrive in later phases. */
@@ -23,6 +24,7 @@ function buildHandlers(app: INestApplicationContext): OutboxHandlers {
   const livestreamEvent = z.object({ livestreamId: z.uuid() });
   const orderEvent = z.object({ orderId: z.uuid() });
   const runEvent = z.object({ runId: z.uuid(), livestreamId: z.uuid() });
+  const versionEvent = z.object({ versionId: z.uuid() });
   // 7.4: any order or ledger change re-checks the export version of the order's livestream (ORD-02).
   const recheck = (cause: string) => async (event: { tenantId: string; payload: unknown }) => {
     await app.get(MarkStaleVersions).execute({ tenantId: event.tenantId, userId: null }, { orderId: orderEvent.parse(event.payload).orderId }, cause);
@@ -56,8 +58,12 @@ function buildHandlers(app: INestApplicationContext): OutboxHandlers {
     'consolidation.completed': async (event) => {
       await app.get(CreateBatchForRun).execute({ tenantId: event.tenantId, userId: null }, runEvent.parse(event.payload));
     },
-    // 7.5–7.6: files and approval requests; approval invalidation.
-    'export.version_generated': () => Promise.resolve(),
+    // 7.5: File A and File B of each new version (idempotent; a version no longer live is skipped).
+    'export.version_generated': async (event) => {
+      await app.get(GenerateExportFiles).execute({ tenantId: event.tenantId, userId: null }, versionEvent.parse(event.payload).versionId);
+    },
+    // 7.6: approval requests for a version with files; approval invalidation.
+    'export.files_generated': () => Promise.resolve(),
     'export.version_stale': () => Promise.resolve(),
   };
 }

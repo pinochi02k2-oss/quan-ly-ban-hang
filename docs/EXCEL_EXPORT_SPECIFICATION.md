@@ -83,6 +83,13 @@ Multi-item orders are shown as **one row per order**, with items joined by line 
   - `cell-safety` (formula injection, NFC, control characters, exact money);
   - header block and simulated banner, frozen header, autofilter, whole-sheet protection (sort and filter allowed).
 - **Storage:** tenant-prefixed key `t/{tenant_id}/exports/{batch}/{version}/{kind}-{carrier}.xlsx`. Downloads use presigned URLs valid ≤ 5 min, and every download is audited.
+- **Built in 7.5:**
+  - **Files:** `export.version_generated` → `GenerateExportFiles` builds File A and one File B per published carrier template from the version's frozen items only (idempotent; a version that is no longer live is skipped, and existing files of superseded versions are kept).
+  - **Layouts:** pure, in `exports/domain/workbooks.ts`. File A has the 7 sheets and 22 columns above, the header block (times in Asia/Ho_Chi_Minh) and the banner when simulated. Statistics only adds frozen values with `Money`.
+  - **File B rules:** an order is excluded when the calculator blocks it, when it has an exception (other than ZERO_VALUE_ORDER), when a required template field is empty or too long, or when COD is above the template's `codMax`. Exclusions are listed with their reasons in File A Statistics, and `export_files.excluded_count` records them.
+  - **Template:** `carrier_templates` (global, versioned) holds only `GENERIC_CARRIER` v1, our own layout, readiness NOT_VERIFIED. Real carrier templates wait for the founder's sample files (Phase 8).
+  - **Storage (deviation, interim):** bytes live in PostgreSQL `stored_files` (RLS, write-once) behind the `FileStore` port, keyed as above. Without an object store there are no presigned URLs yet: `GET /export-files/{id}/download` streams the bytes after re-checking the SHA-256, returns it in `X-Content-SHA256`, sends `Cache-Control: no-store`, and audits `export.file_downloaded`. An S3-compatible adapter with presigned URLs replaces it before production.
+  - **API:** `GET /export-versions/{id}/files`, `POST /export-versions/{id}/files` (manual retry, idempotent), `GET /export-files/{id}/download`.
 
 ## 6. Staleness and regeneration
 **Built in 7.4:**

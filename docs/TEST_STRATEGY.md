@@ -129,6 +129,7 @@ Also executed in Phase 5 (all ✅ CI #4): OPS-09 (assignment rules), OPS-10 (ope
 | EXP-01..03, EXP-08 (version level) | Every order exactly once; fully paid COD 0 (COD-09); deposit remaining (COD-10); change → STALE → v(n+1); payment, cancellation and policy re-checks; immutable, sealed rows | P7 (7.4) |
 | CON-01..05 | Consolidation: late arrival wins stock back by platform time, once per livestream; CONFIRMED keeps stock; needs ENDED + manual runs; pending comments processed; summaries refreshed | ✅ CI #29 |
 | EXP-05, EXP-06, EXP-09, EXP-11 | Writer level: formula injection stored as text; phone leading zero; 10k rows within time and heap budget; simulated banner; read back with an independent library | ✅ CI #35 (writer level) |
+| EXP-01..04, EXP-07, EXP-10, EXP-11 (file level) | File A partition and Statistics reconcile; fully paid COD 0 and deposit remaining in the file; GENERIC_CARRIER v1 golden file cell by cell; stored checksum = downloaded bytes, audited download; invalid rows excluded and listed; simulated banner on every sheet; superseded versions get no new files | P7 (7.5) |
 | EXP-01..12 | See EXCEL_EXPORT_SPECIFICATION §8 (file-level and batch-level cases with 7.4–7.5) | P7 |
 | ADDR-01..04 | Valid / needs review / invalid / carrier mapping missing (pure rules) | ✅ CI #33 |
 | ADDR-05..08 | Bundled dataset (34 / 3,321, NOT_VERIFIED); real orders validated and logged; per-carrier mapping; reference data read-only, logs append-only | ✅ CI #33 |
