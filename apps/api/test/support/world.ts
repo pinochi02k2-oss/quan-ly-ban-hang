@@ -92,11 +92,17 @@ export async function createWorld(admin: pg.Pool, label: string): Promise<World>
       [b.id, bOrder, bCustomer, b.owner.id],
     )
   ).rows[0]!.id;
+  const bSocial = (
+    await admin.query<{ id: string }>(
+      "INSERT INTO social_accounts (tenant_id, platform, external_id, display_name, is_simulated) VALUES ($1, 'MANUAL', $2, 'B secret page', false) RETURNING id",
+      [b.id, `b-page-${sfx}`],
+    )
+  ).rows[0]!.id;
   const bUsers = [b.owner, b.staff, b.admin];
   return {
     a,
     b,
-    bEntities: { membership: bUsers.map((u) => u.membershipId), role: bRoles, service_authorization: [bAuthorization], product: [bProduct], variant: [bVariant], customer: [bCustomer], address: [bAddress], order: [bOrder], order_item: [bOrderItem], payment: [bPayment] },
-    bIdentifiers: [b.id, b.slug, ...bUsers.flatMap((u) => [u.id, u.email, u.membershipId]), ...bRoles, bAuthorization, bProduct, bVariant, 'B secret product', bCustomer, bAddress, 'B secret customer', bOrder, bOrderItem, 'B secret order', bPayment],
+    bEntities: { membership: bUsers.map((u) => u.membershipId), role: bRoles, service_authorization: [bAuthorization], product: [bProduct], variant: [bVariant], customer: [bCustomer], address: [bAddress], order: [bOrder], order_item: [bOrderItem], payment: [bPayment], social_account: [bSocial] },
+    bIdentifiers: [b.id, b.slug, ...bUsers.flatMap((u) => [u.id, u.email, u.membershipId]), ...bRoles, bAuthorization, bProduct, bVariant, 'B secret product', bCustomer, bAddress, 'B secret customer', bOrder, bOrderItem, 'B secret order', bPayment, bSocial, 'B secret page'],
   };
 }

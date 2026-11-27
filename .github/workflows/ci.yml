@@ -110,6 +110,8 @@ jobs:
           echo "::add-mask::$PII_KEY"
           PII_HMAC="$(openssl rand -base64 32 | tr -d '\n')"
           echo "::add-mask::$PII_HMAC"
+          CRED_KEY="$(openssl rand -base64 32 | tr -d '\n')"
+          echo "::add-mask::$CRED_KEY"
           {
             echo "APP_DB_PASSWORD=$APP_DB_PASSWORD"
             echo "DATABASE_URL=postgres://lsc_app:$APP_DB_PASSWORD@localhost:5432/lsc_e2e"
@@ -117,6 +119,7 @@ jobs:
             echo "TOTP_ENCRYPTION_KEY=$TOTP_KEY"
             echo "PII_ENCRYPTION_KEY=$PII_KEY"
             echo "PII_HMAC_KEY=$PII_HMAC"
+            echo "CREDENTIAL_ENCRYPTION_KEY=$CRED_KEY"
           } >> "$GITHUB_ENV"
       - name: Migrate
         run: npm run db:migrate

@@ -10,6 +10,8 @@ import {
   ListCustomers,
   UpdateCustomer,
   UpdateCustomerAddress,
+  RecordConsent,
+  GetConsents,
 } from './application/use-cases';
 import { PgCustomerRepository } from './infrastructure/pg-customer.repository';
 import { CustomersController } from './interface/http/customers.controller';
@@ -27,6 +29,8 @@ import { CustomersController } from './interface/http/customers.controller';
     LinkCustomerIdentity,
     AddCustomerAddress,
     UpdateCustomerAddress,
+    RecordConsent,
+    GetConsents,
   ],
   exports: [CustomerRepository, CustomerPii],
 })

@@ -81,10 +81,16 @@ Also executed in Phase 5 (all ✅ CI #4): OPS-09 (assignment rules), OPS-10 (ope
 | PAY-08 | An order holding money cannot be cancelled (FR-ORD-4) | P6 (6.6) |
 | PAY-09 | Idempotency-Key required and replayed (L-3); money input validation | P6 (6.6) |
 | PAY-10 | Summary lists counted and ignored transactions with reasons | P6 (6.6) |
-| CMT-01 | Duplicate webhook/comment event → one record | P6 |
+| CMT-01 | Duplicate webhook/comment event → one record | P6 (webhook half ✅ 6.3; comment half 6.4) |
 | CMT-02 | Ordering uses the platform timestamp, not arrival | P6 |
 | CMT-03 | An edited comment does not create a second order | P6 |
-| CMT-04 | Webhook replay outside the window → rejected; bad signature → 401 | P6 |
+| CMT-04 | Webhook replay outside the window → rejected; bad signature → 401 | P6 (6.3) |
+| INT-01 | Real platform refused below SANDBOX_VERIFIED; simulators never bound in production; SIM-02 guard on new tables | P6 (6.3) |
+| INT-02 | Secrets write-only, sealed, unreadable by lsc_app, reveals logged | P6 (6.3) |
+| INT-03 | A page is active in one shop only; generic refusal | P6 (6.3) |
+| INT-04 | Unknown/disconnected pages ignored and nothing stored; secrets revoked | P6 (6.3) |
+| INT-05 | Tenant B page events never reach tenant A | P6 (6.3) |
+| CON-01 | Consent append-only; latest decision is current | P6 (6.3) |
 | CMT-05 | Stock allocated by comment order under concurrency | P6 |
 | ORD-01 | Idempotent order creation per comment | ✅ CI #15 |
 | ORD-03 | One comment never becomes two items; the losing order rolls back | P6 (6.5) |

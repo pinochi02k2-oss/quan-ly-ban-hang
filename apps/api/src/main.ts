@@ -11,7 +11,7 @@ import { buildOpenApiDocument } from './shared/interface/openapi';
 
 async function bootstrap() {
   const config = loadConfig();
-  const app = configureApp(await NestFactory.create(AppModule.register(config), { bufferLogs: true }));
+  const app = configureApp(await NestFactory.create(AppModule.register(config), { bufferLogs: true, rawBody: true }));
   if (config.NODE_ENV !== 'production') {
     SwaggerModule.setup('docs', app, buildOpenApiDocument(app)); // Swagger UI: dev/staging only
   }

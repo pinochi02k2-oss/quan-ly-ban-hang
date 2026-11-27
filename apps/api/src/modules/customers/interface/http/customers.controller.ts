@@ -15,6 +15,8 @@ import {
   ListCustomers,
   UpdateCustomer,
   UpdateCustomerAddress,
+  RecordConsent,
+  GetConsents,
 } from '../../application/use-cases';
 
 /** Any spelling of a Vietnamese mobile number; the use case normalizes and validates it. */
@@ -57,6 +59,14 @@ const listQuery = z.object({
   limit: z.coerce.number().int().min(1).max(200).default(50),
 });
 
+const consentBody = z.object({
+  purpose: z.enum(['ORDER_UPDATES', 'MARKETING']),
+  channel: z.enum(['MESSENGER', 'ZALO', 'SMS', 'PHONE', 'EMAIL']),
+  action: z.enum(['GRANTED', 'WITHDRAWN']),
+  noticeVersion: z.string().trim().min(1).max(50),
+  evidenceRef: z.string().trim().min(1).max(500).nullable().default(null),
+});
+
 const exampleAddress = { recipientName: 'X', phone: '0912345678', provinceCode: '01', wardCode: '00001', line: 'x' };
 
 @ApiTags('customers')
@@ -71,7 +81,25 @@ export class CustomersController {
     private readonly linkIdentity: LinkCustomerIdentity,
     private readonly addAddress: AddCustomerAddress,
     private readonly updateAddress: UpdateCustomerAddress,
+    private readonly recordConsent: RecordConsent,
+    private readonly getConsents: GetConsents,
   ) {}
+
+  @Get('customers/:id/consents')
+  @TenantResource('customer')
+  @RequirePermission('customers.manage')
+  consents(@Auth() auth: AuthContext, @Param('id', ParseUUIDPipe) id: string) {
+    return this.getConsents.execute(auth, id);
+  }
+
+  /** Append-only consent decision (PDPL). The latest record per purpose and channel is the current state. */
+  @Post('customers/:id/consents')
+  @ApiZodBody(consentBody)
+  @TenantResource('customer', { exampleBody: { purpose: 'ORDER_UPDATES', channel: 'SMS', action: 'GRANTED', noticeVersion: 'v1' } })
+  @RequirePermission('customers.manage')
+  addConsent(@Auth() auth: AuthContext, @Param('id', ParseUUIDPipe) id: string, @Body() body: unknown) {
+    return this.recordConsent.execute(auth, id, parseInput(consentBody, body));
+  }
 
   /** Phones are masked in lists. Search by `phone` (exact, any spelling) or `q` (name contains). */
   @Get('customers')

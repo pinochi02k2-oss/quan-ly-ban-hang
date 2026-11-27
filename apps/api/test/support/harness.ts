@@ -21,6 +21,7 @@ export function testConfig(): AppConfig {
     TOTP_ENCRYPTION_KEY: Buffer.alloc(32, 7).toString('base64'),
     PII_ENCRYPTION_KEY: Buffer.alloc(32, 8).toString('base64'),
     PII_HMAC_KEY: Buffer.alloc(32, 9).toString('base64'),
+    CREDENTIAL_ENCRYPTION_KEY: Buffer.alloc(32, 10).toString('base64'),
   });
 }
 
@@ -78,7 +79,7 @@ export async function createHarness(
     controllers: opts.controllers ?? [],
     providers: opts.providers ?? [],
   }).compile();
-  const app = configureApp(moduleRef.createNestApplication({ logger: false }));
+  const app = configureApp(moduleRef.createNestApplication({ logger: false, rawBody: true }));
   await app.init();
   const server = app.getHttpServer() as Parameters<typeof request>[0];
   return { app, clock, http: () => apiClient(request(server)), close: () => app.close() };

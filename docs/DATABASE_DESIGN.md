@@ -40,10 +40,11 @@ Status: ✅ exists (Phase 0) · 🔁 rename (ADR-004) · 🆕 to create (phase n
 ### 2.2 Integrations and livestreams
 | Table | RLS | Key columns / constraints | Status |
 |---|---|---|---|
-| social_accounts | T | platform (FACEBOOK_PAGE, TIKTOK_SHOP, MANUAL), external_id, UNIQUE(tenant_id, platform, external_id), status, is_simulated | 🆕 P6 |
-| integration_credentials | T | owner (social/shipping/payment), ciphertext, key_id, expires_at; **never selectable by lsc_app except through a decrypt function audited per call** | 🆕 P6 |
+| social_accounts | T | platform (FACEBOOK_PAGE, TIKTOK_SHOP, MANUAL), external_id, display_name, status active/disconnected, is_simulated (SIM-02 guard); **UNIQUE(platform, external_id) among active accounts across shops** (webhook routing) | ✅ 0016 |
+| integration_credentials | T | owner_kind + owner_id, purpose, ciphertext (AES-256-GCM, `CREDENTIAL_ENCRYPTION_KEY`, AAD = tenant + id), key_id, expires_at, revoked_at; one live secret per owner+purpose. lsc_app has **column-level** SELECT without `ciphertext`; only `credential_reveal()` returns it and writes `credential_access_log` | ✅ 0016 |
+| credential_access_log | T **AO** | credential_id, actor_user_id (null for webhooks), reason, accessed_at | ✅ 0016 |
 | integration_readiness | G | provider, level (ADR-010), evidence, verified_at | 🆕 P5 |
-| webhook_events | T (nullable tenant until resolved → G staging table) | provider, provider_event_id UNIQUE per provider, signature_valid, received_at, payload_hash, processed_at | 🆕 P6 |
+| webhook_events | T | provider, provider_event_id UNIQUE per (tenant, provider), social_account_id, event_type, sent_at, payload_hash, payload, is_simulated, status, processed_at. **Changed (6.3):** only verified, routed events are stored, so tenant_id is NOT NULL; unknown accounts and bad signatures are logged and rate-limited, never stored (flood protection) | ✅ 0016 |
 | livestreams | T | social_account_id, platform_live_id, status, started_at, ended_at, UNIQUE(tenant_id, social_account_id, platform_live_id) | 🆕 P6 |
 | livestream_items | T | livestream_id, variant_id, live_code, UNIQUE(tenant_id, livestream_id, live_code) | 🆕 P6 |
 | live_comments | T | livestream_id, platform, platform_comment_id, author_platform_id, raw_text, platform_created_at, received_at, ordering_source (PLATFORM \| ARRIVAL), edit_seq, parse_status, UNIQUE(tenant_id, platform, platform_comment_id) | 🆕 P6 |
@@ -59,7 +60,7 @@ Status: ✅ exists (Phase 0) · 🔁 rename (ADR-004) · 🆕 to create (phase n
 | customer_identities | T | customer_id, platform, platform_user_id, UNIQUE(tenant_id, platform, platform_user_id); platform ∈ FACEBOOK_PAGE, TIKTOK, MANUAL; insert-only | ✅ 0013 |
 | customer_addresses | T | recipient_name, phone_enc + phone_hmac, province_code (2 digits), district_code (nullable, legacy), ward_code (5 digits), line_enc, validation_status (reset to `unverified` when the location changes), is_default (at most one per customer), status, version | ✅ 0013 |
 | customer_risk_events | T **AO** | customer_id, kind, weight, source_ref, explanation | 🆕 P9 |
-| consent_records | T **AO** | subject (customer), purpose, channel, granted/withdrawn, notice_version, evidence | 🆕 P6 (step 6.3, with messaging) |
+| consent_records | T **AO** | customer_id, purpose ORDER_UPDATES/MARKETING, channel MESSENGER/ZALO/SMS/PHONE/EMAIL, action GRANTED/WITHDRAWN, notice_version, evidence_ref, recorded_by; latest per (customer, purpose, channel) = current state | ✅ 0016 |
 
 ### 2.4 Orders and money
 | Table | RLS | Key columns / constraints | Status |

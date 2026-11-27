@@ -6,6 +6,7 @@ import { execute, queryMany, queryOne } from '../../../shared/infrastructure/db/
 import {
   CustomerRepository,
   type AddressRow,
+  type ConsentRow,
   type CustomerRow,
   type CustomerStatus,
   type IdentityPlatform,
@@ -46,6 +47,17 @@ const addressRow: z.ZodType<AddressRow> = z.object({
   isDefault: z.boolean(),
   status,
   version: z.number().int(),
+});
+
+const consentRow: z.ZodType<ConsentRow> = z.object({
+  id: z.string(),
+  purpose: z.enum(['ORDER_UPDATES', 'MARKETING']),
+  channel: z.enum(['MESSENGER', 'ZALO', 'SMS', 'PHONE', 'EMAIL']),
+  action: z.enum(['GRANTED', 'WITHDRAWN']),
+  noticeVersion: z.string(),
+  evidenceRef: z.string().nullable(),
+  recordedBy: z.string(),
+  recordedAt: z.date(),
 });
 
 const CUSTOMER_SELECT = `SELECT id, display_name AS "displayName", phone_enc AS "phoneEnc", note, status, version,
@@ -209,5 +221,28 @@ export class PgCustomerRepository extends CustomerRepository {
       ],
     );
     return n === 1;
+  }
+
+  async addConsent(tx: Tx, p: Omit<ConsentRow, 'id' | 'recordedAt'> & { tenantId: string; customerId: string }): Promise<string> {
+    const r = await queryOne(
+      tx,
+      idRow,
+      `INSERT INTO consent_records (tenant_id, customer_id, purpose, channel, action, notice_version, evidence_ref, recorded_by)
+       VALUES ($1, $2, $3, $4, $5, $6, $7, $8) RETURNING id`,
+      [p.tenantId, p.customerId, p.purpose, p.channel, p.action, p.noticeVersion, p.evidenceRef, p.recordedBy],
+    );
+    if (!r) throw new Error('consent insert returned no id');
+    return r.id;
+  }
+
+  consentsFor(tx: Tx, customerId: string): Promise<ConsentRow[]> {
+    return queryMany(
+      tx,
+      consentRow,
+      `SELECT id, purpose, channel, action, notice_version AS "noticeVersion", evidence_ref AS "evidenceRef",
+              recorded_by AS "recordedBy", recorded_at AS "recordedAt"
+         FROM consent_records WHERE customer_id = $1 ORDER BY recorded_at DESC, id DESC`,
+      [customerId],
+    );
   }
 }

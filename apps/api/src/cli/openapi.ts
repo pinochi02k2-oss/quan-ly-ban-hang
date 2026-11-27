@@ -23,6 +23,7 @@ export async function generateOpenApiJson(): Promise<string> {
     TOTP_ENCRYPTION_KEY: Buffer.alloc(32).toString('base64'),
     PII_ENCRYPTION_KEY: Buffer.alloc(32, 1).toString('base64'),
     PII_HMAC_KEY: Buffer.alloc(32, 2).toString('base64'),
+    CREDENTIAL_ENCRYPTION_KEY: Buffer.alloc(32, 3).toString('base64'),
   });
   const app = configureApp(await NestFactory.create(AppModule.register(config), { logger: false }));
   try {

@@ -3,6 +3,19 @@ import type { Tx } from '../../../shared/application/transaction';
 export type CustomerStatus = 'active' | 'archived';
 export type IdentityPlatform = 'FACEBOOK_PAGE' | 'TIKTOK' | 'MANUAL';
 export type AddressValidationStatus = 'unverified' | 'valid' | 'invalid' | 'needs_review';
+export type ConsentPurpose = 'ORDER_UPDATES' | 'MARKETING';
+export type ConsentChannel = 'MESSENGER' | 'ZALO' | 'SMS' | 'PHONE' | 'EMAIL';
+
+export interface ConsentRow {
+  id: string;
+  purpose: ConsentPurpose;
+  channel: ConsentChannel;
+  action: 'GRANTED' | 'WITHDRAWN';
+  noticeVersion: string;
+  evidenceRef: string | null;
+  recordedBy: string;
+  recordedAt: Date;
+}
 
 /** Rows as stored: PII only as ciphertext (`*Enc`) and lookup hashes. */
 export interface CustomerRow {
@@ -76,6 +89,10 @@ export abstract class CustomerRepository {
   abstract addressesFor(tx: Tx, customerId: string): Promise<AddressRow[]>;
   /** Unsets (and version-bumps) the default address of the customer, except `exceptId`. */
   abstract clearDefaultAddress(tx: Tx, customerId: string, exceptId?: string): Promise<void>;
+  /** Append-only (consent_records has no UPDATE/DELETE grant). */
+  abstract addConsent(tx: Tx, p: Omit<ConsentRow, 'id' | 'recordedAt'> & { tenantId: string; customerId: string }): Promise<string>;
+  /** Newest first. */
+  abstract consentsFor(tx: Tx, customerId: string): Promise<ConsentRow[]>;
   abstract updateAddress(
     tx: Tx,
     id: string,

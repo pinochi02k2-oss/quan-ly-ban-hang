@@ -106,6 +106,18 @@ type AiResult<T> = { ok: true; value: T; confidence: number; provider: string; m
 ## 7. Messaging, voice and notification ports
 `MessageChannel.send(to, templateKey, vars)` returns `{ status, providerRef }`. Channels must check consent (`consent_records`) and the platform's messaging policy before sending. `NotificationChannel` covers in-app and email first.
 
+## 7a. Webhook intake and the credential vault (built in 6.3)
+- **Endpoint:** `POST /api/v1/webhooks/:provider` (public).
+- **Flow:**
+  1. Parse the body; malformed → 400.
+  2. Route by (platform, account external id) through the only cross-tenant lookup, `webhook_resolve_social_account()`. Unknown or disconnected → 202 *ignored*, nothing stored.
+  3. Reveal the account's webhook secret through the vault (logged).
+  4. Verify the HMAC over the **exact raw body** in constant time. Then enforce a ±5-minute window on the signed `sentAt`.
+  5. Store once per (tenant, provider, provider event id), then emit the `webhook.received` outbox event. Step 6.4 turns events into comments.
+- **Simulator `facebook_page_sim`:** our own Facebook-like format, not Meta's. It is documented in its adapter file. It is bound only outside production (`webhookSourcesFor`).
+- **No real provider is bound.** Facebook webhook delivery of live comments is still **not assumed** (§4).
+- **Credential vault:** secrets are write-only through the API, sealed with `CREDENTIAL_ENCRYPTION_KEY`, and readable only through `credential_reveal()`, which writes `credential_access_log`. Disconnecting an account revokes its secrets.
+
 ## 8. Simulators (ADR-010)
 - **Per port:** every port has a simulator.
 - **Failure injection:** simulators accept scenario headers or config: `timeout`, `5xx`, `malformed`, `duplicate_webhook`, `delayed_status`, `cod_mismatch`.

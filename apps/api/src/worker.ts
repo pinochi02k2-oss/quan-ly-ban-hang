@@ -24,6 +24,8 @@ const handlers: OutboxHandlers = {
   'payment.verified': () => Promise.resolve(),
   'payment.rejected': () => Promise.resolve(),
   'payment.refund_recorded': () => Promise.resolve(),
+  // Step 6.4: turns stored webhook events into comments.
+  'webhook.received': () => Promise.resolve(),
 };
 
 async function main() {

@@ -9,6 +9,9 @@ import {
   CustomerRepository,
   type AddressRow,
   type AddressValidationStatus,
+  type ConsentChannel,
+  type ConsentPurpose,
+  type ConsentRow,
   type CustomerRow,
   type CustomerStatus,
   type IdentityPlatform,
@@ -343,6 +346,69 @@ export class UpdateCustomerAddress {
       const after = await this.repo.getAddress(t, id);
       if (!after) throw notFound();
       return this.pii.address(auth.tenantId, after);
+    });
+  }
+}
+
+export interface ConsentState {
+  /** The latest decision per (purpose, channel); absent means never asked (treat as not granted). */
+  current: { purpose: ConsentPurpose; channel: ConsentChannel; granted: boolean; noticeVersion: string; recordedAt: Date }[];
+  history: ConsentRow[];
+}
+
+function consentState(history: ConsentRow[]): ConsentState {
+  const seen = new Set<string>();
+  const current: ConsentState['current'] = [];
+  for (const c of history) {
+    const k = `${c.purpose}:${c.channel}`;
+    if (seen.has(k)) continue;
+    seen.add(k);
+    current.push({ purpose: c.purpose, channel: c.channel, granted: c.action === 'GRANTED', noticeVersion: c.noticeVersion, recordedAt: c.recordedAt });
+  }
+  return { current, history };
+}
+
+/** Records a consent decision (append-only). Messaging channels check the current state before sending (INTEGRATION_SPECIFICATION §7). */
+@Injectable()
+export class RecordConsent {
+  constructor(
+    private readonly tx: TransactionRunner,
+    private readonly repo: CustomerRepository,
+    private readonly audit: AuditLog,
+  ) {}
+
+  execute(
+    auth: AuthContext,
+    customerId: string,
+    p: { purpose: ConsentPurpose; channel: ConsentChannel; action: 'GRANTED' | 'WITHDRAWN'; noticeVersion: string; evidenceRef: string | null },
+  ): Promise<ConsentState> {
+    return this.tx.inTenant(auth, async (t) => {
+      if (!(await this.repo.getCustomer(t, customerId))) throw notFound();
+      const id = await this.repo.addConsent(t, { ...p, tenantId: auth.tenantId, customerId, recordedBy: auth.userId });
+      await this.audit.record(t, {
+        tenantId: auth.tenantId,
+        actorUserId: auth.userId,
+        action: 'customer.consent_recorded',
+        entityType: 'customer',
+        entityId: customerId,
+        data: { consentId: id, purpose: p.purpose, channel: p.channel, action: p.action, noticeVersion: p.noticeVersion },
+      });
+      return consentState(await this.repo.consentsFor(t, customerId));
+    });
+  }
+}
+
+@Injectable()
+export class GetConsents {
+  constructor(
+    private readonly tx: TransactionRunner,
+    private readonly repo: CustomerRepository,
+  ) {}
+
+  execute(auth: AuthContext, customerId: string): Promise<ConsentState> {
+    return this.tx.inTenant(auth, async (t) => {
+      if (!(await this.repo.getCustomer(t, customerId))) throw notFound();
+      return consentState(await this.repo.consentsFor(t, customerId));
     });
   }
 }

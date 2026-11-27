@@ -19,6 +19,10 @@ const schema = z.object({
   PII_HMAC_KEY: z
     .string()
     .refine((v) => Buffer.from(v, 'base64').length === 32, 'must be 32 bytes, base64-encoded'),
+  /** Integration secrets in the credential vault (tokens, webhook secrets). 32 bytes, base64. */
+  CREDENTIAL_ENCRYPTION_KEY: z
+    .string()
+    .refine((v) => Buffer.from(v, 'base64').length === 32, 'must be 32 bytes, base64-encoded'),
   ACCESS_TOKEN_TTL_SECONDS: z.coerce.number().int().positive().max(3600).default(900),
   REFRESH_TOKEN_TTL_SECONDS: z.coerce.number().int().positive().default(60 * 60 * 24 * 14),
   MFA_TOKEN_TTL_SECONDS: z.coerce.number().int().positive().max(900).default(300),
