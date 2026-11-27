@@ -126,7 +126,7 @@ Also executed in Phase 5 (all ✅ CI #4): OPS-09 (assignment rules), OPS-10 (ope
 | STK-03 | 12 concurrent orders on 5 units → exactly 5 reserved, never negative | P6 (6.5) |
 | STK-04 | Quantity change, removal, cancel return stock; short increase changes nothing | P6 (6.5) |
 | ORD-02 | An order edit invalidates the affected export version | P6 |
-| CON-01..05 | Consolidation: late arrival wins stock back by platform time, once per livestream; CONFIRMED keeps stock; needs ENDED + manual runs; pending comments processed; summaries refreshed | P7 (7.1) |
+| CON-01..05 | Consolidation: late arrival wins stock back by platform time, once per livestream; CONFIRMED keeps stock; needs ENDED + manual runs; pending comments processed; summaries refreshed | ✅ CI #29 |
 | EXP-01..12 | See EXCEL_EXPORT_SPECIFICATION §8 | P7 |
 | ADDR-01..04 | Valid / needs review / invalid / carrier mapping missing | P7 |
 | SHP-01 | Timeout → UNKNOWN → lookup → no duplicate | P8 |
