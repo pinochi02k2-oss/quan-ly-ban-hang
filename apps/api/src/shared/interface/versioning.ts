@@ -7,7 +7,7 @@ import { AppError } from '../application/errors';
  */
 export function requireIfMatch(header: string | undefined): number {
   const m = header ? /^(?:W\/)?"?(\d{1,9})"?$/.exec(header.trim()) : null;
-  if (!m) throw new AppError('PRECONDITION_FAILED', 'PRECONDITION_REQUIRED', 'If-Match header with the current version is required');
+  if (!m) throw new AppError('PRECONDITION_REQUIRED', 'PRECONDITION_REQUIRED', 'If-Match header with the current version is required');
   return Number(m[1]);
 }
 

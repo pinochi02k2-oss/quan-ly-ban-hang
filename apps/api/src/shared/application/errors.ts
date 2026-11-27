@@ -9,6 +9,7 @@ export type ErrorKind =
   | 'CONFLICT'
   | 'VALIDATION'
   | 'PRECONDITION_FAILED'
+  | 'PRECONDITION_REQUIRED'
   | 'RATE_LIMITED';
 
 export interface ValidationIssue {
