@@ -3,16 +3,17 @@
 _Last updated: 2026-11-27_
 
 ## Current gate
-**Directive Phase 5 — Foundation: complete, presented for founder acceptance** → [docs/phase-5/PHASE_5_REPORT.md](docs/phase-5/PHASE_5_REPORT.md).
-Branch `phase-5/foundation` is pushed to `github.com/pinochi02k2-oss/quan-ly-ban-hang` (private) and is **not merged** into `main`. Next phase after acceptance: **Phase 6 — Core commerce**.
+**Directive Phase 6 — Core commerce: in progress** on branch `phase-6/core-commerce` (branched from `phase-5/foundation`).
+Phase 5 was **accepted by the founder on 2026-11-27** ([PHASE_5_REPORT.md](docs/phase-5/PHASE_5_REPORT.md)). `phase-5/foundation` is not merged into `main` yet (founder to merge via a GitHub pull request).
 
 ## Phase tracker (Master Engineering Directive §19)
 | Phase | Status | Evidence |
 |---|---|---|
 | 1 Discovery | ✅ Accepted 2026-11-27 | [Assessment v2](docs/DISCOVERY_AND_ARCHITECTURE_ASSESSMENT_v2.md) |
 | 2–4 Specification, ADRs, plan | ✅ Accepted 2026-11-27 | docs/ (15/15 documents), ADR-001..012, [IMPLEMENTATION_PLAN.md](docs/IMPLEMENTATION_PLAN.md) |
-| 5 Foundation | ✅ Done — awaiting acceptance | [PHASE_5_REPORT.md](docs/phase-5/PHASE_5_REPORT.md) |
-| 6–10 | Not started | |
+| 5 Foundation | ✅ Accepted 2026-11-27 | [PHASE_5_REPORT.md](docs/phase-5/PHASE_5_REPORT.md) |
+| 6 Core commerce | 🔄 In progress | |
+| 7–10 | Not started | |
 
 ## Where tests run
 - **GitHub Actions CI** (ubuntu, Node 24, PostgreSQL 16, Redis 7) is the authoritative test runner. It runs:
