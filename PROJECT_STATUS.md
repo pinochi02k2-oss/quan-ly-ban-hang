@@ -12,7 +12,7 @@ Phase 5 was **accepted by the founder on 2026-11-27** ([PHASE_5_REPORT.md](docs/
 | 1 Discovery | ✅ Accepted 2026-11-27 | [Assessment v2](docs/DISCOVERY_AND_ARCHITECTURE_ASSESSMENT_v2.md) |
 | 2–4 Specification, ADRs, plan | ✅ Accepted 2026-11-27 | docs/ (15/15 documents), ADR-001..012, [IMPLEMENTATION_PLAN.md](docs/IMPLEMENTATION_PLAN.md) |
 | 5 Foundation | ✅ Accepted 2026-11-27 | [PHASE_5_REPORT.md](docs/phase-5/PHASE_5_REPORT.md) |
-| 6 Core commerce | 🔄 In progress | 6.7 calculator ✅ CI #11 · 6.1 catalog ✅ CI #11 · 6.2 customers ⏳ CI pending · next: 6.5 orders |
+| 6 Core commerce | 🔄 In progress | 6.7 calculator ✅ CI #11 · 6.1 catalog ✅ CI #11 · 6.2 customers ✅ CI #13 (146 api + 2 web tests, E2E) · next: 6.5 orders |
 | 7–10 | Not started | |
 
 ## Where tests run
