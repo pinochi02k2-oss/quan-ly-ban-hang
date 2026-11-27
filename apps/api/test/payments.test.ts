@@ -199,8 +199,9 @@ describe('payment ledger (L-1..L-7, COD-01..08 through the API)', () => {
   it('PAY-09 recording needs an Idempotency-Key and replays the first result (L-3); JSON numbers are refused (ADR-003)', async () => {
     const o = await order();
     const key = randomUUID();
-    const send = () =>
-      h.http().post(`/orders/${o}/payments`).set(bearer(staff)).set('Idempotency-Key', key).send({ amount: '50000', method: 'CASH', purpose: 'DEPOSIT', occurredAt: new Date().toISOString() });
+    // The same key must come with the same body (a different body is a client error, not a replay).
+    const body = { amount: '50000', method: 'CASH', purpose: 'DEPOSIT', occurredAt: new Date().toISOString() };
+    const send = () => h.http().post(`/orders/${o}/payments`).set(bearer(staff)).set('Idempotency-Key', key).send(body);
     const a = await send();
     const b = await send();
     expect(a.status).toBe(201);
