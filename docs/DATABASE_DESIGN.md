@@ -123,7 +123,7 @@ Status: ✅ exists (Phase 0) · 🔁 rename (ADR-004) · 🆕 to create (phase n
 | reconciliation_runs | T | source (BANK_STATEMENT now; PROVIDER, CARRIER_REMITTANCE later), format, filename, file_sha256 UNIQUE per tenant, line/credit/proposed/duplicate counts, uploaded_by | ✅ 0018 (carrier remittance P8) |
 | reconciliation_items | T | run_id, line_no, line_key UNIQUE per tenant (bank ref, or hash) = D-3, bank_ref, amount > 0, occurred_at, description, status UNMATCHED/PROPOSED/CONFIRMED/REJECTED/MISMATCH, match_rule ORDER_REF/AMOUNT_TIME, order_id, transaction_id (one live line per transaction), created_transaction, decided_by/at | ✅ 0018 |
 | payee_accounts | T | bank_bin (6), account_number, account_name (upper-case ASCII), is_default (one per shop), status — printed in VietQR | ✅ 0018 |
-| automation_policies | T | key, version, value jsonb (Zod-validated), active_from, approved_by; UNIQUE(tenant_id, key, version) | 🆕 P6 |
+| automation_policies | T | key (shipping_fee, payment_rules, reconciliation — more keys with later phases), version, value jsonb (strict Zod schema), status PROPOSED/ACTIVE/SUPERSEDED/REJECTED, reason, proposed_by/at, decided_by/at (shop owner), active_from; UNIQUE(tenant_id, key, version); one ACTIVE and one PROPOSED per key; value immutable (trigger) | ✅ 0019 |
 
 ### 2.5 Export, approval, shipping
 | Table | RLS | Key columns / constraints | Status |

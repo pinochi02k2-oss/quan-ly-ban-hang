@@ -64,6 +64,13 @@ Code catalog (excerpt):
 | POST | /livestreams/:id/comments/import — `{comments:[…]}` or `{csv}` (header: comment_id, author_id, author_name, text, created_at); returns outcomes (new/duplicate/edited/edited_after_order) and ordered/review/noIntent counts | live.manage, IK |
 | GET | /review-queue?status · POST /review-queue/:id/resolve `{action: CREATE_ITEM, variantId, quantity}` or `{action: DISMISS}` (409 REVIEW_ALREADY_CLOSED) | orders.manage |
 
+### Automation policies [P6, step 6.9]
+| Method | Path | P |
+|---|---|---|
+| GET | /policies — effective value (default until approved), active version, history per key | tenant.settings_manage |
+| POST | /policies/:key/versions `{value, reason}` (400 POLICY_VALUE_INVALID — strict schema; 409 POLICY_PROPOSAL_OPEN) | tenant.settings_manage |
+| POST | /policy-versions/:id/approve · /reject — **shop owner only** (403 SHOP_OWNER_REQUIRED); approval emits `policy.activated` | tenant.settings_manage |
+
 ### Integrations and webhooks [P6, step 6.3]
 | Method | Path | P |
 |---|---|---|

@@ -89,6 +89,13 @@ Also executed in Phase 5 (all ✅ CI #4): OPS-09 (assignment rules), OPS-10 (ope
 | REC-04 | Unknown ref → MISMATCH; several candidates → UNMATCHED; debits ignored | P6 (6.8) |
 | REC-05 | Rejecting a proposal rejects the import-created payment | P6 (6.8) |
 | REC-06 | Malformed statement refused with the line; nothing stored | P6 (6.8) |
+| POL-01 | Safe defaults for every key | P6 (6.9) |
+| POL-02 | Strict values: no unknown fields (no hard-rule override), no auto-verify without auto-match, unknown keys, permission | P6 (6.9) |
+| POL-03 | Nothing changes until the shop owner approves; one open proposal; immutable versions; outbox event | P6 (6.9) |
+| POL-04 | Calculator follows the shipping policy (COD-14 via API); fully paid stays 0 (COD-13); projections refreshed by the consumer; history | P6 (6.9) |
+| POL-05 | Required deposit → DEPOSIT_PENDING and blocked | P6 (6.9) |
+| POL-06 | Auto-match: MATCHED but still PENDING; COD unchanged | P6 (6.9) |
+| POL-07 | Owner-approved auto-verify counts at once; never when the approving owner recorded the payment | P6 (6.9) |
 | CMT-01 | Duplicate webhook/comment event → one record | P6 (6.3 webhook, 6.4 comment) |
 | CMT-02 | Ordering uses the platform timestamp, not arrival | P6 (6.4) |
 | CMT-03 | An edited comment does not create a second order | P6 (6.4) |

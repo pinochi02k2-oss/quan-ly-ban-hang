@@ -3,14 +3,15 @@ import { AuditModule } from '../audit/audit.module';
 import { CatalogModule } from '../catalog/catalog.module';
 import { CustomersModule } from '../customers/customers.module';
 import { OutboxModule } from '../outbox/outbox.module';
+import { PoliciesModule } from '../policies/policies.module';
 import { OrderService } from './application/order-service';
 import { OrderRepository } from './application/ports';
-import { AddOrderItem, CancelOrder, ConfirmOrder, CreateOrder, GetOrder, ListOrders, RemoveOrderItem, UpdateOrder, UpdateOrderItem } from './application/use-cases';
+import { AddOrderItem, CancelOrder, ConfirmOrder, CreateOrder, GetOrder, ListOrders, RefreshOrderSummaries, RemoveOrderItem, UpdateOrder, UpdateOrderItem } from './application/use-cases';
 import { PgOrderRepository } from './infrastructure/pg-order.repository';
 import { OrdersController } from './interface/http/orders.controller';
 
 @Module({
-  imports: [AuditModule, OutboxModule, CatalogModule, CustomersModule],
+  imports: [AuditModule, OutboxModule, CatalogModule, CustomersModule, PoliciesModule],
   controllers: [OrdersController],
   providers: [
     { provide: OrderRepository, useClass: PgOrderRepository },
@@ -24,7 +25,8 @@ import { OrdersController } from './interface/http/orders.controller';
     RemoveOrderItem,
     ConfirmOrder,
     CancelOrder,
+    RefreshOrderSummaries,
   ],
-  exports: [OrderRepository, OrderService],
+  exports: [OrderRepository, OrderService, RefreshOrderSummaries],
 })
 export class OrdersModule {}

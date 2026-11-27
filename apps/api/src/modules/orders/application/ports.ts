@@ -80,6 +80,8 @@ export abstract class OrderRepository {
   abstract findBySource(tx: Tx, source: OrderSource, sourceRef: string): Promise<OrderRow | undefined>;
   /** `lock` takes a row lock so concurrent edits of one order run one after another. */
   abstract getOrder(tx: Tx, id: string, lock?: boolean): Promise<OrderRow | undefined>;
+  /** DRAFT and CONFIRMED orders (their payment summaries follow policy changes). */
+  abstract openOrderIds(tx: Tx): Promise<string[]>;
   abstract listOrders(tx: Tx, p: { status?: OrderStatus; customerId?: string; limit: number }): Promise<OrderRow[]>;
   /** Returns false on a version mismatch. Always bumps the version. */
   abstract updateOrder(

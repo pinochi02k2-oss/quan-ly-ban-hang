@@ -275,7 +275,7 @@ export class GetFinancialSummary {
     return this.tx.inTenant(auth, async (t) => {
       const o = await this.orders.getOrder(t, orderId);
       if (!o) throw notFound();
-      return this.service.summarize(o, await this.orders.itemsFor(t, [orderId]), await this.orders.ledgerFor(t, [orderId]));
+      return this.service.summarize(o, await this.orders.itemsFor(t, [orderId]), await this.orders.ledgerFor(t, [orderId]), await this.service.financialPolicy(t));
     });
   }
 }

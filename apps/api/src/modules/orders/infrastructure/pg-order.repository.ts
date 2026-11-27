@@ -112,6 +112,10 @@ export class PgOrderRepository extends OrderRepository {
     return queryOne(tx, orderRow, `${ORDER_SELECT} WHERE id = $1${lock ? ' FOR UPDATE' : ''}`, [id]);
   }
 
+  async openOrderIds(tx: Tx): Promise<string[]> {
+    return (await queryMany(tx, z.object({ id: z.string() }), "SELECT id FROM orders WHERE status IN ('DRAFT', 'CONFIRMED') ORDER BY created_at, id")).map((r) => r.id);
+  }
+
   listOrders(tx: Tx, p: { status?: OrderStatus; customerId?: string; limit: number }): Promise<OrderRow[]> {
     return queryMany(
       tx,

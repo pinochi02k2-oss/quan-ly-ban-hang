@@ -8,6 +8,7 @@ import { AuditLog } from '../../audit/application/audit-log.port';
 import { OrderService } from '../../orders/application/order-service';
 import { OrderRepository } from '../../orders/application/ports';
 import { Outbox } from '../../outbox/application/outbox.port';
+import { PolicyReader, type EffectivePolicy } from '../../policies/application/policies';
 import { parseGenericCsv, StatementFormatError, type StatementLine } from '../domain/bank-statement';
 import { findOrderRef, orderRef, vietQrPayload } from '../domain/vietqr';
 import { PaymentRepository } from './ports';
@@ -30,6 +31,11 @@ export interface RunView {
  *  2. No reference → exactly one open BANK_TRANSFER payment with the same amount within ±2 days.
  *     Several → UNMATCHED ("AMBIGUOUS"); none → UNMATCHED.
  * A line already imported (same bank reference, even from another file) is skipped (D-3).
+ *
+ * Policy `reconciliation` (owner-approved, 6.9) applies ONLY to rule 1 with an exact amount:
+ *  - autoMatchExactReference → the payment is MATCHED at once (still PENDING: a person verifies);
+ *  - autoVerifyExactMatch → also VERIFIED, attributed to the owner who approved that policy version.
+ *    If that owner recorded the payment, separation of duties wins and it stays a proposal.
  */
 @Injectable()
 export class ImportBankStatement {
@@ -40,6 +46,8 @@ export class ImportBankStatement {
     private readonly orders: OrderRepository,
     private readonly service: OrderService,
     private readonly audit: AuditLog,
+    private readonly outbox: Outbox,
+    private readonly policies: PolicyReader,
   ) {}
 
   execute(auth: AuthContext, p: { format: 'GENERIC_CSV'; filename: string; content: string }): Promise<RunView> {
@@ -53,9 +61,12 @@ export class ImportBankStatement {
     const sha = createHash('sha256').update(p.content).digest('hex');
     return this.tx.inTenant(auth, async (t) => {
       const runId = await this.recon.createRun(t, { tenantId: auth.tenantId, format: p.format, filename: p.filename, fileSha256: sha, lineCount: parsed.totalRows, uploadedBy: auth.userId });
+      const policy = await this.policies.get(t, 'reconciliation');
       const claimed = new Set<string>();
       const touchedOrders = new Set<string>();
       let proposed = 0;
+      let autoMatched = 0;
+      let autoVerified = 0;
       let duplicate = 0;
       for (const line of parsed.lines) {
         const itemId = await this.recon.insertItem(t, { tenantId: auth.tenantId, runId, ...line });
@@ -67,7 +78,12 @@ export class ImportBankStatement {
         await this.recon.setMatch(t, itemId, m);
         if (m.transactionId) claimed.add(m.transactionId);
         if (m.status === 'PROPOSED') proposed++;
-        if (m.orderId && m.createdTransaction) touchedOrders.add(m.orderId);
+        if (m.orderId && m.status === 'PROPOSED') touchedOrders.add(m.orderId);
+        if (m.status === 'PROPOSED' && m.matchRule === 'ORDER_REF' && m.transactionId && m.orderId && policy.value.autoMatchExactReference) {
+          const outcome = await this.applyPolicy(t, auth, { itemId, runId, line, transactionId: m.transactionId, orderId: m.orderId }, policy);
+          if (outcome === 'VERIFIED') autoVerified++;
+          else autoMatched++;
+        }
       }
       for (const orderId of touchedOrders) await this.service.refresh(t, auth, orderId);
       await this.recon.setRunCounts(t, runId, { credit: parsed.lines.length, proposed, duplicate });
@@ -77,12 +93,50 @@ export class ImportBankStatement {
         action: 'reconciliation.statement_imported',
         entityType: 'reconciliation_run',
         entityId: runId,
-        data: { format: p.format, fileSha256: sha, rows: parsed.totalRows, credits: parsed.lines.length, proposed, duplicate },
+        data: { format: p.format, fileSha256: sha, rows: parsed.totalRows, credits: parsed.lines.length, proposed, duplicate, autoMatched, autoVerified, policyVersion: policy.version },
       });
       const run = await this.recon.getRun(t, runId);
       if (!run) throw notFound();
       return { run, items: await this.recon.itemsForRun(t, runId) };
     });
+  }
+
+  private async applyPolicy(
+    t: Tx,
+    auth: AuthContext,
+    m: { itemId: string; runId: string; line: StatementLine; transactionId: string; orderId: string },
+    policy: EffectivePolicy<'reconciliation'>,
+  ): Promise<'MATCHED' | 'VERIFIED'> {
+    const p = await this.payments.get(t, m.transactionId, true);
+    if (!p || p.status !== 'PENDING' || !p.amount.equals(m.line.amount)) return 'MATCHED';
+    const evidence = `statement:${m.runId}#line-${m.line.lineNo}${m.line.bankRef ? `:${m.line.bankRef}` : ''}`;
+    const approver = policy.approvedBy;
+    const verify = policy.value.autoVerifyExactMatch && approver !== null && approver !== p.recordedBy;
+    const reason = `${verify ? 'auto-verified' : 'auto-matched'} under policy reconciliation v${policy.version ?? 0}`;
+    await this.payments.setStatus(t, p.id, verify ? { status: 'VERIFIED', reconciliationStatus: 'MATCHED', verifiedBy: approver, evidenceRef: evidence } : { status: 'PENDING', reconciliationStatus: 'MATCHED', evidenceRef: evidence });
+    await this.payments.addEvent(t, {
+      tenantId: auth.tenantId,
+      transactionId: p.id,
+      fromStatus: 'PENDING',
+      toStatus: verify ? 'VERIFIED' : 'PENDING',
+      fromReconciliation: p.reconciliationStatus,
+      toReconciliation: 'MATCHED',
+      actorUserId: auth.userId,
+      reason,
+      evidenceRef: evidence,
+    });
+    if (!verify) return 'MATCHED';
+    await this.recon.decide(t, m.itemId, { status: 'CONFIRMED', decidedBy: approver, note: 'AUTO_VERIFIED_BY_POLICY' });
+    await this.audit.record(t, {
+      tenantId: auth.tenantId,
+      actorUserId: auth.userId,
+      action: 'payment.verified',
+      entityType: 'payment_transaction',
+      entityId: p.id,
+      data: { orderId: m.orderId, amount: p.amount.toString(), reconciliation: 'MATCHED', via: 'policy', policyVersion: policy.version, verifiedBy: approver, reconciliationItemId: m.itemId },
+    });
+    await this.outbox.enqueue(t, auth.tenantId, 'payment.verified', { transactionId: p.id, orderId: m.orderId });
+    return 'VERIFIED';
   }
 
   private async match(
@@ -329,7 +383,7 @@ export class GetOrderVietQr {
       const o = await this.orders.getOrder(t, orderId);
       if (!o) throw notFound();
       if (o.status === 'CANCELLED') throw conflict('ORDER_CANCELLED');
-      const s = this.service.summarize(o, await this.orders.itemsFor(t, [orderId]), await this.orders.ledgerFor(t, [orderId]));
+      const s = this.service.summarize(o, await this.orders.itemsFor(t, [orderId]), await this.orders.ledgerFor(t, [orderId]), await this.service.financialPolicy(t));
       const value = amount ?? s.outstandingMerchandise;
       if (!value.isPositive()) throw conflict('NOTHING_TO_PAY');
       if (value.compare(s.outstandingMerchandise) > 0) throw invalid('AMOUNT_ABOVE_OUTSTANDING', { outstanding: s.outstandingMerchandise.toString() });

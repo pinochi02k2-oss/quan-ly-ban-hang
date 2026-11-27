@@ -8,7 +8,8 @@ import type { Tx } from '../../../shared/application/transaction';
 import { CatalogRepository } from '../../catalog/application/ports';
 import { CustomerRepository } from '../../customers/application/ports';
 import { CustomerPii } from '../../customers/application/use-cases';
-import { computeOrderFinancials, type FinancialSummary, type LedgerTransaction, type PaymentStatus, type ReasonCode } from '../../payments/application/order-financials';
+import { PolicyReader } from '../../policies/application/policies';
+import { computeOrderFinancials, type FinancialPolicy, type FinancialSummary, type LedgerTransaction, type PaymentStatus, type ReasonCode } from '../../payments/application/order-financials';
 import { OrderRepository, type ItemRow, type ItemStatus, type OrderRow, type OrderSource, type OrderStatus, type ShipAddressSnapshot } from './ports';
 
 export interface ShipTo {
@@ -106,6 +107,7 @@ export class OrderService {
     private readonly customers: CustomerRepository,
     private readonly customerPii: CustomerPii,
     private readonly pii: PiiCipher,
+    private readonly policies: PolicyReader,
   ) {}
 
   assertMutable(o: OrderRow): void {
@@ -234,9 +236,17 @@ export class OrderService {
     await this.catalog.returnStock(tx, item.variantId, r.quantity);
   }
 
-  /** The one place order money is computed: active items + the full payment ledger → OrderFinancialCalculator. */
-  summarize(o: OrderRow, items: readonly ItemRow[], ledger: readonly LedgerTransaction[]): FinancialSummary {
+  /** The shop's active financial policy (owner-approved versions of shipping_fee and payment_rules; defaults otherwise). */
+  async financialPolicy(tx: Tx): Promise<FinancialPolicy> {
+    const shipping = (await this.policies.get(tx, 'shipping_fee')).value;
+    const rules = (await this.policies.get(tx, 'payment_rules')).value;
+    return { shipping, ...rules };
+  }
+
+  /** The one place order money is computed: active items + the full payment ledger + the policy → OrderFinancialCalculator. */
+  summarize(o: OrderRow, items: readonly ItemRow[], ledger: readonly LedgerTransaction[], policy: FinancialPolicy): FinancialSummary {
     return computeOrderFinancials({
+      policy,
       items: items.filter((i) => i.status === 'ACTIVE').map((i) => ({ quantity: i.quantity, unitPrice: i.unitPrice, lineDiscount: i.lineDiscount })),
       orderDiscount: o.orderDiscount,
       shippingFee: o.shippingFee,
@@ -248,7 +258,7 @@ export class OrderService {
   async refresh(tx: Tx, auth: TenantRef, orderId: string): Promise<FinancialSummary> {
     const o = await this.orders.getOrder(tx, orderId);
     if (!o) throw new Error(`order ${orderId} vanished during refresh`);
-    const s = this.summarize(o, await this.orders.itemsFor(tx, [orderId]), await this.orders.ledgerFor(tx, [orderId]));
+    const s = this.summarize(o, await this.orders.itemsFor(tx, [orderId]), await this.orders.ledgerFor(tx, [orderId]), await this.financialPolicy(tx));
     await this.orders.saveSummary(tx, auth.tenantId, orderId, s);
     return s;
   }
@@ -298,7 +308,7 @@ export class OrderService {
       exceptionCodes: o.exceptionCodes,
       warnings: this.warnings(o, items),
       items: items.map(({ orderId: _orderId, ...i }) => i),
-      financial: this.financialView(this.summarize(o, items, ledger)),
+      financial: this.financialView(this.summarize(o, items, ledger, await this.financialPolicy(tx))),
       version: o.version,
       createdAt: o.createdAt,
       updatedAt: o.updatedAt,
@@ -311,6 +321,7 @@ export class OrderService {
     const ids = rows.map((r) => r.id);
     const items = await this.orders.itemsFor(tx, ids);
     const ledger = await this.orders.ledgerFor(tx, ids);
+    const policy = await this.financialPolicy(tx);
     return rows.map((o) => {
       const mine = items.filter((i) => i.orderId === o.id);
       return {
@@ -325,7 +336,7 @@ export class OrderService {
         exceptionCodes: o.exceptionCodes,
         warnings: this.warnings(o, mine),
         itemCount: mine.filter((i) => i.status !== 'REMOVED').length,
-        financial: this.financialView(this.summarize(o, mine, ledger.filter((t) => t.orderId === o.id))),
+        financial: this.financialView(this.summarize(o, mine, ledger.filter((t) => t.orderId === o.id), policy)),
         version: o.version,
         createdAt: o.createdAt,
         updatedAt: o.updatedAt,

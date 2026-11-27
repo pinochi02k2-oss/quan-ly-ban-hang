@@ -96,4 +96,15 @@ Templates are per tenant and per locale. AI may draft. Sending requires a human,
 Channels: in-app + email (MVP); others via adapters later.
 
 ## 9. Policy catalog (excerpt)
+**Built in 6.9:**
+- **Keys:**
+  - `shipping_fee` {collectFromRecipient, appliesTo};
+  - `payment_rules` {depositRequired, blockWithoutRequiredDeposit, blockOnPaymentFailed};
+  - `reconciliation` {autoMatchExactReference, autoVerifyExactMatch}.
+- **Lifecycle:** each change is a new version, PROPOSED by `tenant.settings_manage`, and ACTIVE only after the **shop owner** approves it (an operator never can). Values are immutable and history is kept.
+- **Hard rules:** schemas are strict, so no key can override a 🔒 rule. Fully paid ⇒ COD 0 holds whatever `shipping_fee` says (COD-13).
+- **Effect:** `OrderService` reads the active policy for every calculation. The stored payment summaries of open orders are recomputed by the `policy.activated` consumer.
+- **Auto-verify** is attributed to the approving owner. It never applies when that owner recorded the payment (SoD), and never to amount/time guesses.
+- Other keys (`consolidation.*`, `ai.*`, `messaging.*`, `followup.*`, `risk.*`, `sod2_waiver`) arrive with their phases.
+
 `deposit_required`, `block_without_required_deposit`, `block_on_payment_failed`, `shipping_fee.*`, `consolidation.merge_same_customer`, `ai.thresholds.*`, `ai.enabled`, `messaging.auto_send.*`, `followup.*`, `risk.*`, `auto_verify_exact_bank_match` (owner-approved), `sod2_waiver` (owner-only).

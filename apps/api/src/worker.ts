@@ -12,6 +12,7 @@ import { loadConfig } from './config';
 import { BullmqDispatcher, QUEUES, redisConnection, startEventWorker, type QueueSettings } from './modules/outbox/infrastructure/bullmq';
 import { InlineDispatcher, OutboxRelay, type OutboxHandlers } from './modules/outbox/infrastructure/outbox-relay';
 import { ProcessWebhookEvent } from './modules/live/application/use-cases';
+import { RefreshOrderSummaries } from './modules/orders/application/use-cases';
 import { TransactionRunner } from './shared/application/transaction';
 
 /** Outbox consumers. Most are still no-ops; real consumers (Excel, carrier submission, …) arrive in later phases. */
@@ -32,6 +33,10 @@ function buildHandlers(app: INestApplicationContext): OutboxHandlers {
     // Step 6.4: stored webhook events become comments, then orders or review items (idempotent).
     'webhook.received': async (event) => {
       await app.get(ProcessWebhookEvent).execute(event.tenantId, webhookEvent.parse(event.payload).webhookEventId);
+    },
+    // Step 6.9: open orders' payment summaries follow the newly approved policy.
+    'policy.activated': async (event) => {
+      await app.get(RefreshOrderSummaries).execute(event.tenantId);
     },
     // Phase 7: consolidation of the livestream's orders (FR-LIVE-3).
     'livestream.ended': () => Promise.resolve(),

@@ -7,7 +7,7 @@ import {
   type FinancialSummary,
 } from '../domain/order-financial-calculator';
 
-export type { FinancialSummary, LedgerTransaction, OrderLine, PaymentStatus, ReasonCode } from '../domain/order-financial-calculator';
+export type { FinancialPolicy, FinancialSummary, LedgerTransaction, OrderLine, PaymentStatus, ReasonCode } from '../domain/order-financial-calculator';
 export { CALC_VERSION } from '../domain/order-financial-calculator';
 
 /**

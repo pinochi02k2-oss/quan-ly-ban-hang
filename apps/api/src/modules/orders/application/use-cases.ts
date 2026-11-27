@@ -271,13 +271,31 @@ export class CancelOrder {
       if (!o) throw notFound();
       const items = await this.orders.itemsFor(t, [id]);
       // FR-ORD-4: money received (or waiting for verification) must be refunded or rejected first.
-      const money = this.service.summarize(o, items, await this.orders.ledgerFor(t, [id]));
+      const money = this.service.summarize(o, items, await this.orders.ledgerFor(t, [id]), await this.service.financialPolicy(t));
       if (money.netVerifiedPaid.isPositive() || money.pendingAmount.isPositive() || money.paymentStatus === 'REFUND_PENDING') {
         throw conflict('ORDER_HAS_PAYMENTS', { netVerifiedPaid: money.netVerifiedPaid.toString(), pendingAmount: money.pendingAmount.toString() });
       }
       for (const item of items.filter((i) => i.status === 'ACTIVE')) await this.service.release(t, item);
       if (!(await this.orders.updateOrder(t, id, expectedVersion, { status: 'CANCELLED', cancelReason: reason }))) throw versionConflict();
       return finish(t, auth, { audit: this.audit, outbox: this.outbox, service: this.service }, id, 'order.cancelled', 'order.cancelled', { reason, releasedItems: items.filter((i) => i.status === 'ACTIVE').length });
+    });
+  }
+}
+
+/** Outbox consumer for `policy.activated`: recompute the payment summaries of open orders under the new policy. */
+@Injectable()
+export class RefreshOrderSummaries {
+  constructor(
+    private readonly tx: TransactionRunner,
+    private readonly orders: OrderRepository,
+    private readonly service: OrderService,
+  ) {}
+
+  execute(tenantId: string): Promise<number> {
+    return this.tx.inTenant({ tenantId, userId: null }, async (t) => {
+      const ids = await this.orders.openOrderIds(t);
+      for (const id of ids) await this.service.refresh(t, { tenantId }, id);
+      return ids.length;
     });
   }
 }
