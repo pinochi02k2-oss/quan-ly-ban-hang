@@ -226,7 +226,10 @@ export function calculate(input: FinancialInput): FinancialSummary {
   const verifiedDeposits = sumOf((t) => t.type === 'PAYMENT' && t.purpose === 'DEPOSIT');
   const pendingAmount = sumOf((t) => t.type === 'PAYMENT' && t.status === 'PENDING', input.transactions);
 
-  const outstandingMerchandise = merchandiseTotal.subtract(netVerifiedPaid).max0();
+  // A negative net (more refunded than paid) is an anomaly that blocks submission; for COD it counts
+  // as nothing paid, so the outstanding amount never exceeds the merchandise total (F-1, F-6).
+  const effectivePaid = netVerifiedPaid.max0();
+  const outstandingMerchandise = merchandiseTotal.subtract(effectivePaid).max0();
   const overpayment = netVerifiedPaid.subtract(merchandiseTotal).max0();
 
   const reasons: ReasonCode[] = [];
@@ -291,7 +294,7 @@ export function calculate(input: FinancialInput): FinancialSummary {
     if (input.shippingFee.isPositive() || input.policy.shipping.collectFromRecipient) reasons.push('SHIPPING_FEE_EXCLUDED_FULLY_PAID');
   } else {
     const shippingApplies =
-      input.policy.shipping.collectFromRecipient && (input.policy.shipping.appliesTo === 'UNPAID_AND_PARTIAL' || netVerifiedPaid.isZero());
+      input.policy.shipping.collectFromRecipient && (input.policy.shipping.appliesTo === 'UNPAID_AND_PARTIAL' || effectivePaid.isZero());
     if (shippingApplies && input.shippingFee.isPositive()) {
       shippingFeeToCollect = input.shippingFee;
       reasons.push('SHIPPING_FEE_COLLECTED_BY_POLICY');
@@ -302,7 +305,7 @@ export function calculate(input: FinancialInput): FinancialSummary {
   const finalCod = outstandingMerchandise.add(shippingFeeToCollect).add(otherChargesToCollect);
 
   // COD reason first, then the rest in a fixed order.
-  const codReason: ReasonCode = outstandingMerchandise.isZero() ? 'COD_ZERO_FULLY_PAID' : netVerifiedPaid.isZero() ? 'COD_FULL_UNPAID' : 'COD_REMAINING_BALANCE';
+  const codReason: ReasonCode = outstandingMerchandise.isZero() ? 'COD_ZERO_FULLY_PAID' : effectivePaid.isZero() ? 'COD_FULL_UNPAID' : 'COD_REMAINING_BALANCE';
   if (merchandiseTotal.isZero()) reasons.push('ZERO_VALUE_ORDER');
   if (counted.some((t) => t.type === 'REFUND')) reasons.push('REFUND_APPLIED');
   if (counted.some((t) => t.type === 'REVERSAL' || t.type === 'CHARGEBACK')) reasons.push('REVERSAL_APPLIED');

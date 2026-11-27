@@ -179,10 +179,20 @@ describe('status derivation and edge cases (FINANCIAL §4–§6)', () => {
     expect(cod(input(800_000, [tx({ amount: 300_000, reconciliationStatus: 'MANUALLY_CONFIRMED' })]))).toBe('500000');
   });
 
-  it('refunds larger than payments are flagged, never treated as unpaid', () => {
+  it('refunds larger than payments are flagged and blocked; COD counts nothing as paid and never exceeds the merchandise total', () => {
     const s = calculate(input(800_000, [tx({ amount: 100_000 }), tx({ amount: 200_000, type: 'REFUND' })]));
     expect(s.paymentStatus).toBe('PAYMENT_REVIEW_REQUIRED');
     expect(s.blocksSubmission).toBe(true);
+    expect(s.netVerifiedPaid.toString()).toBe('-100000');
+    expect(s.outstandingMerchandise.toString()).toBe('800000');
+  });
+
+  it('regression (CI #9 counterexample): a refund with nothing paid does not drop the policy shipping fee', () => {
+    const policy = { ...DEFAULT_POLICY, shipping: { collectFromRecipient: true, appliesTo: 'UNPAID_ONLY' as const } };
+    const before = calculate(input(1, [], { shippingFee: m(2), policy }));
+    const after = calculate(input(1, [tx({ amount: 1, type: 'REFUND' })], { shippingFee: m(2), policy }));
+    expect(before.finalCod.toString()).toBe('3');
+    expect(after.finalCod.toString()).toBe('3');
   });
 
   it('transfers between consolidated orders count as payment movements', () => {
@@ -265,11 +275,11 @@ const arbInput: fc.Arbitrary<FinancialInput> = fc
 const uncounted: fc.Arbitrary<LedgerTransaction> = arbTx.filter((t) => !(t.status === 'VERIFIED' && (t.reconciliationStatus === 'MATCHED' || t.reconciliationStatus === 'MANUALLY_CONFIRMED')));
 
 describe('financial invariants (property-based, 10,000 runs each)', () => {
-  it('F-1 0 ≤ final COD, and outstanding ≤ merchandise total', () => {
+  it('F-1 0 ≤ final COD, and outstanding ≤ merchandise total — in every case, including refunds > payments', () => {
     fc.assert(
       fc.property(arbInput, (i) => {
         const s = calculate(i);
-        return !s.finalCod.isNegative() && s.outstandingMerchandise.compare(s.merchandiseTotal) <= 0 || s.netVerifiedPaid.isNegative();
+        return !s.finalCod.isNegative() && s.outstandingMerchandise.compare(s.merchandiseTotal) <= 0;
       }),
       RUNS,
     );

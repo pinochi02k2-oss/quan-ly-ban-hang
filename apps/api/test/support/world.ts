@@ -65,11 +65,15 @@ export async function createWorld(admin: pg.Pool, label: string): Promise<World>
       [b.id, b.owner.id],
     )
   ).rows[0]!.id;
+  const bProduct = (await admin.query<{ id: string }>("INSERT INTO products (tenant_id, name) VALUES ($1, 'B secret product') RETURNING id", [b.id])).rows[0]!.id;
+  const bVariant = (
+    await admin.query<{ id: string }>("INSERT INTO product_variants (tenant_id, product_id, sku, price) VALUES ($1, $2, $3, 99000) RETURNING id", [b.id, bProduct, `B-${sfx}`])
+  ).rows[0]!.id;
   const bUsers = [b.owner, b.staff, b.admin];
   return {
     a,
     b,
-    bEntities: { membership: bUsers.map((u) => u.membershipId), role: bRoles, service_authorization: [bAuthorization] },
-    bIdentifiers: [b.id, b.slug, ...bUsers.flatMap((u) => [u.id, u.email, u.membershipId]), ...bRoles, bAuthorization],
+    bEntities: { membership: bUsers.map((u) => u.membershipId), role: bRoles, service_authorization: [bAuthorization], product: [bProduct], variant: [bVariant] },
+    bIdentifiers: [b.id, b.slug, ...bUsers.flatMap((u) => [u.id, u.email, u.membershipId]), ...bRoles, bAuthorization, bProduct, bVariant, 'B secret product'],
   };
 }

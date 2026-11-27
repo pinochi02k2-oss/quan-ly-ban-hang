@@ -1,0 +1,133 @@
+import { Injectable } from '@nestjs/common';
+import { z } from 'zod';
+import { Money } from '../../../shared/domain/money';
+import { conflict } from '../../../shared/application/errors';
+import type { Tx } from '../../../shared/application/transaction';
+import { execute, queryMany, queryOne } from '../../../shared/infrastructure/db/sql';
+import { CatalogRepository, type CatalogStatus, type NewVariant, type ProductView, type VariantView } from '../application/ports';
+
+const variantRow = z
+  .object({
+    id: z.string(),
+    productId: z.string(),
+    sku: z.string(),
+    attributes: z.record(z.string(), z.string()),
+    price: z.string(),
+    currency: z.literal('VND'),
+    weightG: z.number().int().nullable(),
+    sellableQty: z.number().int(),
+    status: z.enum(['active', 'archived']),
+    version: z.number().int(),
+  })
+  .transform((r): VariantView => ({ ...r, price: Money.parse(r.price) }));
+
+const productRow = z.object({
+  id: z.string(),
+  name: z.string(),
+  description: z.string().nullable(),
+  status: z.enum(['active', 'archived']),
+  version: z.number().int(),
+  createdAt: z.date(),
+  updatedAt: z.date(),
+});
+
+const VARIANT_SELECT = `SELECT id, product_id AS "productId", sku, attributes, price::text AS price, currency, weight_g AS "weightG",
+  sellable_qty AS "sellableQty", status, version FROM product_variants`;
+const PRODUCT_SELECT = `SELECT id, name, description, status, version, created_at AS "createdAt", updated_at AS "updatedAt" FROM products`;
+
+function pgCode(err: unknown): string | undefined {
+  return typeof err === 'object' && err !== null && 'code' in err && typeof err.code === 'string' ? err.code : undefined;
+}
+
+@Injectable()
+export class PgCatalogRepository extends CatalogRepository {
+  async createProduct(tx: Tx, p: { tenantId: string; name: string; description: string | null; createdBy: string }): Promise<string> {
+    const r = await queryOne(tx, z.object({ id: z.string() }), 'INSERT INTO products (tenant_id, name, description, created_by) VALUES ($1, $2, $3, $4) RETURNING id', [
+      p.tenantId,
+      p.name,
+      p.description,
+      p.createdBy,
+    ]);
+    if (!r) throw new Error('product insert returned no id');
+    return r.id;
+  }
+
+  async addVariant(tx: Tx, p: NewVariant & { tenantId: string; productId: string }): Promise<string> {
+    try {
+      const r = await queryOne(
+        tx,
+        z.object({ id: z.string() }),
+        `INSERT INTO product_variants (tenant_id, product_id, sku, attributes, price, weight_g, sellable_qty)
+         VALUES ($1, $2, $3, $4, $5::numeric, $6, $7) RETURNING id`,
+        [p.tenantId, p.productId, p.sku, JSON.stringify(p.attributes), p.price.toString(), p.weightG, p.sellableQty],
+      );
+      if (!r) throw new Error('variant insert returned no id');
+      return r.id;
+    } catch (err) {
+      if (pgCode(err) === '23505') throw conflict('SKU_ALREADY_EXISTS', { sku: p.sku });
+      throw err;
+    }
+  }
+
+  private async variantsFor(tx: Tx, productIds: string[]): Promise<Map<string, VariantView[]>> {
+    const rows = productIds.length ? await queryMany(tx, variantRow, `${VARIANT_SELECT} WHERE product_id = ANY($1) ORDER BY sku`, [productIds]) : [];
+    const byProduct = new Map<string, VariantView[]>();
+    for (const v of rows) byProduct.set(v.productId, [...(byProduct.get(v.productId) ?? []), v]);
+    return byProduct;
+  }
+
+  async getProduct(tx: Tx, id: string): Promise<ProductView | undefined> {
+    const p = await queryOne(tx, productRow, `${PRODUCT_SELECT} WHERE id = $1`, [id]);
+    if (!p) return undefined;
+    return { ...p, variants: (await this.variantsFor(tx, [p.id])).get(p.id) ?? [] };
+  }
+
+  async listProducts(tx: Tx, p: { status?: CatalogStatus; limit: number }): Promise<ProductView[]> {
+    const rows = await queryMany(tx, productRow, `${PRODUCT_SELECT} WHERE ($1::text IS NULL OR status = $1) ORDER BY lower(name), id LIMIT $2`, [p.status ?? null, p.limit]);
+    const variants = await this.variantsFor(tx, rows.map((r) => r.id));
+    return rows.map((r) => ({ ...r, variants: variants.get(r.id) ?? [] }));
+  }
+
+  async updateProduct(tx: Tx, id: string, expectedVersion: number, patch: { name?: string; description?: string | null; status?: CatalogStatus }): Promise<boolean> {
+    const n = await execute(
+      tx,
+      `UPDATE products SET name = coalesce($3, name),
+              description = CASE WHEN $4::boolean THEN $5 ELSE description END,
+              status = coalesce($6, status), version = version + 1, updated_at = now()
+        WHERE id = $1 AND version = $2`,
+      [id, expectedVersion, patch.name ?? null, patch.description !== undefined, patch.description ?? null, patch.status ?? null],
+    );
+    return n === 1;
+  }
+
+  getVariant(tx: Tx, id: string): Promise<VariantView | undefined> {
+    return queryOne(tx, variantRow, `${VARIANT_SELECT} WHERE id = $1`, [id]);
+  }
+
+  async updateVariant(
+    tx: Tx,
+    id: string,
+    expectedVersion: number,
+    patch: { price?: Money; sellableQty?: number; status?: CatalogStatus; attributes?: Record<string, string>; weightG?: number | null },
+  ): Promise<boolean> {
+    const n = await execute(
+      tx,
+      `UPDATE product_variants SET price = coalesce($3::numeric, price), sellable_qty = coalesce($4, sellable_qty),
+              status = coalesce($5, status), attributes = coalesce($6::jsonb, attributes),
+              weight_g = CASE WHEN $7::boolean THEN $8 ELSE weight_g END,
+              version = version + 1, updated_at = now()
+        WHERE id = $1 AND version = $2`,
+      [
+        id,
+        expectedVersion,
+        patch.price?.toString() ?? null,
+        patch.sellableQty ?? null,
+        patch.status ?? null,
+        patch.attributes ? JSON.stringify(patch.attributes) : null,
+        patch.weightG !== undefined,
+        patch.weightG ?? null,
+      ],
+    );
+    return n === 1;
+  }
+}

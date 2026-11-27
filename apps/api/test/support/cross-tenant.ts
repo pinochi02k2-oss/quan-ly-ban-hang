@@ -38,7 +38,7 @@ export function listRoutes(app: INestApplication): RouteInfo[] {
   return routes;
 }
 
-function call(h: Harness, method: string, path: string, token: string, body?: unknown) {
+function call(h: Harness, method: string, path: string, token: string, body?: unknown, headers: Record<string, string> = {}) {
   const agent = h.http();
   const req =
     method === 'GET' ? agent.get(path)
@@ -48,7 +48,8 @@ function call(h: Harness, method: string, path: string, token: string, body?: un
     : method === 'DELETE' ? agent.delete(path)
     : null;
   if (!req) throw new Error(`unsupported method ${method}`);
-  return body === undefined ? req.set(bearer(token)) : req.set(bearer(token)).send(body as object);
+  const authed = req.set(bearer(token)).set(headers);
+  return body === undefined ? authed : authed.send(body as object);
 }
 
 /**
@@ -77,7 +78,7 @@ export async function crossTenantViolations(h: Harness, world: World, tokenA: st
       }
       for (const foreignId of world.bEntities[scope.entity]) {
         const before = await bAuditCount();
-        const res = await call(h, r.method, r.path.replace(':id', foreignId), tokenA, scope.exampleBody);
+        const res = await call(h, r.method, r.path.replace(':id', foreignId), tokenA, scope.exampleBody, scope.exampleHeaders);
         if (res.status !== 404) violations.push(`${label}: tenant B ${scope.entity} ${foreignId} returned ${res.status}, expected 404`);
         const leaks = leaked(res.text);
         if (leaks.length) violations.push(`${label}: response leaked tenant B identifiers ${leaks.join(', ')}`);

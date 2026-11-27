@@ -63,7 +63,7 @@ Merchandise total = 0 (e.g. a free gift order) → status `FULLY_PAID`, COD 0, f
 
 ## 5. COD calculation
 ```
-outstanding_merch        = max0(merchandise_total − net_verified_paid)
+outstanding_merch        = max0(merchandise_total − max0(net_verified_paid))   // a negative net counts as nothing paid
 shipping_fee_to_collect  = (outstanding_merch = 0) ? 0                                  // Rule B, §8.4 — never on fully paid
                          : shippingPolicy.collectFromRecipient ? shipping_fee : 0       // default policy: 0
 other_charges_to_collect = Σ approved other charges where policy.collectViaCod = true and outstanding_merch > 0  // default none
@@ -128,10 +128,14 @@ export function calculate(input: FinancialInput): FinancialSummary;
   4. founder approval.
 - Already-approved snapshots keep the version they were approved under.
 
+**FIN-1 clarification (2026-11-27, before first release):**
+- **What the property test found:** F-6, in CI run #9 — with more refunded than paid (net < 0), `total − net` exceeded the merchandise total, and the "unpaid" shipping test (`net = 0`) failed, so a refund could *lower* COD.
+- **Rule now:** net < 0 is treated as nothing paid for COD, and still forces PAYMENT_REVIEW_REQUIRED.
+
 ## 10. Invariants (property-tested, ≥ 10,000 runs each)
 | ID | Invariant |
 |---|---|
-| F-1 | 0 ≤ final_cod; and outstanding_merch ≤ merchandise_total |
+| F-1 | 0 ≤ final_cod; and outstanding_merch ≤ merchandise_total (always, including net < 0) |
 | F-2 | Adding a PENDING / FAILED / REJECTED / DISPUTED / UNRECONCILED transaction never changes final_cod |
 | F-3 | The order of transactions in the input does not change the output |
 | F-4 | outstanding_merch + min(net, total) = total |

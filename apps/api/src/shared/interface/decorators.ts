@@ -8,7 +8,7 @@ export const REQUIRED_PERMISSIONS = 'lsc:requiredPermissions';
 export const TENANT_SCOPE = 'lsc:tenantScope';
 
 /** Entity kinds that cross-tenant tests know how to look up in another tenant. */
-export type TenantEntityKind = 'membership' | 'role' | 'service_authorization';
+export type TenantEntityKind = 'membership' | 'role' | 'service_authorization' | 'product' | 'variant';
 
 /**
  * Every route must declare how it is tenant-scoped. The cross-tenant test suite reads this
@@ -22,7 +22,7 @@ export type TenantScopeMeta =
   | { kind: 'create' }
   /** Central Operations / platform route: acts across tenants; covered by dedicated OPS tests. */
   | { kind: 'platform' }
-  | { kind: 'resource'; entity: TenantEntityKind; exampleBody?: unknown };
+  | { kind: 'resource'; entity: TenantEntityKind; exampleBody?: unknown; exampleHeaders?: Record<string, string> };
 
 export const Public = () =>
   applyDecorators(SetMetadata(IS_PUBLIC, true), SetMetadata(TENANT_SCOPE, { kind: 'public' } satisfies TenantScopeMeta));
@@ -38,8 +38,8 @@ export const TenantCreate = () => SetMetadata(TENANT_SCOPE, { kind: 'create' } s
 
 export const PlatformScoped = () => SetMetadata(TENANT_SCOPE, { kind: 'platform' } satisfies TenantScopeMeta);
 
-export const TenantResource = (entity: TenantEntityKind, opts: { exampleBody?: unknown } = {}) =>
-  SetMetadata(TENANT_SCOPE, { kind: 'resource', entity, exampleBody: opts.exampleBody } satisfies TenantScopeMeta);
+export const TenantResource = (entity: TenantEntityKind, opts: { exampleBody?: unknown; exampleHeaders?: Record<string, string> } = {}) =>
+  SetMetadata(TENANT_SCOPE, { kind: 'resource', entity, exampleBody: opts.exampleBody, exampleHeaders: opts.exampleHeaders } satisfies TenantScopeMeta);
 
 export const RequirePermission = (...permissions: Permission[]) => SetMetadata(REQUIRED_PERMISSIONS, permissions);
 
