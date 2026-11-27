@@ -241,7 +241,8 @@ describe('status derivation and edge cases (FINANCIAL §4–§6)', () => {
 
 // ---------------------------------------------------------------- property tests (F-1..F-8, ≥ 10,000 runs)
 
-const RUNS = { numRuns: 10_000 };
+/** 10,000 runs per property (Phase 6 gate). The mutation job lowers it (FC_RUNS) because it re-runs the suite per mutant. */
+const RUNS = { numRuns: Number(process.env.FC_RUNS ?? 10_000) };
 const amount = fc.integer({ min: 1, max: 5_000_000 });
 const arbTx: fc.Arbitrary<LedgerTransaction> = fc
   .record({

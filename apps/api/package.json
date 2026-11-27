@@ -11,11 +11,14 @@
     "worker": "tsc -p tsconfig.json && node --env-file-if-exists=../../.env --enable-source-maps dist/worker.js",
     "seed": "tsc -p tsconfig.json && node --env-file-if-exists=../../.env dist/cli/seed.js",
     "audit:verify": "tsc -p tsconfig.json && node --env-file-if-exists=../../.env dist/cli/audit-verify.js",
-    "openapi": "tsc -p tsconfig.json && node dist/cli/openapi.js"
+    "openapi": "tsc -p tsconfig.json && node dist/cli/openapi.js",
+    "test:mutation": "stryker run"
   },
   "devDependencies": {
     "@lsc/db": "0.1.0",
     "@nestjs/testing": "^12.6.3",
+    "@stryker-mutator/core": "10.1.1",
+    "@stryker-mutator/vitest-runner": "10.1.1",
     "@swc/core": "^1.16.22",
     "@types/express": "^5.0.6",
     "@types/pg": "^8.23.1",
