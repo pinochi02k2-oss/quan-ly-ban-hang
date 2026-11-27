@@ -1,7 +1,7 @@
 # Phase 7 Report — Export and approval
 
 Date: 2026-11-28 · Branch `phase-7/export-approval` (branched from `phase-6/core-commerce`; none of phases 5–7 is merged into `main`) · Repository `github.com/pinochi02k2-oss/quan-ly-ban-hang` (private).
-Status: **presented for founder acceptance.** Acceptance criteria: [IMPLEMENTATION_PLAN.md](../IMPLEMENTATION_PLAN.md) §Phase 7.
+Status: **accepted by the founder on 2026-11-28** (deviations 1–10 accepted; EXP-12, APR-01 and the carrier-call halves of APR-02/03 and COD-11/12 move to the Phase 8 gate). Acceptance criteria: [IMPLEMENTATION_PLAN.md](../IMPLEMENTATION_PLAN.md) §Phase 7.
 
 ## 1. Results per step
 | Step | What was built | Result | Evidence (actually executed) |

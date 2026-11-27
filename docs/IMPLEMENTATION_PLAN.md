@@ -70,7 +70,7 @@ Version 1.0 · 2026-11-27. Each phase ends with a **review gate**: a demo, a tes
 6. Manual tracking import.
 7. Carrier COD remittance reconciliation.
 
-**Acceptance:** APR-05/06, SHP-01..04, TRK-01..03 pass; the sandbox contract test is recorded with its CI run ID.
+**Acceptance:** APR-05/06, SHP-01..04, TRK-01..03 pass, plus the items moved from Phase 7 at its acceptance (EXP-12, APR-01, and the "0 carrier calls" halves of APR-02/03 and COD-11/12); the sandbox contract test is recorded with its CI run ID.
 **Gate:** an approved batch → sandbox waybills; no duplicates under fault injection.
 
 ## Phase 9 — Automation and AI

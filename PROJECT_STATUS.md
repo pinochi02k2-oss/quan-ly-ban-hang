@@ -4,7 +4,8 @@ _Last updated: 2026-11-28_
 
 ## Current gate
 **Directive Phase 6 — Core commerce: accepted by the founder on 2026-11-27** ([PHASE_6_REPORT.md](docs/phase-6/PHASE_6_REPORT.md)), with the reported deviations and ORD-02 moved to the Phase 7 gate. Branch `phase-6/core-commerce` (from `phase-5/foundation`); neither is merged into `main` yet (founder to merge via a GitHub pull request).
-**Phase 7 — Export and approval: presented for founder acceptance** ([PHASE_7_REPORT.md](docs/phase-7/PHASE_7_REPORT.md)) on branch `phase-7/export-approval`. Work stops here until the founder accepts.
+**Phase 7 — Export and approval: accepted by the founder on 2026-11-28** ([PHASE_7_REPORT.md](docs/phase-7/PHASE_7_REPORT.md)), with deviations 1–10; EXP-12, APR-01 and the carrier-call halves of APR-02/03 and COD-11/12 move to the Phase 8 gate. Branch `phase-7/export-approval` is not merged into `main` yet (founder to merge via a GitHub pull request).
+**Next:** Phase 8 — Shipping. Its plan will be presented before any work starts.
 Phase 5 was **accepted by the founder on 2026-11-27** ([PHASE_5_REPORT.md](docs/phase-5/PHASE_5_REPORT.md)). `phase-5/foundation` is not merged into `main` yet (founder to merge via a GitHub pull request).
 
 ## Phase tracker (Master Engineering Directive §19)
@@ -14,7 +15,7 @@ Phase 5 was **accepted by the founder on 2026-11-27** ([PHASE_5_REPORT.md](docs/
 | 2–4 Specification, ADRs, plan | ✅ Accepted 2026-11-27 | docs/ (15/15 documents), ADR-001..012, [IMPLEMENTATION_PLAN.md](docs/IMPLEMENTATION_PLAN.md) |
 | 5 Foundation | ✅ Accepted 2026-11-27 | [PHASE_5_REPORT.md](docs/phase-5/PHASE_5_REPORT.md) |
 | 6 Core commerce | ✅ Accepted 2026-11-27 | 6.7 calculator ✅ CI #11 · 6.1 catalog ✅ CI #11 · 6.2 customers ✅ CI #13 (146 api + 2 web tests, E2E) · 6.5 orders + stock ✅ CI #15 (156 api + 2 web tests, E2E) · 6.6 payment ledger ✅ CI #18 (166 api + 2 web tests, E2E) · 6.3 social accounts, vault, webhooks, consent ✅ CI #20 (174 api + 2 web tests, E2E) · 6.4 livestreams, comments, parser, review queue ✅ CI #22 (201 api + 2 web tests, E2E) · 6.8 statement import, reconciliation, VietQR ✅ CI #24 (212 api + 2 web tests, E2E) · 6.9 automation policies ✅ CI #26 (219 api + 2 web tests, E2E) · gate CI #28: 246 api + 2 web tests, E2E, mutation 94.78 %, DEMO-06 · [report](docs/phase-6/PHASE_6_REPORT.md) |
-| 7 Export and approval | 🟡 Presented for acceptance | 7.1 consolidation ✅ CI #31 (251 api + 2 web tests, E2E, mutation 94.78 %) · 7.2 addresses ✅ CI #33 (259 api + 2 web tests, E2E, mutation 95.01 %) · 7.3 Excel writer (ADR-012: write-excel-file 4.1.1) ✅ CI #35 (267 api + 2 web tests, E2E) · 7.4 export versions + staleness ✅ CI #38 (272 api + 2 web tests, E2E, mutation 94.78 %) · 7.5 File A/B, storage, audited download ✅ CI #42 (279 api + 2 web tests, E2E, mutation 94.78 %) · 7.6 approval gate (V-1..V-9, SoD-2, invalidation) ✅ CI #45 (291 api + 2 web tests, E2E, mutation 94.78 %) · 7.7 approval UI + E2E review → approve ✅ CI #47 (292 api + 5 web unit tests, 5 E2E incl. E2E-04/05, mutation 95.01 %) · 7.8 in-app notifications ✅ CI #49 (294 api + 5 web unit tests, 5 E2E, mutation 95.01 %) · gate CI #52: 295 api + 5 web unit tests, 5 E2E (E2E-04 on a simulated channel), mutation 94.78 % · [report](docs/phase-7/PHASE_7_REPORT.md) |
+| 7 Export and approval | ✅ Accepted 2026-11-28 | 7.1 consolidation ✅ CI #31 (251 api + 2 web tests, E2E, mutation 94.78 %) · 7.2 addresses ✅ CI #33 (259 api + 2 web tests, E2E, mutation 95.01 %) · 7.3 Excel writer (ADR-012: write-excel-file 4.1.1) ✅ CI #35 (267 api + 2 web tests, E2E) · 7.4 export versions + staleness ✅ CI #38 (272 api + 2 web tests, E2E, mutation 94.78 %) · 7.5 File A/B, storage, audited download ✅ CI #42 (279 api + 2 web tests, E2E, mutation 94.78 %) · 7.6 approval gate (V-1..V-9, SoD-2, invalidation) ✅ CI #45 (291 api + 2 web tests, E2E, mutation 94.78 %) · 7.7 approval UI + E2E review → approve ✅ CI #47 (292 api + 5 web unit tests, 5 E2E incl. E2E-04/05, mutation 95.01 %) · 7.8 in-app notifications ✅ CI #49 (294 api + 5 web unit tests, 5 E2E, mutation 95.01 %) · gate CI #52: 295 api + 5 web unit tests, 5 E2E (E2E-04 on a simulated channel), mutation 94.78 % · [report](docs/phase-7/PHASE_7_REPORT.md) |
 | 8–10 | Not started | |
 
 ## Where tests run
@@ -55,11 +56,10 @@ Phase 5 was **accepted by the founder on 2026-11-27** ([PHASE_5_REPORT.md](docs/
 - Export files are stored in PostgreSQL (no object store / presigned URLs yet); notifications are in-app only; no real carrier template (see PHASE_7_REPORT §6–§7).
 
 ## Founder actions outstanding
-1. Accept Phase 7 ([report](docs/phase-7/PHASE_7_REPORT.md) §8).
-2. Merge `phase-5/foundation`, `phase-6/core-commerce` and `phase-7/export-approval` into `main` via a GitHub pull request.
-3. Move the repository to a permanent folder.
-4. Before Phase 8:
+1. Merge `phase-5/foundation`, `phase-6/core-commerce` and `phase-7/export-approval` into `main` via a GitHub pull request.
+2. Move the repository to a permanent folder.
+3. Before Phase 8:
    - choose the first carrier (GHN or GHTK); send its File B sample template and a sandbox account;
    - check the administrative dataset against Decision 19/2025;
    - still open: sample bank statements, VietQR check in three banking apps, (optional) Meta Business Verification.
-5. Hosting decision + Vietnamese counsel (before Phase 10).
+4. Hosting decision + Vietnamese counsel (before Phase 10).
