@@ -1,0 +1,30 @@
+import { z } from 'zod';
+
+const schema = z.object({
+  NODE_ENV: z.enum(['development', 'test', 'production']).default('development'),
+  PORT: z.coerce.number().int().positive().default(3000),
+  DATABASE_URL: z.string().min(1),
+  JWT_SECRET: z.string().min(32, 'must be at least 32 characters'),
+  TOTP_ENCRYPTION_KEY: z
+    .string()
+    .refine((v) => Buffer.from(v, 'base64').length === 32, 'must be 32 bytes, base64-encoded'),
+  ACCESS_TOKEN_TTL_SECONDS: z.coerce.number().int().positive().max(3600).default(900),
+  REFRESH_TOKEN_TTL_SECONDS: z.coerce.number().int().positive().default(60 * 60 * 24 * 14),
+  MFA_TOKEN_TTL_SECONDS: z.coerce.number().int().positive().max(900).default(300),
+});
+
+export type AppConfig = z.infer<typeof schema>;
+
+export const APP_CONFIG = Symbol('APP_CONFIG');
+
+export function loadConfig(env: NodeJS.ProcessEnv = process.env): AppConfig {
+  const result = schema.safeParse(env);
+  if (!result.success) {
+    const issues = result.error.issues.map((i) => `${i.path.join('.')}: ${i.message}`).join('; ');
+    throw new Error(`Invalid configuration: ${issues}`);
+  }
+  if (result.data.NODE_ENV === 'production' && /postgres:\/\/postgres[:@]/.test(result.data.DATABASE_URL)) {
+    throw new Error('DATABASE_URL must use the least-privilege lsc_app role, not the superuser');
+  }
+  return result.data;
+}

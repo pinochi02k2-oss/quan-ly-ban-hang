@@ -1,0 +1,68 @@
+import { randomBytes } from 'node:crypto';
+import type pg from 'pg';
+import type { TenantEntityKind } from '../../src/common/decorators';
+import { addMember, createUser, provisionTenant } from '../../src/platform/provisioning';
+
+export interface TestUser {
+  id: string;
+  email: string;
+  password: string;
+  membershipId: string;
+  totpSecret?: Buffer;
+}
+
+export interface TestTenant {
+  id: string;
+  slug: string;
+  owner: TestUser;
+  staff: TestUser;
+  admin: TestUser;
+}
+
+export interface World {
+  a: TestTenant;
+  b: TestTenant;
+  /** Tenant B entity ids by kind — what tenant A must never be able to reach. */
+  bEntities: Record<TenantEntityKind, string[]>;
+  /** Strings that must never appear in any response to a tenant A caller. */
+  bIdentifiers: string[];
+}
+
+async function makeUser(admin: pg.Pool, name: string, sfx: string): Promise<Omit<TestUser, 'membershipId'>> {
+  const email = `${name}.${sfx}@example.test`;
+  const password = `Pw-${randomBytes(9).toString('base64url')}`;
+  const id = await createUser(admin, { email, displayName: `${name} ${sfx}`, password });
+  return { id, email, password };
+}
+
+async function makeTenant(admin: pg.Pool, prefix: string, sfx: string): Promise<TestTenant> {
+  const slug = `${prefix}-${sfx}`;
+  const ownerU = await makeUser(admin, `owner-${prefix}`, sfx);
+  const id = await provisionTenant(admin, { slug, name: `Tenant ${slug}`, ownerUserId: ownerU.id });
+  const ownerMid = (await admin.query('SELECT id FROM memberships WHERE tenant_id = $1 AND user_id = $2', [id, ownerU.id])).rows[0].id;
+  const staffU = await makeUser(admin, `staff-${prefix}`, sfx);
+  const staffMid = await addMember(admin, { tenantId: id, userId: staffU.id, roleCodes: ['order_staff'] });
+  const adminU = await makeUser(admin, `admin-${prefix}`, sfx);
+  const adminMid = await addMember(admin, { tenantId: id, userId: adminU.id, roleCodes: ['tenant_admin'] });
+  return {
+    id,
+    slug,
+    owner: { ...ownerU, membershipId: ownerMid },
+    staff: { ...staffU, membershipId: staffMid },
+    admin: { ...adminU, membershipId: adminMid },
+  };
+}
+
+export async function createWorld(admin: pg.Pool, label: string): Promise<World> {
+  const sfx = `${label}-${randomBytes(3).toString('hex')}`;
+  const a = await makeTenant(admin, 'a', sfx);
+  const b = await makeTenant(admin, 'b', sfx);
+  const bRoles = (await admin.query<{ id: string }>('SELECT id FROM roles WHERE tenant_id = $1', [b.id])).rows.map((r) => r.id);
+  const bUsers = [b.owner, b.staff, b.admin];
+  return {
+    a,
+    b,
+    bEntities: { membership: bUsers.map((u) => u.membershipId), role: bRoles },
+    bIdentifiers: [b.id, b.slug, ...bUsers.flatMap((u) => [u.id, u.email, u.membershipId]), ...bRoles],
+  };
+}

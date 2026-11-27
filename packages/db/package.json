@@ -1,0 +1,22 @@
+{
+  "name": "@lsc/db",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "description": "SQL migrations, migration runner and local PostgreSQL tooling. Runs directly on Node's built-in TypeScript type stripping (no build step).",
+  "exports": {
+    ".": "./src/index.ts"
+  },
+  "scripts": {
+    "migrate": "node --env-file-if-exists=../../.env src/cli/migrate.ts",
+    "local-postgres": "node --env-file-if-exists=../../.env src/cli/local-postgres.ts",
+    "typecheck": "tsc -p tsconfig.json"
+  },
+  "dependencies": {
+    "embedded-postgres": "^19.0.0-beta.20",
+    "pg": "^8.23.1"
+  },
+  "devDependencies": {
+    "@types/pg": "^8.23.1"
+  }
+}
