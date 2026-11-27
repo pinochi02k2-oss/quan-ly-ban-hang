@@ -25,3 +25,26 @@ Versions checked with `npm view` on 2026-11-27:
 
 ## Verification
 CI runs `npm audit --audit-level=high`. A version table is maintained in SYSTEM_ARCHITECTURE.md §9.
+
+## Phase 7 spike result — Excel library (2026-11-27)
+**Decision:** `write-excel-file` **4.1.1** (MIT, published 2026-06-08, one dependency: `fflate`), behind the `ExcelWriter` port (`modules/exports`).
+
+**Candidates evaluated** (`npm view` / `npm audit` on 2026-11-27):
+
+| Library | Licence | Last release | Dependencies | Audit | Verdict |
+|---|---|---|---|---|---|
+| write-excel-file 4.1.1 | MIT | 2026-06-08 | 1 (fflate) | clean | **chosen** |
+| exceljs 4.4.0 | MIT | 2023-10-19 (no release since) | 9 | 2 moderate (vulnerable `uuid`, no fixed exceljs) | rejected for production; kept as a **test-only** reader |
+| xlsx (SheetJS) 0.18.5 on npm | Apache-2.0 | stale on npm (newer builds only off-registry) | 7 | known advisories without a fixed npm release | rejected |
+| xlsx-populate 1.21.0, excel4node 1.8.2 | MIT | 2025 | 4 / 11 | not needed | not pursued |
+
+**Spike evidence** (prototype in a scratch folder, then the adapter in the repo; both files read back with exceljs):
+- **Cells:** text cells keep leading zeros (`0912345678`); money is an exact integer cell with format `#,##0`; multi-line cells wrap; Vietnamese stays NFC; formula-looking text is stored as text with a leading `'`.
+- **Layout:** multiple sheets, bold header, frozen header row.
+- **Autofilter and sheet protection** are not built into the library. They are added by a 20-line "feature" that inserts `<autoFilter>` / `<sheetProtection>` in ECMA-376 element order; exceljs reads both back.
+- **Scale:** 10,000 rows in 259 ms, about +20 MB heap, 334 KB file.
+
+**Trade-offs accepted:**
+1. **Not row-streaming:** the library builds the sheet in memory before zipping. 10k orders are far inside budget, and EXP-09 guards time and heap in CI. The port allows a streaming adapter later if live sizes demand it.
+2. **Whole-sheet protection** (no password, sorting and filtering allowed) instead of per-column locking. Protection is a deterrent, not security (EXCEL §5).
+3. **Two Excel libraries:** exceljs is a devDependency only. Production code cannot import it, and `npm audit --omit=dev` stays clean.

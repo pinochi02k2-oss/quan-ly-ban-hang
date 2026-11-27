@@ -77,7 +77,11 @@ Multi-item orders are shown as **one row per order**, with items joined by line 
 - **Types:** phones and references are text cells. Money cells are integer number cells with the `#,##0` format and no decimals. The values are written from strings, and conversion to an Excel number is exact for |x| < 2^53 (VND amounts are far below that; asserted).
 - **Text:** Unicode NFC normalization for Vietnamese.
 - **Layout:** frozen header row, autofilter, sheet protection on calculated columns (a deterrent, not security).
-- **Streaming:** the writer streams, so 10,000+ orders work without loading everything in memory (EXP perf test).
+- **Size:** the chosen writer (ADR-012, write-excel-file 4.1.1) builds each sheet in memory before zipping. 10,000 orders take about 0.3 s and +20 MB; EXP-09 guards a time and heap budget in CI. A streaming adapter can replace it behind `ExcelWriter` if live sizes ever require it.
+- **Built in 7.3:**
+  - `modules/exports`: the `ExcelWriter` port with typed cells (text / multiline / money / integer);
+  - `cell-safety` (formula injection, NFC, control characters, exact money);
+  - header block and simulated banner, frozen header, autofilter, whole-sheet protection (sort and filter allowed).
 - **Storage:** tenant-prefixed key `t/{tenant_id}/exports/{batch}/{version}/{kind}-{carrier}.xlsx`. Downloads use presigned URLs valid ≤ 5 min, and every download is audited.
 
 ## 6. Staleness and regeneration
