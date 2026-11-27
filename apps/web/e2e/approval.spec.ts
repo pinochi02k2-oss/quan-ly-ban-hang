@@ -65,7 +65,15 @@ test.beforeAll(async () => {
     return (await r.json()) as T;
   };
   const sfx = randomUUID().slice(0, 6);
-  const account = await post<{ id: string }>('social-accounts', { platform: 'MANUAL', externalId: `e2e-${sfx}`, displayName: 'Kênh mô phỏng E2E', simulated: true });
+  const account = await post<{ id: string }>('social-accounts', // Only platform accounts can be simulated (a MANUAL account is real by definition: MANUAL_ACCOUNTS_ARE_REAL).
+  // The webhook secret is a per-run test value; no webhook is sent in this test.
+  {
+    platform: 'FACEBOOK_PAGE',
+    externalId: `e2e-sim-${sfx}`,
+    displayName: 'Trang mô phỏng E2E',
+    simulated: true,
+    webhookSecret: randomUUID() + randomUUID(),
+  });
   const product = await post<{ id: string }>('products', { name: `Áo E2E ${sfx}`, variants: [{ sku: `AO-${sfx}`, price: '500000', sellableQty: 10 }] });
   const title = `Live duyệt E2E ${sfx}`;
   const ls = await post<{ id: string }>('livestreams', { socialAccountId: account.id, title });

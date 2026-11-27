@@ -61,8 +61,10 @@ Status: **presented for founder acceptance.** Acceptance criteria: [IMPLEMENTATI
 | #45 | `e27ed09` | ✅ 291 + 2, E2E, mutation 94.78 % | The route now uses the domain catalog |
 | #47 | `6a7725d` | ✅ 292 + 5, 5 E2E, mutation 95.01 % | 7.7 (E2E-04/05 confirmed in the job log) |
 | #49 | `4ffce34` | ✅ 294 + 5, 5 E2E, mutation 95.01 % | 7.8 |
+| #51 | `176a449` | ❌ E2E 4/5 (verify ✅ 295 + 5, mutation ✅) | Report commit. My gate-demo change asked for a simulated **MANUAL** account, which the API correctly refuses (`MANUAL_ACCOUNTS_ARE_REAL`) |
+| #52 | see PROJECT_STATUS | | The demo uses a simulated FACEBOOK_PAGE account |
 
-Status-only commits (#32, #36, #39, #43, #46, #48, #50) were green except #34, which is listed above. The mutation score moves between 94.78 % and 95.01 % from run to run: one mutant sometimes times out, and a timeout counts as killed. Either value is above the 90 % gate.
+Status-only commits (#32, #36, #39, #43, #46, #48, #50) were green, except #34, which is listed above. The mutation score moves between 94.78 % and 95.01 % from run to run: one mutant sometimes times out, and a timeout counts as killed. Either value is above the 90 % gate.
 
 ## 4. Migrations added in Phase 7
 `0020_consolidation` · `0021_addresses` · `0022_exports` · `0023_export_files` · `0024_approvals` · `0025_notifications`.
@@ -86,7 +88,8 @@ All 25 migrations apply to a fresh database (`npm run db:verify-migrations`, run
    - forgetting to regenerate the web API types (#40);
    - a uuid/text cast in a test (#41).
 5. **Script edits:** a JavaScript `String.replace` treated `` $` `` in a replacement as a special pattern and corrupted the E2E spec. I noticed it before committing, restored the file from git and reapplied the edit with a literal replacement. Since then all scripted edits use split/join.
-6. **Checked locally before CI:** the File A/B layouts, the GENERIC golden file and the approval rules were run against the compiled code, since vitest cannot run here.
+6. **The first gate-demo run failed (CI #51).** I wrote the simulated channel as a MANUAL account, but the API correctly refuses that combination. The demo now uses a simulated FACEBOOK_PAGE account, the same way as INT-01.
+7. **Checked locally before CI:** the File A/B layouts, the GENERIC golden file and the approval rules were run against the compiled code, since vitest cannot run here.
 
 ## 6. Deviations from the plan (for acceptance)
 1. **File storage is PostgreSQL** (`stored_files`, RLS, write-once) behind a `FileStore` port, not an object store. Downloads stream through the API after a hash check, instead of presigned URLs. An S3-compatible adapter replaces it before production.
