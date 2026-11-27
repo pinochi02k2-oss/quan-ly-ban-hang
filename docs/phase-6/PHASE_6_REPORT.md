@@ -15,17 +15,29 @@ Status: **presented for founder acceptance**. Acceptance criteria: [IMPLEMENTATI
 | 6.7 Calculator | `OrderFinancialCalculator` FIN-1 (pure). F-6 counterexample found by CI, then fixed | ✅ | COD-01..08, 13, 14; F-1..F-8 at 10,000 runs; CI #9 → #11 |
 | 6.8 Reconciliation | GENERIC_CSV statements, proposals (LSC ref; amount ± 2 days), confirmation by another person (VERIFIED + MATCHED), VietQR EMVCo + CRC-16 | ✅ · VietQR **not verified in banking apps** | QR-01..04, REC-00..06, CI #24 |
 | 6.9 Policies | Versioned, strict, shop-owner-approved policies: shipping_fee, payment_rules, reconciliation (auto-match / owner-approved auto-verify) | ✅ | POL-01..07 (COD-13/14 with tenant policy), CI #26 |
+| Gate | Mutation testing + end-to-end demo | ✅ | CI #28: 94.78 %, DEMO-06 |
 
 ## 2. Acceptance criteria (IMPLEMENTATION_PLAN §Phase 6)
 | Criterion | Result |
 |---|---|
 | COD-01..08 and COD-13/14 pass | ✅ Calculator level (financial.test) **and** through the API: PAY-01..07 cover COD-01..08; POL-04 covers COD-13/14 with a real tenant policy |
 | F-1..F-8 property tests pass at ≥ 10k runs | ✅ every verify run since CI #11 (10,000 runs each) |
-| Mutation score ≥ 90 % on financial | __MUTATION__ |
+| Mutation score ≥ 90 % on financial | ✅ **94.78 %** (418 of 441 mutants killed; Stryker 10.1.1 on `order-financial-calculator.ts`, CI #28, [run 45992988988](https://github.com/pinochi02k2-oss/quan-ly-ban-hang/actions/runs/45992988988)).
+  - **First measurement was 66.89 %** (CI #27). The property tests proved the invariants but pinned few exact outputs. `financial-spec.test.ts` (SPEC-01..51) closed the gap.
+  - **23 mutants survive:**
+    - 19 are tie-break comparators in sorts, where ids are unique, so they are equivalent or nearly so;
+    - 1 is the D-2 loop bound (`<=` reads past the end harmlessly);
+    - 3 are `type === 'PAYMENT'` filters that only matter for a non-payment row with purpose DEPOSIT, which the API never creates.
+  - The gate is now enforced on every push (`thresholds.break = 90`) |
 | CMT-01..05 pass | ✅ CMT-01 (6.3 + 6.4), CMT-02, CMT-03, CMT-04, CMT-05 |
 | ORD-01..02 pass | ORD-01 ✅. **ORD-02 (an order edit invalidates the affected export version) cannot pass yet**, because export versions are Phase 7. The hook is in place: every order change emits `order.changed` in the same transaction. Proposed: move ORD-02 to the Phase 7 gate |
 | Cross-tenant suite covers every new route automatically | ✅ Every new tenant route declares its scope. The world seeds a tenant-B row for each of 13 new entity kinds; the suite requires 404 for B's ids and checks that collections never show B's data |
-| **Gate:** demo of comment → order → payment → COD breakdown | __DEMO__ |
+| **Gate:** demo of comment → order → payment → COD breakdown | ✅ `DEMO-06` (`apps/api/test/demo-phase6.test.ts`) runs in every CI build, through the public API only. Steps:
+  1. A live with code A12; the comment "chốt A12 đỏ size M x2" becomes a draft order with stock reserved.
+  2. An address and a 30,000đ shipping fee are added.
+  3. VietQR is generated for a 200,000đ deposit (`LSC <ref>`).
+  4. The statement line is imported as a proposal. COD stays 500,000đ until confirmed. The importer cannot confirm (403); the owner confirms.
+  5. The breakdown: merchandise 500,000 − verified paid 200,000 = outstanding 300,000; shipping to collect 0 (default policy); **final COD 300,000đ**, PARTIALLY_PAID, FIN-1. Passed in CI #28 |
 
 ## 3. CI run history (Phase 6)
 | Run | Commit | Result | Notes |
@@ -42,7 +54,8 @@ Status: **presented for founder acceptance**. Acceptance criteria: [IMPLEMENTATI
 | #22 | `4287f00` | ✅ 201 + 2, E2E | 6.4 |
 | #24 | `359d51c` | ✅ 212 + 2, E2E | 6.8 |
 | #26 | `9cf9839` | ✅ 219 + 2, E2E | 6.9 |
-| __LAST__ | | | Mutation gate + demo |
+| #27 | `2b6be24` | ❌ verify ✅ 219 + 2, E2E ✅, **mutation 66.89 %** | First real mutation measurement, below the gate |
+| #28 | `d48a7c5` | ✅ **246 + 2, E2E, mutation 94.78 %** | SPEC-01..51 and DEMO-06 added. [run 45992988988](https://github.com/pinochi02k2-oss/quan-ly-ban-hang/actions/runs/45992988988) |
 
 Status-only commits (#14, #16, #19, #21, #23, #25) re-ran green and are omitted.
 
@@ -58,10 +71,11 @@ All 19 migrations apply to a fresh database (`npm run db:verify-migrations`, run
 2. **API bug: a missing If-Match returned 412** instead of 428 (CI #10). A dedicated `PRECONDITION_REQUIRED` error kind was added.
 3. **I broke the CI file** (CI #12) by writing a regex escape through a shell heredoc. Since then, CI edits go through the Edit tool and are YAML-validated locally before pushing.
 4. **Test bug in PAY-09** (CI #17): the test regenerated `occurredAt`, so the "replay" had a different body. The code was right (a different body is not a replay).
-5. **Bugs caught locally before CI**, by running the compiled pure code, since vitest cannot run on this machine:
+5. **The mutation gate was not met at first (66.89 %).** I report it rather than lower the threshold. Example-based specification tests now pin every output field, and the score is 94.78 %.
+6. **Bugs caught locally before CI**, by running the compiled pure code, since vitest cannot run on this machine:
    - a statement date without a time (`01/12/2026`) produced an invalid timestamp;
    - the parser and VietQR were also checked with 10k-run property checks.
-6. **Lost browser sign-in:** the in-app browser lost its GitHub sign-in once. The founder signed in again; no credentials were handled by me.
+7. **Lost browser sign-in:** the in-app browser lost its GitHub sign-in once. The founder signed in again; no credentials were handled by me.
 
 ## 6. Deviations from the plan (for acceptance)
 1. **`refunds` table folded into the ledger.** A refund or reversal is a ledger row with `original_transaction_id`. The cap (Σ undo ≤ payment) is enforced by a trigger and by the use case.

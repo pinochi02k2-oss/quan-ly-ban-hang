@@ -96,6 +96,9 @@ Also executed in Phase 5 (all ✅ CI #4): OPS-09 (assignment rules), OPS-10 (ope
 | POL-05 | Required deposit → DEPOSIT_PENDING and blocked | P6 (6.9) |
 | POL-06 | Auto-match: MATCHED but still PENDING; COD unchanged | P6 (6.9) |
 | POL-07 | Owner-approved auto-verify counts at once; never when the approving owner recorded the payment | P6 (6.9) |
+| SPEC-01..51 | FIN-1 example-based specification: every output field, status branches, reason order, D-2 boundaries, validation, hash sensitivity | ✅ CI #28 |
+| MUT-01 | Mutation score ≥ 90 % on the financial calculator (Stryker; build breaks below) | ✅ CI #28 (94.78 %) |
+| DEMO-06 | Phase 6 gate: comment → order → VietQR → statement → confirmation → COD breakdown via the API | ✅ CI #28 |
 | CMT-01 | Duplicate webhook/comment event → one record | P6 (6.3 webhook, 6.4 comment) |
 | CMT-02 | Ordering uses the platform timestamp, not arrival | P6 (6.4) |
 | CMT-03 | An edited comment does not create a second order | P6 (6.4) |
