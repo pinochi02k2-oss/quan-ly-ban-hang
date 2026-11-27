@@ -17,6 +17,7 @@ import { RefreshOrderSummaries } from './modules/orders/application/use-cases';
 import { CreateBatchForRun, MarkStaleVersions } from './modules/exports/application/versions';
 import { GenerateExportFiles } from './modules/exports/application/files';
 import { OpenApprovalRequest } from './modules/exports/application/approvals';
+import { NotifyApprovalEvent } from './modules/notifications/application/notifications';
 import { TransactionRunner } from './shared/application/transaction';
 
 /** Outbox consumers. Most are still no-ops; real consumers (Excel, carrier submission, …) arrive in later phases. */
@@ -26,6 +27,11 @@ function buildHandlers(app: INestApplicationContext): OutboxHandlers {
   const orderEvent = z.object({ orderId: z.uuid() });
   const runEvent = z.object({ runId: z.uuid(), livestreamId: z.uuid() });
   const versionEvent = z.object({ versionId: z.uuid() });
+  const decisionEvent = z.object({ decisionId: z.uuid(), versionId: z.uuid() });
+  // 7.8: in-app notifications; Phase 8 adds carrier submission to approval.granted.
+  const notifyDecision = (topic: 'approval.granted' | 'approval.rejected' | 'approval.invalidated') => async (event: { id: string; tenantId: string; payload: unknown }) => {
+    await app.get(NotifyApprovalEvent).execute(event.tenantId, { topic, id: event.id, payload: decisionEvent.parse(event.payload) });
+  };
   // 7.4: any order or ledger change re-checks the export version of the order's livestream (ORD-02).
   const recheck = (cause: string) => async (event: { tenantId: string; payload: unknown }) => {
     await app.get(MarkStaleVersions).execute({ tenantId: event.tenantId, userId: null }, { orderId: orderEvent.parse(event.payload).orderId }, cause);
@@ -67,11 +73,13 @@ function buildHandlers(app: INestApplicationContext): OutboxHandlers {
     'export.files_generated': async (event) => {
       await app.get(OpenApprovalRequest).execute({ tenantId: event.tenantId, userId: null }, versionEvent.parse(event.payload).versionId);
     },
-    // 7.8: notify the shop's approvers. Phase 8: queue carrier submission of approved items only.
-    'approval.requested': () => Promise.resolve(),
-    'approval.granted': () => Promise.resolve(),
-    'approval.rejected': () => Promise.resolve(),
-    'approval.invalidated': () => Promise.resolve(),
+    // 7.8: approvers are notified in-app. Phase 8: approval.granted also queues carrier submission of approved items only.
+    'approval.requested': async (event) => {
+      await app.get(NotifyApprovalEvent).execute(event.tenantId, { topic: 'approval.requested', id: event.id, payload: versionEvent.parse(event.payload) });
+    },
+    'approval.granted': notifyDecision('approval.granted'),
+    'approval.rejected': notifyDecision('approval.rejected'),
+    'approval.invalidated': notifyDecision('approval.invalidated'),
     'export.version_stale': () => Promise.resolve(),
   };
 }

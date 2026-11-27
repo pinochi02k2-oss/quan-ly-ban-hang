@@ -65,3 +65,9 @@ tr.blocked td { background: color-mix(in srgb, var(--danger) 8%, transparent); }
 .decision.invalidated { border-color: var(--danger); }
 .history { color: var(--muted); font-size: 0.9rem; }
 td input[type='checkbox'] { width: auto; }
+/* 7.8 notifications */
+.badge.count { background: var(--accent); color: var(--accent-text); border-color: var(--accent); margin-left: 6px; }
+.notifications { list-style: none; padding: 0; }
+.notifications li { background: var(--surface); border: 1px solid var(--border); border-radius: var(--radius); padding: 12px 16px; margin: 8px 0; }
+.notifications li.unread { border-left: 4px solid var(--accent); }
+.notifications li.read { opacity: 0.75; }

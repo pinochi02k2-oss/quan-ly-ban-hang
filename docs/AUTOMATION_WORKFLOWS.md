@@ -95,6 +95,13 @@ Templates are per tenant and per locale. AI may draft. Sending requires a human,
 
 Channels: in-app + email (MVP); others via adapters later.
 
+**Built in 7.8 (in-app only):**
+- **Module:** `notifications` with table `notifications` (one row per recipient and source outbox event, so a redelivered event notifies once; only `read_at` can change, once).
+- **Events and recipients:** `approval.requested` → members with `batches.approve` ("Có lô đơn cần duyệt"); `approval.granted` / `approval.rejected` → members with `batches.generate`, except the decider; `approval.invalidated` → members with `batches.approve`.
+- **Content:** texts carry the livestream title, the version and counts only, never buyer data, and link to `/app/batches/{id}`.
+- **API and web:** `GET /notifications` (own, with `unreadCount`), `POST /notifications/{id}/read` (404 for another user's), `POST /notifications/read-all`. The web shows an unread badge in the navigation and a list at `/app/notifications`.
+- **Not yet:** email needs a verified sender (INTEGRATION_SPECIFICATION §7). Operators are not notified in the shop's inbox. Livestream-ended, address and payment notifications arrive with their workflows.
+
 ## 9. Policy catalog (excerpt)
 **Built in 6.9:**
 - **Keys:**

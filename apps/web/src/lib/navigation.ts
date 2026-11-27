@@ -9,6 +9,7 @@ export interface NavItem {
 
 const ITEMS: { href: string; label: string; requires?: string; operatorOnly?: boolean }[] = [
   { href: '/app', label: 'Tổng quan' },
+  { href: '/app/notifications', label: 'Thông báo' },
   { href: '/app/members', label: 'Thành viên & vai trò', requires: 'members.read' },
   { href: '/app/audit', label: 'Nhật ký kiểm toán', requires: 'audit.read' },
   { href: '/app/batches', label: 'Duyệt đơn xuất', requires: 'batches.read' },

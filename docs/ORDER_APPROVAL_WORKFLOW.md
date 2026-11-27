@@ -107,7 +107,7 @@ Already-succeeded carrier results stay valid. Only items not yet submitted are a
   - lists File A/B with their SHA-256; downloads pass through the BFF, and the API audits them;
   - shows the decision with its invalidation, and the version history.
 - **Decision controls** (only with `batches.approve` while the request is OPEN): approve all eligible, approve selected (ineligible orders cannot be ticked), reject the version with a reason. The browser sends an Idempotency-Key per click through `/bff/approvals`; the API re-checks everything, and its refusal codes are shown in Vietnamese.
-- **Not yet:** version diff (vN vs vN-1), the warning filters inside a batch, and notifications (7.8).
+- **Not yet:** version diff (vN vs vN-1) and the warning filters inside a batch. Notifications were added in 7.8 (AUTOMATION_WORKFLOWS §8).
 
 ## 9. Tests
 APR-01 no approval → 0 carrier calls · APR-02 invalid approval (wrong permission, SoD, ineligible item) → 0 calls · APR-03 stale approval → 0 calls · APR-04 tenant A cannot approve tenant B's batch (404) · APR-05 retrying a successful submission → no new waybill · APR-06 partial failure → only failed items retried · APR-07 every decision and invalidation is in the audit log, and the chain verifies · APR-08 an operator without `batches.approve` scope is refused · APR-09 an edit during review → STALE → v2 generated · APR-10 concurrent approve + payment verify → exactly one of {approval rejected as stale, approval invalidated}; never approved with a stale COD.

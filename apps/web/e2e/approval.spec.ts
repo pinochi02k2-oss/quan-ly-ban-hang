@@ -116,6 +116,17 @@ test.beforeAll(async () => {
     )
     .toBe('PENDING_APPROVAL');
   live = { id: ls.id, title, batchId };
+  // …and the approval.requested event becomes an in-app notification for the approvers (7.8).
+  const db2 = new pg.Client({ connectionString: env('DATABASE_ADMIN_URL') });
+  await db2.connect();
+  await expect
+    .poll(
+      async () =>
+        (await db2.query("SELECT count(*)::int AS n FROM notifications n JOIN users u ON u.id = n.recipient_user_id WHERE u.email = $1 AND n.kind = 'APPROVAL_REQUIRED' AND n.link = $2", [env('E2E_MANAGER_EMAIL'), `/app/batches/${batchId}`])).rows[0].n as number,
+      { timeout: 30_000, intervals: [1000] },
+    )
+    .toBe(1);
+  await db2.end();
 });
 
 test.afterAll(async () => {
@@ -125,10 +136,16 @@ test.afterAll(async () => {
 
 test('E2E-04 a shop manager reviews the frozen snapshot, downloads File A with its checksum and approves the eligible orders', async ({ page }) => {
   await enrollInBrowser(page, env('E2E_MANAGER_EMAIL'), env('E2E_MANAGER_PASSWORD'));
-  await page.getByTestId('main-nav').getByRole('link', { name: 'Duyệt đơn xuất' }).click();
-  await page.getByRole('link', { name: 'Chờ duyệt' }).click();
-  await page.getByTestId('batches-table').getByRole('link', { name: live.title }).click();
+  // 7.8: the approver is told in-app and follows the notification to the batch.
+  await expect(page.getByTestId('unread-count')).toHaveText('1');
+  await page.getByTestId('main-nav').getByRole('link', { name: /Thông báo/ }).click();
+  const note = page.getByTestId('notification-APPROVAL_REQUIRED');
+  await expect(note).toContainText('Có lô đơn cần duyệt');
+  await expect(note).toContainText(live.title);
+  await expect(note).toContainText('3 đơn đang chờ duyệt');
+  await note.getByRole('link', { name: 'Mở' }).click();
   await expect(page).toHaveURL(new RegExp(`/app/batches/${live.batchId}$`));
+  await expect(page.getByTestId('unread-count')).toHaveCount(0);
   await expect(page.getByTestId('version-status')).toHaveText('Chờ duyệt');
 
   const table = page.getByTestId('review-table');
@@ -156,6 +173,11 @@ test('E2E-04 a shop manager reviews the frozen snapshot, downloads File A with i
   await expect(page.getByTestId('decision-form')).toHaveCount(0);
   const outcomes = (await table.getByTestId('outcome').allInnerTexts()).sort();
   expect(outcomes).toEqual(['Từ chối (NOT_ELIGIBLE: ADDRESS_INVALID)', 'Đã duyệt', 'Đã duyệt']);
+
+  // The inbox lists the batch under "approved".
+  await page.getByTestId('main-nav').getByRole('link', { name: 'Duyệt đơn xuất' }).click();
+  await page.getByRole('link', { name: 'Đã duyệt' }).click();
+  await expect(page.getByTestId('batches-table').getByRole('link', { name: live.title })).toBeVisible();
 });
 
 test('E2E-05 order staff can open the batch but has no approval controls', async ({ page }) => {

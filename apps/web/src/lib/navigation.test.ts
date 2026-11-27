@@ -3,13 +3,13 @@ import { buildNavigation } from './navigation';
 
 describe('role-based navigation', () => {
   it('NAV-01 shows only what the permissions allow', () => {
-    expect(buildNavigation([], { isOperator: false }).map((i) => i.href)).toEqual(['/app']);
-    expect(buildNavigation(['members.read'], { isOperator: false }).map((i) => i.href)).toEqual(['/app', '/app/members']);
-    expect(buildNavigation(['members.read', 'audit.read'], { isOperator: true }).map((i) => i.href)).toEqual(['/app', '/app/members', '/app/audit', '/app/ops']);
+    expect(buildNavigation([], { isOperator: false }).map((i) => i.href)).toEqual(['/app', '/app/notifications']);
+    expect(buildNavigation(['members.read'], { isOperator: false }).map((i) => i.href)).toEqual(['/app', '/app/notifications', '/app/members']);
+    expect(buildNavigation(['members.read', 'audit.read'], { isOperator: true }).map((i) => i.href)).toEqual(['/app', '/app/notifications', '/app/members', '/app/audit', '/app/ops']);
   });
 
   it('NAV-03 the approval inbox needs batches.read (approving itself needs batches.approve, enforced by the API)', () => {
-    expect(buildNavigation(['batches.read'], { isOperator: false }).map((i) => i.href)).toEqual(['/app', '/app/batches']);
+    expect(buildNavigation(['batches.read'], { isOperator: false }).map((i) => i.href)).toEqual(['/app', '/app/notifications', '/app/batches']);
   });
 
   it('NAV-02 the operations console appears only for operators', () => {

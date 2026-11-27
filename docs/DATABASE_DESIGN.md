@@ -157,7 +157,7 @@ Status: ✅ exists (Phase 0) · 🔁 rename (ADR-004) · 🆕 to create (phase n
 | followup_policies / followup_tasks / followup_attempts | T (attempts **AO**) | trigger status, wait durations, level 1–3, stop reason; UNIQUE active task per shipment | 🆕 P9 |
 | message_templates | T | channel, locale, body, variables, approved_by | 🆕 P9 |
 | conversations / messages | T | channel, direction, status, ai_drafted, approved_by | 🆕 P9 |
-| notifications | T | recipient, kind, payload ref, read_at | 🆕 P7 |
+| notifications | T | recipient_user_id, kind, title, body, link, entity_type/id, source_event_id; UNIQUE(tenant, source_event_id, recipient); guard: only read_at, once | ✅ 0025 |
 | ai_requests / ai_extractions / review_queue_items | T | task, provider, model, prompt_version, confidence, outcome, reviewer | 🆕 P9 |
 | subscription_plans | G | limits jsonb, price | 🆕 P9 |
 | subscriptions / usage_records | T (usage **AO**) | plan, period; metric, quantity, occurred_at | 🆕 P9 |

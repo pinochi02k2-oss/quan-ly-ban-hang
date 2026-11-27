@@ -6,6 +6,7 @@ import { GenerateExportFiles } from '../src/modules/exports/application/files';
 import { CreateBatchForRun, MarkStaleVersions } from '../src/modules/exports/application/versions';
 import { ineligibility, planDecision, sodCheck, type DecisionItem } from '../src/modules/exports/domain/approval';
 import { ConsolidateLivestream } from '../src/modules/live/application/consolidation';
+import { NotifyApprovalEvent } from '../src/modules/notifications/application/notifications';
 import { adminPool, bearer, createHarness, login, type Harness } from './support/harness';
 import { createWorld, type World } from './support/world';
 
@@ -284,6 +285,56 @@ describe('the approval gate on export versions (7.6, ORDER_APPROVAL §3–§6)',
   it('APR-07 every decision and invalidation is in the audit log and the chain verifies', async () => {
     const r = (await admin.query('SELECT * FROM audit_verify_chain($1)', [world.a.id])).rows[0];
     expect(r.ok).toBe(true);
+  });
+
+  /** What the worker does with an approval outbox event of this version. */
+  const notify = async (topic: 'approval.requested' | 'approval.granted' | 'approval.rejected' | 'approval.invalidated', versionId: string) => {
+    const e = (await admin.query<{ id: string; payload: { versionId: string; decisionId: string } }>("SELECT id, payload FROM outbox_events WHERE tenant_id = $1 AND topic = $2 AND payload->>'versionId' = $3", [world.a.id, topic, versionId])).rows[0]!;
+    return h.app.get(NotifyApprovalEvent).execute(world.a.id, { topic, id: e.id, payload: e.payload } as Parameters<NotifyApprovalEvent['execute']>[1]);
+  };
+  const inbox = async (token: string) => (await h.http().get('/notifications').set(bearer(token))).body as { unreadCount: number; items: { id: string; kind: string; title: string; body: string; link: string; entityId: string }[] };
+
+  it('7.8 notifications: approvers learn a batch waits (once per event), staff learn the decision, approvers learn an invalidation; no buyer data in texts', async () => {
+    const s = await scenario();
+    const before = { owner: (await inbox(owner)).unreadCount, staff: (await inbox(staff)).unreadCount, admin: (await inbox(shopAdmin)).unreadCount };
+    expect((await notify('approval.requested', s.versionId)).created).toBeGreaterThanOrEqual(1);
+    expect((await notify('approval.requested', s.versionId)).created).toBe(0); // at-least-once delivery, one notification
+    const mine = await inbox(owner);
+    expect(mine.unreadCount).toBe(before.owner + 1);
+    const n = mine.items.find((i) => i.kind === 'APPROVAL_REQUIRED' && i.entityId === s.versionId)!;
+    expect(n).toMatchObject({ title: 'Có lô đơn cần duyệt', link: `/app/batches/${s.batchId}` });
+    expect(n.body).toContain('3 đơn đang chờ duyệt');
+    expect(JSON.stringify(mine.items)).not.toMatch(/0912345678|Người nhận|Hàng Bài/);
+    expect((await inbox(staff)).unreadCount).toBe(before.staff); // no batches.approve
+    expect((await inbox(shopAdmin)).unreadCount).toBe(before.admin);
+
+    await decide(s.versionId, { decision: 'APPROVE_ALL', contentHashSeen: (await version(s.versionId)).contentHash });
+    await notify('approval.granted', s.versionId);
+    const staffInbox = await inbox(staff);
+    expect(staffInbox.items[0]).toMatchObject({ kind: 'APPROVAL_DECIDED', title: 'Lô đơn được duyệt một phần' });
+    expect(staffInbox.items[0]!.body).toContain('2 đơn được duyệt, 1 đơn không duyệt');
+    expect((await inbox(owner)).items.some((i) => i.kind === 'APPROVAL_DECIDED' && i.entityId !== s.versionId && i.link === `/app/batches/${s.batchId}`)).toBe(false); // the decider is not told
+
+    await editNotes(s.unpaid, 'đổi giờ giao');
+    await h.app.get(MarkStaleVersions).execute(actor(), { orderId: s.unpaid }, 'order changed');
+    await notify('approval.invalidated', s.versionId);
+    expect((await inbox(owner)).items[0]).toMatchObject({ kind: 'APPROVAL_INVALIDATED', title: 'Quyết định duyệt đã bị vô hiệu' });
+  });
+
+  it('7.8 a user reads only their own notifications: another member gets 404; read-all; read_at is set once', async () => {
+    const s = await scenario();
+    await notify('approval.requested', s.versionId);
+    const n = (await inbox(owner)).items.find((i) => i.entityId === s.versionId)!;
+    expect((await h.http().post(`/notifications/${n.id}/read`).set(bearer(staff))).status).toBe(404);
+    const before = (await inbox(owner)).unreadCount;
+    const r = await h.http().post(`/notifications/${n.id}/read`).set(bearer(owner));
+    expect([r.status, r.body.unreadCount]).toEqual([200, before - 1]);
+    expect((await h.http().post(`/notifications/${n.id}/read`).set(bearer(owner))).status).toBe(200); // idempotent
+    expect((await h.http().get('/notifications?unread=true').set(bearer(owner))).body.items.some((i: { id: string }) => i.id === n.id)).toBe(false);
+    await expect(admin.query("UPDATE notifications SET read_at = now() + interval '1 day' WHERE id = $1", [n.id])).rejects.toMatchObject({ code: '23000' });
+    await expect(admin.query("UPDATE notifications SET title = 'x' WHERE id = $1", [n.id])).rejects.toMatchObject({ code: '23000' });
+    expect((await h.http().post('/notifications/read-all').set(bearer(owner))).body.unreadCount).toBe(0);
+    expect((await inbox(owner)).unreadCount).toBe(0);
   });
 
   // Last: it activates a tenant-wide policy.

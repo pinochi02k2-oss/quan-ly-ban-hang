@@ -1,0 +1,109 @@
+import { Injectable } from '@nestjs/common';
+import { z } from 'zod';
+import type { Tx } from '../../../shared/application/transaction';
+import { execute, queryMany, queryOne } from '../../../shared/infrastructure/db/sql';
+import { NotificationRepository, type NotificationRow } from '../application/notifications';
+import type { Message, VersionFacts } from '../domain/messages';
+
+const row: z.ZodType<NotificationRow> = z.object({
+  id: z.string(),
+  kind: z.enum(['APPROVAL_REQUIRED', 'APPROVAL_DECIDED', 'APPROVAL_INVALIDATED']),
+  title: z.string(),
+  body: z.string(),
+  link: z.string().nullable(),
+  entityType: z.string(),
+  entityId: z.string(),
+  createdAt: z.date(),
+  readAt: z.date().nullable(),
+});
+
+@Injectable()
+export class PgNotificationRepository extends NotificationRepository {
+  async membersWith(tx: Tx, permission: string): Promise<string[]> {
+    const rows = await queryMany(
+      tx,
+      z.object({ userId: z.string() }),
+      `SELECT DISTINCT m.user_id AS "userId"
+         FROM tenant_members m
+         JOIN tenant_member_roles mr ON mr.tenant_id = m.tenant_id AND mr.membership_id = m.id
+         JOIN role_permissions rp ON rp.tenant_id = mr.tenant_id AND rp.role_id = mr.role_id
+        WHERE m.status = 'active' AND rp.permission_code = $1
+        ORDER BY 1`,
+      [permission],
+    );
+    return rows.map((r) => r.userId);
+  }
+
+  versionFacts(tx: Tx, versionId: string): Promise<VersionFacts | undefined> {
+    return queryOne(
+      tx,
+      z.object({ batchId: z.string(), versionNo: z.number().int(), orderCount: z.number().int(), livestreamTitle: z.string() }),
+      `SELECT v.batch_id AS "batchId", v.version_no AS "versionNo", v.order_count AS "orderCount", l.title AS "livestreamTitle"
+         FROM order_export_versions v
+         JOIN order_export_batches b ON b.tenant_id = v.tenant_id AND b.id = v.batch_id
+         JOIN livestreams l ON l.tenant_id = b.tenant_id AND l.id = b.livestream_id
+        WHERE v.id = $1`,
+      [versionId],
+    );
+  }
+
+  decisionFacts(tx: Tx, decisionId: string) {
+    return queryOne(
+      tx,
+      z.object({ versionId: z.string(), resultingStatus: z.string(), approvedCount: z.number().int(), rejectedCount: z.number().int(), approvedBy: z.string(), cause: z.string().nullable() }),
+      `SELECT d.export_version_id AS "versionId", d.resulting_status AS "resultingStatus",
+              (SELECT count(*)::int FROM approval_items a WHERE a.tenant_id = d.tenant_id AND a.decision_id = d.id AND a.outcome = 'APPROVED') AS "approvedCount",
+              (SELECT count(*)::int FROM approval_items a WHERE a.tenant_id = d.tenant_id AND a.decision_id = d.id AND a.outcome = 'REJECTED') AS "rejectedCount",
+              d.approved_by AS "approvedBy", i.cause
+         FROM approval_decisions d LEFT JOIN approval_invalidations i ON i.tenant_id = d.tenant_id AND i.decision_id = d.id
+        WHERE d.id = $1`,
+      [decisionId],
+    );
+  }
+
+  async insert(tx: Tx, p: { tenantId: string; recipients: string[]; message: Message; entityType: string; entityId: string; sourceEventId: string }): Promise<number> {
+    const r = await queryOne(
+      tx,
+      z.object({ n: z.number().int() }),
+      `WITH ins AS (
+         INSERT INTO notifications (tenant_id, recipient_user_id, kind, title, body, link, entity_type, entity_id, source_event_id)
+         SELECT $1, u, $3, $4, $5, $6, $7, $8, $9 FROM unnest($2::uuid[]) AS u
+         ON CONFLICT (tenant_id, source_event_id, recipient_user_id) DO NOTHING RETURNING 1)
+       SELECT count(*)::int AS n FROM ins`,
+      [p.tenantId, p.recipients, p.message.kind, p.message.title, p.message.body, p.message.link, p.entityType, p.entityId, p.sourceEventId],
+    );
+    return r?.n ?? 0;
+  }
+
+  list(tx: Tx, userId: string, p: { unreadOnly: boolean; limit: number }): Promise<NotificationRow[]> {
+    return queryMany(
+      tx,
+      row,
+      `SELECT id, kind, title, body, link, entity_type AS "entityType", entity_id AS "entityId", created_at AS "createdAt", read_at AS "readAt"
+         FROM notifications WHERE recipient_user_id = $1 AND (NOT $2 OR read_at IS NULL)
+        ORDER BY created_at DESC, id LIMIT $3`,
+      [userId, p.unreadOnly, p.limit],
+    );
+  }
+
+  async unreadCount(tx: Tx, userId: string): Promise<number> {
+    return (await queryOne(tx, z.object({ n: z.number().int() }), 'SELECT count(*)::int AS n FROM notifications WHERE recipient_user_id = $1 AND read_at IS NULL', [userId]))?.n ?? 0;
+  }
+
+  async markRead(tx: Tx, userId: string, id: string): Promise<boolean> {
+    const r = await queryOne(tx, z.object({ ok: z.boolean() }), 'SELECT EXISTS (SELECT 1 FROM notifications WHERE id = $1 AND recipient_user_id = $2) AS ok', [id, userId]);
+    if (!r?.ok) return false;
+    await execute(tx, 'UPDATE notifications SET read_at = now() WHERE id = $1 AND recipient_user_id = $2 AND read_at IS NULL', [id, userId]);
+    return true;
+  }
+
+  async markAllRead(tx: Tx, userId: string): Promise<number> {
+    const r = await queryOne(
+      tx,
+      z.object({ n: z.number().int() }),
+      'WITH u AS (UPDATE notifications SET read_at = now() WHERE recipient_user_id = $1 AND read_at IS NULL RETURNING 1) SELECT count(*)::int AS n FROM u',
+      [userId],
+    );
+    return r?.n ?? 0;
+  }
+}
