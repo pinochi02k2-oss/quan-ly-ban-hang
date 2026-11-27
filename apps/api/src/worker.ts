@@ -16,6 +16,7 @@ import { ConsolidateLivestream } from './modules/live/application/consolidation'
 import { RefreshOrderSummaries } from './modules/orders/application/use-cases';
 import { CreateBatchForRun, MarkStaleVersions } from './modules/exports/application/versions';
 import { GenerateExportFiles } from './modules/exports/application/files';
+import { OpenApprovalRequest } from './modules/exports/application/approvals';
 import { TransactionRunner } from './shared/application/transaction';
 
 /** Outbox consumers. Most are still no-ops; real consumers (Excel, carrier submission, …) arrive in later phases. */
@@ -62,8 +63,15 @@ function buildHandlers(app: INestApplicationContext): OutboxHandlers {
     'export.version_generated': async (event) => {
       await app.get(GenerateExportFiles).execute({ tenantId: event.tenantId, userId: null }, versionEvent.parse(event.payload).versionId);
     },
-    // 7.6: approval requests for a version with files; approval invalidation.
-    'export.files_generated': () => Promise.resolve(),
+    // 7.6: a version with its files waits for a manager's decision.
+    'export.files_generated': async (event) => {
+      await app.get(OpenApprovalRequest).execute({ tenantId: event.tenantId, userId: null }, versionEvent.parse(event.payload).versionId);
+    },
+    // 7.8: notify the shop's approvers. Phase 8: queue carrier submission of approved items only.
+    'approval.requested': () => Promise.resolve(),
+    'approval.granted': () => Promise.resolve(),
+    'approval.rejected': () => Promise.resolve(),
+    'approval.invalidated': () => Promise.resolve(),
     'export.version_stale': () => Promise.resolve(),
   };
 }

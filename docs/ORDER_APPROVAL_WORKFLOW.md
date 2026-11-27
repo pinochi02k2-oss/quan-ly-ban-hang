@@ -87,5 +87,17 @@ Already-succeeded carrier results stay valid. Only items not yet submitted are a
 - Approval history timeline: decisions, invalidations, regenerations.
 - Approve buttons disabled when V-checks would fail, as a convenience only.
 
+## 8a. Built in 7.6
+- **Request:** `export.files_generated` → `OpenApprovalRequest` (current version only, once): GENERATED → PENDING_APPROVAL, audit `approval.requested`, outbox `approval.requested` (notifications in 7.8).
+- **Decision:** `POST /export-versions/{id}/approval-decisions` (Idempotency-Key, `batches.approve`), body `{decision, contentHashSeen, approveItemIds?, rejectItems?, reason?}`.
+  - The checks run in one transaction with the batch and the version locked in the same order as invalidation, in this order: V-1, V-2, V-3, V-4, V-5 (seen hash, then live re-hash), V-7/V-6, V-8. V-9 is the idempotency interceptor.
+  - APPROVE_ALL approves the eligible items and rejects the rest as `NOT_ELIGIBLE: …`. With APPROVE_SELECTED, unlisted items are REJECTED as `NOT_SELECTED`. Every item gets an outcome, and a decision with nothing approved is refused (`NOTHING_TO_APPROVE`).
+  - Eligibility (V-6) is hard-coded in `exports/domain/approval.ts`: the critical exceptions of §4 or a calculator block. File B uses the same rule, so the approvable set and File B agree. ADDRESS_NEEDS_REVIEW is approvable (the manager has reviewed it).
+  - Outcomes: APPROVED / PARTIALLY_APPROVED / REJECTED; the request becomes DECIDED; audit `approval.decided` + `approval.item_rejected` per rejected item; outbox `approval.granted` (approved items) or `approval.rejected`.
+- **SoD-2:** the generator of a version (`generated_by`; system-generated versions have none) cannot approve it unless the owner-approved policy `approval.sodWaiver` is active; `sod_waived` is recorded.
+- **Invalidation:** when a version becomes STALE or SUPERSEDED, `ApprovalLifecycle` closes its open request and, for an approved decision, adds an `approval_invalidations` row (audit `approval.invalidated`), in the same transaction.
+- **Database:** one decision per version; an insert trigger requires the batch's current version in PENDING_APPROVAL with the same hash; composite FKs keep items inside the version; decisions, items and invalidations are append-only.
+- **Not yet:** `session_id` is stored empty (the access token carries no session id yet). Carrier submission and the four enforcement layers of §7 are Phase 8. The UI of §8 is 7.7.
+
 ## 9. Tests
 APR-01 no approval → 0 carrier calls · APR-02 invalid approval (wrong permission, SoD, ineligible item) → 0 calls · APR-03 stale approval → 0 calls · APR-04 tenant A cannot approve tenant B's batch (404) · APR-05 retrying a successful submission → no new waybill · APR-06 partial failure → only failed items retried · APR-07 every decision and invalidation is in the audit log, and the chain verifies · APR-08 an operator without `batches.approve` scope is refused · APR-09 an edit during review → STALE → v2 generated · APR-10 concurrent approve + payment verify → exactly one of {approval rejected as stale, approval invalidated}; never approved with a stale COD.

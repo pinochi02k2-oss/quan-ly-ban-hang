@@ -1,4 +1,5 @@
 import { Money } from '../../../shared/domain/money';
+import { ineligibility } from './approval';
 import type { FrozenMoney, FrozenRow } from './snapshot';
 
 /**
@@ -194,9 +195,9 @@ export function carrierRows(t: CarrierTemplate, items: readonly ExportItem[]): {
   const excluded: Excluded[] = [];
   for (const i of items) {
     const reasons: string[] = [];
-    // Orders that may not ship as they are: blocked by the calculator or carrying a blocking exception.
-    if (i.blocksSubmission) reasons.push('BLOCKS_SUBMISSION');
-    for (const code of i.exceptionCodes) if (code !== 'ZERO_VALUE_ORDER') reasons.push(code);
+    // Orders that may not ship as they are: the same rule as approval eligibility (V-6), so File B and
+    // the approvable set agree; then the template's own field rules.
+    reasons.push(...ineligibility(i));
     const values = carrierValues(i);
     for (const col of t.columns) {
       const v = values[col.field];

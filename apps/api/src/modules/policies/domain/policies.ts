@@ -33,6 +33,12 @@ export const POLICY_SCHEMAS = {
     })
     .strict()
     .refine((v) => v.autoMatchExactReference || !v.autoVerifyExactMatch, { message: 'autoVerifyExactMatch needs autoMatchExactReference', path: ['autoVerifyExactMatch'] }),
+  /**
+   * ORDER_APPROVAL §2 SoD-2: by default the approver must not be the user who generated the version.
+   * A single-person shop's owner may waive it; every approval made under the waiver records it.
+   * Nothing here can skip the approval itself (🔒).
+   */
+  approval: z.object({ sodWaiver: z.boolean() }).strict(),
 } as const;
 
 export type PolicyKey = keyof typeof POLICY_SCHEMAS;
@@ -43,6 +49,7 @@ export const POLICY_DEFAULTS: { [K in PolicyKey]: PolicyValue<K> } = {
   shipping_fee: { collectFromRecipient: false, appliesTo: 'UNPAID_ONLY' },
   payment_rules: { depositRequired: false, blockWithoutRequiredDeposit: true, blockOnPaymentFailed: false },
   reconciliation: { autoMatchExactReference: false, autoVerifyExactMatch: false },
+  approval: { sodWaiver: false },
 };
 
 export function isPolicyKey(k: string): k is PolicyKey {

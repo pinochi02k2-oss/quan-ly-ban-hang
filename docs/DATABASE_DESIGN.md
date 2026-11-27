@@ -140,10 +140,10 @@ Status: ✅ exists (Phase 0) · 🔁 rename (ADR-004) · 🆕 to create (phase n
 | admin_unit_datasets / admin_provinces / admin_wards | G | versioned post-2025 dataset (34 provinces, 3,321 wards in vnpd-v5.2.0), source, licence, SHA-256, readiness NOT_VERIFIED/VERIFIED, one active; loaded by `npm run db:load-admin-units`; read-only for lsc_app | ✅ 0021 |
 | carrier_area_mappings | G | carrier_code, dataset_version, ward_code → carrier ids, verified; empty until a carrier mapping is obtained (Phase 8) | ✅ 0021 |
 | address_validation_logs | T **AO** | order_id, order_version, run_id, dataset_version, carrier_code, result VALID/NEEDS_REVIEW/INVALID, reasons | ✅ 0021 |
-| order_approval_requests | T | version_id, requested_at, notified_to | 🆕 P7 |
-| approval_decisions | T **AO** | see APPROVAL §5 | 🆕 P7 |
-| approval_items | T **AO** | decision_id, export_item_id, outcome, reason; UNIQUE(decision_id, export_item_id) | 🆕 P7 |
-| approval_invalidations | T **AO** | decision_id, export_item_id (nullable = whole), cause event | 🆕 P7 |
+| order_approval_requests | T | batch_id, version_id UNIQUE, status OPEN→DECIDED/CLOSED (guarded), close_reason, created_at, closed_at | ✅ 0024 |
+| approval_decisions | T **AO** | see APPROVAL §5, plus resulting_status and reason; one per version; insert trigger requires the batch's current version in PENDING_APPROVAL with the same hash | ✅ 0024 |
+| approval_items | T **AO** | decision_id, version_id, export_item_id, order_id, outcome, reason; UNIQUE(decision_id, export_item_id); composite FKs keep the item inside the decision's version (V-7) | ✅ 0024 |
+| approval_invalidations | T **AO** | decision_id UNIQUE (whole decision), cause, created_at | ✅ 0024 |
 | shipping_accounts | T | carrier_code, credential_id, pickup address, default service, is_simulated | 🆕 P8 |
 | carrier_batch_jobs | T | decision_id NOT NULL, carrier_code, status | 🆕 P8 |
 | carrier_batch_results | T | job_id, approval_item_id NOT NULL, export_item_id, idempotency_key UNIQUE, status, cod_sent, carrier_order_code, request_ref, response_ref, attempts; **partial UNIQUE(tenant_id, export_item_id) WHERE status = 'SUCCEEDED'**; trigger DB-4/DB-6 | 🆕 P8 |

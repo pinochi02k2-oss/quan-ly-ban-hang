@@ -1,11 +1,32 @@
-import { Controller, Get, HttpCode, Param, ParseUUIDPipe, Post, Res, StreamableFile } from '@nestjs/common';
+import { Body, Controller, Get, Headers, HttpCode, Ip, Param, ParseUUIDPipe, Post, Res, StreamableFile } from '@nestjs/common';
 import { ApiProduces, ApiTags } from '@nestjs/swagger';
 import type { Response } from 'express';
+import { z } from 'zod';
 import type { AuthContext } from '../../../../shared/domain/auth-context';
 import { Auth, RequirePermission, TenantResource } from '../../../../shared/interface/decorators';
-import { ApiProblems } from '../../../../shared/interface/openapi';
+import { Idempotent } from '../../../../shared/interface/idempotency.interceptor';
+import { ApiProblems, ApiZodBody } from '../../../../shared/interface/openapi';
+import { parseInput } from '../../../../shared/interface/validation';
+import { DecideApproval, ReadApproval } from '../../application/approvals';
 import { DownloadExportFile, GenerateExportFiles, ListExportFiles } from '../../application/files';
 import { ReadExports, RegenerateVersion } from '../../application/versions';
+
+const hash = z.string().regex(/^[0-9a-f]{64}$/);
+const reason = z.string().trim().min(1).max(500);
+/** ORDER_APPROVAL §3.2 step 6: approve all eligible · approve selected (+ reject selected with reasons) · reject the version. */
+const decisionBody = z.discriminatedUnion('decision', [
+  z.object({ decision: z.literal('APPROVE_ALL'), contentHashSeen: hash }).strict(),
+  z
+    .object({
+      decision: z.literal('APPROVE_SELECTED'),
+      contentHashSeen: hash,
+      approveItemIds: z.array(z.uuid()).min(1).max(5000),
+      rejectItems: z.array(z.object({ itemId: z.uuid(), reason }).strict()).max(5000).default([]),
+    })
+    .strict(),
+  z.object({ decision: z.literal('REJECT_VERSION'), contentHashSeen: hash, reason }).strict(),
+]);
+const exampleDecision = { decision: 'APPROVE_ALL', contentHashSeen: 'c'.repeat(64) };
 
 const XLSX = 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet';
 
@@ -19,6 +40,8 @@ export class ExportsController {
     private readonly generateFiles: GenerateExportFiles,
     private readonly listFiles: ListExportFiles,
     private readonly download: DownloadExportFile,
+    private readonly decide: DecideApproval,
+    private readonly readApproval: ReadApproval,
   ) {}
 
   @Get('livestreams/:id/export-batches')
@@ -87,5 +110,33 @@ export class ExportsController {
     res.setHeader('X-Content-SHA256', d.sha256);
     res.setHeader('Cache-Control', 'no-store');
     return new StreamableFile(d.bytes, { type: XLSX, disposition: `attachment; filename="${d.filename}"`, length: d.bytes.length });
+  }
+
+  /** The approval request, the decision with its items, and whether it was invalidated (§5–§6). */
+  @Get('export-versions/:id/approval')
+  @TenantResource('export_version')
+  @RequirePermission('batches.read')
+  approval(@Auth() auth: AuthContext, @Param('id', ParseUUIDPipe) id: string) {
+    return this.readApproval.execute(auth, id);
+  }
+
+  /**
+   * A manager's decision on this exact version (V-1..V-9). 403 FORBIDDEN / SOD_VIOLATION, 409
+   * VERSION_NOT_CURRENT / STALE_VERSION / ITEM_NOT_ELIGIBLE / FILES_MISSING / IDEMPOTENCY_CONFLICT, 400 UNKNOWN_ITEM.
+   */
+  @Post('export-versions/:id/approval-decisions')
+  @Idempotent()
+  @ApiZodBody(decisionBody)
+  @TenantResource('export_version', { exampleBody: exampleDecision, exampleHeaders: { 'Idempotency-Key': 'xt-probe-approval' } })
+  @RequirePermission('batches.approve')
+  decideVersion(
+    @Auth() auth: AuthContext,
+    @Param('id', ParseUUIDPipe) id: string,
+    @Body() body: unknown,
+    @Ip() ip: string,
+    @Headers('user-agent') userAgent: string | undefined,
+    @Headers('idempotency-key') idempotencyKey: string,
+  ) {
+    return this.decide.execute(auth, id, parseInput(decisionBody, body), { ip: ip || null, userAgent: userAgent ?? null, idempotencyKey });
   }
 }

@@ -7,6 +7,7 @@ import { TransactionRunner, type Tx } from '../../../shared/application/transact
 import { AuditLog } from '../../audit/application/audit-log.port';
 import { Outbox } from '../../outbox/application/outbox.port';
 import { contentHash, itemHash, type FrozenRow } from '../domain/snapshot';
+import { ApprovalLifecycle } from './approval-lifecycle';
 import { ExportRepository, LIVE_STATUSES, type BatchRow, type StoredItem, type VersionEventRow, type VersionRow } from './ports';
 import { SnapshotBuilder } from './snapshot-builder';
 
@@ -44,6 +45,7 @@ export class VersionService {
     private readonly pii: PiiCipher,
     private readonly audit: AuditLog,
     private readonly outbox: Outbox,
+    private readonly lifecycle: ApprovalLifecycle,
   ) {}
 
   /** The frozen items of a version with their sealed rows opened (for File A/B and the API view). */
@@ -96,6 +98,7 @@ export class VersionService {
       if (prev && prev.status !== 'SUPERSEDED' && (LIVE_STATUSES.includes(prev.status) || prev.status === 'STALE')) {
         await this.repo.setStatus(tx, prev.id, 'SUPERSEDED');
         await this.repo.addEvent(tx, { tenantId: actor.tenantId, versionId: prev.id, fromStatus: prev.status, toStatus: 'SUPERSEDED', reason: `superseded by v${versionNo}`, actorUserId: actor.userId });
+        await this.lifecycle.versionLeaving(tx, actor, prev, `superseded by v${versionNo}`);
       }
     }
     await this.repo.setCurrentVersion(tx, batch.id, id);
@@ -151,6 +154,7 @@ export class MarkStaleVersions {
     private readonly repo: ExportRepository,
     private readonly versions: VersionService,
     private readonly outbox: Outbox,
+    private readonly lifecycle: ApprovalLifecycle,
   ) {}
 
   execute(actor: Actor, scope: { orderId: string } | { all: true }, cause: string): Promise<{ stale: number; regenerated: number }> {
@@ -168,6 +172,7 @@ export class MarkStaleVersions {
         if ((await this.versions.liveHash(t, actor, batch.livestreamId)) === current.contentHash) continue;
         await this.repo.setStatus(t, current.id, 'STALE');
         await this.repo.addEvent(t, { tenantId: actor.tenantId, versionId: current.id, fromStatus: current.status, toStatus: 'STALE', reason: cause, actorUserId: actor.userId });
+        await this.lifecycle.versionLeaving(t, actor, current, cause);
         await this.outbox.enqueue(t, actor.tenantId, 'export.version_stale', { versionId: current.id, batchId: batch.id, wasStatus: current.status, cause });
         result.stale++;
         await this.versions.generate(t, actor, { ...batch, currentVersionId: current.id }, `regenerated after: ${cause}`);
