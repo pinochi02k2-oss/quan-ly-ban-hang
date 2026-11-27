@@ -67,8 +67,9 @@ Code catalog (excerpt):
 ### Catalog, customers, orders [P6]
 | Method | Path | P |
 |---|---|---|
-| CRUD | /products, /products/:id/variants | catalog.* |
-| CRUD | /customers, /customers/:id/addresses | orders.* |
+| GET/POST | /products · GET/PATCH /products/:id (If-Match) · POST /products/:id/variants · PATCH /variants/:id (If-Match) | catalog.read / catalog.manage |
+| GET/POST | /customers (list: masked phones; `?phone=` exact match in any spelling, `?q=` name) · GET /customers/:id (clear PII, audited) · PATCH /customers/:id (If-Match) | customers.manage |
+| POST | /customers/:id/identities (409 IDENTITY_ALREADY_LINKED) · POST /customers/:id/addresses · PATCH /addresses/:id (If-Match) | customers.manage |
 | GET | /customers/:id/history | orders.read |
 | GET/POST | /orders (POST: IK) · PATCH /orders/:id (If-Match) · POST /orders/:id/cancel | orders.* |
 | GET | /orders/:id/financial-summary | payments.read — the calculator output with reason codes |

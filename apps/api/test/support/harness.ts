@@ -19,6 +19,8 @@ export function testConfig(): AppConfig {
     LOG_LEVEL: process.env.TEST_LOG_LEVEL ?? 'silent',
     JWT_SECRET: `test-jwt-secret-${'x'.repeat(32)}`,
     TOTP_ENCRYPTION_KEY: Buffer.alloc(32, 7).toString('base64'),
+    PII_ENCRYPTION_KEY: Buffer.alloc(32, 8).toString('base64'),
+    PII_HMAC_KEY: Buffer.alloc(32, 9).toString('base64'),
   });
 }
 

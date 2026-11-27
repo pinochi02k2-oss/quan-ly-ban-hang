@@ -69,11 +69,19 @@ export async function createWorld(admin: pg.Pool, label: string): Promise<World>
   const bVariant = (
     await admin.query<{ id: string }>("INSERT INTO product_variants (tenant_id, product_id, sku, price) VALUES ($1, $2, $3, 99000) RETURNING id", [b.id, bProduct, `B-${sfx}`])
   ).rows[0]!.id;
+  const bCustomer = (await admin.query<{ id: string }>("INSERT INTO customers (tenant_id, display_name) VALUES ($1, 'B secret customer') RETURNING id", [b.id])).rows[0]!.id;
+  const bAddress = (
+    await admin.query<{ id: string }>(
+      `INSERT INTO customer_addresses (tenant_id, customer_id, recipient_name, phone_enc, phone_hmac, province_code, ward_code, line_enc)
+       VALUES ($1, $2, 'B recipient', 'v1.x.y.z', repeat('0', 64), '01', '00001', 'v1.x.y.z') RETURNING id`,
+      [b.id, bCustomer],
+    )
+  ).rows[0]!.id;
   const bUsers = [b.owner, b.staff, b.admin];
   return {
     a,
     b,
-    bEntities: { membership: bUsers.map((u) => u.membershipId), role: bRoles, service_authorization: [bAuthorization], product: [bProduct], variant: [bVariant] },
-    bIdentifiers: [b.id, b.slug, ...bUsers.flatMap((u) => [u.id, u.email, u.membershipId]), ...bRoles, bAuthorization, bProduct, bVariant, 'B secret product'],
+    bEntities: { membership: bUsers.map((u) => u.membershipId), role: bRoles, service_authorization: [bAuthorization], product: [bProduct], variant: [bVariant], customer: [bCustomer], address: [bAddress] },
+    bIdentifiers: [b.id, b.slug, ...bUsers.flatMap((u) => [u.id, u.email, u.membershipId]), ...bRoles, bAuthorization, bProduct, bVariant, 'B secret product', bCustomer, bAddress, 'B secret customer'],
   };
 }

@@ -60,6 +60,17 @@ Also executed in Phase 5 (all ✅ CI #4): OPS-09 (assignment rules), OPS-10 (ope
 ### 2.5 Ingestion, orders, export, shipping, automation
 | ID | Test | Phase |
 |---|---|---|
+| PRD-01..07 | Catalog: decimal-string money, SKU unique per shop with rollback, If-Match 428/412, RBAC, status filter, sellable_qty ≥ 0 | P6 (6.1) |
+| CUS-01 | Vietnamese phone normalization (all spellings) and masking | P6 (6.2) |
+| CUS-02 | PII ciphertext bound to tenant and field; tampering detected | P6 (6.2) |
+| CUS-03 | Phone lookup hash deterministic per shop, different across shops; keys must differ | P6 (6.2) |
+| CUS-04 | No clear-text phone/address in DB rows or audit records | P6 (6.2) |
+| CUS-05 | Invalid phones and province/ward/district codes → 400 | P6 (6.2) |
+| CUS-06 | Find by phone in any spelling; masked lists; another shop never matches; LIKE wildcards escaped | P6 (6.2) |
+| CUS-07 | Platform identity unique per shop (409), reusable across shops | P6 (6.2) |
+| CUS-08 | One default address; archive clears it; If-Match; location change resets validation | P6 (6.2) |
+| CUS-09 | Detail read audited; phone update re-encrypts; stale version 412; phone can be cleared | P6 (6.2) |
+| CUS-10 | Ciphertext copied into another shop fails closed (no data returned) | P6 (6.2) |
 | CMT-01 | Duplicate webhook/comment event → one record | P6 |
 | CMT-02 | Ordering uses the platform timestamp, not arrival | P6 |
 | CMT-03 | An edited comment does not create a second order | P6 |

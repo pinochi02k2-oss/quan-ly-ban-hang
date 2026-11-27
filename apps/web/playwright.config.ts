@@ -2,7 +2,7 @@ import { defineConfig, devices } from '@playwright/test';
 
 /**
  * End-to-end tests (TEST_STRATEGY §1): real API + real web app + real PostgreSQL.
- * Required env: DATABASE_ADMIN_URL, DATABASE_URL, JWT_SECRET, TOTP_ENCRYPTION_KEY.
+ * Required env: DATABASE_ADMIN_URL, DATABASE_URL, JWT_SECRET, TOTP_ENCRYPTION_KEY, PII_ENCRYPTION_KEY, PII_HMAC_KEY.
  * Both apps must be built first (npm run build -w @lsc/api && npm run build -w @lsc/web).
  */
 const apiEnv = { ...process.env, NODE_ENV: 'test', PORT: '3000', LOG_LEVEL: 'warn' } as Record<string, string>;

@@ -52,14 +52,14 @@ Status: ✅ exists (Phase 0) · 🔁 rename (ADR-004) · 🆕 to create (phase n
 ### 2.3 Catalog, customers, risk
 | Table | RLS | Key columns / constraints | Status |
 |---|---|---|---|
-| products | T | name, status | 🆕 P6 |
-| product_variants | T | product_id, sku, attributes jsonb (color/size), price numeric(19,0), weight_g, sellable_qty int ≥ 0, UNIQUE(tenant_id, sku) | 🆕 P6 |
+| products | T | name, status | ✅ 0012 |
+| product_variants | T | product_id, sku, attributes jsonb (color/size), price numeric(19,0), weight_g, sellable_qty int ≥ 0, UNIQUE(tenant_id, sku) | ✅ 0012 |
 | stock_reservations | T | variant_id, order_item_id, qty, status | 🆕 P6 |
-| customers | T | display_name, phone_enc, phone_hmac (index), status | 🆕 P6 |
-| customer_identities | T | customer_id, platform, platform_user_id, UNIQUE(tenant_id, platform, platform_user_id) | 🆕 P6 |
-| customer_addresses | T | recipient_name, phone_enc, province_code, district_code (nullable), ward_code, line_enc, validation_status | 🆕 P6 |
+| customers | T | display_name, phone_enc, phone_hmac (tenant-bound HMAC, non-unique index: households share phones), note, status, version | ✅ 0013 |
+| customer_identities | T | customer_id, platform, platform_user_id, UNIQUE(tenant_id, platform, platform_user_id); platform ∈ FACEBOOK_PAGE, TIKTOK, MANUAL; insert-only | ✅ 0013 |
+| customer_addresses | T | recipient_name, phone_enc + phone_hmac, province_code (2 digits), district_code (nullable, legacy), ward_code (5 digits), line_enc, validation_status (reset to `unverified` when the location changes), is_default (at most one per customer), status, version | ✅ 0013 |
 | customer_risk_events | T **AO** | customer_id, kind, weight, source_ref, explanation | 🆕 P9 |
-| consent_records | T **AO** | subject (customer), purpose, channel, granted/withdrawn, notice_version, evidence | 🆕 P6 |
+| consent_records | T **AO** | subject (customer), purpose, channel, granted/withdrawn, notice_version, evidence | 🆕 P6 (step 6.3, with messaging) |
 
 ### 2.4 Orders and money
 | Table | RLS | Key columns / constraints | Status |

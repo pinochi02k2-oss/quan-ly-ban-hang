@@ -21,6 +21,8 @@ export async function generateOpenApiJson(): Promise<string> {
     DATABASE_URL: 'postgres://openapi-generation@invalid/none', // pool is lazy; never connected
     JWT_SECRET: 'x'.repeat(32),
     TOTP_ENCRYPTION_KEY: Buffer.alloc(32).toString('base64'),
+    PII_ENCRYPTION_KEY: Buffer.alloc(32, 1).toString('base64'),
+    PII_HMAC_KEY: Buffer.alloc(32, 2).toString('base64'),
   });
   const app = configureApp(await NestFactory.create(AppModule.register(config), { logger: false }));
   try {

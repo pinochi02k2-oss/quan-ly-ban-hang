@@ -6,6 +6,7 @@ import { APP_CONFIG, type AppConfig } from './config';
 import { loggingModule } from './shared/infrastructure/observability/logging';
 import { AuditModule } from './modules/audit/audit.module';
 import { CatalogModule } from './modules/catalog/catalog.module';
+import { CustomersModule } from './modules/customers/customers.module';
 import { IdentityModule } from './modules/identity/identity.module';
 import { OperationsModule } from './modules/operations/operations.module';
 import { OutboxModule } from './modules/outbox/outbox.module';
@@ -20,6 +21,8 @@ import { MemoryRateLimiter, RedisRateLimiter } from './shared/infrastructure/rat
 import { RateLimitGuard } from './shared/interface/rate-limit.guard';
 import { AdapterRegistry } from './shared/infrastructure/adapter-registry';
 import { Db } from './shared/infrastructure/db/db';
+import { PiiCipher } from './shared/application/pii';
+import { NodePiiCipher } from './shared/infrastructure/security/pii-cipher';
 
 export interface AppOverrides {
   /** Test hook: controllable time source (TOTP). */
@@ -50,6 +53,7 @@ class SharedModule {
         },
         { provide: Clock, useValue: overrides.clock ? new FunctionClock(overrides.clock) : new SystemClock() },
         Db,
+        { provide: PiiCipher, useValue: new NodePiiCipher(config.PII_ENCRYPTION_KEY, config.PII_HMAC_KEY) },
         { provide: TransactionRunner, useExisting: Db },
         {
           provide: RateLimiter,
@@ -63,7 +67,7 @@ class SharedModule {
         Idempotency,
         { provide: APP_INTERCEPTOR, useClass: IdempotencyInterceptor },
       ],
-      exports: [APP_CONFIG, Clock, Db, TransactionRunner, RateLimiter, AdapterRegistry],
+      exports: [APP_CONFIG, Clock, Db, TransactionRunner, RateLimiter, AdapterRegistry, PiiCipher],
     };
   }
 }
@@ -73,7 +77,7 @@ export class AppModule {
   static register(config: AppConfig, overrides: AppOverrides = {}): DynamicModule {
     return {
       module: AppModule,
-      imports: [SharedModule.register(config, overrides), PlatformModule, AuditModule, OutboxModule, OperationsModule, IdentityModule, CatalogModule],
+      imports: [SharedModule.register(config, overrides), PlatformModule, AuditModule, OutboxModule, OperationsModule, IdentityModule, CatalogModule, CustomersModule],
     };
   }
 }
