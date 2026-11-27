@@ -11,6 +11,7 @@ const ITEMS: { href: string; label: string; requires?: string; operatorOnly?: bo
   { href: '/app', label: 'Tổng quan' },
   { href: '/app/members', label: 'Thành viên & vai trò', requires: 'members.read' },
   { href: '/app/audit', label: 'Nhật ký kiểm toán', requires: 'audit.read' },
+  { href: '/app/batches', label: 'Duyệt đơn xuất', requires: 'batches.read' },
   { href: '/app/ops', label: 'Trung tâm vận hành', operatorOnly: true },
 ];
 

@@ -3,7 +3,8 @@ import pg from 'pg';
 
 /**
  * Creates an isolated shop with an owner (privileged → must enroll 2FA) and an order-staff user
- * (password only). Credentials are generated per run and passed to tests via environment variables.
+ * (password only), plus for the approval flow (7.7) a second owner who prepares data through the API
+ * and a shop manager (approver). Credentials are generated per run and passed to tests via environment variables.
  * Uses the compiled platform provisioning code (admin connection), exactly like the seed CLI.
  */
 type Provisioning = {
@@ -29,12 +30,20 @@ export default async function globalSetup() {
     const tenantId = await provisionTenant(client, { slug, name: `Shop E2E ${sfx}`, ownerUserId: ownerId });
     const staffId = await createUser(client, { ...staff, displayName: 'Nhân viên E2E' });
     await addMember(client, { tenantId, userId: staffId, roleCodes: ['order_staff'] });
+    const builder = { email: `e2e-builder.${sfx}@example.test`, password: pw() };
+    const manager = { email: `e2e-manager.${sfx}@example.test`, password: pw() };
+    await addMember(client, { tenantId, userId: await createUser(client, { ...builder, displayName: 'Người chuẩn bị E2E' }), roleCodes: ['shop_owner'] });
+    await addMember(client, { tenantId, userId: await createUser(client, { ...manager, displayName: 'Quản lý duyệt E2E' }), roleCodes: ['shop_manager'] });
     Object.assign(process.env, {
       E2E_TENANT: slug,
       E2E_OWNER_EMAIL: owner.email,
       E2E_OWNER_PASSWORD: owner.password,
       E2E_STAFF_EMAIL: staff.email,
       E2E_STAFF_PASSWORD: staff.password,
+      E2E_BUILDER_EMAIL: builder.email,
+      E2E_BUILDER_PASSWORD: builder.password,
+      E2E_MANAGER_EMAIL: manager.email,
+      E2E_MANAGER_PASSWORD: manager.password,
     });
   } finally {
     await client.end();

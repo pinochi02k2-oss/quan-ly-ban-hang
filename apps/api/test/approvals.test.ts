@@ -174,6 +174,21 @@ describe('the approval gate on export versions (7.6, ORDER_APPROVAL §3–§6)',
     expect((await h.app.get(OpenApprovalRequest).execute(actor(), s.versionId)).requestId).toBe(a.request!.id);
   });
 
+  it('ORDER_APPROVAL §8 inbox, totals and eligibility come from the API (no client re-implements money or V-6)', async () => {
+    const s = await scenario();
+    const inbox = (await h.http().get('/export-batches?status=PENDING_APPROVAL').set(bearer(staff))).body as { items: { id: string; versionStatus: string; orderCount: number; livestreamTitle: string }[] };
+    expect(inbox.items.find((b) => b.id === s.batchId)).toMatchObject({ versionStatus: 'PENDING_APPROVAL', orderCount: 3 });
+    expect(inbox.items.every((b) => b.versionStatus === 'PENDING_APPROVAL')).toBe(true);
+    expect((await h.http().get('/export-batches?status=NOPE').set(bearer(staff))).status).toBe(400);
+    const v = (await h.http().get(`/export-versions/${s.versionId}`).set(bearer(staff))).body as {
+      totals: Record<string, unknown>;
+      items: { orderId: string; ineligibleReasons: string[] }[];
+    };
+    expect(v.totals).toEqual({ orderCount: 3, merchandiseTotal: '1500000', netVerifiedPaid: '700000', outstandingMerchandise: '800000', finalCod: '800000' });
+    expect(v.items.find((i) => i.orderId === s.unpaid)!.ineligibleReasons).toEqual(['ADDRESS_INVALID']);
+    expect(v.items.find((i) => i.orderId === s.paid)!.ineligibleReasons).toEqual([]);
+  });
+
   it('APR-02 refusals: no batches.approve → 403; a stale hash, ineligible or unknown items → refused; nothing is recorded', async () => {
     const s = await scenario();
     const v = await version(s.versionId);

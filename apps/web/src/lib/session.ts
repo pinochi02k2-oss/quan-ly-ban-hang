@@ -22,22 +22,30 @@ export interface ApiResult<T> {
 }
 
 /** Calls the API with the session token (and, for operators, the selected shop as X-Tenant-Id). */
-export async function api<T>(path: ApiPath | `${ApiPath}?${string}`, init: { method?: string; body?: unknown } = {}): Promise<ApiResult<T>> {
+export async function api<T>(path: ApiPath | `${ApiPath}?${string}`, init: { method?: string; body?: unknown; headers?: Record<string, string> } = {}): Promise<ApiResult<T>> {
+  const res = await apiRaw(path, init);
+  const text = await res.text();
+  return { status: res.status, body: (text ? JSON.parse(text) : null) as T };
+}
+
+/** The raw API response (e.g. file bytes), with the same session headers as `api`. */
+export async function apiRaw(
+  path: ApiPath | `${ApiPath}?${string}`,
+  init: { method?: string; body?: unknown; headers?: Record<string, string>; accept?: string } = {},
+): Promise<Response> {
   const jar = await cookies();
   const token = jar.get(COOKIE.access)?.value;
   const shop = jar.get(COOKIE.shop)?.value;
-  const headers: Record<string, string> = { Accept: 'application/json' };
+  const headers: Record<string, string> = { Accept: init.accept ?? 'application/json', ...init.headers };
   if (token) headers.Authorization = `Bearer ${token}`;
   if (shop) headers['X-Tenant-Id'] = shop;
   if (init.body !== undefined) headers['Content-Type'] = 'application/json';
-  const res = await fetch(`${API_URL}${String(path).replace(/^\/api\/v1/, '')}`, {
+  return fetch(`${API_URL}${String(path).replace(/^\/api\/v1/, '')}`, {
     method: init.method ?? 'GET',
     headers,
     body: init.body === undefined ? undefined : JSON.stringify(init.body),
     cache: 'no-store',
   });
-  const text = await res.text();
-  return { status: res.status, body: (text ? JSON.parse(text) : null) as T };
 }
 
 export interface Me {

@@ -2,7 +2,7 @@ import { Injectable } from '@nestjs/common';
 import { z } from 'zod';
 import type { Tx } from '../../../shared/application/transaction';
 import { execute, queryMany, queryOne } from '../../../shared/infrastructure/db/sql';
-import { ExportRepository, LIVE_STATUSES, type BatchRow, type ExportFileRow, type StoredItem, type VersionEventRow, type VersionRow, type VersionStatus } from '../application/ports';
+import { ExportRepository, LIVE_STATUSES, type BatchRow, type BatchSummary, type ExportFileRow, type StoredItem, type VersionEventRow, type VersionRow, type VersionStatus } from '../application/ports';
 import type { CarrierTemplate, ExportContext } from '../domain/workbooks';
 
 const status = z.enum(['GENERATED', 'PENDING_APPROVAL', 'APPROVED', 'PARTIALLY_APPROVED', 'REJECTED', 'SUBMITTING', 'SUBMITTED', 'PARTIALLY_SUBMITTED', 'STALE', 'SUPERSEDED']);
@@ -99,6 +99,31 @@ export class PgExportRepository extends ExportRepository {
 
   listBatches(tx: Tx, livestreamId: string): Promise<BatchRow[]> {
     return queryMany(tx, batchRow, `${BATCH_SELECT} WHERE livestream_id = $1 ORDER BY created_at DESC, id`, [livestreamId]);
+  }
+
+  batchInbox(tx: Tx, p: { statuses: VersionStatus[] | null; limit: number }): Promise<BatchSummary[]> {
+    return queryMany(
+      tx,
+      z.object({
+        id: z.string(),
+        livestreamId: z.string(),
+        runId: z.string(),
+        currentVersionId: z.string().nullable(),
+        createdAt: z.date(),
+        livestreamTitle: z.string(),
+        versionNo: z.number().int().nullable(),
+        versionStatus: status.nullable(),
+        orderCount: z.number().int().nullable(),
+      }),
+      `SELECT b.id, b.livestream_id AS "livestreamId", b.run_id AS "runId", b.current_version_id AS "currentVersionId", b.created_at AS "createdAt",
+              l.title AS "livestreamTitle", v.version_no AS "versionNo", v.status AS "versionStatus", v.order_count AS "orderCount"
+         FROM order_export_batches b
+         JOIN livestreams l ON l.tenant_id = b.tenant_id AND l.id = b.livestream_id
+         LEFT JOIN order_export_versions v ON v.tenant_id = b.tenant_id AND v.id = b.current_version_id
+        WHERE ($1::text[] IS NULL OR v.status = ANY($1::text[]))
+        ORDER BY b.created_at DESC, b.id LIMIT $2`,
+      [p.statuses, p.limit],
+    );
   }
 
   async setCurrentVersion(tx: Tx, batchId: string, versionId: string): Promise<void> {

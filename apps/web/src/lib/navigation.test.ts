@@ -8,6 +8,10 @@ describe('role-based navigation', () => {
     expect(buildNavigation(['members.read', 'audit.read'], { isOperator: true }).map((i) => i.href)).toEqual(['/app', '/app/members', '/app/audit', '/app/ops']);
   });
 
+  it('NAV-03 the approval inbox needs batches.read (approving itself needs batches.approve, enforced by the API)', () => {
+    expect(buildNavigation(['batches.read'], { isOperator: false }).map((i) => i.href)).toEqual(['/app', '/app/batches']);
+  });
+
   it('NAV-02 the operations console appears only for operators', () => {
     expect(buildNavigation(['members.read', 'audit.read', 'analytics.read'], { isOperator: false }).some((i) => i.href === '/app/ops')).toBe(false);
   });

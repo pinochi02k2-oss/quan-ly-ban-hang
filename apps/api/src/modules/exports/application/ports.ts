@@ -24,6 +24,14 @@ export interface BatchRow {
   createdAt: Date;
 }
 
+/** A batch with its livestream and current version, for the approval inbox (ORDER_APPROVAL §8). */
+export interface BatchSummary extends BatchRow {
+  livestreamTitle: string;
+  versionNo: number | null;
+  versionStatus: VersionStatus | null;
+  orderCount: number | null;
+}
+
 export interface VersionRow {
   id: string;
   batchId: string;
@@ -73,6 +81,8 @@ export abstract class ExportRepository {
   abstract batchForRun(tx: Tx, runId: string): Promise<BatchRow | undefined>;
   abstract getBatch(tx: Tx, id: string, lock?: boolean): Promise<BatchRow | undefined>;
   abstract listBatches(tx: Tx, livestreamId: string): Promise<BatchRow[]>;
+  /** Newest first, optionally only batches whose current version has one of the statuses. */
+  abstract batchInbox(tx: Tx, p: { statuses: VersionStatus[] | null; limit: number }): Promise<BatchSummary[]>;
   abstract setCurrentVersion(tx: Tx, batchId: string, versionId: string): Promise<void>;
   abstract nextVersionNo(tx: Tx, batchId: string): Promise<number>;
   abstract insertVersion(tx: Tx, v: Omit<VersionRow, 'id' | 'generatedAt' | 'status'> & { tenantId: string }): Promise<string>;

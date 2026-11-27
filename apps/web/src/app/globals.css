@@ -47,3 +47,21 @@ th, td { text-align: left; padding: 10px; border-bottom: 1px solid var(--border)
   .shell { grid-template-columns: 1fr; }
   .shell nav { border-right: 0; border-bottom: 1px solid var(--border); }
 }
+/* 7.7 approval review */
+button.danger { background: var(--danger); }
+button:disabled { opacity: 0.5; cursor: not-allowed; }
+.muted { color: var(--muted); }
+.filters .badge { text-decoration: none; color: var(--text); }
+.filters .badge.active { border-color: var(--accent); color: var(--accent); }
+.totals { display: grid; grid-template-columns: repeat(auto-fit, minmax(160px, 1fr)); gap: 12px; margin: 16px 0; }
+.totals div { background: var(--surface); border: 1px solid var(--border); border-radius: var(--radius); padding: 12px; }
+.totals span { display: block; color: var(--muted); font-size: 0.85rem; }
+.totals strong { font-size: 1.2rem; }
+tr.blocked td { background: color-mix(in srgb, var(--danger) 8%, transparent); }
+.status-pending_approval { border-color: var(--accent); color: var(--accent); }
+.status-stale, .status-rejected { border-color: var(--danger); color: var(--danger); }
+.addr-invalid { border-color: var(--danger); color: var(--danger); }
+.actions, .decision { margin: 16px 0; }
+.decision.invalidated { border-color: var(--danger); }
+.history { color: var(--muted); font-size: 0.9rem; }
+td input[type='checkbox'] { width: auto; }

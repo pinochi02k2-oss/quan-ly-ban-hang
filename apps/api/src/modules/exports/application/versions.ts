@@ -6,9 +6,11 @@ import { PiiCipher } from '../../../shared/application/pii';
 import { TransactionRunner, type Tx } from '../../../shared/application/transaction';
 import { AuditLog } from '../../audit/application/audit-log.port';
 import { Outbox } from '../../outbox/application/outbox.port';
+import { ineligibility } from '../domain/approval';
 import { contentHash, itemHash, type FrozenRow } from '../domain/snapshot';
 import { ApprovalLifecycle } from './approval-lifecycle';
-import { ExportRepository, LIVE_STATUSES, type BatchRow, type StoredItem, type VersionEventRow, type VersionRow } from './ports';
+import { Money } from '../../../shared/domain/money';
+import { ExportRepository, LIVE_STATUSES, type BatchRow, type BatchSummary, type VersionStatus, type StoredItem, type VersionEventRow, type VersionRow } from './ports';
 import { SnapshotBuilder } from './snapshot-builder';
 
 export interface Actor {
@@ -202,8 +204,19 @@ export class RegenerateVersion {
 
 export type OpenedItem = Omit<StoredItem, 'rowEnc'> & { row: FrozenRow };
 
+export interface VersionTotals {
+  orderCount: number;
+  merchandiseTotal: string;
+  netVerifiedPaid: string;
+  outstandingMerchandise: string;
+  finalCod: string;
+}
+
 export interface VersionView extends VersionRow {
-  items: OpenedItem[];
+  /** `ineligibleReasons`: why an item may not be approved (V-6), so a client never re-implements the rule. */
+  items: (OpenedItem & { ineligibleReasons: string[] })[];
+  /** ORDER_APPROVAL §8 totals bar: sums of the frozen values, computed here so no client adds money up. */
+  totals: VersionTotals;
   events: VersionEventRow[];
 }
 
@@ -223,6 +236,11 @@ export class ReadExports {
     });
   }
 
+  /** The approval inbox: batches of the shop, newest first; optionally only those whose current version is in a status. */
+  inbox(auth: AuthContext, statuses: VersionStatus[] | null): Promise<BatchSummary[]> {
+    return this.tx.inTenant(auth, (t) => this.repo.batchInbox(t, { statuses, limit: 200 }));
+  }
+
   batch(auth: AuthContext, id: string): Promise<BatchRow & { versions: VersionRow[] }> {
     return this.tx.inTenant(auth, async (t) => {
       const b = await this.repo.getBatch(t, id);
@@ -235,7 +253,10 @@ export class ReadExports {
     return this.tx.inTenant(auth, async (t) => {
       const v = await this.repo.getVersion(t, id);
       if (!v) throw notFound();
-      return { ...v, items: await this.versions.openItems(t, auth.tenantId, id), events: await this.repo.eventsOf(t, id) };
+      const items = await this.versions.openItems(t, auth.tenantId, id);
+      const sum = (f: (i: OpenedItem) => string) => Money.sum(items.map((i) => Money.parse(f(i)))).toString();
+      const totals = { orderCount: items.length, merchandiseTotal: sum((i) => i.merchandiseTotal), netVerifiedPaid: sum((i) => i.netVerifiedPaid), outstandingMerchandise: sum((i) => i.outstandingMerchandise), finalCod: sum((i) => i.finalCod) };
+      return { ...v, items: items.map((i) => ({ ...i, ineligibleReasons: ineligibility(i) })), totals, events: await this.repo.eventsOf(t, id) };
     });
   }
 

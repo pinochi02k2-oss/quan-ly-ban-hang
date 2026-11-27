@@ -58,7 +58,7 @@ test('E2E-03 shop owner: forced 2FA enrollment, then full navigation and member 
   await expect(nav.getByRole('link', { name: 'Thành viên & vai trò' })).toBeVisible();
   await expect(nav.getByRole('link', { name: 'Nhật ký kiểm toán' })).toBeVisible();
   await nav.getByRole('link', { name: 'Thành viên & vai trò' }).click();
-  await expect(page.getByTestId('members-table').getByRole('row')).toHaveCount(3); // header + owner + staff
+  await expect(page.getByTestId('members-table').getByRole('row')).toHaveCount(5); // header + owner, staff, builder, manager (approval flow users)
   await nav.getByRole('link', { name: 'Nhật ký kiểm toán' }).click();
   await expect(page.getByTestId('audit-verify')).toContainText('toàn vẹn');
 

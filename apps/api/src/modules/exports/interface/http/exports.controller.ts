@@ -1,9 +1,9 @@
-import { Body, Controller, Get, Headers, HttpCode, Ip, Param, ParseUUIDPipe, Post, Res, StreamableFile } from '@nestjs/common';
+import { Body, Controller, Get, Headers, HttpCode, Ip, Param, ParseUUIDPipe, Post, Query, Res, StreamableFile } from '@nestjs/common';
 import { ApiProduces, ApiTags } from '@nestjs/swagger';
 import type { Response } from 'express';
 import { z } from 'zod';
 import type { AuthContext } from '../../../../shared/domain/auth-context';
-import { Auth, RequirePermission, TenantResource } from '../../../../shared/interface/decorators';
+import { Auth, RequirePermission, TenantCollection, TenantResource } from '../../../../shared/interface/decorators';
 import { Idempotent } from '../../../../shared/interface/idempotency.interceptor';
 import { ApiProblems, ApiZodBody } from '../../../../shared/interface/openapi';
 import { parseInput } from '../../../../shared/interface/validation';
@@ -28,6 +28,15 @@ const decisionBody = z.discriminatedUnion('decision', [
 ]);
 const exampleDecision = { decision: 'APPROVE_ALL', contentHashSeen: 'c'.repeat(64) };
 
+const STATUSES = ['GENERATED', 'PENDING_APPROVAL', 'APPROVED', 'PARTIALLY_APPROVED', 'REJECTED', 'SUBMITTING', 'SUBMITTED', 'PARTIALLY_SUBMITTED', 'STALE', 'SUPERSEDED'] as const;
+const inboxQuery = z.object({ status: z.string().optional() }).transform((q, ctx) => {
+  if (!q.status) return null;
+  const list = q.status.split(',');
+  const bad = list.filter((s) => !(STATUSES as readonly string[]).includes(s));
+  if (bad.length > 0) ctx.addIssue({ code: 'custom', message: `unknown status ${bad.join(', ')}`, path: ['status'] });
+  return list as (typeof STATUSES)[number][];
+});
+
 const XLSX = 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet';
 
 @ApiTags('exports')
@@ -43,6 +52,14 @@ export class ExportsController {
     private readonly decide: DecideApproval,
     private readonly readApproval: ReadApproval,
   ) {}
+
+  /** Approval inbox (ORDER_APPROVAL §8): `?status=PENDING_APPROVAL,STALE` filters by the current version's status. */
+  @Get('export-batches')
+  @TenantCollection()
+  @RequirePermission('batches.read')
+  async inbox(@Auth() auth: AuthContext, @Query() query: unknown) {
+    return { items: await this.read.inbox(auth, parseInput(inboxQuery, query)) };
+  }
 
   @Get('livestreams/:id/export-batches')
   @TenantResource('livestream')

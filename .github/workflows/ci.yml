@@ -123,6 +123,8 @@ jobs:
           } >> "$GITHUB_ENV"
       - name: Migrate
         run: npm run db:migrate
+      - name: Load the administrative dataset (address validation)
+        run: npm run db:load-admin-units
       - name: Build API and web
         run: |
           npm run build -w @lsc/api

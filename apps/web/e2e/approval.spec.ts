@@ -1,0 +1,172 @@
+import { spawn, type ChildProcess } from 'node:child_process';
+import { randomUUID } from 'node:crypto';
+import path from 'node:path';
+import { expect, request, test, type APIRequestContext, type Page } from '@playwright/test';
+import pg from 'pg';
+
+// eslint-disable-next-line @typescript-eslint/no-require-imports -- reason: Playwright loads e2e files as CommonJS; this reuses the compiled API code (CJS) instead of duplicating it.
+const { totp, base32Decode } = require('../../api/dist/shared/infrastructure/security/totp.js') as {
+  totp: (secret: Buffer, nowMs: number) => string;
+  base32Decode: (s: string) => Buffer;
+};
+
+/**
+ * E2E-04/05 (7.7): livestream → consolidation → version + File A/B → approval request (all by the real
+ * outbox worker) → a shop manager reviews the snapshot in the browser and approves; order staff can only look.
+ * Data is prepared through the public API by a second owner, exactly as a shop would.
+ */
+const env = (k: string) => {
+  const v = process.env[k];
+  if (!v) throw new Error(`${k} missing (set by global-setup)`);
+  return v;
+};
+const API = 'http://localhost:3000/api/v1/';
+
+let worker: ChildProcess | undefined;
+let api: APIRequestContext;
+let live: { id: string; title: string; batchId: string };
+
+async function apiLogin(email: string, password: string): Promise<string> {
+  const r = await api.post('auth/login', { data: { email, password, tenant: env('E2E_TENANT') } });
+  const body = (await r.json()) as { status: string; accessToken: string };
+  if (body.status === 'ok') return body.accessToken;
+  if (body.status !== 'mfa_enrollment_required') throw new Error(`unexpected login status ${body.status}`);
+  const auth = { Authorization: `Bearer ${body.accessToken}` };
+  const enroll = (await (await api.post('auth/mfa/enroll', { headers: auth })).json()) as { secret: string };
+  const act = await api.post('auth/mfa/activate', { headers: auth, data: { code: totp(base32Decode(enroll.secret), Date.now()) } });
+  expect(act.status()).toBe(200);
+  return ((await act.json()) as { accessToken: string }).accessToken;
+}
+
+async function enrollInBrowser(page: Page, email: string, password: string) {
+  await page.goto('/login');
+  await page.getByLabel('Mã shop').fill(env('E2E_TENANT'));
+  await page.getByLabel('Email').fill(email);
+  await page.getByLabel('Mật khẩu').fill(password);
+  await page.getByRole('button', { name: 'Đăng nhập' }).click();
+  await expect(page.getByTestId('login-step-enroll')).toBeVisible();
+  const secret = (await page.getByTestId('totp-secret').innerText()).trim();
+  await page.getByLabel('Mã xác thực 6 số').fill(totp(base32Decode(secret), Date.now()));
+  await page.getByRole('button', { name: 'Xác nhận' }).click();
+  await expect(page).toHaveURL(/\/app$/);
+}
+
+test.beforeAll(async () => {
+  test.setTimeout(120_000);
+  // The outbox worker turns `livestream.ended` into consolidation, a version, files and the approval request.
+  worker = spawn(process.execPath, [path.resolve(__dirname, '../../api/dist/worker.js')], { env: { ...process.env, NODE_ENV: 'test', LOG_LEVEL: 'warn' }, stdio: 'inherit' });
+  api = await request.newContext({ baseURL: API });
+  const builder = { Authorization: `Bearer ${await apiLogin(env('E2E_BUILDER_EMAIL'), env('E2E_BUILDER_PASSWORD'))}` };
+  const staff = { Authorization: `Bearer ${await apiLogin(env('E2E_STAFF_EMAIL'), env('E2E_STAFF_PASSWORD'))}` };
+  const post = async <T>(url: string, data: unknown, headers: Record<string, string> = builder): Promise<T> => {
+    const r = await api.post(url, { headers, data });
+    expect(r.ok(), `${url}: ${r.status()} ${await r.text()}`).toBe(true);
+    return (await r.json()) as T;
+  };
+  const sfx = randomUUID().slice(0, 6);
+  const account = await post<{ id: string }>('social-accounts', { platform: 'MANUAL', externalId: `e2e-${sfx}`, displayName: 'Bán tay E2E' });
+  const product = await post<{ id: string }>('products', { name: `Áo E2E ${sfx}`, variants: [{ sku: `AO-${sfx}`, price: '500000', sellableQty: 10 }] });
+  const title = `Live duyệt E2E ${sfx}`;
+  const ls = await post<{ id: string }>('livestreams', { socialAccountId: account.id, title });
+  await post(`livestreams/${ls.id}/items`, { liveCode: 'A12', productId: product.id });
+  await post(`livestreams/${ls.id}/start`, {});
+  await post(
+    `livestreams/${ls.id}/comments/import`,
+    { comments: ['paid', 'deposit', 'unpaid'].map((a, i) => ({ platformCommentId: `${a}-${sfx}`, authorPlatformId: `${a}-${sfx}`, authorName: a, text: 'A12', platformCreatedAt: new Date(Date.now() - 60_000 + i * 1000).toISOString() })) },
+    { ...builder, 'Idempotency-Key': randomUUID() },
+  );
+  const db = new pg.Client({ connectionString: env('DATABASE_ADMIN_URL') });
+  await db.connect();
+  const orderOf = async (author: string) =>
+    (
+      await db.query<{ id: string; customer_id: string }>(
+        'SELECT DISTINCT o.id, o.customer_id FROM orders o JOIN order_items oi ON oi.order_id = o.id JOIN live_comments lc ON lc.order_item_id = oi.id WHERE o.livestream_id = $1 AND lc.author_platform_id = $2',
+        [ls.id, author],
+      )
+    ).rows[0]!;
+  const paid = await orderOf(`paid-${sfx}`);
+  const deposit = await orderOf(`deposit-${sfx}`);
+  await db.end();
+  for (const o of [paid, deposit]) {
+    const addr = await post<{ id: string }>(`customers/${o.customer_id}/addresses`, { recipientName: 'Người nhận E2E', phone: '0912345678', provinceCode: '01', wardCode: '00004', line: '5 Hàng Bài' });
+    const v = ((await (await api.get(`orders/${o.id}`, { headers: builder })).json()) as { version: number }).version;
+    const r = await api.patch(`orders/${o.id}`, { headers: { ...builder, 'If-Match': `"${v}"` }, data: { addressId: addr.id } });
+    expect(r.ok()).toBe(true);
+  }
+  for (const [o, amount, purpose] of [
+    [paid.id, '500000', 'FULL'],
+    [deposit.id, '200000', 'DEPOSIT'],
+  ] as const) {
+    const rec = await post<{ transaction: { id: string } }>(`orders/${o}/payments`, { amount, method: 'BANK_TRANSFER', purpose, occurredAt: new Date().toISOString() }, { ...staff, 'Idempotency-Key': randomUUID() });
+    await post(`payments/${rec.transaction.id}/verify`, { evidenceRef: 'sao-ke-e2e#1' });
+  }
+  await post(`livestreams/${ls.id}/end`, {});
+  // Wait for the worker: batch → v1 → files → PENDING_APPROVAL.
+  let batchId = '';
+  await expect
+    .poll(
+      async () => {
+        const b = (await (await api.get(`livestreams/${ls.id}/export-batches`, { headers: builder })).json()) as { items: { id: string; currentVersionId: string | null }[] };
+        const current = b.items[0]?.currentVersionId;
+        if (!current) return 'no batch';
+        batchId = b.items[0]!.id;
+        return ((await (await api.get(`export-versions/${current}`, { headers: builder })).json()) as { status: string }).status;
+      },
+      { timeout: 60_000, intervals: [1000] },
+    )
+    .toBe('PENDING_APPROVAL');
+  live = { id: ls.id, title, batchId };
+});
+
+test.afterAll(async () => {
+  worker?.kill();
+  await api?.dispose();
+});
+
+test('E2E-04 a shop manager reviews the frozen snapshot, downloads File A with its checksum and approves the eligible orders', async ({ page }) => {
+  await enrollInBrowser(page, env('E2E_MANAGER_EMAIL'), env('E2E_MANAGER_PASSWORD'));
+  await page.getByTestId('main-nav').getByRole('link', { name: 'Duyệt đơn xuất' }).click();
+  await page.getByRole('link', { name: 'Chờ duyệt' }).click();
+  await page.getByTestId('batches-table').getByRole('link', { name: live.title }).click();
+  await expect(page).toHaveURL(new RegExp(`/app/batches/${live.batchId}$`));
+  await expect(page.getByTestId('version-status')).toHaveText('Chờ duyệt');
+
+  const table = page.getByTestId('review-table');
+  await expect(table.getByRole('row')).toHaveCount(4); // header + 3 orders
+  const cods = (await table.getByTestId('cod').allInnerTexts()).map((t) => t.replace(/\s/g, ' ')).sort();
+  expect(cods).toEqual(['0 ₫', '300.000 ₫', '500.000 ₫']); // fully paid → 0; deposit → remaining; unpaid → full
+  await expect(page.getByTestId('total-cod')).toHaveText(/800\.000/);
+  // The order without an address cannot be selected; the API would refuse it anyway (V-6).
+  const blocked = table.locator('tr.blocked');
+  await expect(blocked).toHaveCount(1);
+  await expect(blocked.getByRole('checkbox')).toBeDisabled();
+  await expect(blocked).toContainText('ADDRESS_INVALID');
+
+  // File A: the bytes served equal the checksum shown.
+  const sha = (await page.getByTestId('sha-SHOP_SUMMARY').innerText()).trim();
+  const href = await page.getByTestId('file-SHOP_SUMMARY').getAttribute('href');
+  const file = await page.request.get(href!);
+  expect(file.status()).toBe(200);
+  expect(file.headers()['content-type']).toContain('spreadsheetml');
+  expect(file.headers()['x-content-sha256']).toBe(sha);
+
+  await page.getByRole('button', { name: 'Duyệt tất cả đơn hợp lệ' }).click();
+  await expect(page.getByTestId('decision-result')).toHaveText('Duyệt một phần');
+  await expect(page.getByTestId('version-status')).toHaveText('Duyệt một phần');
+  await expect(page.getByTestId('decision-form')).toHaveCount(0);
+  const outcomes = (await table.getByTestId('outcome').allInnerTexts()).sort();
+  expect(outcomes).toEqual(['Từ chối (NOT_ELIGIBLE: ADDRESS_INVALID)', 'Đã duyệt', 'Đã duyệt']);
+});
+
+test('E2E-05 order staff can open the batch but has no approval controls', async ({ page }) => {
+  await page.goto('/login');
+  await page.getByLabel('Mã shop').fill(env('E2E_TENANT'));
+  await page.getByLabel('Email').fill(env('E2E_STAFF_EMAIL'));
+  await page.getByLabel('Mật khẩu').fill(env('E2E_STAFF_PASSWORD'));
+  await page.getByRole('button', { name: 'Đăng nhập' }).click();
+  await expect(page).toHaveURL(/\/app$/);
+  await page.goto(`/app/batches/${live.batchId}`);
+  await expect(page.getByTestId('review-table')).toBeVisible();
+  await expect(page.getByTestId('decision-form')).toHaveCount(0);
+  await expect(page.getByTestId('decision-result')).toHaveText('Duyệt một phần');
+});
