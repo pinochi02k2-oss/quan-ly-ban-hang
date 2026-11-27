@@ -90,7 +90,7 @@ export function LoginForm() {
         {step.kind === 'password' ? 'Đăng nhập' : 'Xác nhận'}
       </button>
       {error && (
-        <p className="error" role="alert">
+        <p className="error" role="alert" data-testid="form-error">
           {error}
         </p>
       )}

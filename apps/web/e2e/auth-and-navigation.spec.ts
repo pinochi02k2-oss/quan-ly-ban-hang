@@ -22,7 +22,7 @@ async function passwordStep(page: Page, email: string, password: string) {
 
 test('E2E-01 wrong password shows a generic error and no session', async ({ page }) => {
   await passwordStep(page, env('E2E_STAFF_EMAIL'), 'wrong-password-123');
-  await expect(page.getByRole('alert')).toHaveText('Email, mật khẩu hoặc mã shop không đúng.');
+  await expect(page.getByTestId('form-error')).toHaveText('Email, mật khẩu hoặc mã shop không đúng.');
   await page.goto('/app');
   await expect(page).toHaveURL(/\/login$/);
 });
@@ -34,7 +34,7 @@ test('E2E-02 order staff: password login, role-based navigation, hidden page sti
   await expect(nav.getByRole('link', { name: 'Tổng quan' })).toBeVisible();
   await expect(nav.getByRole('link', { name: 'Thành viên & vai trò' })).toHaveCount(0);
   await page.goto('/app/members');
-  await expect(page.getByRole('alert')).toContainText('không có quyền');
+  await expect(page.getByTestId('page-forbidden')).toContainText('không có quyền');
 
   const cookies = await context.cookies();
   const at = cookies.find((c) => c.name === 'lsc_at');

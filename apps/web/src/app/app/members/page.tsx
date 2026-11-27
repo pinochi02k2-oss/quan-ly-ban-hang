@@ -8,7 +8,7 @@ export const dynamic = 'force-dynamic';
 
 export default async function MembersPage() {
   const res = await api<MembersBody>('/api/v1/members');
-  if (res.status === 403) return <p role="alert">Bạn không có quyền xem danh sách thành viên.</p>;
+  if (res.status === 403) return <p role="alert" data-testid="page-forbidden">Bạn không có quyền xem danh sách thành viên.</p>;
   if (res.status !== 200) return <p role="alert">Không tải được dữ liệu (mã {res.status}).</p>;
   return (
     <>
