@@ -5,6 +5,7 @@ import { TransactionRunner, type Tx } from '../../../shared/application/transact
 import { AuditLog } from '../../audit/application/audit-log.port';
 import { CatalogRepository } from '../../catalog/application/ports';
 import { OrderService } from '../../orders/application/order-service';
+import { AddressValidator } from '../../orders/application/address-validation';
 import { OrderRepository } from '../../orders/application/ports';
 import { Outbox } from '../../outbox/application/outbox.port';
 import { CommentProcessor, type Actor } from './comment-processor';
@@ -25,7 +26,8 @@ export interface ReallocationStats {
  *  2. reallocate stock first come, first served by platform time among DRAFT orders (CONFIRMED
  *     orders keep what they hold): a comment that arrived late but was written earlier wins back
  *     the stock it is owed;
- *  3. recompute every order's payment summary (OrderFinancialCalculator).
+ *  3. recompute every order's payment summary (OrderFinancialCalculator);
+ *  4. validate every delivery address against the active administrative dataset (7.2).
  * The automatic run (livestream.ended) happens once; staff can start further MANUAL runs.
  * Emits `consolidation.completed` for export-version generation (7.4).
  */
@@ -40,6 +42,7 @@ export class ConsolidateLivestream {
     private readonly catalog: CatalogRepository,
     private readonly audit: AuditLog,
     private readonly outbox: Outbox,
+    private readonly addresses: AddressValidator,
   ) {}
 
   execute(actor: Actor, livestreamId: string, trigger: 'LIVESTREAM_ENDED' | 'MANUAL'): Promise<ConsolidationRunRow> {
@@ -56,8 +59,12 @@ export class ConsolidateLivestream {
       const comments = await this.processor.processPending(t, actor, livestreamId);
       const realloc = await this.reallocate(t, actor, livestreamId);
       const orderIds = await this.live.liveOrderIds(t, livestreamId);
-      for (const id of orderIds) await this.service.refresh(t, actor, id);
-      const stats = { comments, reallocation: realloc, orders: orderIds.length };
+      const addresses = { VALID: 0, NEEDS_REVIEW: 0, INVALID: 0 };
+      for (const id of orderIds) {
+        await this.service.refresh(t, actor, id);
+        addresses[(await this.addresses.validateOrder(t, actor, id, { runId })).result]++;
+      }
+      const stats = { comments, reallocation: realloc, orders: orderIds.length, addresses };
       await this.live.finishRun(t, runId, { status: 'COMPLETED', stats });
       await this.audit.record(t, { tenantId: actor.tenantId, actorUserId: actor.userId, action: 'live.consolidated', entityType: 'livestream', entityId: livestreamId, data: { runId, trigger, ...stats } });
       await this.outbox.enqueue(t, actor.tenantId, 'consolidation.completed', { runId, livestreamId });

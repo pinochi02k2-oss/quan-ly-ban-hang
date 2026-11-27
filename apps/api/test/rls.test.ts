@@ -6,6 +6,10 @@ import { createWorld, type World } from './support/world';
 
 /** Tables that intentionally have no tenant_id. Any new table must be added here or be tenant-scoped. */
 const GLOBAL_TABLES = [
+  'admin_provinces',
+  'admin_unit_datasets',
+  'admin_wards',
+  'carrier_area_mappings',
   'delegable_scopes',
   'deployment_environment',
   'operator_role_permissions',

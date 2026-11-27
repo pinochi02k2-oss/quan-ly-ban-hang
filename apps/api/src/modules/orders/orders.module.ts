@@ -9,10 +9,13 @@ import { OrderRepository } from './application/ports';
 import { AddOrderItem, CancelOrder, ConfirmOrder, CreateOrder, GetOrder, ListOrders, RefreshOrderSummaries, RemoveOrderItem, UpdateOrder, UpdateOrderItem } from './application/use-cases';
 import { PgOrderRepository } from './infrastructure/pg-order.repository';
 import { OrdersController } from './interface/http/orders.controller';
+import { AddressesController } from './interface/http/addresses.controller';
+import { AddressRepository, AddressValidator, BrowseAdminUnits, GetAddressValidation, ValidateOrderAddress } from './application/address-validation';
+import { PgAddressRepository } from './infrastructure/pg-address.repository';
 
 @Module({
   imports: [AuditModule, OutboxModule, CatalogModule, CustomersModule, PoliciesModule],
-  controllers: [OrdersController],
+  controllers: [OrdersController, AddressesController],
   providers: [
     { provide: OrderRepository, useClass: PgOrderRepository },
     OrderService,
@@ -26,7 +29,13 @@ import { OrdersController } from './interface/http/orders.controller';
     ConfirmOrder,
     CancelOrder,
     RefreshOrderSummaries,
+    // 7.2: address validation against the administrative dataset.
+    { provide: AddressRepository, useClass: PgAddressRepository },
+    AddressValidator,
+    ValidateOrderAddress,
+    GetAddressValidation,
+    BrowseAdminUnits,
   ],
-  exports: [OrderRepository, OrderService, RefreshOrderSummaries],
+  exports: [OrderRepository, OrderService, RefreshOrderSummaries, AddressValidator],
 })
 export class OrdersModule {}

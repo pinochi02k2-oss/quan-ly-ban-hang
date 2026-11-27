@@ -4,7 +4,7 @@ import os from 'node:os';
 import path from 'node:path';
 import pg from 'pg';
 import type { TestProject } from 'vitest/node';
-import { migrate, startEmbeddedPostgres } from '@lsc/db';
+import { loadAdminUnits, migrate, startEmbeddedPostgres } from '@lsc/db';
 
 declare module 'vitest' {
   export interface ProvidedContext {
@@ -48,6 +48,7 @@ export default async function setup(project: TestProject) {
 
   const adminUrl = withDatabase(serverUrl, dbName);
   await migrate(adminUrl, { appPassword });
+  await loadAdminUnits(adminUrl); // the bundled post-2025 dataset (ADDR tests)
   const appUrl = new URL(adminUrl);
   appUrl.username = 'lsc_app';
   appUrl.password = appPassword;

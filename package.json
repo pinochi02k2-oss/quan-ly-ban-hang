@@ -24,7 +24,8 @@
     "arch": "depcruise apps/api/src --config .dependency-cruiser.cjs",
     "openapi": "npm run openapi -w @lsc/api --",
     "openapi:check": "npm run openapi -w @lsc/api -- --check",
-    "db:verify-migrations": "npm run verify-migrations -w @lsc/db"
+    "db:verify-migrations": "npm run verify-migrations -w @lsc/db",
+    "db:load-admin-units": "npm run load-admin-units -w @lsc/db"
   },
   "devDependencies": {
     "@types/node": "^24.19.4",

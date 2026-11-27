@@ -135,7 +135,9 @@ Status: ✅ exists (Phase 0) · 🔁 rename (ADR-004) · 🆕 to create (phase n
 | order_export_items | T **AO** | version_id, order_id, order_version, frozen fields (EXCEL §3), final_cod numeric(19,0), payment_status, exception_codes, item_hash | 🆕 P7 |
 | export_files | T **AO** | version_id, kind, carrier_code, template_id/version, storage_key, sha256, byte_size | 🆕 P7 |
 | carrier_templates | G (platform-published) + T overrides | carrier_code, schema_version, definition jsonb, published_at | 🆕 P7 |
-| address_validation_logs | T **AO** | order_id, dataset_version, result, reasons | 🆕 P7 |
+| admin_unit_datasets / admin_provinces / admin_wards | G | versioned post-2025 dataset (34 provinces, 3,321 wards in vnpd-v5.2.0), source, licence, SHA-256, readiness NOT_VERIFIED/VERIFIED, one active; loaded by `npm run db:load-admin-units`; read-only for lsc_app | ✅ 0021 |
+| carrier_area_mappings | G | carrier_code, dataset_version, ward_code → carrier ids, verified; empty until a carrier mapping is obtained (Phase 8) | ✅ 0021 |
+| address_validation_logs | T **AO** | order_id, order_version, run_id, dataset_version, carrier_code, result VALID/NEEDS_REVIEW/INVALID, reasons | ✅ 0021 |
 | order_approval_requests | T | version_id, requested_at, notified_to | 🆕 P7 |
 | approval_decisions | T **AO** | see APPROVAL §5 | 🆕 P7 |
 | approval_items | T **AO** | decision_id, export_item_id, outcome, reason; UNIQUE(decision_id, export_item_id) | 🆕 P7 |

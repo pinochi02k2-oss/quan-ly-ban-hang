@@ -15,6 +15,9 @@
 2. **Merge proposals:** orders from the same customer with the same normalized address are proposed for merging only when policy `consolidation.merge_same_customer = true`, and a staff member must accept the proposal. Payments move with TRANSFER events (FIN L-6).
 3. **Money:** each order's summary comes from `OrderFinancialCalculator` (`calc_version` recorded).
 4. **Addresses:** each address is validated against the official administrative dataset (post-2025 structure) and each carrier's mapping. Results go to `address_validation_logs` (`VALID`, `NEEDS_REVIEW`, `INVALID`, plus reasons).
+   - **Built in 7.2:** the bundled dataset is `vnpd-v5.2.0` (public, MIT; see `packages/db/data/admin-units/README.md`), readiness NOT_VERIFIED.
+   - **Reasons:** ADDRESS_MISSING, PROVINCE_UNKNOWN, WARD_UNKNOWN, WARD_NOT_IN_PROVINCE → INVALID; DATASET_UNAVAILABLE, LEGACY_DISTRICT_CODE, ADDRESS_LINE_TOO_SHORT, CARRIER_MAPPING_MISSING → NEEDS_REVIEW.
+   - Consolidation validates every order.
 5. **Exception codes:** `ADDRESS_INVALID`, `ADDRESS_NEEDS_REVIEW`, `PHONE_INVALID`, `PAYMENT_REVIEW_REQUIRED`, `REFUND_PENDING`, `DEPOSIT_REQUIRED_MISSING`, `STOCK_CONFLICT`, `DUPLICATE_ORDER_SUSPECTED`, `ZERO_VALUE_ORDER`.
 
 ## 3. File A — Shop Order Summary (`.xlsx`)

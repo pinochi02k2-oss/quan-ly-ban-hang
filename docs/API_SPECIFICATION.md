@@ -65,6 +65,12 @@ Code catalog (excerpt):
 | POST | /livestreams/:id/comments/import — `{comments:[…]}` or `{csv}` (header: comment_id, author_id, author_name, text, created_at); returns outcomes (new/duplicate/edited/edited_after_order) and ordered/review/noIntent counts | live.manage, IK |
 | GET | /review-queue?status · POST /review-queue/:id/resolve `{action: CREATE_ITEM, variantId, quantity}` or `{action: DISMISS}` (409 REVIEW_ALREADY_CLOSED) | orders.manage |
 
+### Addresses [P7, step 7.2]
+| Method | Path | P |
+|---|---|---|
+| GET | /admin-units/provinces · /admin-units/provinces/:code/wards — active dataset with version and readiness | orders.read |
+| POST | /orders/:id/validate-address `{carrierCode?}` → VALID / NEEDS_REVIEW / INVALID with reasons (logged) · GET /orders/:id/address-validation (latest) | orders.manage / orders.read |
+
 ### Automation policies [P6, step 6.9]
 | Method | Path | P |
 |---|---|---|
