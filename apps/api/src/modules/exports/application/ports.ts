@@ -85,5 +85,7 @@ export abstract class ExportRepository {
   /** Current versions in a live status, optionally only those of one livestream. */
   abstract liveCurrentVersions(tx: Tx, livestreamId?: string): Promise<(VersionRow & { livestreamId: string })[]>;
   abstract livestreamOfOrder(tx: Tx, orderId: string): Promise<string | null>;
+  /** RLS-scoped existence check: another shop's livestream does not exist here. */
+  abstract livestreamExists(tx: Tx, livestreamId: string): Promise<boolean>;
   abstract livestreamIsSimulated(tx: Tx, livestreamId: string): Promise<boolean>;
 }

@@ -180,6 +180,10 @@ export class PgExportRepository extends ExportRepository {
     return (await queryOne(tx, z.object({ l: z.string().nullable() }), 'SELECT livestream_id AS l FROM orders WHERE id = $1', [orderId]))?.l ?? null;
   }
 
+  async livestreamExists(tx: Tx, livestreamId: string): Promise<boolean> {
+    return (await queryOne(tx, z.object({ ok: z.boolean() }), 'SELECT EXISTS (SELECT 1 FROM livestreams WHERE id = $1) AS ok', [livestreamId]))?.ok ?? false;
+  }
+
   async livestreamIsSimulated(tx: Tx, livestreamId: string): Promise<boolean> {
     return (
       (await queryOne(tx, z.object({ s: z.boolean() }), 'SELECT s.is_simulated AS s FROM livestreams l JOIN social_accounts s ON s.tenant_id = l.tenant_id AND s.id = l.social_account_id WHERE l.id = $1', [livestreamId]))

@@ -71,7 +71,8 @@ CREATE TABLE order_export_version_events (
   to_status      text NOT NULL,
   reason         text NOT NULL CHECK (length(reason) BETWEEN 1 AND 500),
   actor_user_id  uuid REFERENCES users (id),
-  created_at     timestamptz NOT NULL DEFAULT now(),
+  -- clock_timestamp(): several events of one transaction (STALE then SUPERSEDED) must keep their order.
+  created_at     timestamptz NOT NULL DEFAULT clock_timestamp(),
   UNIQUE (tenant_id, id),
   FOREIGN KEY (tenant_id, version_id) REFERENCES order_export_versions (tenant_id, id)
 );

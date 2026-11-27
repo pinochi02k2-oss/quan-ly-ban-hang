@@ -204,8 +204,12 @@ export class ReadExports {
     private readonly pii: PiiCipher,
   ) {}
 
+  /** 404 for a livestream that is not this shop's (found by the cross-tenant suite: an empty 200 revealed existence). */
   batches(auth: AuthContext, livestreamId: string): Promise<BatchRow[]> {
-    return this.tx.inTenant(auth, (t) => this.repo.listBatches(t, livestreamId));
+    return this.tx.inTenant(auth, async (t) => {
+      if (!(await this.repo.livestreamExists(t, livestreamId))) throw notFound();
+      return this.repo.listBatches(t, livestreamId);
+    });
   }
 
   batch(auth: AuthContext, id: string): Promise<BatchRow & { versions: VersionRow[] }> {
