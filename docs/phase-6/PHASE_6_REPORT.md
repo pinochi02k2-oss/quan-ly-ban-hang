@@ -1,7 +1,7 @@
 # Phase 6 Report — Core commerce
 
 Date: 2026-11-27 · Branch `phase-6/core-commerce` (branched from `phase-5/foundation`; neither is merged into `main`) · Repository `github.com/pinochi02k2-oss/quan-ly-ban-hang` (private).
-Status: **presented for founder acceptance**. Acceptance criteria: [IMPLEMENTATION_PLAN.md](../IMPLEMENTATION_PLAN.md) §Phase 6.
+Status: **accepted by the founder on 2026-11-27** (deviations 1–8 accepted; ORD-02 moves to the Phase 7 gate). Acceptance criteria: [IMPLEMENTATION_PLAN.md](../IMPLEMENTATION_PLAN.md) §Phase 6.
 
 ## 1. Results per step
 | Step | What was built | Result | Evidence (actually executed) |

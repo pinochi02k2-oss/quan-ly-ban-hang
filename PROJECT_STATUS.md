@@ -3,7 +3,8 @@
 _Last updated: 2026-11-27_
 
 ## Current gate
-**Directive Phase 6 — Core commerce: presented for founder acceptance** ([PHASE_6_REPORT.md](docs/phase-6/PHASE_6_REPORT.md)) on branch `phase-6/core-commerce` (branched from `phase-5/foundation`). Work stops here until the founder accepts.
+**Directive Phase 6 — Core commerce: accepted by the founder on 2026-11-27** ([PHASE_6_REPORT.md](docs/phase-6/PHASE_6_REPORT.md)), with the reported deviations and ORD-02 moved to the Phase 7 gate. Branch `phase-6/core-commerce` (from `phase-5/foundation`); neither is merged into `main` yet (founder to merge via a GitHub pull request).
+Next: Phase 7 (export and approval) — not started; it begins after the founder approves its plan.
 Phase 5 was **accepted by the founder on 2026-11-27** ([PHASE_5_REPORT.md](docs/phase-5/PHASE_5_REPORT.md)). `phase-5/foundation` is not merged into `main` yet (founder to merge via a GitHub pull request).
 
 ## Phase tracker (Master Engineering Directive §19)
@@ -12,7 +13,7 @@ Phase 5 was **accepted by the founder on 2026-11-27** ([PHASE_5_REPORT.md](docs/
 | 1 Discovery | ✅ Accepted 2026-11-27 | [Assessment v2](docs/DISCOVERY_AND_ARCHITECTURE_ASSESSMENT_v2.md) |
 | 2–4 Specification, ADRs, plan | ✅ Accepted 2026-11-27 | docs/ (15/15 documents), ADR-001..012, [IMPLEMENTATION_PLAN.md](docs/IMPLEMENTATION_PLAN.md) |
 | 5 Foundation | ✅ Accepted 2026-11-27 | [PHASE_5_REPORT.md](docs/phase-5/PHASE_5_REPORT.md) |
-| 6 Core commerce | 🟡 Awaiting acceptance | 6.7 calculator ✅ CI #11 · 6.1 catalog ✅ CI #11 · 6.2 customers ✅ CI #13 (146 api + 2 web tests, E2E) · 6.5 orders + stock ✅ CI #15 (156 api + 2 web tests, E2E) · 6.6 payment ledger ✅ CI #18 (166 api + 2 web tests, E2E) · 6.3 social accounts, vault, webhooks, consent ✅ CI #20 (174 api + 2 web tests, E2E) · 6.4 livestreams, comments, parser, review queue ✅ CI #22 (201 api + 2 web tests, E2E) · 6.8 statement import, reconciliation, VietQR ✅ CI #24 (212 api + 2 web tests, E2E) · 6.9 automation policies ✅ CI #26 (219 api + 2 web tests, E2E) · gate CI #28: 246 api + 2 web tests, E2E, mutation 94.78 %, DEMO-06 · [report](docs/phase-6/PHASE_6_REPORT.md) |
+| 6 Core commerce | ✅ Accepted 2026-11-27 | 6.7 calculator ✅ CI #11 · 6.1 catalog ✅ CI #11 · 6.2 customers ✅ CI #13 (146 api + 2 web tests, E2E) · 6.5 orders + stock ✅ CI #15 (156 api + 2 web tests, E2E) · 6.6 payment ledger ✅ CI #18 (166 api + 2 web tests, E2E) · 6.3 social accounts, vault, webhooks, consent ✅ CI #20 (174 api + 2 web tests, E2E) · 6.4 livestreams, comments, parser, review queue ✅ CI #22 (201 api + 2 web tests, E2E) · 6.8 statement import, reconciliation, VietQR ✅ CI #24 (212 api + 2 web tests, E2E) · 6.9 automation policies ✅ CI #26 (219 api + 2 web tests, E2E) · gate CI #28: 246 api + 2 web tests, E2E, mutation 94.78 %, DEMO-06 · [report](docs/phase-6/PHASE_6_REPORT.md) |
 | 7–10 | Not started | |
 
 ## Where tests run
