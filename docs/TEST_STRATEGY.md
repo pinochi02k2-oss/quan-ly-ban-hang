@@ -127,7 +127,7 @@ Also executed in Phase 5 (all ✅ CI #4): OPS-09 (assignment rules), OPS-10 (ope
 | STK-04 | Quantity change, removal, cancel return stock; short increase changes nothing | P6 (6.5) |
 | ORD-02 | An order edit invalidates the affected export version | P6 |
 | CON-01..05 | Consolidation: late arrival wins stock back by platform time, once per livestream; CONFIRMED keeps stock; needs ENDED + manual runs; pending comments processed; summaries refreshed | ✅ CI #29 |
-| EXP-05, EXP-06, EXP-09, EXP-11 | Writer level: formula injection stored as text; phone leading zero; 10k rows within time and heap budget; simulated banner; read back with an independent library | P7 (7.3) |
+| EXP-05, EXP-06, EXP-09, EXP-11 | Writer level: formula injection stored as text; phone leading zero; 10k rows within time and heap budget; simulated banner; read back with an independent library | ✅ CI #35 (writer level) |
 | EXP-01..12 | See EXCEL_EXPORT_SPECIFICATION §8 (file-level and batch-level cases with 7.4–7.5) | P7 |
 | ADDR-01..04 | Valid / needs review / invalid / carrier mapping missing (pure rules) | ✅ CI #33 |
 | ADDR-05..08 | Bundled dataset (34 / 3,321, NOT_VERIFIED); real orders validated and logged; per-carrier mapping; reference data read-only, logs append-only | ✅ CI #33 |
