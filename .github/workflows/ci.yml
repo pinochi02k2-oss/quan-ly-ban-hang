@@ -158,6 +158,13 @@ jobs:
         env:
           # The suite re-runs per mutant; 10,000 runs per property stay in the verify job.
           FC_RUNS: '300'
+      - name: Surviving mutants to the job summary
+        if: always()
+        working-directory: apps/api
+        run: |
+          if [ -f reports/mutation/mutation.json ]; then
+            node scripts/mutation-summary.mjs reports/mutation/mutation.json >> "$GITHUB_STEP_SUMMARY"
+          fi
       - name: Upload mutation report
         if: always()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2

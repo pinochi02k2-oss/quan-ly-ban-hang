@@ -6,7 +6,7 @@ import { defineConfig } from 'vitest/config';
  */
 export default defineConfig({
   test: {
-    include: ['test/financial.test.ts'],
+    include: ['test/financial.test.ts', 'test/financial-spec.test.ts'],
     testTimeout: 120_000,
     pool: 'forks',
   },
