@@ -11,6 +11,8 @@ export const PERMISSIONS = [
   'live.manage',
   'orders.read',
   'orders.manage',
+  'customers.manage',
+  'messaging.send',
   'payments.read',
   'payments.record',
   'payments.verify',
@@ -22,6 +24,8 @@ export const PERMISSIONS = [
   'shipments.dispatch',
   'shipments.read',
   'reconciliation.manage',
+  'service_authorizations.manage',
+  'analytics.read',
 ] as const;
 
 export type Permission = (typeof PERMISSIONS)[number];

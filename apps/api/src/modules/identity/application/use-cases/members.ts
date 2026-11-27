@@ -7,7 +7,7 @@ import { Outbox } from '../../../outbox/application/outbox.port';
 import { MembersRepository, type MemberView, type MeProfile, type RoleView } from '../ports';
 import { IdentityRepository } from '../ports';
 
-const OWNER_ROLE = 'tenant_owner';
+const OWNER_ROLE = 'shop_owner';
 
 @Injectable()
 export class GetMe {

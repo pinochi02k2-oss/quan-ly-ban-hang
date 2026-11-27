@@ -43,7 +43,7 @@ async function makeTenant(admin: pg.Pool, prefix: string, sfx: string): Promise<
   const staffU = await makeUser(admin, `staff-${prefix}`, sfx);
   const staffMid = await addMember(admin, { tenantId: id, userId: staffU.id, roleCodes: ['order_staff'] });
   const adminU = await makeUser(admin, `admin-${prefix}`, sfx);
-  const adminMid = await addMember(admin, { tenantId: id, userId: adminU.id, roleCodes: ['tenant_admin'] });
+  const adminMid = await addMember(admin, { tenantId: id, userId: adminU.id, roleCodes: ['shop_admin'] });
   return {
     id,
     slug,
@@ -58,11 +58,18 @@ export async function createWorld(admin: pg.Pool, label: string): Promise<World>
   const a = await makeTenant(admin, 'a', sfx);
   const b = await makeTenant(admin, 'b', sfx);
   const bRoles = (await admin.query<{ id: string }>('SELECT id FROM roles WHERE tenant_id = $1', [b.id])).rows.map((r) => r.id);
+  const bAuthorization = (
+    await admin.query<{ id: string }>(
+      `INSERT INTO service_authorizations (tenant_id, scopes, valid_until, terms_version, granted_by)
+       VALUES ($1, '{orders.read}', now() + interval '30 days', 'test-v1', $2) RETURNING id`,
+      [b.id, b.owner.id],
+    )
+  ).rows[0]!.id;
   const bUsers = [b.owner, b.staff, b.admin];
   return {
     a,
     b,
-    bEntities: { membership: bUsers.map((u) => u.membershipId), role: bRoles },
-    bIdentifiers: [b.id, b.slug, ...bUsers.flatMap((u) => [u.id, u.email, u.membershipId]), ...bRoles],
+    bEntities: { membership: bUsers.map((u) => u.membershipId), role: bRoles, service_authorization: [bAuthorization] },
+    bIdentifiers: [b.id, b.slug, ...bUsers.flatMap((u) => [u.id, u.email, u.membershipId]), ...bRoles, bAuthorization],
   };
 }

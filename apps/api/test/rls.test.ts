@@ -5,7 +5,18 @@ import { adminPool } from './support/harness';
 import { createWorld, type World } from './support/world';
 
 /** Tables that intentionally have no tenant_id. Any new table must be added here or be tenant-scoped. */
-const GLOBAL_TABLES = ['permissions', 'schema_migrations', 'system_role_template_permissions', 'system_role_templates', 'tenants', 'users'];
+const GLOBAL_TABLES = [
+  'delegable_scopes',
+  'operator_role_permissions',
+  'operator_roles',
+  'permissions',
+  'platform_operators',
+  'schema_migrations',
+  'system_role_template_permissions',
+  'system_role_templates',
+  'tenants',
+  'users',
+];
 
 describe('database row-level security', () => {
   let admin: pg.Pool;

@@ -6,6 +6,7 @@ import { APP_CONFIG, type AppConfig } from './config';
 import { loggingModule } from './shared/infrastructure/observability/logging';
 import { AuditModule } from './modules/audit/audit.module';
 import { IdentityModule } from './modules/identity/identity.module';
+import { OperationsModule } from './modules/operations/operations.module';
 import { OutboxModule } from './modules/outbox/outbox.module';
 import { PlatformModule } from './modules/platform/platform.module';
 import { Clock, FunctionClock, SystemClock } from './shared/application/clock';
@@ -60,7 +61,7 @@ export class AppModule {
   static register(config: AppConfig, overrides: AppOverrides = {}): DynamicModule {
     return {
       module: AppModule,
-      imports: [SharedModule.register(config, overrides), PlatformModule, AuditModule, OutboxModule, IdentityModule],
+      imports: [SharedModule.register(config, overrides), PlatformModule, AuditModule, OutboxModule, OperationsModule, IdentityModule],
     };
   }
 }

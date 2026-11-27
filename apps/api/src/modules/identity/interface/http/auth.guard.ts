@@ -24,6 +24,9 @@ export class AuthGuard implements CanActivate {
     req.auth = await this.authenticate.execute(token, {
       enrollmentRoute: this.reflector.getAllAndOverride<boolean | undefined>(MFA_ENROLLMENT_ALLOWED, targets) ?? false,
       required: this.reflector.getAllAndOverride<Permission[] | undefined>(REQUIRED_PERMISSIONS, targets) ?? [],
+      requestedTenantId: req.header('x-tenant-id') || undefined,
+      method: req.method,
+      path: req.path,
     });
     return true;
   }

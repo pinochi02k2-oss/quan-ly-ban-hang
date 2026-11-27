@@ -1,6 +1,7 @@
 import { Module } from '@nestjs/common';
 import { APP_GUARD } from '@nestjs/core';
 import { AuditModule } from '../audit/audit.module';
+import { OperationsModule } from '../operations/operations.module';
 import { OutboxModule } from '../outbox/outbox.module';
 import { CredentialCrypto, IdentityRepository, MembersRepository, SessionRepository, TokenIssuer } from './application/ports';
 import { SessionIssuer } from './application/session-issuer';
@@ -21,7 +22,7 @@ import { AuthGuard } from './interface/http/auth.guard';
 import { MembersController, RolesController } from './interface/http/members.controller';
 
 @Module({
-  imports: [AuditModule, OutboxModule],
+  imports: [AuditModule, OutboxModule, OperationsModule],
   controllers: [AuthController, MeController, MembersController, RolesController],
   providers: [
     { provide: IdentityRepository, useClass: PgIdentityRepository },

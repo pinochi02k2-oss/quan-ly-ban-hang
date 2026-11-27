@@ -32,10 +32,10 @@ describe('RBAC and member role management', () => {
   it('every tenant gets the full set of system roles on provisioning', async () => {
     const res = await h.http().get('/roles').set(bearer(owner));
     expect(res.body.items.map((r: { code: string }) => r.code)).toEqual(
-      ['accountant', 'auditor', 'live_operator', 'ops_manager', 'order_staff', 'tenant_admin', 'tenant_owner', 'warehouse'],
+      ['auditor', 'customer_service', 'finance_reviewer', 'live_host_assistant', 'order_staff', 'shop_admin', 'shop_manager', 'shop_owner'],
     );
-    const opsManager = res.body.items.find((r: { code: string }) => r.code === 'ops_manager');
-    expect(opsManager.permissions).toContain('batches.approve');
+    const shopManager = res.body.items.find((r: { code: string }) => r.code === 'shop_manager');
+    expect(shopManager.permissions).toContain('batches.approve');
     const staff = res.body.items.find((r: { code: string }) => r.code === 'order_staff');
     expect(staff.permissions).not.toContain('batches.approve');
     expect(staff.permissions).not.toContain('payments.verify');
@@ -56,18 +56,18 @@ describe('RBAC and member role management', () => {
 
   it('staff without members.manage cannot change roles', async () => {
     const staff = (await login(h, world.a.staff, world.a.slug)).accessToken;
-    const res = await setRoles(staff, world.a.staff.membershipId, ['tenant_owner']);
+    const res = await setRoles(staff, world.a.staff.membershipId, ['shop_owner']);
     expect(res.status).toBe(403);
   });
 
   it('a tenant admin cannot grant the owner role', async () => {
     const tenantAdmin = (await login(h, world.a.admin, world.a.slug)).accessToken;
-    expect((await setRoles(tenantAdmin, world.a.staff.membershipId, ['tenant_owner'])).status).toBe(403);
+    expect((await setRoles(tenantAdmin, world.a.staff.membershipId, ['shop_owner'])).status).toBe(403);
     expect((await setRoles(tenantAdmin, world.a.staff.membershipId, ['order_staff'])).status).toBe(200);
   });
 
   it('the last owner cannot be removed', async () => {
-    const res = await setRoles(owner, world.a.owner.membershipId, ['tenant_admin']);
+    const res = await setRoles(owner, world.a.owner.membershipId, ['shop_admin']);
     expect(res.status).toBe(409);
     const me = await h.http().get('/me').set(bearer(owner));
     expect(me.body.permissions).toContain('batches.approve');

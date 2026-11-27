@@ -1,0 +1,165 @@
+import { Injectable } from '@nestjs/common';
+import type { AuthContext } from '../../../shared/domain/auth-context';
+import { forbidden, invalid, notFound } from '../../../shared/application/errors';
+import { TransactionRunner } from '../../../shared/application/transaction';
+import { AuditLog } from '../../audit/application/audit-log.port';
+import { OperationsRepository, type OperatorShopView, type ServiceAuthorizationView, type ShopSummaryView } from './ports';
+
+const MAX_AUTHORIZATION_DAYS = 366;
+
+const requireOwnStaff = (auth: AuthContext) => {
+  // Operators can never manage a shop's authorizations, even if a scope were misconfigured.
+  if (auth.actor.kind !== 'user') throw forbidden('OPERATORS_CANNOT_MANAGE_AUTHORIZATIONS');
+};
+
+/** Shop owner grants our company managed-operations access (scoped, time-boxed, revocable). */
+@Injectable()
+export class GrantServiceAuthorization {
+  constructor(
+    private readonly tx: TransactionRunner,
+    private readonly ops: OperationsRepository,
+    private readonly audit: AuditLog,
+  ) {}
+
+  execute(auth: AuthContext, p: { scopes: string[]; validUntil: Date; termsVersion: string }): Promise<ServiceAuthorizationView> {
+    requireOwnStaff(auth);
+    const days = (p.validUntil.getTime() - Date.now()) / 86_400_000;
+    if (days <= 0 || days > MAX_AUTHORIZATION_DAYS) throw invalid('INVALID_VALIDITY', { maxDays: MAX_AUTHORIZATION_DAYS });
+    return this.tx.inTenant(auth, async (t) => {
+      const allowed = new Set(await this.ops.delegableScopes(t));
+      const scopes = [...new Set(p.scopes)].sort();
+      const rejected = scopes.filter((s) => !allowed.has(s));
+      if (rejected.length) throw invalid('SCOPE_NOT_DELEGABLE', { scopes: rejected });
+      const created = await this.ops.createAuthorization(t, { tenantId: auth.tenantId, scopes, validUntil: p.validUntil, termsVersion: p.termsVersion, grantedBy: auth.userId });
+      await this.audit.record(t, {
+        tenantId: auth.tenantId,
+        actorUserId: auth.userId,
+        action: 'service_authorization.granted',
+        entityType: 'service_authorization',
+        entityId: created.id,
+        data: { scopes, validUntil: p.validUntil.toISOString(), termsVersion: p.termsVersion },
+      });
+      return created;
+    });
+  }
+}
+
+@Injectable()
+export class ListServiceAuthorizations {
+  constructor(
+    private readonly tx: TransactionRunner,
+    private readonly ops: OperationsRepository,
+  ) {}
+
+  execute(auth: AuthContext): Promise<ServiceAuthorizationView[]> {
+    return this.tx.inTenant(auth, (t) => this.ops.listAuthorizations(t));
+  }
+}
+
+/** Revocation takes effect on the operator's next request (access is evaluated per request). */
+@Injectable()
+export class RevokeServiceAuthorization {
+  constructor(
+    private readonly tx: TransactionRunner,
+    private readonly ops: OperationsRepository,
+    private readonly audit: AuditLog,
+  ) {}
+
+  execute(auth: AuthContext, id: string): Promise<ServiceAuthorizationView> {
+    requireOwnStaff(auth);
+    return this.tx.inTenant(auth, async (t) => {
+      const existing = await this.ops.getAuthorization(t, id);
+      if (!existing) throw notFound();
+      const revoked = existing.status === 'revoked' ? existing : await this.ops.revokeAuthorization(t, id, auth.userId);
+      if (!revoked) throw notFound();
+      if (existing.status !== 'revoked') {
+        await this.audit.record(t, { tenantId: auth.tenantId, actorUserId: auth.userId, action: 'service_authorization.revoked', entityType: 'service_authorization', entityId: id });
+      }
+      return revoked;
+    });
+  }
+}
+
+/**
+ * Operations administrator assigns an operator to a shop under one of that shop's active
+ * authorizations. Audited in both the shop and the platform tenant.
+ */
+@Injectable()
+export class AssignOperator {
+  constructor(
+    private readonly tx: TransactionRunner,
+    private readonly ops: OperationsRepository,
+    private readonly audit: AuditLog,
+  ) {}
+
+  async execute(
+    auth: AuthContext,
+    p: { tenantId: string; operatorUserId: string; operatorRole: string; serviceAuthorizationId: string; validUntil: Date | null },
+  ): Promise<{ id: string }> {
+    if (auth.actor.kind !== 'user') throw forbidden();
+    await this.tx.inTenant(auth, async (t) => {
+      if (!(await this.ops.isPlatformTenant(t, auth.tenantId)) || !(await this.ops.isOperationsAdmin(t, auth.userId))) {
+        throw forbidden('OPERATIONS_ADMIN_REQUIRED');
+      }
+    });
+    const created = await this.tx.inTenant({ tenantId: p.tenantId, userId: auth.userId }, async (t) => {
+      const authorization = await this.ops.getAuthorization(t, p.serviceAuthorizationId);
+      const usable = authorization && authorization.status === 'active' && authorization.validUntil.getTime() > Date.now();
+      if (!usable) throw notFound();
+      const a = await this.ops.createAssignment(t, { ...p, assignedBy: auth.userId });
+      await this.audit.record(t, {
+        tenantId: p.tenantId,
+        actorUserId: auth.userId,
+        action: 'operator.assigned',
+        entityType: 'operator_assignment',
+        entityId: a.id,
+        data: { operatorUserId: p.operatorUserId, operatorRole: p.operatorRole, serviceAuthorizationId: p.serviceAuthorizationId },
+      });
+      return a;
+    });
+    await this.tx.inTenant(auth, (t) =>
+      this.audit.record(t, {
+        tenantId: auth.tenantId,
+        actorUserId: auth.userId,
+        action: 'ops.assignment_created',
+        entityType: 'operator_assignment',
+        entityId: created.id,
+        data: { shopTenantId: p.tenantId, operatorUserId: p.operatorUserId, operatorRole: p.operatorRole },
+      }),
+    );
+    return created;
+  }
+}
+
+/** Shops the calling operator may currently operate (computed in the database from the caller alone). */
+@Injectable()
+export class ListMyShops {
+  constructor(
+    private readonly tx: TransactionRunner,
+    private readonly ops: OperationsRepository,
+  ) {}
+
+  execute(auth: AuthContext): Promise<OperatorShopView[]> {
+    return this.tx.inTenant(auth, (t) => this.ops.operatorShops(t));
+  }
+}
+
+/** Central dashboard: aggregates across authorized shops; every included shop records the read (OPS-07). */
+@Injectable()
+export class OpsDashboardSummary {
+  constructor(
+    private readonly tx: TransactionRunner,
+    private readonly ops: OperationsRepository,
+    private readonly audit: AuditLog,
+  ) {}
+
+  async execute(auth: AuthContext): Promise<ShopSummaryView[]> {
+    const rows = await this.tx.inTenant(auth, (t) => this.ops.shopSummaries(t));
+    for (const r of rows) {
+      await this.tx.inTenant({ tenantId: r.tenantId, userId: auth.userId }, (t) =>
+        this.audit.record(t, { tenantId: r.tenantId, actorUserId: auth.userId, action: 'ops.dashboard_read', entityType: 'tenant', entityId: r.tenantId }),
+      );
+    }
+    return rows;
+  }
+}

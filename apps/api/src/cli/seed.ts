@@ -9,8 +9,8 @@ import { Client } from 'pg';
 import { addMember, createUser, provisionTenant } from '../modules/tenancy/infrastructure/provisioning';
 
 const TENANTS = [
-  { slug: 'demo-a', name: 'Demo Shop A', staff: ['tenant_admin', 'ops_manager', 'live_operator', 'order_staff', 'accountant', 'warehouse', 'auditor'] },
-  { slug: 'demo-b', name: 'Demo Shop B', staff: ['ops_manager', 'order_staff'] },
+  { slug: 'demo-a', name: 'Demo Shop A', staff: ['shop_admin', 'shop_manager', 'live_host_assistant', 'order_staff', 'customer_service', 'finance_reviewer', 'auditor'] },
+  { slug: 'demo-b', name: 'Demo Shop B', staff: ['shop_manager', 'order_staff'] },
 ];
 
 async function main() {
@@ -31,7 +31,7 @@ async function main() {
         credentials.push({ tenant: t.slug, role, email, password });
         return userId;
       };
-      const tenantId = await provisionTenant(client, { slug: t.slug, name: t.name, ownerUserId: await mk('tenant_owner') });
+      const tenantId = await provisionTenant(client, { slug: t.slug, name: t.name, ownerUserId: await mk('shop_owner') });
       for (const role of t.staff) await addMember(client, { tenantId, userId: await mk(role), roleCodes: [role] });
     }
     await client.query('COMMIT');

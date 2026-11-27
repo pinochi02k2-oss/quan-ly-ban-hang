@@ -93,7 +93,7 @@ export class PgMembersRepository extends MembersRepository {
       `SELECT count(*)::int AS n FROM tenant_member_roles mr
          JOIN roles r ON r.tenant_id = mr.tenant_id AND r.id = mr.role_id
          JOIN tenant_members m ON m.tenant_id = mr.tenant_id AND m.id = mr.membership_id
-        WHERE r.code = 'tenant_owner' AND m.status = 'active'`,
+        WHERE r.code = 'shop_owner' AND m.status = 'active'`,
     );
     return r?.n ?? 0;
   }

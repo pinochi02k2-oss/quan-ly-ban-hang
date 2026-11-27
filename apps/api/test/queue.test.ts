@@ -87,7 +87,7 @@ describe.skipIf(!REDIS)('queues: outbox → BullMQ', () => {
 
   it('QUE-01 publishing the same event twice (relay crash between publish and mark) creates one job, handled once', async () => {
     fresh();
-    const id = await enqueue('test.que01');
+    const id = await enqueue('test.que_dedupe');
     const event = await claimOwn(id);
     const d = dispatcher();
     await d.dispatch(event);
@@ -96,16 +96,16 @@ describe.skipIf(!REDIS)('queues: outbox → BullMQ', () => {
     expect(Object.values(counts).reduce((a, b) => a + b, 0)).toBe(1);
 
     let runs = 0;
-    worker({ 'test.que01': () => Promise.resolve(void runs++) });
+    worker({ 'test.que_dedupe': () => Promise.resolve(void runs++) });
     await waitFor(async () => (await status(id)) === 'done');
     expect(runs).toBe(1);
   });
 
   it('QUE-02 after the last attempt the event is dead-lettered; manual replay is audited and completes it', async () => {
     fresh();
-    const id = await enqueue('test.que02');
+    const id = await enqueue('test.que_dead_letter');
     let fail = true;
-    worker({ 'test.que02': () => (fail ? Promise.reject(new Error('carrier down')) : Promise.resolve()) });
+    worker({ 'test.que_dead_letter': () => (fail ? Promise.reject(new Error('carrier down')) : Promise.resolve()) });
     await dispatcher().dispatch(await claimOwn(id));
     await waitFor(async () => (await status(id)) === 'dead');
     const dlq = dispatcher();
@@ -124,10 +124,10 @@ describe.skipIf(!REDIS)('queues: outbox → BullMQ', () => {
 
   it("QUE-03 a job runs in its own tenant's RLS context and cannot see another tenant", async () => {
     fresh();
-    const id = await enqueue('test.que03');
+    const id = await enqueue('test.que_tenant');
     let seen: { ctx: string | null; foreign: number } | undefined;
     worker({
-      'test.que03': async (_e, t) => {
+      'test.que_tenant': async (_e, t) => {
         const ctx = await queryOne(t, z.object({ t: z.string().nullable() }), 'SELECT app_current_tenant() AS t');
         const foreign = await queryMany(t, z.object({ id: z.string() }), 'SELECT id FROM tenant_members WHERE tenant_id = $1', [world.b.id]);
         seen = { ctx: ctx?.t ?? null, foreign: foreign.length };
@@ -142,8 +142,8 @@ describe.skipIf(!REDIS)('queues: outbox → BullMQ', () => {
     fresh();
     const d = dispatcher();
     const q = d.queue('events');
-    await upsertSchedule(q, 'que04-tick', 250, 'test.que04', {});
-    await upsertSchedule(q, 'que04-tick', 250, 'test.que04', {}); // idempotent
+    await upsertSchedule(q, 'que04-tick', 250, 'test.que_tick', {});
+    await upsertSchedule(q, 'que04-tick', 250, 'test.que_tick', {}); // idempotent
     expect((await q.getJobSchedulers()).length).toBe(1);
 
     const processed: string[] = [];
@@ -158,7 +158,7 @@ describe.skipIf(!REDIS)('queues: outbox → BullMQ', () => {
 
   it('QUE-05 if Redis loses the job, the expired lease lets the relay rebuild it from the outbox', async () => {
     fresh();
-    const id = await enqueue('test.que05');
+    const id = await enqueue('test.que_rebuild');
     const d = dispatcher();
     await d.dispatch(await claimOwn(id));
     await d.queue('events').obliterate({ force: true }); // simulated Redis data loss
@@ -166,7 +166,7 @@ describe.skipIf(!REDIS)('queues: outbox → BullMQ', () => {
 
     await admin.query("UPDATE outbox_events SET locked_until = now() - interval '1 second' WHERE id = $1", [id]);
     let runs = 0;
-    worker({ 'test.que05': () => Promise.resolve(void runs++) });
+    worker({ 'test.que_rebuild': () => Promise.resolve(void runs++) });
     const relay = new OutboxRelay(db, d, { batchSize: 50 });
     await waitFor(async () => {
       await relay.runOnce();

@@ -125,7 +125,7 @@ describe('authentication, sessions and mandatory 2FA', () => {
       .http()
       .put(`/members/${staff.membershipId}/roles`)
       .set(bearer(ownerSession.accessToken))
-      .send({ roles: ['order_staff', 'accountant'] });
+      .send({ roles: ['order_staff', 'finance_reviewer'] });
     expect(grant.status).toBe(200);
     const res = await h.http().get('/audit-logs').set(bearer(s.accessToken));
     expect(res.status).toBe(403);
