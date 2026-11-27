@@ -50,4 +50,12 @@ export abstract class CatalogRepository {
     expectedVersion: number,
     patch: { price?: Money; sellableQty?: number; status?: CatalogStatus; attributes?: Record<string, string>; weightG?: number | null },
   ): Promise<boolean>;
+
+  /**
+   * Moves `quantity` units out of sellable stock, atomically: returns false (and changes nothing) when
+   * fewer units are available, so concurrent orders can never oversell. Does not bump the variant version.
+   */
+  abstract takeStock(tx: Tx, variantId: string, quantity: number): Promise<boolean>;
+  /** Returns units to sellable stock (cancelled order, removed item, lower quantity). */
+  abstract returnStock(tx: Tx, variantId: string, quantity: number): Promise<void>;
 }

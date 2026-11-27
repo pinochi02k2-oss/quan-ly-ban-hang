@@ -76,7 +76,16 @@ Also executed in Phase 5 (all ✅ CI #4): OPS-09 (assignment rules), OPS-10 (ope
 | CMT-03 | An edited comment does not create a second order | P6 |
 | CMT-04 | Webhook replay outside the window → rejected; bad signature → 401 | P6 |
 | CMT-05 | Stock allocated by comment order under concurrency | P6 |
-| ORD-01 | Idempotent order creation per comment | P6 |
+| ORD-01 | Idempotent order creation per comment | ✅ P6 (6.5) |
+| ORD-03 | One comment never becomes two items; the losing order rolls back | P6 (6.5) |
+| ORD-04 | Delivery address is a frozen encrypted snapshot; no PII in rows or lists | P6 (6.5) |
+| ORD-05 | Confirm needs If-Match, address, items; versions bump; outbox events | P6 (6.5) |
+| ORD-06 | Money validation: no JSON numbers, discounts within the subtotal (calculator-enforced) | P6 (6.5) |
+| ORD-07 | Another shop's variant/customer cannot be ordered | P6 (6.5) |
+| STK-01 | Reservation at the server-side price; calculator money as strings | P6 (6.5) |
+| STK-02 | Short stock → WAITLISTED (no partial), confirmation blocked, retry on quantity change | P6 (6.5) |
+| STK-03 | 12 concurrent orders on 5 units → exactly 5 reserved, never negative | P6 (6.5) |
+| STK-04 | Quantity change, removal, cancel return stock; short increase changes nothing | P6 (6.5) |
 | ORD-02 | An order edit invalidates the affected export version | P6 |
 | EXP-01..12 | See EXCEL_EXPORT_SPECIFICATION §8 | P7 |
 | ADDR-01..04 | Valid / needs review / invalid / carrier mapping missing | P7 |

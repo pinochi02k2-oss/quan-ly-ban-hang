@@ -71,7 +71,9 @@ Code catalog (excerpt):
 | GET/POST | /customers (list: masked phones; `?phone=` exact match in any spelling, `?q=` name) · GET /customers/:id (clear PII, audited) · PATCH /customers/:id (If-Match) | customers.manage |
 | POST | /customers/:id/identities (409 IDENTITY_ALREADY_LINKED) · POST /customers/:id/addresses · PATCH /addresses/:id (If-Match) | customers.manage |
 | GET | /customers/:id/history | orders.read |
-| GET/POST | /orders (POST: IK) · PATCH /orders/:id (If-Match) · POST /orders/:id/cancel | orders.* |
+| GET/POST | /orders (POST: IK; 201 created, 200 = existing order for the same source + sourceRef) · GET /orders/:id · PATCH /orders/:id (If-Match) | orders.read / orders.manage |
+| POST/PATCH | POST /orders/:id/items · PATCH /order-items/:id · POST /order-items/:id/remove — If-Match = the **order** version; 409 INSUFFICIENT_STOCK, COMMENT_ALREADY_ORDERED | orders.manage |
+| POST | /orders/:id/confirm (409 ORDER_NOT_CONFIRMABLE with reasons) · /orders/:id/cancel (releases stock) — If-Match | orders.manage |
 | GET | /orders/:id/financial-summary | payments.read — the calculator output with reason codes |
 
 ### Payments & reconciliation [P6]

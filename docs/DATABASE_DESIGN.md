@@ -54,7 +54,7 @@ Status: ✅ exists (Phase 0) · 🔁 rename (ADR-004) · 🆕 to create (phase n
 |---|---|---|---|
 | products | T | name, status | ✅ 0012 |
 | product_variants | T | product_id, sku, attributes jsonb (color/size), price numeric(19,0), weight_g, sellable_qty int ≥ 0, UNIQUE(tenant_id, sku) | ✅ 0012 |
-| stock_reservations | T | variant_id, order_item_id, qty, status | 🆕 P6 |
+| stock_reservations | T | variant_id, order_item_id, quantity ≥ 1, status RESERVED/RELEASED; at most one RESERVED per item. Reserving decrements `product_variants.sellable_qty` with a guarded UPDATE (never oversells); releasing adds it back | ✅ 0014 |
 | customers | T | display_name, phone_enc, phone_hmac (tenant-bound HMAC, non-unique index: households share phones), note, status, version | ✅ 0013 |
 | customer_identities | T | customer_id, platform, platform_user_id, UNIQUE(tenant_id, platform, platform_user_id); platform ∈ FACEBOOK_PAGE, TIKTOK, MANUAL; insert-only | ✅ 0013 |
 | customer_addresses | T | recipient_name, phone_enc + phone_hmac, province_code (2 digits), district_code (nullable, legacy), ward_code (5 digits), line_enc, validation_status (reset to `unverified` when the location changes), is_default (at most one per customer), status, version | ✅ 0013 |
@@ -64,8 +64,8 @@ Status: ✅ exists (Phase 0) · 🔁 rename (ADR-004) · 🆕 to create (phase n
 ### 2.4 Orders and money
 | Table | RLS | Key columns / constraints | Status |
 |---|---|---|---|
-| orders | T | customer_id, livestream_id, status, ship_address_snapshot (encrypted jsonb), shipping_preference, notes, exception_codes text[], version, source_comment_id UNIQUE per tenant (idempotent creation) | 🆕 P6 |
-| order_items | T | order_id, variant_id, qty > 0, unit_price numeric(19,0) ≥ 0, line_discount ≥ 0 and ≤ qty×price | 🆕 P6 |
+| orders | T | customer_id, livestream_id (FK added in 6.4), source MANUAL/COMMENT/REVIEW + source_ref UNIQUE per tenant (idempotent creation), status DRAFT/CONFIRMED/CANCELLED, ship_address_enc (frozen encrypted snapshot) + clear province/ward codes + phone HMAC, shipping_fee, order_discount, notes, exception_codes text[], cancel_reason/cancelled_at, version | ✅ 0014 |
+| order_items | T | order_id, variant_id, sku + product_name snapshots, quantity 1..10000, unit_price numeric(19,0) (copied from the variant, never from the client), line_discount ≤ qty×price, source_comment_id UNIQUE per tenant (🔒 one comment → one item), status ACTIVE/WAITLISTED/REMOVED | ✅ 0014 |
 | payment_transactions | T (row immutable; projection columns updated only by function) | see FINANCIAL §3; UNIQUE(tenant_id, provider, provider_transaction_ref) WHERE ref IS NOT NULL; amount > 0 | 🆕 P6 |
 | payment_transaction_events | T **AO** | transaction_id, from/to status, from/to reconciliation, actor, reason, evidence_file_id | 🆕 P6 |
 | refunds | T | original_transaction_id, refund_transaction_id, amount, reason; CHECK Σ refunds ≤ counted original (trigger) | 🆕 P6 |

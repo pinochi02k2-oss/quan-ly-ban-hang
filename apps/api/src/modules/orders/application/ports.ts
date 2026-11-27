@@ -1,0 +1,108 @@
+import type { Money } from '../../../shared/domain/money';
+import type { Tx } from '../../../shared/application/transaction';
+
+export type OrderStatus = 'DRAFT' | 'CONFIRMED' | 'CANCELLED';
+export type OrderSource = 'MANUAL' | 'COMMENT' | 'REVIEW';
+export type ItemStatus = 'ACTIVE' | 'WAITLISTED' | 'REMOVED';
+
+export interface OrderRow {
+  id: string;
+  customerId: string;
+  livestreamId: string | null;
+  source: OrderSource;
+  sourceRef: string | null;
+  status: OrderStatus;
+  shipAddressId: string | null;
+  shipAddressEnc: string | null;
+  shippingFee: Money;
+  orderDiscount: Money;
+  notes: string | null;
+  exceptionCodes: string[];
+  cancelReason: string | null;
+  cancelledAt: Date | null;
+  version: number;
+  createdAt: Date;
+  updatedAt: Date;
+}
+
+export interface ItemRow {
+  id: string;
+  orderId: string;
+  variantId: string;
+  sku: string;
+  productName: string;
+  quantity: number;
+  unitPrice: Money;
+  lineDiscount: Money;
+  sourceCommentId: string | null;
+  status: ItemStatus;
+}
+
+/** Frozen delivery address: encrypted as a whole; codes and phone hash kept clear for routing/search. */
+export interface ShipAddressSnapshot {
+  addressId: string;
+  enc: string;
+  provinceCode: string;
+  wardCode: string;
+  phoneHmac: string;
+}
+
+export interface NewOrderRow {
+  tenantId: string;
+  customerId: string;
+  livestreamId: string | null;
+  source: OrderSource;
+  sourceRef: string | null;
+  shipAddress: ShipAddressSnapshot | null;
+  shippingFee: Money;
+  orderDiscount: Money;
+  notes: string | null;
+  createdBy: string;
+}
+
+export interface NewItemRow {
+  tenantId: string;
+  orderId: string;
+  variantId: string;
+  sku: string;
+  productName: string;
+  quantity: number;
+  unitPrice: Money;
+  lineDiscount: Money;
+  sourceCommentId: string | null;
+  status: ItemStatus;
+}
+
+export abstract class OrderRepository {
+  /** Returns undefined when an order with the same (source, sourceRef) already exists (idempotent creation). */
+  abstract insertOrder(tx: Tx, p: NewOrderRow): Promise<string | undefined>;
+  abstract findBySource(tx: Tx, source: OrderSource, sourceRef: string): Promise<OrderRow | undefined>;
+  /** `lock` takes a row lock so concurrent edits of one order run one after another. */
+  abstract getOrder(tx: Tx, id: string, lock?: boolean): Promise<OrderRow | undefined>;
+  abstract listOrders(tx: Tx, p: { status?: OrderStatus; customerId?: string; limit: number }): Promise<OrderRow[]>;
+  /** Returns false on a version mismatch. Always bumps the version. */
+  abstract updateOrder(
+    tx: Tx,
+    id: string,
+    expectedVersion: number,
+    patch: {
+      shipAddress?: ShipAddressSnapshot;
+      shippingFee?: Money;
+      orderDiscount?: Money;
+      notes?: string | null;
+      status?: OrderStatus;
+      cancelReason?: string;
+    },
+  ): Promise<boolean>;
+
+  abstract itemsFor(tx: Tx, orderIds: string[]): Promise<ItemRow[]>;
+  abstract getItem(tx: Tx, id: string): Promise<ItemRow | undefined>;
+  /** Throws a conflict when the source comment already produced an order item. */
+  abstract addItem(tx: Tx, p: NewItemRow): Promise<string>;
+  abstract updateItem(tx: Tx, id: string, patch: { quantity?: number; lineDiscount?: Money; status?: ItemStatus }): Promise<void>;
+
+  abstract activeReservation(tx: Tx, itemId: string): Promise<{ id: string; quantity: number } | undefined>;
+  abstract createReservation(tx: Tx, p: { tenantId: string; variantId: string; itemId: string; quantity: number }): Promise<void>;
+  abstract setReservationQuantity(tx: Tx, reservationId: string, quantity: number): Promise<void>;
+  abstract releaseReservation(tx: Tx, reservationId: string): Promise<void>;
+}

@@ -130,4 +130,14 @@ export class PgCatalogRepository extends CatalogRepository {
     );
     return n === 1;
   }
+
+  async takeStock(tx: Tx, variantId: string, quantity: number): Promise<boolean> {
+    const n = await execute(tx, 'UPDATE product_variants SET sellable_qty = sellable_qty - $2, updated_at = now() WHERE id = $1 AND sellable_qty >= $2', [variantId, quantity]);
+    return n === 1;
+  }
+
+  async returnStock(tx: Tx, variantId: string, quantity: number): Promise<void> {
+    const n = await execute(tx, 'UPDATE product_variants SET sellable_qty = sellable_qty + $2, updated_at = now() WHERE id = $1', [variantId, quantity]);
+    if (n !== 1) throw new Error('stock return: variant not found');
+  }
 }

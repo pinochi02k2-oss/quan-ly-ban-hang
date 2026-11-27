@@ -1,0 +1,199 @@
+import { Injectable } from '@nestjs/common';
+import { z } from 'zod';
+import { Money } from '../../../shared/domain/money';
+import { conflict } from '../../../shared/application/errors';
+import type { Tx } from '../../../shared/application/transaction';
+import { execute, queryMany, queryOne } from '../../../shared/infrastructure/db/sql';
+import { OrderRepository, type ItemRow, type ItemStatus, type NewItemRow, type NewOrderRow, type OrderRow, type OrderSource, type OrderStatus, type ShipAddressSnapshot } from '../application/ports';
+
+const orderRow = z
+  .object({
+    id: z.string(),
+    customerId: z.string(),
+    livestreamId: z.string().nullable(),
+    source: z.enum(['MANUAL', 'COMMENT', 'REVIEW']),
+    sourceRef: z.string().nullable(),
+    status: z.enum(['DRAFT', 'CONFIRMED', 'CANCELLED']),
+    shipAddressId: z.string().nullable(),
+    shipAddressEnc: z.string().nullable(),
+    shippingFee: z.string(),
+    orderDiscount: z.string(),
+    notes: z.string().nullable(),
+    exceptionCodes: z.array(z.string()),
+    cancelReason: z.string().nullable(),
+    cancelledAt: z.date().nullable(),
+    version: z.number().int(),
+    createdAt: z.date(),
+    updatedAt: z.date(),
+  })
+  .transform((r): OrderRow => ({ ...r, shippingFee: Money.parse(r.shippingFee), orderDiscount: Money.parse(r.orderDiscount) }));
+
+const itemRow = z
+  .object({
+    id: z.string(),
+    orderId: z.string(),
+    variantId: z.string(),
+    sku: z.string(),
+    productName: z.string(),
+    quantity: z.number().int(),
+    unitPrice: z.string(),
+    lineDiscount: z.string(),
+    sourceCommentId: z.string().nullable(),
+    status: z.enum(['ACTIVE', 'WAITLISTED', 'REMOVED']),
+  })
+  .transform((r): ItemRow => ({ ...r, unitPrice: Money.parse(r.unitPrice), lineDiscount: Money.parse(r.lineDiscount) }));
+
+const ORDER_SELECT = `SELECT id, customer_id AS "customerId", livestream_id AS "livestreamId", source, source_ref AS "sourceRef", status,
+  ship_address_id AS "shipAddressId", ship_address_enc AS "shipAddressEnc", shipping_fee::text AS "shippingFee",
+  order_discount::text AS "orderDiscount", notes, exception_codes AS "exceptionCodes", cancel_reason AS "cancelReason",
+  cancelled_at AS "cancelledAt", version, created_at AS "createdAt", updated_at AS "updatedAt" FROM orders`;
+const ITEM_SELECT = `SELECT id, order_id AS "orderId", variant_id AS "variantId", sku, product_name AS "productName", quantity,
+  unit_price::text AS "unitPrice", line_discount::text AS "lineDiscount", source_comment_id AS "sourceCommentId", status FROM order_items`;
+
+const idRow = z.object({ id: z.string() });
+
+function pgCode(err: unknown): string | undefined {
+  return typeof err === 'object' && err !== null && 'code' in err && typeof err.code === 'string' ? err.code : undefined;
+}
+
+@Injectable()
+export class PgOrderRepository extends OrderRepository {
+  async insertOrder(tx: Tx, p: NewOrderRow): Promise<string | undefined> {
+    const a = p.shipAddress;
+    const r = await queryOne(
+      tx,
+      idRow,
+      `INSERT INTO orders (tenant_id, customer_id, livestream_id, source, source_ref, ship_address_id, ship_address_enc, ship_province_code,
+                           ship_ward_code, ship_phone_hmac, shipping_fee, order_discount, notes, created_by)
+       VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11::numeric, $12::numeric, $13, $14)
+       ON CONFLICT (tenant_id, source, source_ref) WHERE source_ref IS NOT NULL DO NOTHING
+       RETURNING id`,
+      [
+        p.tenantId,
+        p.customerId,
+        p.livestreamId,
+        p.source,
+        p.sourceRef,
+        a?.addressId ?? null,
+        a?.enc ?? null,
+        a?.provinceCode ?? null,
+        a?.wardCode ?? null,
+        a?.phoneHmac ?? null,
+        p.shippingFee.toString(),
+        p.orderDiscount.toString(),
+        p.notes,
+        p.createdBy,
+      ],
+    );
+    return r?.id;
+  }
+
+  findBySource(tx: Tx, source: OrderSource, sourceRef: string): Promise<OrderRow | undefined> {
+    return queryOne(tx, orderRow, `${ORDER_SELECT} WHERE source = $1 AND source_ref = $2`, [source, sourceRef]);
+  }
+
+  getOrder(tx: Tx, id: string, lock = false): Promise<OrderRow | undefined> {
+    return queryOne(tx, orderRow, `${ORDER_SELECT} WHERE id = $1${lock ? ' FOR UPDATE' : ''}`, [id]);
+  }
+
+  listOrders(tx: Tx, p: { status?: OrderStatus; customerId?: string; limit: number }): Promise<OrderRow[]> {
+    return queryMany(
+      tx,
+      orderRow,
+      `${ORDER_SELECT} WHERE ($1::text IS NULL OR status = $1) AND ($2::uuid IS NULL OR customer_id = $2) ORDER BY created_at DESC, id LIMIT $3`,
+      [p.status ?? null, p.customerId ?? null, p.limit],
+    );
+  }
+
+  async updateOrder(
+    tx: Tx,
+    id: string,
+    expectedVersion: number,
+    patch: { shipAddress?: ShipAddressSnapshot; shippingFee?: Money; orderDiscount?: Money; notes?: string | null; status?: OrderStatus; cancelReason?: string },
+  ): Promise<boolean> {
+    const a = patch.shipAddress;
+    const n = await execute(
+      tx,
+      `UPDATE orders SET
+              ship_address_id = coalesce($3, ship_address_id), ship_address_enc = coalesce($4, ship_address_enc),
+              ship_province_code = coalesce($5, ship_province_code), ship_ward_code = coalesce($6, ship_ward_code),
+              ship_phone_hmac = coalesce($7, ship_phone_hmac),
+              shipping_fee = coalesce($8::numeric, shipping_fee), order_discount = coalesce($9::numeric, order_discount),
+              notes = CASE WHEN $10::boolean THEN $11 ELSE notes END,
+              status = coalesce($12, status),
+              cancel_reason = coalesce($13, cancel_reason),
+              cancelled_at = CASE WHEN $12 = 'CANCELLED' THEN now() ELSE cancelled_at END,
+              version = version + 1, updated_at = now()
+        WHERE id = $1 AND version = $2`,
+      [
+        id,
+        expectedVersion,
+        a?.addressId ?? null,
+        a?.enc ?? null,
+        a?.provinceCode ?? null,
+        a?.wardCode ?? null,
+        a?.phoneHmac ?? null,
+        patch.shippingFee?.toString() ?? null,
+        patch.orderDiscount?.toString() ?? null,
+        patch.notes !== undefined,
+        patch.notes ?? null,
+        patch.status ?? null,
+        patch.cancelReason ?? null,
+      ],
+    );
+    return n === 1;
+  }
+
+  async itemsFor(tx: Tx, orderIds: string[]): Promise<ItemRow[]> {
+    if (orderIds.length === 0) return [];
+    return queryMany(tx, itemRow, `${ITEM_SELECT} WHERE order_id = ANY($1) ORDER BY created_at, id`, [orderIds]);
+  }
+
+  getItem(tx: Tx, id: string): Promise<ItemRow | undefined> {
+    return queryOne(tx, itemRow, `${ITEM_SELECT} WHERE id = $1`, [id]);
+  }
+
+  async addItem(tx: Tx, p: NewItemRow): Promise<string> {
+    try {
+      const r = await queryOne(
+        tx,
+        idRow,
+        `INSERT INTO order_items (tenant_id, order_id, variant_id, sku, product_name, quantity, unit_price, line_discount, source_comment_id, status)
+         VALUES ($1, $2, $3, $4, $5, $6, $7::numeric, $8::numeric, $9, $10) RETURNING id`,
+        [p.tenantId, p.orderId, p.variantId, p.sku, p.productName, p.quantity, p.unitPrice.toString(), p.lineDiscount.toString(), p.sourceCommentId, p.status],
+      );
+      if (!r) throw new Error('order item insert returned no id');
+      return r.id;
+    } catch (err) {
+      if (pgCode(err) === '23505') throw conflict('COMMENT_ALREADY_ORDERED', { sourceCommentId: p.sourceCommentId });
+      throw err;
+    }
+  }
+
+  async updateItem(tx: Tx, id: string, patch: { quantity?: number; lineDiscount?: Money; status?: ItemStatus }): Promise<void> {
+    await execute(
+      tx,
+      `UPDATE order_items SET quantity = coalesce($2, quantity), line_discount = coalesce($3::numeric, line_discount),
+              status = coalesce($4, status), updated_at = now() WHERE id = $1`,
+      [id, patch.quantity ?? null, patch.lineDiscount?.toString() ?? null, patch.status ?? null],
+    );
+  }
+
+  activeReservation(tx: Tx, itemId: string): Promise<{ id: string; quantity: number } | undefined> {
+    return queryOne(tx, z.object({ id: z.string(), quantity: z.number().int() }), "SELECT id, quantity FROM stock_reservations WHERE order_item_id = $1 AND status = 'RESERVED'", [
+      itemId,
+    ]);
+  }
+
+  async createReservation(tx: Tx, p: { tenantId: string; variantId: string; itemId: string; quantity: number }): Promise<void> {
+    await execute(tx, 'INSERT INTO stock_reservations (tenant_id, variant_id, order_item_id, quantity) VALUES ($1, $2, $3, $4)', [p.tenantId, p.variantId, p.itemId, p.quantity]);
+  }
+
+  async setReservationQuantity(tx: Tx, reservationId: string, quantity: number): Promise<void> {
+    await execute(tx, "UPDATE stock_reservations SET quantity = $2 WHERE id = $1 AND status = 'RESERVED'", [reservationId, quantity]);
+  }
+
+  async releaseReservation(tx: Tx, reservationId: string): Promise<void> {
+    await execute(tx, "UPDATE stock_reservations SET status = 'RELEASED', released_at = now() WHERE id = $1 AND status = 'RESERVED'", [reservationId]);
+  }
+}

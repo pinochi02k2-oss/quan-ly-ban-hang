@@ -14,6 +14,11 @@ import { TransactionRunner } from './shared/application/transaction';
 /** Phase 5 consumers are no-ops; real consumers (Excel, carrier submission, …) arrive in later phases. */
 const handlers: OutboxHandlers = {
   'membership.roles_changed': () => Promise.resolve(),
+  // Phase 7 consumers: invalidate affected export versions (ORDER_APPROVAL_WORKFLOW), refresh projections.
+  'order.created': () => Promise.resolve(),
+  'order.changed': () => Promise.resolve(),
+  'order.confirmed': () => Promise.resolve(),
+  'order.cancelled': () => Promise.resolve(),
 };
 
 async function main() {
