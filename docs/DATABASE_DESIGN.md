@@ -128,6 +128,7 @@ Status: ✅ exists (Phase 0) · 🔁 rename (ADR-004) · 🆕 to create (phase n
 ### 2.5 Export, approval, shipping
 | Table | RLS | Key columns / constraints | Status |
 |---|---|---|---|
+| consolidation_runs | T | livestream_id, run_no UNIQUE per livestream, trigger LIVESTREAM_ENDED (once per livestream) / MANUAL, status, stats, started_by/at, completed_at | ✅ 0020 |
 | order_export_batches | T | livestream_id, run_no, current_version_id, status | 🆕 P7 |
 | order_export_versions | T **AO** (status via events) | batch_id, version_no, content_hash, calc_version, order_count, order_ids uuid[], generated_by | 🆕 P7 |
 | order_export_version_events | T **AO** | version_id, status change, reason | 🆕 P7 |

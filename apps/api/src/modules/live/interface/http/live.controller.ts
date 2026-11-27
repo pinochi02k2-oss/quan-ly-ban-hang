@@ -18,6 +18,7 @@ import {
   parseCommentsCsv,
   ResolveReviewItem,
 } from '../../application/use-cases';
+import { ConsolidateLivestream, ListConsolidationRuns } from '../../application/consolidation';
 
 const createBody = z.object({
   socialAccountId: z.uuid(),
@@ -64,6 +65,8 @@ export class LiveController {
     private readonly listComments: ListComments,
     private readonly listReview: ListReviewQueue,
     private readonly resolveReview: ResolveReviewItem,
+    private readonly consolidate: ConsolidateLivestream,
+    private readonly listRuns: ListConsolidationRuns,
   ) {}
 
   @Get('livestreams')
@@ -130,6 +133,22 @@ export class LiveController {
   @RequirePermission('live.manage')
   async comments(@Auth() auth: AuthContext, @Param('id', ParseUUIDPipe) id: string, @Query() query: unknown) {
     return { items: await this.listComments.execute(auth, id, parseInput(commentsQuery, query)) };
+  }
+
+  /** Starts a MANUAL consolidation run of an ENDED livestream (the automatic one runs on `livestream.ended`). */
+  @Post('livestreams/:id/consolidate')
+  @HttpCode(200)
+  @TenantResource('livestream')
+  @RequirePermission('live.manage')
+  runConsolidation(@Auth() auth: AuthContext, @Param('id', ParseUUIDPipe) id: string) {
+    return this.consolidate.execute({ tenantId: auth.tenantId, userId: auth.userId }, id, 'MANUAL');
+  }
+
+  @Get('livestreams/:id/consolidation-runs')
+  @TenantResource('livestream')
+  @RequirePermission('live.manage')
+  async runs(@Auth() auth: AuthContext, @Param('id', ParseUUIDPipe) id: string) {
+    return { items: await this.listRuns.execute(auth, id) };
   }
 
   @Get('review-queue')

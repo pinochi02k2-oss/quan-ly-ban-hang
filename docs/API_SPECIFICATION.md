@@ -61,6 +61,7 @@ Code catalog (excerpt):
 | POST | /webhooks/:provider | public + signature (no auth token) |
 | GET/POST | /livestreams · GET /livestreams/:id · POST /livestreams/:id/start · /end (409 INVALID_LIVESTREAM_TRANSITION) · POST /livestreams/:id/items (live code → product; 409 LIVE_CODE_TAKEN) | live.manage |
 | GET | /livestreams/:id/comments?status&limit | live.manage |
+| POST | /livestreams/:id/consolidate (MANUAL run; 409 LIVESTREAM_NOT_ENDED) · GET /livestreams/:id/consolidation-runs. The automatic run follows `livestream.ended` once | live.manage |
 | POST | /livestreams/:id/comments/import — `{comments:[…]}` or `{csv}` (header: comment_id, author_id, author_name, text, created_at); returns outcomes (new/duplicate/edited/edited_after_order) and ordered/review/noIntent counts | live.manage, IK |
 | GET | /review-queue?status · POST /review-queue/:id/resolve `{action: CREATE_ITEM, variantId, quantity}` or `{action: DISMISS}` (409 REVIEW_ALREADY_CLOSED) | orders.manage |
 

@@ -12,12 +12,14 @@ import { loadConfig } from './config';
 import { BullmqDispatcher, QUEUES, redisConnection, startEventWorker, type QueueSettings } from './modules/outbox/infrastructure/bullmq';
 import { InlineDispatcher, OutboxRelay, type OutboxHandlers } from './modules/outbox/infrastructure/outbox-relay';
 import { ProcessWebhookEvent } from './modules/live/application/use-cases';
+import { ConsolidateLivestream } from './modules/live/application/consolidation';
 import { RefreshOrderSummaries } from './modules/orders/application/use-cases';
 import { TransactionRunner } from './shared/application/transaction';
 
 /** Outbox consumers. Most are still no-ops; real consumers (Excel, carrier submission, …) arrive in later phases. */
 function buildHandlers(app: INestApplicationContext): OutboxHandlers {
   const webhookEvent = z.object({ webhookEventId: z.uuid() });
+  const livestreamEvent = z.object({ livestreamId: z.uuid() });
   return {
     'membership.roles_changed': () => Promise.resolve(),
     // Phase 7 consumers: invalidate affected export versions (ORDER_APPROVAL_WORKFLOW), refresh projections.
@@ -38,8 +40,12 @@ function buildHandlers(app: INestApplicationContext): OutboxHandlers {
     'policy.activated': async (event) => {
       await app.get(RefreshOrderSummaries).execute(event.tenantId);
     },
-    // Phase 7: consolidation of the livestream's orders (FR-LIVE-3).
-    'livestream.ended': () => Promise.resolve(),
+    // 7.1: consolidation of the livestream's orders (FR-LIVE-3); idempotent per livestream.
+    'livestream.ended': async (event) => {
+      await app.get(ConsolidateLivestream).execute({ tenantId: event.tenantId, userId: null }, livestreamEvent.parse(event.payload).livestreamId, 'LIVESTREAM_ENDED');
+    },
+    // 7.4: export-version generation.
+    'consolidation.completed': () => Promise.resolve(),
   };
 }
 

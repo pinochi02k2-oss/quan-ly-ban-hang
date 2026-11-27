@@ -112,7 +112,9 @@ export class CommentProcessor {
     if (pending.length === 0) return stats;
     const lineup = await this.lineup(tx, livestreamId);
     for (const c of pending) {
-      if (live.status !== 'LIVE') {
+      // Received while LIVE (even if processed after the end, e.g. at consolidation) → valid.
+      const inTime = live.status === 'LIVE' || (live.status === 'ENDED' && live.endedAt !== null && c.receivedAt.getTime() <= live.endedAt.getTime());
+      if (!inTime) {
         await this.toReview(tx, actor, c, ['LIVESTREAM_NOT_LIVE'], null);
         stats.review++;
         continue;

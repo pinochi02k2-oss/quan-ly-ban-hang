@@ -228,6 +228,23 @@ export class OrderService {
     return 'ACTIVE';
   }
 
+  /**
+   * Moves an item between ACTIVE (stock reserved) and WAITLISTED (none). Promotion takes stock with
+   * the guarded decrement and returns false when the stock is no longer there.
+   */
+  async setAllocation(tx: Tx, auth: TenantRef, item: ItemRow, want: 'ACTIVE' | 'WAITLISTED'): Promise<boolean> {
+    if (item.status === want) return true;
+    if (want === 'WAITLISTED') {
+      await this.release(tx, item);
+      await this.orders.updateItem(tx, item.id, { status: 'WAITLISTED' });
+      return true;
+    }
+    if (!(await this.catalog.takeStock(tx, item.variantId, item.quantity))) return false;
+    await this.orders.createReservation(tx, { tenantId: auth.tenantId, variantId: item.variantId, itemId: item.id, quantity: item.quantity });
+    await this.orders.updateItem(tx, item.id, { status: 'ACTIVE' });
+    return true;
+  }
+
   /** Gives an item's reserved units back to sellable stock. */
   async release(tx: Tx, item: ItemRow): Promise<void> {
     const r = await this.orders.activeReservation(tx, item.id);

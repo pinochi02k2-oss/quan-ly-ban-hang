@@ -7,6 +7,8 @@ import type { SocialPlatform } from '../../integrations/application/ports';
 import {
   LiveRepository,
   type CommentRow,
+  type ConsolidationRunRow,
+  type LiveOrderItem,
   type LineupRow,
   type LivestreamRow,
   type LivestreamStatus,
@@ -68,6 +70,29 @@ const webhookRow: z.ZodType<WebhookEventRow> = z.object({
   payload: z.unknown(),
   status: z.enum(['received', 'processed', 'failed']),
   isSimulated: z.boolean(),
+});
+
+const runRow: z.ZodType<ConsolidationRunRow> = z.object({
+  id: z.string(),
+  livestreamId: z.string(),
+  runNo: z.number().int(),
+  trigger: z.enum(['LIVESTREAM_ENDED', 'MANUAL']),
+  status: z.enum(['RUNNING', 'COMPLETED', 'FAILED']),
+  stats: z.unknown(),
+  startedBy: z.string().nullable(),
+  startedAt: z.date(),
+  completedAt: z.date().nullable(),
+});
+const RUN_SELECT = `SELECT id, livestream_id AS "livestreamId", run_no AS "runNo", trigger, status, stats, started_by AS "startedBy",
+  started_at AS "startedAt", completed_at AS "completedAt" FROM consolidation_runs`;
+const liveItemRow: z.ZodType<LiveOrderItem> = z.object({
+  itemId: z.string(),
+  orderId: z.string(),
+  orderStatus: z.string(),
+  variantId: z.string(),
+  quantity: z.number().int(),
+  status: z.enum(['ACTIVE', 'WAITLISTED']),
+  orderKey: z.date(),
 });
 
 const LIVE_SELECT = `SELECT id, social_account_id AS "socialAccountId", platform_live_id AS "platformLiveId", title, status,
@@ -245,6 +270,53 @@ export class PgLiveRepository extends LiveRepository {
       "UPDATE review_queue_items SET status = 'DISMISSED', resolution = $3::jsonb, resolved_at = now() WHERE comment_id = $1 AND kind = $2 AND status = 'OPEN'",
       [commentId, kind, JSON.stringify(resolution)],
     );
+  }
+
+  async createRun(tx: Tx, p: { tenantId: string; livestreamId: string; trigger: 'LIVESTREAM_ENDED' | 'MANUAL'; startedBy: string | null }): Promise<string | undefined> {
+    const r = await queryOne(
+      tx,
+      idRow,
+      `INSERT INTO consolidation_runs (tenant_id, livestream_id, run_no, trigger, started_by)
+       VALUES ($1, $2, (SELECT coalesce(max(run_no), 0) + 1 FROM consolidation_runs WHERE livestream_id = $2), $3, $4)
+       ON CONFLICT (tenant_id, livestream_id) WHERE trigger = 'LIVESTREAM_ENDED' DO NOTHING RETURNING id`,
+      [p.tenantId, p.livestreamId, p.trigger, p.startedBy],
+    );
+    return r?.id;
+  }
+
+  autoRun(tx: Tx, livestreamId: string): Promise<ConsolidationRunRow | undefined> {
+    return queryOne(tx, runRow, `${RUN_SELECT} WHERE livestream_id = $1 AND trigger = 'LIVESTREAM_ENDED'`, [livestreamId]);
+  }
+
+  async finishRun(tx: Tx, id: string, p: { status: 'COMPLETED' | 'FAILED'; stats: unknown }): Promise<void> {
+    await execute(tx, 'UPDATE consolidation_runs SET status = $2, stats = $3::jsonb, completed_at = now() WHERE id = $1', [id, p.status, JSON.stringify(p.stats)]);
+  }
+
+  getRun(tx: Tx, id: string): Promise<ConsolidationRunRow | undefined> {
+    return queryOne(tx, runRow, `${RUN_SELECT} WHERE id = $1`, [id]);
+  }
+
+  listRuns(tx: Tx, livestreamId: string): Promise<ConsolidationRunRow[]> {
+    return queryMany(tx, runRow, `${RUN_SELECT} WHERE livestream_id = $1 ORDER BY run_no DESC`, [livestreamId]);
+  }
+
+  liveOrderItems(tx: Tx, livestreamId: string): Promise<LiveOrderItem[]> {
+    return queryMany(
+      tx,
+      liveItemRow,
+      `SELECT oi.id AS "itemId", o.id AS "orderId", o.status AS "orderStatus", oi.variant_id AS "variantId", oi.quantity, oi.status,
+              coalesce(lc.order_key, oi.created_at) AS "orderKey"
+         FROM order_items oi
+         JOIN orders o ON o.tenant_id = oi.tenant_id AND o.id = oi.order_id
+         LEFT JOIN live_comments lc ON lc.tenant_id = oi.tenant_id AND lc.order_item_id = oi.id
+        WHERE o.livestream_id = $1 AND o.status <> 'CANCELLED' AND oi.status IN ('ACTIVE', 'WAITLISTED')
+        ORDER BY coalesce(lc.order_key, oi.created_at), lc.platform_comment_id, oi.id`,
+      [livestreamId],
+    );
+  }
+
+  async liveOrderIds(tx: Tx, livestreamId: string): Promise<string[]> {
+    return (await queryMany(tx, idRow, "SELECT id FROM orders WHERE livestream_id = $1 AND status <> 'CANCELLED' ORDER BY created_at, id", [livestreamId])).map((x) => x.id);
   }
 
   getWebhookEvent(tx: Tx, id: string): Promise<WebhookEventRow | undefined> {

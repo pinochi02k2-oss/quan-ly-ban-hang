@@ -20,7 +20,7 @@ comment.received
   - **Parser:** `modules/live/domain/comment-parser.ts`, pure and deterministic. A comment naming several codes, a cancel word, an unknown code next to a purchase word, a quantity above 10, or an ambiguous variant goes to review. It never guesses.
   - **Draft orders:** one per (customer, livestream), keyed `live:<livestream>:<customer>`.
   - **Processing order:** PENDING comments are processed under a livestream row lock, in `order_key` order (platform time, or arrival time flagged ARRIVAL).
-  - **Limitation:** a comment that *arrives* after later-timestamped comments were already processed does not take their stock back. Reallocation at consolidation is Phase 7.
+  - **Late arrivals:** a comment that *arrives* after later-timestamped comments were processed is waitlisted at first. Consolidation (7.1) then reallocates stock among DRAFT orders strictly by platform time, so it gets its unit back. CONFIRMED orders keep what they hold.
   - **AI extraction:** not built (Phase 9). Uncertain comments go to the review queue.
 - Defaults: `t_high = 0.90`, `t_low = 0.60` (per tenant).
 

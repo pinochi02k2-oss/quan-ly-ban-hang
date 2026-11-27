@@ -78,6 +78,29 @@ export interface WebhookEventRow {
   isSimulated: boolean;
 }
 
+export interface ConsolidationRunRow {
+  id: string;
+  livestreamId: string;
+  runNo: number;
+  trigger: 'LIVESTREAM_ENDED' | 'MANUAL';
+  status: 'RUNNING' | 'COMPLETED' | 'FAILED';
+  stats: unknown;
+  startedBy: string | null;
+  startedAt: Date;
+  completedAt: Date | null;
+}
+
+/** An order item of the livestream with its first-come key (comment platform time, else item creation). */
+export interface LiveOrderItem {
+  itemId: string;
+  orderId: string;
+  orderStatus: string;
+  variantId: string;
+  quantity: number;
+  status: 'ACTIVE' | 'WAITLISTED';
+  orderKey: Date;
+}
+
 export abstract class LiveRepository {
   abstract createLivestream(tx: Tx, p: { tenantId: string; socialAccountId: string; platformLiveId: string | null; title: string; scheduledAt: Date | null; createdBy: string }): Promise<string>;
   abstract getLivestream(tx: Tx, id: string, lock?: boolean): Promise<LivestreamRow | undefined>;
@@ -106,6 +129,16 @@ export abstract class LiveRepository {
   abstract getReview(tx: Tx, id: string, lock?: boolean): Promise<ReviewItemRow | undefined>;
   abstract closeReview(tx: Tx, id: string, p: { status: 'RESOLVED' | 'DISMISSED'; resolution: unknown; resolvedBy: string | null }): Promise<void>;
   abstract closeOpenReviewsFor(tx: Tx, commentId: string, kind: ReviewKind, resolution: unknown): Promise<void>;
+
+  /** For LIVESTREAM_ENDED, returns undefined when that automatic run already exists (idempotent). */
+  abstract createRun(tx: Tx, p: { tenantId: string; livestreamId: string; trigger: 'LIVESTREAM_ENDED' | 'MANUAL'; startedBy: string | null }): Promise<string | undefined>;
+  abstract autoRun(tx: Tx, livestreamId: string): Promise<ConsolidationRunRow | undefined>;
+  abstract finishRun(tx: Tx, id: string, p: { status: 'COMPLETED' | 'FAILED'; stats: unknown }): Promise<void>;
+  abstract getRun(tx: Tx, id: string): Promise<ConsolidationRunRow | undefined>;
+  abstract listRuns(tx: Tx, livestreamId: string): Promise<ConsolidationRunRow[]>;
+  /** ACTIVE and WAITLISTED items of non-cancelled orders of the livestream, in first-come order. */
+  abstract liveOrderItems(tx: Tx, livestreamId: string): Promise<LiveOrderItem[]>;
+  abstract liveOrderIds(tx: Tx, livestreamId: string): Promise<string[]>;
 
   abstract getWebhookEvent(tx: Tx, id: string): Promise<WebhookEventRow | undefined>;
   abstract markWebhookEvent(tx: Tx, id: string, status: 'processed' | 'failed'): Promise<void>;

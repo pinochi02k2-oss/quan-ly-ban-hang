@@ -6,6 +6,7 @@ import { IntegrationsModule } from '../integrations/integrations.module';
 import { OrdersModule } from '../orders/orders.module';
 import { OutboxModule } from '../outbox/outbox.module';
 import { CommentProcessor } from './application/comment-processor';
+import { ConsolidateLivestream, ListConsolidationRuns } from './application/consolidation';
 import { LiveRepository } from './application/ports';
 import {
   AddLiveCode,
@@ -39,7 +40,9 @@ import { LiveController } from './interface/http/live.controller';
     ListComments,
     ListReviewQueue,
     ResolveReviewItem,
+    ConsolidateLivestream,
+    ListConsolidationRuns,
   ],
-  exports: [ProcessWebhookEvent],
+  exports: [ProcessWebhookEvent, ConsolidateLivestream],
 })
 export class LiveModule {}
