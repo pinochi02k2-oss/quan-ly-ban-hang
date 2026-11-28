@@ -152,11 +152,17 @@ export async function createWorld(admin: pg.Pool, label: string): Promise<World>
       [b.id, b.owner.id, bVersion],
     )
   ).rows[0]!.id;
+  const bShipping = (
+    await admin.query<{ id: string }>(
+      "INSERT INTO shipping_accounts (tenant_id, carrier_code, display_name, is_simulated, pickup_enc, pickup_province, pickup_ward, created_by) VALUES ($1, 'GHN', 'B secret shipping', true, 'v1.x', '01', '00004', $2) RETURNING id",
+      [b.id, b.owner.id],
+    )
+  ).rows[0]!.id;
   const bUsers = [b.owner, b.staff, b.admin];
   return {
     a,
     b,
-    bEntities: { membership: bUsers.map((u) => u.membershipId), role: bRoles, service_authorization: [bAuthorization], product: [bProduct], variant: [bVariant], customer: [bCustomer], address: [bAddress], order: [bOrder], order_item: [bOrderItem], payment: [bPayment], social_account: [bSocial], livestream: [bLive], review_item: [bReview], reconciliation_run: [bRun], reconciliation_item: [bRecItem], policy_version: [bPolicy], export_batch: [bBatch], export_version: [bVersion], export_file: [bFile], notification: [bNotification] },
-    bIdentifiers: [b.id, b.slug, ...bUsers.flatMap((u) => [u.id, u.email, u.membershipId]), ...bRoles, bAuthorization, bProduct, bVariant, 'B secret product', bCustomer, bAddress, 'B secret customer', bOrder, bOrderItem, 'B secret order', bPayment, bSocial, 'B secret page', bLive, 'B secret live', bReview, 'B secret comment', 'B secret author', bRun, bRecItem, 'B secret transfer', 'b-secret.csv', bPolicy, 'B secret policy', bBatch, bVersion, bFile, 'B secret file', bNotification, 'B secret notice'],
+    bEntities: { membership: bUsers.map((u) => u.membershipId), role: bRoles, service_authorization: [bAuthorization], product: [bProduct], variant: [bVariant], customer: [bCustomer], address: [bAddress], order: [bOrder], order_item: [bOrderItem], payment: [bPayment], social_account: [bSocial], livestream: [bLive], review_item: [bReview], reconciliation_run: [bRun], reconciliation_item: [bRecItem], policy_version: [bPolicy], export_batch: [bBatch], export_version: [bVersion], export_file: [bFile], notification: [bNotification], shipping_account: [bShipping] },
+    bIdentifiers: [b.id, b.slug, ...bUsers.flatMap((u) => [u.id, u.email, u.membershipId]), ...bRoles, bAuthorization, bProduct, bVariant, 'B secret product', bCustomer, bAddress, 'B secret customer', bOrder, bOrderItem, 'B secret order', bPayment, bSocial, 'B secret page', bLive, 'B secret live', bReview, 'B secret comment', 'B secret author', bRun, bRecItem, 'B secret transfer', 'b-secret.csv', bPolicy, 'B secret policy', bBatch, bVersion, bFile, 'B secret file', bNotification, 'B secret notice', bShipping, 'B secret shipping'],
   };
 }

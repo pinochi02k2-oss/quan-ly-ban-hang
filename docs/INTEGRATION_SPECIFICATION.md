@@ -65,6 +65,18 @@ type CarrierCreateResult =
      - lookup unsupported → manual reconciliation task, **never an automatic resend**.
 5. Retries touch only items in FAILED_RETRYABLE (APR-05/06).
 
+### Built in 8.1
+- **Shipping accounts** (`POST/GET /shipping-accounts`, `POST /shipping-accounts/{id}/disable`):
+  - per shop, carrier GHN or GHTK;
+  - the pickup contact is sealed (PII field `shipping.pickup`);
+  - a **real account is refused** (`409 INTEGRATION_NOT_VERIFIED`) until that carrier is SANDBOX_VERIFIED and an adapter is bound. Today GHN and GHTK are DOCUMENTED, so only simulated accounts exist.
+- **Port:** `CarrierAdapter` with `validate`, `createOrder` and `findByClientCode`. `quote`, `cancel`, `label` and webhooks are added with the step that needs them.
+- **Simulator** (`SimulatedCarrier`, providers `ghn-sim` / `ghtk-sim`, never bound in production):
+  - it behaves like a carrier **without** an idempotency key: a second create with the same client order code is REJECTED `DUPLICATE_CLIENT_ORDER_CODE`, so our side must look it up;
+  - its accepted orders live in `carrier_sim_orders`;
+  - scripted faults (`POST /shipping-accounts/{id}/simulator/faults`, simulated accounts only) are consumed in order: `TIMEOUT_AFTER_CREATE` (created, answer lost), `TIMEOUT_BEFORE_CREATE`, `HTTP_5XX`, `REJECT`, `MALFORMED`, `COD_MISMATCH` (+1,000đ accepted), `LOOKUP_UNAVAILABLE`;
+  - its COD limit (100,000,000đ) is the simulator's own, not a carrier rule.
+
 ### Carrier-specific notes (from public docs, to be confirmed in sandbox)
 - **GHN:** headers `Token`, `ShopId`; staging `dev-online-gateway.ghn.vn`, production `online-gateway.ghn.vn`; uses GHN's own district/ward IDs, so a mapping table is required.
 - **GHTK:** headers `Token`, `X-Client-Source`; staging `services-staging.ghtklab.com`; the token has scopes and an expiry.

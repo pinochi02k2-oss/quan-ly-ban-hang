@@ -144,7 +144,8 @@ Status: ✅ exists (Phase 0) · 🔁 rename (ADR-004) · 🆕 to create (phase n
 | approval_decisions | T **AO** | see APPROVAL §5, plus resulting_status and reason; one per version; insert trigger requires the batch's current version in PENDING_APPROVAL with the same hash | ✅ 0024 |
 | approval_items | T **AO** | decision_id, version_id, export_item_id, order_id, outcome, reason; UNIQUE(decision_id, export_item_id); composite FKs keep the item inside the decision's version (V-7) | ✅ 0024 |
 | approval_invalidations | T **AO** | decision_id UNIQUE (whole decision), cause, created_at | ✅ 0024 |
-| shipping_accounts | T | carrier_code, credential_id, pickup address, default service, is_simulated | 🆕 P8 |
+| shipping_accounts | T | carrier_code GHN/GHTK, display_name UNIQUE per carrier, is_simulated (guarded), status, pickup_enc (PII `shipping.pickup`), pickup province/ward, default_service; real-carrier credentials go to the vault (owner `shipping_account`) in 8.7 | ✅ 0026 |
+| carrier_sim_orders / carrier_sim_faults | T (simulated only) | the simulator's accepted orders (UNIQUE client code per account, waybill) and scripted faults (consumed once) | ✅ 0026 |
 | carrier_batch_jobs | T | decision_id NOT NULL, carrier_code, status | 🆕 P8 |
 | carrier_batch_results | T | job_id, approval_item_id NOT NULL, export_item_id, idempotency_key UNIQUE, status, cod_sent, carrier_order_code, request_ref, response_ref, attempts; **partial UNIQUE(tenant_id, export_item_id) WHERE status = 'SUCCEEDED'**; trigger DB-4/DB-6 | 🆕 P8 |
 | shipments | T | result_id, carrier_code, waybill UNIQUE per carrier, status, cod_amount | 🆕 P8 |

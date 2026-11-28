@@ -6,7 +6,7 @@
  *   storing the value. The same phone number hashes differently in two shops.
  * Only use cases that need the clear value call `open`.
  */
-export type PiiField = 'customer.phone' | 'address.phone' | 'address.line' | 'order.ship_address' | 'export.row';
+export type PiiField = 'customer.phone' | 'address.phone' | 'address.line' | 'order.ship_address' | 'export.row' | 'shipping.pickup';
 
 export abstract class PiiCipher {
   abstract seal(tenantId: string, field: PiiField, plaintext: string): string;
