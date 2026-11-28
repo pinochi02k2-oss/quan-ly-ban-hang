@@ -52,7 +52,7 @@ Phase 5 was **accepted by the founder on 2026-11-27** ([PHASE_5_REPORT.md](docs/
 - Web session refresh not implemented (re-login after 15 min).
 - Web UI is Vietnamese only.
 - Idempotency keys cannot cover a crash between commit and recording the response; financial flows also need DB uniqueness.
-- Static TOTP key (KMS in Phase 10); audit tail truncation not detectable (anchoring in Phase 10).
+- Static TOTP key (KMS in Phase 10); audit tail truncation and consistent rewrites detectable only with an anchor store (10.7, ADR-015; simulated today, production disabled until hosting).
 - Local vitest blocked (Windows Application Control).
 - The repository lives in a temporary session folder: **move it to a permanent location**.
 - No third-party integration exercised against a sandbox (readiness: `DOCUMENTED` or `NOT_VERIFIED`).

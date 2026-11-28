@@ -88,7 +88,8 @@ Current state: `.github/workflows/ci.yml` exists but has **never run**, because 
 ## 8. Incident runbooks (to be expanded in Phase 10)
 1. **Suspected cross-tenant leak (Sev-1):** freeze the affected endpoints (feature flag) → preserve logs → identify scope via the audit → notify tenants and authorities as required by law → fix + regression test → post-mortem.
 2. **COD mismatch with a carrier:** halt submissions for that carrier → reconcile the affected shipments → correct with the carrier → root cause.
-3. **Audit chain verify failure:** treat as tampering → isolate DB access → compare against backups → forensic review.
+3. **Audit chain verify failure** (`audit:verify` exit 2, including `anchor mismatch` / `anchored event missing`): treat as tampering → isolate DB access → compare against backups and the anchors (ADR-015) → forensic review.
+4. **Audit anchoring** (10.7): schedule `audit.anchor` per shop (hourly proposed) or `npm run audit:anchor` from cron. Until a real write-once store is chosen with the hosting, production runs with `AUDIT_ANCHOR_STORE=disabled` (the default there).
 
 ## 8. Local development (current)
 See README.md: `npm run db:local` (Docker-free PostgreSQL) or `docker compose up -d`; `npm run db:migrate`, `db:seed`, `dev`, `worker`, `ci`. Known local constraint: the session folder path is longer than Windows' 260-character limit, so `packages/db/src/embedded.ts` copies the PostgreSQL binaries to a short temp path. Moving the repository to a short path removes this.

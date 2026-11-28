@@ -30,12 +30,19 @@ const schema = z.object({
     .string()
     .regex(/^[A-Za-z0-9_-]{1,40}:[A-Za-z0-9+/=]{43,44}(,[A-Za-z0-9_-]{1,40}:[A-Za-z0-9+/=]{43,44})*$/, 'must be id:base64 pairs of 32-byte keys')
     .optional(),
+  /**
+   * ADR-015: where the audit head is anchored. "simulated" is a write-once file store on this host (never in
+   * production); "disabled" switches anchoring off. Unset: simulated outside production, disabled in production
+   * until a real write-once store is chosen with the hosting.
+   */
+  AUDIT_ANCHOR_STORE: z.enum(['simulated', 'disabled']).optional(),
+  AUDIT_ANCHOR_DIR: z.string().min(1).default('.local/audit-anchors'),
   ACCESS_TOKEN_TTL_SECONDS: z.coerce.number().int().positive().max(3600).default(900),
   REFRESH_TOKEN_TTL_SECONDS: z.coerce.number().int().positive().default(60 * 60 * 24 * 14),
   MFA_TOKEN_TTL_SECONDS: z.coerce.number().int().positive().max(900).default(300),
 });
 
-export type AppConfig = z.infer<typeof schema>;
+export type AppConfig = Omit<z.infer<typeof schema>, 'AUDIT_ANCHOR_STORE'> & { AUDIT_ANCHOR_STORE: 'simulated' | 'disabled' };
 
 export const APP_CONFIG = Symbol('APP_CONFIG');
 
@@ -54,5 +61,5 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): AppConfig {
   if (result.data.NODE_ENV === 'production' && result.data.KMS_PROVIDER === 'local' && !result.data.DATA_KEKS) {
     throw new Error('DATA_KEKS is required in production (a key-encryption key not derived from PII_ENCRYPTION_KEY)');
   }
-  return result.data;
+  return { ...result.data, AUDIT_ANCHOR_STORE: result.data.AUDIT_ANCHOR_STORE ?? (result.data.NODE_ENV === 'production' ? 'disabled' : 'simulated') };
 }

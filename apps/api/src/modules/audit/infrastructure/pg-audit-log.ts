@@ -24,6 +24,8 @@ const chainRow = z.object({
   headHash: z.string().nullable(),
 });
 
+const seqHash = z.object({ seq: z.number().int(), hash: z.string() });
+
 @Injectable()
 export class PgAuditLog extends AuditLog {
   async record(tx: Tx, e: AuditEventInput): Promise<void> {
@@ -56,5 +58,15 @@ export class PgAuditLog extends AuditLog {
     );
     if (!row) throw new Error('audit_verify_chain returned no row');
     return row;
+  }
+
+  async head(tx: Tx): Promise<{ seq: number; hash: string } | null> {
+    return (await queryOne(tx, seqHash, 'SELECT seq::int AS seq, hash FROM audit_logs ORDER BY seq DESC LIMIT 1')) ?? null;
+  }
+
+  async hashesAt(tx: Tx, seqs: readonly number[]): Promise<Map<number, string>> {
+    if (seqs.length === 0) return new Map();
+    const rows = await queryMany(tx, seqHash, 'SELECT seq::int AS seq, hash FROM audit_logs WHERE seq = ANY($1::bigint[])', [seqs]);
+    return new Map(rows.map((r) => [r.seq, r.hash]));
   }
 }

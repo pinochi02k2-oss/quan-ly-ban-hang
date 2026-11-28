@@ -38,4 +38,8 @@ export abstract class AuditLog {
   abstract record(tx: Tx, event: AuditEventInput): Promise<void>;
   abstract list(tx: Tx, afterSeq: number, limit: number): Promise<AuditEventView[]>;
   abstract verifyCurrentTenant(tx: Tx): Promise<AuditChainStatus>;
+  /** The current tenant's newest event (the chain head), or null for an empty chain. */
+  abstract head(tx: Tx): Promise<{ seq: number; hash: string } | null>;
+  /** Hashes of the current tenant's events at these positions (a missing position is absent from the map). */
+  abstract hashesAt(tx: Tx, seqs: readonly number[]): Promise<Map<number, string>>;
 }

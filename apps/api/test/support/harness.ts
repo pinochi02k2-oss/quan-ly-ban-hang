@@ -2,6 +2,8 @@ import 'reflect-metadata';
 import type { INestApplication, Provider, Type } from '@nestjs/common';
 import { DiscoveryModule } from '@nestjs/core';
 import { Test } from '@nestjs/testing';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 import pg from 'pg';
 import type { DestinationStream } from 'pino';
 import request from 'supertest';
@@ -24,6 +26,8 @@ export function testConfig(): AppConfig {
     CREDENTIAL_ENCRYPTION_KEY: Buffer.alloc(32, 10).toString('base64'),
     // The KMS simulator, so rotation paths are testable (KMS-02/03).
     KMS_PROVIDER: 'simulated',
+    // ADR-015: the simulated write-once anchor store, outside the repository.
+    AUDIT_ANCHOR_DIR: join(tmpdir(), 'lsc-test-audit-anchors'),
   });
 }
 

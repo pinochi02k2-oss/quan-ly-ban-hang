@@ -22,6 +22,7 @@ import { NotifyApprovalEvent, NotifyFollowUpHandedToStaff } from './modules/noti
 import { RecordShipmentOutcome } from './modules/risk/application/risk';
 import { RunFollowUps, StopFollowUps } from './modules/shipping/application/followup';
 import { RunRetention } from './modules/privacy/application/privacy';
+import { AnchorAuditHead } from './modules/audit/application/use-cases/audit-queries';
 import { ProcessDispatchItem } from './modules/shipping/application/dispatch';
 import { CheckPostSubmissionChange, CreateShipment, PollActiveShipments } from './modules/shipping/application/tracking';
 import { TransactionRunner } from './shared/application/transaction';
@@ -122,6 +123,10 @@ function buildHandlers(app: INestApplicationContext): OutboxHandlers {
     // 10.5: scheduled daily per shop: redact raw personal text past its retention period.
     'privacy.retention': async (event) => {
       await app.get(RunRetention).execute({ tenantId: event.tenantId });
+    },
+    // 10.7: scheduled per shop (hourly is the proposed setting): copy the audit head to the write-once store (ADR-015).
+    'audit.anchor': async (event) => {
+      await app.get(AnchorAuditHead).execute({ tenantId: event.tenantId });
     },
     // 9.3: no consumer yet (dashboards count sent messages from the table).
     'message.sent': () => Promise.resolve(),

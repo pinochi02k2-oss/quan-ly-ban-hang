@@ -21,6 +21,7 @@
     "dev": "npm run dev -w @lsc/api",
     "worker": "npm run worker -w @lsc/api",
     "audit:verify": "npm run audit:verify -w @lsc/api --",
+    "audit:anchor": "npm run audit:anchor -w @lsc/api --",
     "arch": "depcruise apps/api/src --config .dependency-cruiser.cjs",
     "openapi": "npm run openapi -w @lsc/api --",
     "openapi:check": "npm run openapi -w @lsc/api -- --check",

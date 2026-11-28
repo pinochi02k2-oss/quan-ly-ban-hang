@@ -65,7 +65,10 @@ Hash chain per tenant (Phase 0). Covered actions:
 - DSR actions;
 - break-glass.
 
-Periodic head-hash anchoring to external write-once storage is planned for Phase 10.
+**Head anchoring (10.7, ADR-015):**
+- The shop's audit head (seq, hash) is copied to a write-once store outside the database, by the job `audit.anchor` or `npm run audit:anchor`.
+- `audit:verify` and `GET /audit-logs/verify` compare the chain with its anchors. This detects what a superuser with triggers off could otherwise hide: a consistent rewrite (`anchor mismatch`) or a cut tail (`anchored event missing`).
+- Only the simulated store exists today. Production runs with anchoring disabled until a real store (retention-locked object storage in a separate account) is chosen with the hosting.
 
 **Phase 10.1 internal review:** [SECURITY_REVIEW.md](phase-10/SECURITY_REVIEW.md) (0 critical/high; CSP and HSTS added; free-text notes with contact data refused; explicit body limit).
 

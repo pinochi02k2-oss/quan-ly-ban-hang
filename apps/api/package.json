@@ -11,6 +11,7 @@
     "worker": "tsc -p tsconfig.json && node --env-file-if-exists=../../.env --enable-source-maps dist/worker.js",
     "seed": "tsc -p tsconfig.json && node --env-file-if-exists=../../.env dist/cli/seed.js",
     "audit:verify": "tsc -p tsconfig.json && node --env-file-if-exists=../../.env dist/cli/audit-verify.js",
+    "audit:anchor": "tsc -p tsconfig.json && node --env-file-if-exists=../../.env dist/cli/audit-anchor.js",
     "keys": "tsc -p tsconfig.json && node --env-file-if-exists=../../.env dist/cli/keys.js",
     "openapi": "tsc -p tsconfig.json && node dist/cli/openapi.js",
     "test:mutation": "stryker run",

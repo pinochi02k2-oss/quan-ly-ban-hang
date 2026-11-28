@@ -51,6 +51,10 @@ Also executed in Phase 5 (all ✅ CI #4): OPS-09 (assignment rules), OPS-10 (ope
 |---|---|---|
 | AUD-01..07 | Chain, gap-free under concurrency, forged fields ignored, append-only (app and superuser), tamper (edit, delete) detection | ✅ 2026-11-27 |
 | OBX-01..03 | Rollback discards; exactly-once with concurrent relays in the right tenant context; retry → dead letter | ✅ 2026-11-27 |
+| ANC-01 (10.7) | Audit head anchored once per change; write-once store (same anchor = no-op, another hash refused, read-only files); per shop; verify endpoint reports the anchors | P10 (10.7) |
+| ANC-02 (10.7) | A consistent rewrite (edit + every later hash recomputed by a superuser) passes `audit_verify_chain` but fails against the anchor | P10 (10.7) |
+| ANC-03 (10.7) | A cut tail passes the recomputation, but the anchored event is missing | P10 (10.7) |
+| ANC-04 (10.7) | Production refuses the simulated anchor store and defaults to disabled; the disabled path; anchor and tenant-path validation | P10 (10.7) |
 | QUE-01 | Relay crash between publish and mark → no duplicate job (BullMQ jobId = event ID) | ✅ CI #4 2026-11-27 |
 | QUE-02 | DLQ after max attempts; audited manual replay | ✅ CI #4 2026-11-27 |
 | QUE-03 | Job re-establishes the tenant context; a payload for tenant B can't touch A | ✅ CI #4 2026-11-27 |
