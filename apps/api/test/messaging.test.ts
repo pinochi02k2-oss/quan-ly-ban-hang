@@ -266,6 +266,10 @@ describe('messaging: drafts, consent-checked sends, automatic sends (9.3)', () =
       ).body.code,
     ).toBe('MISSING_VALUE');
     expect((await h.http().post('/messages').set(bearer(owner)).send({ templateKey: 'khong_co', customerId, contactChannel: 'ZALO' })).body.code).toBe('TEMPLATE_NOT_FOUND');
+    // Another shop's customer or template is invisible (RLS): 404 / not found, and nothing is written there.
+    expect((await h.http().post('/messages').set(bearer(owner)).send({ templateKey: 'don_da_gui', customerId: world.bEntities.customer[0], contactChannel: 'ZALO' })).status).toBe(404);
+    expect((await h.http().post('/messages').set(bearer(owner)).send({ templateKey: 'b_secret', customerId, contactChannel: 'ZALO' })).body.code).toBe('TEMPLATE_NOT_FOUND');
+    expect((await admin.query('SELECT count(*)::int AS n FROM messages WHERE tenant_id = $1', [world.b.id])).rows[0].n).toBe(1);
   });
 
   it('MSG-04 AI rewording: the AI sees the template only (no customer data); a draft that changes the variables falls back; an AI draft is never sent automatically', async () => {

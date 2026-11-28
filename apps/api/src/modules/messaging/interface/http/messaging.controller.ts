@@ -2,7 +2,7 @@ import { Body, Controller, Get, HttpCode, Param, ParseUUIDPipe, Post, Query } fr
 import { ApiTags } from '@nestjs/swagger';
 import { z } from 'zod';
 import type { AuthContext } from '../../../../shared/domain/auth-context';
-import { Auth, RequirePermission, TenantCollection, TenantResource } from '../../../../shared/interface/decorators';
+import { Auth, RequirePermission, TenantCollection, TenantCreate, TenantResource } from '../../../../shared/interface/decorators';
 import { ApiProblems, ApiZodBody } from '../../../../shared/interface/openapi';
 import { parseInput } from '../../../../shared/interface/validation';
 import { CancelMessage, CreateTemplateVersion, DraftMessage, ListMessages, ListTemplates, SendMessage } from '../../application/messaging';
@@ -59,7 +59,7 @@ export class MessagingController {
   /** A new version of the template key (the previous one is archived). 400 UNKNOWN_VARIABLE / MARKETING_IS_NEVER_LOW_RISK. */
   @Post('message-templates')
   @ApiZodBody(templateBody)
-  @TenantCollection()
+  @TenantCreate()
   @RequirePermission('tenant.settings_manage')
   create(@Auth() auth: AuthContext, @Body() body: unknown) {
     return this.createTemplate.execute(auth, parseInput(templateBody, body));
@@ -81,7 +81,7 @@ export class MessagingController {
   /** Drafts a message from a template (optionally reworded by the AI). Nothing is sent. 400 TEMPLATE_NOT_FOUND / MISSING_VALUE / ORDER_NOT_OF_CUSTOMER; 409 CHANNEL_UNAVAILABLE. */
   @Post('messages')
   @ApiZodBody(draftBody)
-  @TenantCollection()
+  @TenantCreate()
   @RequirePermission('messaging.send')
   draft(@Auth() auth: AuthContext, @Body() body: unknown) {
     const b = parseInput(draftBody, body);
