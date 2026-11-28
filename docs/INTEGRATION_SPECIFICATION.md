@@ -107,6 +107,17 @@ type CarrierCreateResult =
   - the jobs go through the default `events` queue; routing to `carrier-submit` with a per-carrier concurrency limit is a configuration step;
   - an order changed while its version is SUBMITTING is refused before the call (`STALE_ITEM`) and stays unsubmitted. It goes into the next batch: a new version is not generated for a version that has started shipping, to avoid shipping its other orders twice.
 
+### Built in 8.6 (COD remittance)
+- **Import:** `POST /cod-remittances` (`reconciliation.manage`, Idempotency-Key) with `{carrierCode, filename, csv}`. The format is GENERIC_CSV: "Mã vận đơn" and "Tiền thu hộ" are required; "Phí" and "Thực nhận" are optional, one is derived from the other, and both given must add up.
+- **Per line:** the waybill is matched to a shipment of that carrier.
+  - MATCHED / SHORT / OVER (`difference = collected − expected`, exact). Only these settle the shipment, and a shipment is settled once (unique index).
+  - UNKNOWN_WAYBILL, NOT_DELIVERED, ALREADY_REMITTED, DUPLICATE_IN_FILE, INVALID_ROW are listed for review.
+  - SHORT and OVER open `COD_REMITTANCE_DIFFERENCE` on the shipment.
+  - Fees are recorded per line and in totals (`total_net = total_collected − total_fees`); they never enter the comparison.
+- **Missing money:** `GET /cod-remittances/outstanding` lists the delivered shipments with COD > 0 not remitted yet (MISSING).
+- **Records:** the statement is stored with its SHA-256 and imported once, and the import is audited.
+- **Not yet:** the order ledger is not changed by a remittance (COD settlement entries, and per-carrier statement formats, come when a carrier and its sample statements are known).
+
 ### Carrier-specific notes (from public docs, to be confirmed in sandbox)
 - **GHN:** headers `Token`, `ShopId`; staging `dev-online-gateway.ghn.vn`, production `online-gateway.ghn.vn`; uses GHN's own district/ward IDs, so a mapping table is required.
 - **GHTK:** headers `Token`, `X-Client-Source`; staging `services-staging.ghtklab.com`; the token has scopes and an expiry.

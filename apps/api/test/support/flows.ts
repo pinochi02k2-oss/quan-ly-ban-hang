@@ -60,3 +60,44 @@ export async function approvedScenario(h: Harness, admin: pg.Pool, p: { tenantId
   const by = (orderId: string) => items.find((i) => i.orderId === orderId)!;
   return { live, versionId, batchId: batch.id, decisionId: d.body.decision.id as string, paid: by(paid.id), deposit: by(deposit.id), unpaid: by(unpaid.id), orders: { paid: paid.id, deposit: deposit.id, unpaid: unpaid.id }, pay };
 }
+
+/**
+ * approvedScenario, then dispatched to a (simulated) shipping account and the jobs drained as the worker
+ * would, then shipments created by the carrier.item_succeeded consumer. Returns the two shipment ids.
+ */
+export async function shippedScenario(h: Harness, admin: pg.Pool, p: { tenantId: string; owner: string; staff: string; socialAccountId: string; shippingAccountId: string }) {
+  const { MAX_TRIES, ProcessDispatchItem, RetryLaterError } = await import('../../src/modules/shipping/application/dispatch');
+  const { CreateShipment } = await import('../../src/modules/shipping/application/tracking');
+  const s = await approvedScenario(h, admin, p);
+  const d = await h.http().post(`/export-versions/${s.versionId}/dispatch`).set(bearer(p.owner)).set('Idempotency-Key', randomUUID()).send({ shippingAccountId: p.shippingAccountId });
+  expect(d.status, JSON.stringify(d.body)).toBe(202);
+  const jobs = (await admin.query<{ payload: { dispatchItemId: string } }>("SELECT payload FROM outbox_events WHERE tenant_id = $1 AND topic = 'carrier.submit_item' AND payload->>'dispatchId' = $2", [p.tenantId, d.body.dispatchId])).rows;
+  for (const j of jobs) {
+    for (let i = 0; i <= MAX_TRIES; i++) {
+      try {
+        await h.app.get(ProcessDispatchItem).execute(p.tenantId, j.payload.dispatchItemId);
+        break;
+      } catch (e) {
+        if (!(e instanceof RetryLaterError)) throw e;
+      }
+    }
+  }
+  const results = (await admin.query<{ id: string; approval_item_id: string }>('SELECT id, approval_item_id FROM carrier_batch_results WHERE version_id = $1', [s.versionId])).rows;
+  for (const r of results) await h.app.get(CreateShipment).execute({ tenantId: p.tenantId, userId: null }, r.id);
+  const shipmentOf = async (approvalItemId: string) => {
+    const rid = results.find((r) => r.approval_item_id === approvalItemId)!.id;
+    return (await admin.query<{ id: string; waybill: string }>('SELECT id, waybill FROM shipments WHERE result_id = $1', [rid])).rows[0]!;
+  };
+  return { s, paid: await shipmentOf(s.paid.id), deposit: await shipmentOf(s.deposit.id) };
+}
+
+/** Moves a simulated shipment to DELIVERED through the simulator's feed and a poll. */
+export async function deliver(h: Harness, p: { owner: string; shippingAccountId: string }, shipment: { id: string; waybill: string }) {
+  const base = Date.UTC(2026, 10, 28, 2, 0);
+  for (const [n, raw] of ['sim.picked_up', 'sim.in_transit', 'sim.out_for_delivery', 'sim.delivered'].entries()) {
+    const r = await h.http().post(`/shipping-accounts/${p.shippingAccountId}/simulator/tracking`).set(bearer(p.owner)).send({ waybill: shipment.waybill, rawStatus: raw, occurredAt: new Date(base + n * 60_000).toISOString() });
+    expect(r.status, JSON.stringify(r.body)).toBe(200);
+  }
+  const done = await h.http().post(`/shipments/${shipment.id}/refresh`).set(bearer(p.owner));
+  expect(done.body.status).toBe('DELIVERED');
+}

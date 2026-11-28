@@ -36,7 +36,7 @@ const exceptionRow: z.ZodType<ShipmentExceptionRow> = z.object({
   id: z.string(),
   shipmentId: z.string(),
   waybill: z.string(),
-  kind: z.enum(['INVALID_TRANSITION', 'UNKNOWN_CARRIER_STATUS', 'CARRIER_COD_MISMATCH', 'POST_SUBMISSION_FINANCIAL_CHANGE']),
+  kind: z.enum(['INVALID_TRANSITION', 'UNKNOWN_CARRIER_STATUS', 'CARRIER_COD_MISMATCH', 'POST_SUBMISSION_FINANCIAL_CHANGE', 'COD_REMITTANCE_DIFFERENCE']),
   detail: z.record(z.string(), z.unknown()),
   status: z.enum(['OPEN', 'RESOLVED']),
   resolution: z.string().nullable(),
@@ -73,6 +73,10 @@ export class PgShipmentRepository extends ShipmentRepository {
 
   forOrder(tx: Tx, orderId: string): Promise<ShipmentRow[]> {
     return queryMany(tx, shipmentRow, `${S_SELECT} WHERE order_id = $1 ORDER BY created_at`, [orderId]);
+  }
+
+  byWaybill(tx: Tx, carrierCode: string, waybill: string): Promise<ShipmentRow | undefined> {
+    return queryOne(tx, shipmentRow, `${S_SELECT} WHERE carrier_code = $1 AND waybill = $2`, [carrierCode, waybill]);
   }
 
   list(tx: Tx, p: { statuses: ShipmentStatus[] | null; limit: number }): Promise<ShipmentRow[]> {

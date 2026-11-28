@@ -30,7 +30,7 @@ export interface ShipmentEventRow {
   receivedAt: Date;
 }
 
-export type ExceptionKind = 'INVALID_TRANSITION' | 'UNKNOWN_CARRIER_STATUS' | 'CARRIER_COD_MISMATCH' | 'POST_SUBMISSION_FINANCIAL_CHANGE';
+export type ExceptionKind = 'INVALID_TRANSITION' | 'UNKNOWN_CARRIER_STATUS' | 'CARRIER_COD_MISMATCH' | 'POST_SUBMISSION_FINANCIAL_CHANGE' | 'COD_REMITTANCE_DIFFERENCE';
 
 export interface ShipmentExceptionRow {
   id: string;
@@ -51,6 +51,7 @@ export abstract class ShipmentRepository {
   abstract get(tx: Tx, id: string, lock?: boolean): Promise<ShipmentRow | undefined>;
   abstract forResult(tx: Tx, resultId: string): Promise<ShipmentRow | undefined>;
   abstract forOrder(tx: Tx, orderId: string): Promise<ShipmentRow[]>;
+  abstract byWaybill(tx: Tx, carrierCode: string, waybill: string): Promise<ShipmentRow | undefined>;
   abstract list(tx: Tx, p: { statuses: ShipmentStatus[] | null; limit: number }): Promise<ShipmentRow[]>;
   abstract active(tx: Tx, limit: number): Promise<ShipmentRow[]>;
   abstract setStatus(tx: Tx, id: string, status: ShipmentStatus, lastEventAt: Date): Promise<void>;
