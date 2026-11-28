@@ -107,7 +107,7 @@ Version 1.0 · 2026-11-27. Each phase ends with a **review gate**: a demo, a tes
 **Acceptance:** 0 open critical/high pen-test findings; NFRs met; restore drill within RPO/RTO; counsel sign-off.
 **Gate:** **explicit founder authorization** before any production deployment.
 
-**Status 2026-11-28:** Part A (steps 1 internal review, 2–8) is done and green on CI; awaiting acceptance with ADR-014/015 ([PHASE_10_REPORT](phase-10/PHASE_10_REPORT.md)). The pen test, step 9 (staging) and step 10 (legal sign-off) need the hosting decision, a vendor and counsel.
+**Status 2026-11-28:** Part A (steps 1 internal review, 2–8) is done, green on CI and **accepted on 2026-11-28** with ADR-014/015 ([PHASE_10_REPORT](phase-10/PHASE_10_REPORT.md)). The pen test, step 9 (staging) and step 10 (legal sign-off) need the hosting decision, a vendor and counsel.
 
 ## Founder dependencies (blocking, by phase)
 | Needed by | Item |

@@ -16,8 +16,8 @@ An ADR records one significant decision: its context, the decision itself, the a
 | [010](ADR-010-simulators-and-readiness-levels.md) | Simulators and integration readiness levels | Accepted | 2026-11-27 |
 | [011](ADR-011-data-access.md) | Data access: SQL migrations + Drizzle query builder behind repositories | Accepted | 2026-11-27 |
 | [012](ADR-012-dependency-versions.md) | Dependency versions, upgrade to NestJS 12, Excel library evaluation | Accepted | 2026-11-27 |
-| [014](ADR-014-envelope-encryption.md) | Envelope encryption with per-tenant data keys; key provider port (local, KMS simulator); rotation, re-wrap, re-encryption | Proposed | 2026-11-28 |
-| [015](ADR-015-audit-head-anchoring.md) | Audit head anchoring in a write-once store (simulated; disabled in production until hosting); verify compares chain and anchors | Proposed | 2026-11-28 |
+| [014](ADR-014-envelope-encryption.md) | Envelope encryption with per-tenant data keys; key provider port (local, KMS simulator); rotation, re-wrap, re-encryption | Accepted | 2026-11-28 |
+| [015](ADR-015-audit-head-anchoring.md) | Audit head anchoring in a write-once store (simulated; disabled in production until hosting); verify compares chain and anchors | Accepted | 2026-11-28 |
 | [013](ADR-013-locked-followup-calls-and-db-metering.md) | Follow-up carrier calls under lock; usage metered and limits enforced by the database | Accepted | 2026-11-28 |
 
 Template: Context → Decision → Alternatives → Consequences → Verification.

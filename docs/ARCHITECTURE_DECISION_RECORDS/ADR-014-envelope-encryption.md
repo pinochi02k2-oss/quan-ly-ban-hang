@@ -1,6 +1,6 @@
 # ADR-014 — Envelope encryption with per-tenant data keys
 
-**Status:** Proposed · 2026-11-28 · Phase 10.6. Presented with the Phase 10 report for the founder's acceptance.
+**Status:** Accepted · 2026-11-28 · Phase 10.6. Accepted by the founder with the Phase 10 report (Part A).
 
 ## Context
 - Personal data has been sealed with one static key (`PII_ENCRYPTION_KEY`, AES-256-GCM, format `v1.`) since Phase 6.

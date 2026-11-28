@@ -1,6 +1,6 @@
 # ADR-015 — Audit head anchoring in a write-once store
 
-**Status:** Proposed · 2026-11-28 · Phase 10.7. Presented with the Phase 10 report for the founder's acceptance.
+**Status:** Accepted · 2026-11-28 · Phase 10.7. Accepted by the founder with the Phase 10 report (Part A).
 
 ## Context
 - Every shop's audit log is a hash chain (Phase 0). `audit_verify_chain` recomputes it. Triggers refuse UPDATE, DELETE and TRUNCATE, even for the admin connection.

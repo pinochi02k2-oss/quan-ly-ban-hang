@@ -2,7 +2,7 @@
 
 Date: 2026-11-28 · Branch `phase-10/readiness` (branched from `phase-9/automation`; none of phases 5–10 is merged into `main`) · Repository `github.com/pinochi02k2-oss/quan-ly-ban-hang` (private).
 
-**Status: awaiting founder acceptance.**
+**Status: Part A accepted by the founder on 2026-11-28** ("Nghiệm thu GĐ 10"), with deviations 1–8, ADR-014 and ADR-015. Phase 10 itself stays open: Part B has not started, and decisions 2–5 in §8 were not answered. This is not an authorization to deploy to production.
 - **Plan:** approved on 2026-11-28 ("Duyệt, làm GĐ 10"). It has two parts:
   - **Part A**, engineering steps 10.1–10.8: **complete**, every step green on CI;
   - **Part B**, external: pen test, staging rehearsal, legal sign-off, hosting. Part B needs the founder and has **not started**.
