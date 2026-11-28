@@ -55,23 +55,22 @@ Phase 5 was **accepted by the founder on 2026-11-27** ([PHASE_5_REPORT.md](docs/
 - Idempotency keys cannot cover a crash between commit and recording the response; financial flows also need DB uniqueness.
 - TOTP seeds and the credential vault keep static keys (moving them under ADR-014 is a follow-up); audit tail truncation and consistent rewrites detectable only with an anchor store (10.7, ADR-015; simulated today, production disabled until hosting).
 - Local vitest blocked (Windows Application Control).
-- The repository lives in a temporary session folder: **move it to a permanent location**.
+- The repository is at its permanent location, `C:\Projects\LiveCommerce` (moved 2026-11-28); local-only files (`.env`, `.local/`, seed credentials) are not in git and are not backed up.
 - No third-party integration exercised against a sandbox (readiness: `DOCUMENTED` or `NOT_VERIFIED`).
 - Export files are stored in PostgreSQL (no object store / presigned URLs yet); notifications are in-app only; no real carrier template (see PHASE_7_REPORT §6–§7).
 
 ## Founder actions outstanding
 1. Merge the phase branches (`phase-5/foundation` … `phase-10/readiness`) into `main` via a GitHub pull request.
-2. Move the repository to a permanent folder.
-3. To close 8.7:
+2. To close 8.7:
    - choose the first carrier (GHN or GHTK); provide a sandbox account; send its File B sample, a portal result file and a COD remittance statement;
    - check the administrative dataset against Decision 19/2025;
    - still open: sample bank statements, VietQR check in three banking apps, (optional) Meta Business Verification.
-4. Phase 10 Part B (external; DEPLOYMENT_AND_OPERATIONS §10):
+3. Phase 10 Part B (external; DEPLOYMENT_AND_OPERATIONS §10):
    - hosting decision, which also gives the real KMS (ADR-014) and the write-once anchor store (ADR-015);
    - Vietnamese counsel, with sign-off on the privacy notice, consent wording, retention periods and cross-border transfer;
    - an external penetration-test vendor;
    - a staging environment.
-5. Product decisions still open:
+4. Product decisions still open:
    - plans and prices;
    - whether the order limit is soft or hard;
    - the AI provider;

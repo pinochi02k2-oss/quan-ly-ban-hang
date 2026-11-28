@@ -207,7 +207,6 @@ Also: no session refresh in the web app (re-login after 15 minutes); accessibili
 - `SECURITY_REVIEW.md` calls the `exceljs` path production; `exceljs` is a development dependency.
 - `TEST_STRATEGY.md` status cells are stale for several rows (for example APR-01..10).
 - `PROJECT_STATUS.md` "Test results" table stops at CI #7.
-- `PROJECT_STATUS.md` (debt list, founder action 2) still says the repository is in a temporary session folder, and `CLAUDE.md` still says the path exceeds 260 characters; both are stale since the move to `C:\Projects\LiveCommerce`.
 
 ## 11. Outstanding decisions and blockers
 

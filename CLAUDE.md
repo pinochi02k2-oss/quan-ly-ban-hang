@@ -47,5 +47,5 @@ npm run audit:verify -- --tenant demo-a
 
 ## Known environment quirks
 - The dev machine has no WSL2, so Docker cannot run. Use `npm run db:local`.
-- The repository path exceeds the Windows 260-character limit, so the embedded PostgreSQL binaries are copied to `%TEMP%\lsc-pg-native`.
+- The repository is at `C:\Projects\LiveCommerce`. `packages/db/src/embedded.ts` still copies the embedded PostgreSQL binaries to `%TEMP%\lsc-pg-native`, but only when their path is 240 characters or longer, which this location does not reach.
 - Node 26 locally; the target is Node 24 LTS (`.nvmrc`).
