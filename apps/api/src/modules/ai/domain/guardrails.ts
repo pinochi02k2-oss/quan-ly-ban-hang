@@ -16,35 +16,31 @@ export interface Masked {
  * Replaces personal data with placeholders. Known names (the commenter's display name, the customer's
  * name) are replaced case-insensitively. The original text never reaches a provider.
  */
-export function maskPii(
-  text: string,
-  opts: { names?: readonly string[] } = {},
-): Masked {
+export function maskPii(text: string, opts: { names?: readonly string[] } = {}): Masked {
   let masked = 0;
   const swap = (re: RegExp, token: string) => (s: string) =>
     s.replace(re, () => {
       masked++;
       return token;
     });
-  let out = swap(EMAIL, "[EMAIL]")(text);
-  out = swap(PHONE, "[SĐT]")(out);
-  out = swap(LONG_DIGITS, "[SỐ]")(out);
+  let out = swap(EMAIL, '[EMAIL]')(text);
+  out = swap(PHONE, '[SĐT]')(out);
+  out = swap(LONG_DIGITS, '[SỐ]')(out);
   for (const name of opts.names ?? []) {
     const n = name.trim();
     if (n.length < 2) continue;
-    const re = new RegExp(n.replace(/[.*+?^${}()|[\]\\]/g, "\\$&"), "giu");
-    out = swap(re, "[TÊN]")(out);
+    const re = new RegExp(n.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'), 'giu');
+    out = swap(re, '[TÊN]')(out);
   }
   return { text: out, masked };
 }
 
 export type Thresholds = { autoAccept: number; review: number };
-export type ThresholdDecision = "AUTO_ACCEPTED" | "REVIEW" | "REJECTED";
+export type ThresholdDecision = 'AUTO_ACCEPTED' | 'REVIEW' | 'REJECTED';
 
 export function decide(confidence: number, t: Thresholds): ThresholdDecision {
-  if (!Number.isFinite(confidence) || confidence < 0 || confidence > 1)
-    return "REVIEW";
-  if (confidence >= t.autoAccept) return "AUTO_ACCEPTED";
-  if (confidence >= t.review) return "REVIEW";
-  return "REJECTED";
+  if (!Number.isFinite(confidence) || confidence < 0 || confidence > 1) return 'REVIEW';
+  if (confidence >= t.autoAccept) return 'AUTO_ACCEPTED';
+  if (confidence >= t.review) return 'REVIEW';
+  return 'REJECTED';
 }

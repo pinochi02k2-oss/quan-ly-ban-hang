@@ -1,16 +1,9 @@
-import type { Tx } from "../../../shared/application/transaction";
-import type { TaskName } from "../domain/tasks";
+import type { Tx } from '../../../shared/application/transaction';
+import type { TaskName } from '../domain/tasks';
 
 export type ProviderAnswer =
-  | {
-      kind: "OK";
-      output: unknown;
-      confidence: number;
-      model: string;
-      inputTokens: number | null;
-      outputTokens: number | null;
-    }
-  | { kind: "UNAVAILABLE"; reason: string };
+  | { kind: 'OK'; output: unknown; confidence: number; model: string; inputTokens: number | null; outputTokens: number | null }
+  | { kind: 'UNAVAILABLE'; reason: string };
 
 /** One AI provider (ADR-009). It receives only masked text and returns raw output; nothing else. */
 export abstract class AiProvider {
@@ -24,13 +17,7 @@ export abstract class AiProviders {
   abstract current(): AiProvider | undefined;
 }
 
-export type RequestOutcome =
-  | "AUTO_ACCEPTED"
-  | "REVIEW"
-  | "REJECTED"
-  | "INVALID_OUTPUT"
-  | "NO_PROVIDER"
-  | "ERROR";
+export type RequestOutcome = 'AUTO_ACCEPTED' | 'REVIEW' | 'REJECTED' | 'INVALID_OUTPUT' | 'NO_PROVIDER' | 'ERROR';
 
 export interface AiReviewRow {
   id: string;
@@ -40,8 +27,8 @@ export interface AiReviewRow {
   subjectId: string;
   proposal: unknown;
   confidence: number | null;
-  reason: "LOW_CONFIDENCE" | "INVALID_OUTPUT";
-  status: "OPEN" | "ACCEPTED" | "REJECTED";
+  reason: 'LOW_CONFIDENCE' | 'INVALID_OUTPUT';
+  status: 'OPEN' | 'ACCEPTED' | 'REJECTED';
   decidedBy: string | null;
   decidedAt: Date | null;
   note: string | null;
@@ -70,31 +57,8 @@ export abstract class AiRepository {
       isSimulated: boolean;
     },
   ): Promise<string>;
-  abstract insertReview(
-    tx: Tx,
-    r: {
-      tenantId: string;
-      requestId: string;
-      task: TaskName;
-      subjectType: string;
-      subjectId: string;
-      proposal: unknown;
-      confidence: number | null;
-      reason: AiReviewRow["reason"];
-    },
-  ): Promise<string>;
-  abstract listReviews(
-    tx: Tx,
-    p: { status: AiReviewRow["status"] | null; limit: number },
-  ): Promise<AiReviewRow[]>;
-  abstract getReview(
-    tx: Tx,
-    id: string,
-    lock?: boolean,
-  ): Promise<AiReviewRow | undefined>;
-  abstract decideReview(
-    tx: Tx,
-    id: string,
-    p: { status: "ACCEPTED" | "REJECTED"; by: string; note: string | null },
-  ): Promise<void>;
+  abstract insertReview(tx: Tx, r: { tenantId: string; requestId: string; task: TaskName; subjectType: string; subjectId: string; proposal: unknown; confidence: number | null; reason: AiReviewRow['reason'] }): Promise<string>;
+  abstract listReviews(tx: Tx, p: { status: AiReviewRow['status'] | null; limit: number }): Promise<AiReviewRow[]>;
+  abstract getReview(tx: Tx, id: string, lock?: boolean): Promise<AiReviewRow | undefined>;
+  abstract decideReview(tx: Tx, id: string, p: { status: 'ACCEPTED' | 'REJECTED'; by: string; note: string | null }): Promise<void>;
 }

@@ -1,30 +1,12 @@
-import {
-  Body,
-  Controller,
-  Get,
-  HttpCode,
-  Param,
-  ParseUUIDPipe,
-  Post,
-} from "@nestjs/common";
-import { ApiTags } from "@nestjs/swagger";
-import { z } from "zod";
-import type { AuthContext } from "../../../../shared/domain/auth-context";
-import {
-  Auth,
-  RequirePermission,
-  TenantCollection,
-  TenantCreate,
-  TenantResource,
-} from "../../../../shared/interface/decorators";
-import { ApiProblems, ApiZodBody } from "../../../../shared/interface/openapi";
-import { parseInput } from "../../../../shared/interface/validation";
-import {
-  DecidePolicy,
-  ListPolicies,
-  ProposePolicy,
-} from "../../application/policies";
-import { POLICY_KEYS, type PolicyKey } from "../../domain/policies";
+import { Body, Controller, Get, HttpCode, Param, ParseUUIDPipe, Post } from '@nestjs/common';
+import { ApiTags } from '@nestjs/swagger';
+import { z } from 'zod';
+import type { AuthContext } from '../../../../shared/domain/auth-context';
+import { Auth, RequirePermission, TenantCollection, TenantCreate, TenantResource } from '../../../../shared/interface/decorators';
+import { ApiProblems, ApiZodBody } from '../../../../shared/interface/openapi';
+import { parseInput } from '../../../../shared/interface/validation';
+import { DecidePolicy, ListPolicies, ProposePolicy } from '../../application/policies';
+import { POLICY_KEYS, type PolicyKey } from '../../domain/policies';
 
 const proposeBody = z.object({
   /** Validated against the key's strict schema (see GET /policies for the current values). */
@@ -34,7 +16,7 @@ const proposeBody = z.object({
 // The domain catalog is the only list of keys (a second hard-coded list drifted in 7.6).
 const keyParam = z.enum(POLICY_KEYS as [PolicyKey, ...PolicyKey[]]);
 
-@ApiTags("policies")
+@ApiTags('policies')
 @ApiProblems(400, 401, 403, 404, 409)
 @Controller()
 export class PoliciesController {
@@ -45,46 +27,37 @@ export class PoliciesController {
   ) {}
 
   /** Effective values (default until a version is approved) and the full version history per key. */
-  @Get("policies")
+  @Get('policies')
   @TenantCollection()
-  @RequirePermission("tenant.settings_manage")
+  @RequirePermission('tenant.settings_manage')
   async list(@Auth() auth: AuthContext) {
     return { items: await this.listPolicies.execute(auth) };
   }
 
   /** Proposes a new version; 409 POLICY_PROPOSAL_OPEN while another proposal for the key waits. */
-  @Post("policies/:key/versions")
+  @Post('policies/:key/versions')
   @ApiZodBody(proposeBody)
   @TenantCreate()
-  @RequirePermission("tenant.settings_manage")
-  propose(
-    @Auth() auth: AuthContext,
-    @Param("key") key: string,
-    @Body() body: unknown,
-  ) {
+  @RequirePermission('tenant.settings_manage')
+  propose(@Auth() auth: AuthContext, @Param('key') key: string, @Body() body: unknown) {
     const b = parseInput(proposeBody, body);
-    return this.proposePolicy.execute(
-      auth,
-      parseInput(keyParam, key),
-      b.value,
-      b.reason,
-    );
+    return this.proposePolicy.execute(auth, parseInput(keyParam, key), b.value, b.reason);
   }
 
   /** Shop owner only (403 SHOP_OWNER_REQUIRED). Activates the version and supersedes the previous one. */
-  @Post("policy-versions/:id/approve")
+  @Post('policy-versions/:id/approve')
   @HttpCode(200)
-  @TenantResource("policy_version")
-  @RequirePermission("tenant.settings_manage")
-  approve(@Auth() auth: AuthContext, @Param("id", ParseUUIDPipe) id: string) {
-    return this.decidePolicy.execute(auth, id, "APPROVE");
+  @TenantResource('policy_version')
+  @RequirePermission('tenant.settings_manage')
+  approve(@Auth() auth: AuthContext, @Param('id', ParseUUIDPipe) id: string) {
+    return this.decidePolicy.execute(auth, id, 'APPROVE');
   }
 
-  @Post("policy-versions/:id/reject")
+  @Post('policy-versions/:id/reject')
   @HttpCode(200)
-  @TenantResource("policy_version")
-  @RequirePermission("tenant.settings_manage")
-  reject(@Auth() auth: AuthContext, @Param("id", ParseUUIDPipe) id: string) {
-    return this.decidePolicy.execute(auth, id, "REJECT");
+  @TenantResource('policy_version')
+  @RequirePermission('tenant.settings_manage')
+  reject(@Auth() auth: AuthContext, @Param('id', ParseUUIDPipe) id: string) {
+    return this.decidePolicy.execute(auth, id, 'REJECT');
   }
 }

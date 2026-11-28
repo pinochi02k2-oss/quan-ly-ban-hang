@@ -1,17 +1,12 @@
-import type { AppConfig } from "../../../config";
-import {
-  MessageChannel,
-  MessageChannels,
-  type ContactChannel,
-  type Delivery,
-} from "../application/ports";
+import type { AppConfig } from '../../../config';
+import { MessageChannel, MessageChannels, type ContactChannel, type Delivery } from '../application/ports';
 
 /**
  * The simulated delivery channel (ADR-010): it keeps what it was asked to send (tests read it) and sends
  * nothing anywhere. Never bound in production.
  */
 export class SimulatedMessageChannel extends MessageChannel {
-  readonly name = "simulated";
+  readonly name = 'simulated';
   readonly simulated = true;
   readonly sent: {
     tenantId: string;
@@ -20,12 +15,7 @@ export class SimulatedMessageChannel extends MessageChannel {
     text: string;
   }[] = [];
 
-  deliver(p: {
-    tenantId: string;
-    messageId: string;
-    contactChannel: ContactChannel;
-    text: string;
-  }): Promise<void> {
+  deliver(p: { tenantId: string; messageId: string; contactChannel: ContactChannel; text: string }): Promise<void> {
     this.sent.push(p);
     return Promise.resolve();
   }
@@ -35,13 +25,12 @@ export class SimulatedMessageChannel extends MessageChannel {
 export class BoundMessageChannels extends MessageChannels {
   readonly simulator: SimulatedMessageChannel | undefined;
 
-  constructor(environment: AppConfig["NODE_ENV"]) {
+  constructor(environment: AppConfig['NODE_ENV']) {
     super();
-    this.simulator =
-      environment === "production" ? undefined : new SimulatedMessageChannel();
+    this.simulator = environment === 'production' ? undefined : new SimulatedMessageChannel();
   }
 
   forDelivery(delivery: Delivery): MessageChannel | undefined {
-    return delivery === "SIMULATED" ? this.simulator : undefined;
+    return delivery === 'SIMULATED' ? this.simulator : undefined;
   }
 }

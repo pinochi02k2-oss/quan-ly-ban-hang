@@ -1,30 +1,15 @@
-import { Injectable } from "@nestjs/common";
-import type { AuthContext } from "../../../shared/domain/auth-context";
-import {
-  conflict,
-  invalid,
-  notFound,
-} from "../../../shared/application/errors";
-import { PiiCipher } from "../../../shared/application/pii";
-import {
-  TransactionRunner,
-  type Tx,
-} from "../../../shared/application/transaction";
-import { AuditLog } from "../../audit/application/audit-log.port";
-import { CustomerRepository } from "../../customers/application/ports";
-import { ProposeWithAi } from "../../ai/application/ai";
-import { OrderService } from "../../orders/application/order-service";
-import { Outbox } from "../../outbox/application/outbox.port";
-import { PolicyReader } from "../../policies/application/policies";
-import {
-  checkTemplate,
-  consentAllows,
-  formatVnd,
-  render,
-  sameVariables,
-  variablesOf,
-  type Variable,
-} from "../domain/templates";
+import { Injectable } from '@nestjs/common';
+import type { AuthContext } from '../../../shared/domain/auth-context';
+import { conflict, invalid, notFound } from '../../../shared/application/errors';
+import { PiiCipher } from '../../../shared/application/pii';
+import { TransactionRunner, type Tx } from '../../../shared/application/transaction';
+import { AuditLog } from '../../audit/application/audit-log.port';
+import { CustomerRepository } from '../../customers/application/ports';
+import { ProposeWithAi } from '../../ai/application/ai';
+import { OrderService } from '../../orders/application/order-service';
+import { Outbox } from '../../outbox/application/outbox.port';
+import { PolicyReader } from '../../policies/application/policies';
+import { checkTemplate, consentAllows, formatVnd, render, sameVariables, variablesOf, type Variable } from '../domain/templates';
 import {
   MessageChannels,
   MessagingRepository,
@@ -35,7 +20,7 @@ import {
   type RefusalReason,
   type TemplateRisk,
   type TemplateRow,
-} from "./ports";
+} from './ports';
 
 export interface TemplateView {
   id: string;
@@ -45,7 +30,7 @@ export interface TemplateView {
   risk: TemplateRisk;
   body: string;
   variables: string[];
-  status: "ACTIVE" | "ARCHIVED";
+  status: 'ACTIVE' | 'ARCHIVED';
   createdAt: Date;
 }
 
@@ -59,7 +44,7 @@ export interface MessageView {
   delivery: Delivery;
   text: string;
   aiDrafted: boolean;
-  status: MessageRow["status"];
+  status: MessageRow['status'];
   sentBy: string | null;
   sentAutomatically: boolean;
   refusalReason: RefusalReason | null;
@@ -97,7 +82,7 @@ export class MessageReader {
       purpose: m.purpose,
       contactChannel: m.contactChannel,
       delivery: m.delivery,
-      text: this.pii.open(tenantId, "message.body", m.bodyEnc),
+      text: this.pii.open(tenantId, 'message.body', m.bodyEnc),
       aiDrafted: m.aiDrafted,
       status: m.status,
       sentBy: m.sentBy,
@@ -133,26 +118,18 @@ export class MessageComposer {
   ) {}
 
   /** The variable values for a customer (and order). Only what the template uses is looked up. */
-  async values(
-    t: Tx,
-    tenantId: string,
-    body: string,
-    customerId: string,
-    orderId: string | null,
-  ): Promise<Partial<Record<Variable, string>>> {
+  async values(t: Tx, tenantId: string, body: string, customerId: string, orderId: string | null): Promise<Partial<Record<Variable, string>>> {
     const customer = await this.customers.getCustomer(t, customerId);
     if (!customer) throw notFound();
     const used = variablesOf(body);
     const v: Partial<Record<Variable, string>> = {
       ten_khach: customer.displayName,
     };
-    if (used.includes("ten_shop"))
-      v.ten_shop = await this.repo.shopName(t, tenantId);
+    if (used.includes('ten_shop')) v.ten_shop = await this.repo.shopName(t, tenantId);
     if (orderId) {
       const order = await this.orders.view(t, { tenantId }, orderId);
       if (!order) throw notFound();
-      if (order.customerId !== customerId)
-        throw invalid("ORDER_NOT_OF_CUSTOMER", { orderId });
+      if (order.customerId !== customerId) throw invalid('ORDER_NOT_OF_CUSTOMER', { orderId });
       v.ma_don = order.id.slice(0, 8).toUpperCase();
       // The money comes from the order's calculator output (FINANCIAL §4), never computed here.
       v.tien_cod = formatVnd(order.financial.finalCod.toString());
@@ -174,14 +151,9 @@ export class MessageComposer {
       draftedBy: string | null;
     },
   ): Promise<string> {
-    if (p.delivery !== "CLIPBOARD" && !this.channels.forDelivery(p.delivery))
-      throw conflict("CHANNEL_UNAVAILABLE", { delivery: p.delivery });
-    const rendered = render(
-      p.body,
-      await this.values(t, tenantId, p.body, p.customerId, p.orderId),
-    );
-    if (!rendered.ok)
-      throw invalid(rendered.code, { variables: rendered.detail });
+    if (p.delivery !== 'CLIPBOARD' && !this.channels.forDelivery(p.delivery)) throw conflict('CHANNEL_UNAVAILABLE', { delivery: p.delivery });
+    const rendered = render(p.body, await this.values(t, tenantId, p.body, p.customerId, p.orderId));
+    if (!rendered.ok) throw invalid(rendered.code, { variables: rendered.detail });
     const id = await this.repo.insertMessage(t, {
       tenantId,
       customerId: p.customerId,
@@ -190,7 +162,7 @@ export class MessageComposer {
       purpose: p.template.purpose,
       contactChannel: p.contactChannel,
       delivery: p.delivery,
-      bodyEnc: this.pii.seal(tenantId, "message.body", rendered.text),
+      bodyEnc: this.pii.seal(tenantId, 'message.body', rendered.text),
       aiDrafted: p.aiRequestId !== null,
       aiRequestId: p.aiRequestId,
       draftedBy: p.draftedBy,
@@ -198,8 +170,8 @@ export class MessageComposer {
     await this.audit.record(t, {
       tenantId,
       actorUserId: p.draftedBy,
-      action: "message.drafted",
-      entityType: "message",
+      action: 'message.drafted',
+      entityType: 'message',
       entityId: id,
       data: {
         templateId: p.template.id,
@@ -210,7 +182,7 @@ export class MessageComposer {
         contactChannel: p.contactChannel,
         delivery: p.delivery,
         aiDrafted: p.aiRequestId !== null,
-        ...(p.draftedBy ? {} : { actor: "system:messaging" }),
+        ...(p.draftedBy ? {} : { actor: 'system:messaging' }),
       },
     });
     return id;
@@ -220,25 +192,16 @@ export class MessageComposer {
    * Checks consent at the moment of sending (the latest record for the purpose and channel wins) and either
    * refuses — recorded, not thrown, so the refusal stays on file — or sends.
    */
-  async send(
-    t: Tx,
-    tenantId: string,
-    m: MessageRow,
-    by: { userId: string } | "automatic",
-  ): Promise<void> {
-    if (m.status !== "DRAFT")
-      throw conflict("MESSAGE_ALREADY_DECIDED", { status: m.status });
+  async send(t: Tx, tenantId: string, m: MessageRow, by: { userId: string } | 'automatic'): Promise<void> {
+    if (m.status !== 'DRAFT') throw conflict('MESSAGE_ALREADY_DECIDED', { status: m.status });
     const consents = await this.customers.consentsFor(t, m.customerId);
-    const actorUserId = by === "automatic" ? null : by.userId;
-    const actorData = by === "automatic" ? { actor: "system:messaging" } : {};
+    const actorUserId = by === 'automatic' ? null : by.userId;
+    const actorData = by === 'automatic' ? { actor: 'system:messaging' } : {};
     if (!consentAllows(consents, m.purpose, m.contactChannel)) {
-      const latest = consents.find(
-        (c) => c.purpose === m.purpose && c.channel === m.contactChannel,
-      );
-      const reason: RefusalReason =
-        latest?.action === "WITHDRAWN" ? "CONSENT_WITHDRAWN" : "NO_CONSENT";
+      const latest = consents.find((c) => c.purpose === m.purpose && c.channel === m.contactChannel);
+      const reason: RefusalReason = latest?.action === 'WITHDRAWN' ? 'CONSENT_WITHDRAWN' : 'NO_CONSENT';
       await this.repo.decideMessage(t, m.id, {
-        status: "REFUSED",
+        status: 'REFUSED',
         sentBy: null,
         sentAutomatically: false,
         refusalReason: reason,
@@ -246,8 +209,8 @@ export class MessageComposer {
       await this.audit.record(t, {
         tenantId,
         actorUserId,
-        action: "message.refused",
-        entityType: "message",
+        action: 'message.refused',
+        entityType: 'message',
         entityId: m.id,
         data: {
           reason,
@@ -258,41 +221,40 @@ export class MessageComposer {
       });
       return;
     }
-    if (m.delivery !== "CLIPBOARD") {
+    if (m.delivery !== 'CLIPBOARD') {
       const channel = this.channels.forDelivery(m.delivery);
-      if (!channel)
-        throw conflict("CHANNEL_UNAVAILABLE", { delivery: m.delivery });
+      if (!channel) throw conflict('CHANNEL_UNAVAILABLE', { delivery: m.delivery });
       await channel.deliver({
         tenantId,
         messageId: m.id,
         contactChannel: m.contactChannel,
-        text: this.pii.open(tenantId, "message.body", m.bodyEnc),
+        text: this.pii.open(tenantId, 'message.body', m.bodyEnc),
       });
     }
     await this.repo.decideMessage(t, m.id, {
-      status: "SENT",
+      status: 'SENT',
       sentBy: actorUserId,
-      sentAutomatically: by === "automatic",
+      sentAutomatically: by === 'automatic',
       refusalReason: null,
     });
     await this.audit.record(t, {
       tenantId,
       actorUserId,
-      action: "message.sent",
-      entityType: "message",
+      action: 'message.sent',
+      entityType: 'message',
       entityId: m.id,
       data: {
         delivery: m.delivery,
         contactChannel: m.contactChannel,
-        automatic: by === "automatic",
+        automatic: by === 'automatic',
         ...actorData,
       },
     });
-    await this.outbox.enqueue(t, tenantId, "message.sent", {
+    await this.outbox.enqueue(t, tenantId, 'message.sent', {
       messageId: m.id,
       customerId: m.customerId,
       orderId: m.orderId,
-      automatic: by === "automatic",
+      automatic: by === 'automatic',
     });
   }
 }
@@ -317,8 +279,7 @@ export class CreateTemplateVersion {
   ): Promise<TemplateView> {
     const check = checkTemplate(p.body);
     if (!check.ok) throw invalid(check.code, { variables: check.detail });
-    if (p.purpose === "MARKETING" && p.risk === "LOW")
-      throw invalid("MARKETING_IS_NEVER_LOW_RISK");
+    if (p.purpose === 'MARKETING' && p.risk === 'LOW') throw invalid('MARKETING_IS_NEVER_LOW_RISK');
     return this.tx.inTenant(auth, async (t) => {
       const { id, version } = await this.repo.insertTemplateVersion(t, {
         tenantId: auth.tenantId,
@@ -332,13 +293,13 @@ export class CreateTemplateVersion {
       await this.audit.record(t, {
         tenantId: auth.tenantId,
         actorUserId: auth.userId,
-        action: "message_template.created",
-        entityType: "message_template",
+        action: 'message_template.created',
+        entityType: 'message_template',
         entityId: id,
         data: { key: p.key, version, purpose: p.purpose, risk: p.risk },
       });
       const row = await this.repo.getTemplate(t, id);
-      if (!row) throw new Error("template vanished after insert");
+      if (!row) throw new Error('template vanished after insert');
       return templateView(row);
     });
   }
@@ -351,13 +312,8 @@ export class ListTemplates {
     private readonly repo: MessagingRepository,
   ) {}
 
-  execute(
-    auth: AuthContext,
-    includeArchived: boolean,
-  ): Promise<TemplateView[]> {
-    return this.tx.inTenant(auth, async (t) =>
-      (await this.repo.listTemplates(t, { includeArchived })).map(templateView),
-    );
+  execute(auth: AuthContext, includeArchived: boolean): Promise<TemplateView[]> {
+    return this.tx.inTenant(auth, async (t) => (await this.repo.listTemplates(t, { includeArchived })).map(templateView));
   }
 }
 
@@ -388,34 +344,27 @@ export class DraftMessage {
     },
   ): Promise<
     MessageView & {
-      aiFallback: "NONE" | "NO_USABLE_DRAFT" | "VARIABLES_CHANGED";
+      aiFallback: 'NONE' | 'NO_USABLE_DRAFT' | 'VARIABLES_CHANGED';
     }
   > {
     return this.tx.inTenant(auth, async (t) => {
       const template = await this.repo.activeTemplate(t, p.templateKey);
-      if (!template)
-        throw invalid("TEMPLATE_NOT_FOUND", { key: p.templateKey });
+      if (!template) throw invalid('TEMPLATE_NOT_FOUND', { key: p.templateKey });
       let body = template.body;
       let aiRequestId: string | null = null;
-      let aiFallback: "NONE" | "NO_USABLE_DRAFT" | "VARIABLES_CHANGED" = "NONE";
+      let aiFallback: 'NONE' | 'NO_USABLE_DRAFT' | 'VARIABLES_CHANGED' = 'NONE';
       if (p.reword) {
         const proposal = await this.ai.draftMessage(t, auth, {
           templateBody: template.body,
-          subject: { type: "message_template", id: template.id },
+          subject: { type: 'message_template', id: template.id },
         });
-        if (
-          proposal.outcome === "AUTO_ACCEPTED" ||
-          proposal.outcome === "REVIEW"
-        ) {
+        if (proposal.outcome === 'AUTO_ACCEPTED' || proposal.outcome === 'REVIEW') {
           const reworded = proposal.output.body;
-          if (
-            checkTemplate(reworded).ok &&
-            sameVariables(template.body, reworded)
-          ) {
+          if (checkTemplate(reworded).ok && sameVariables(template.body, reworded)) {
             body = reworded;
             aiRequestId = proposal.requestId;
-          } else aiFallback = "VARIABLES_CHANGED";
-        } else aiFallback = "NO_USABLE_DRAFT";
+          } else aiFallback = 'VARIABLES_CHANGED';
+        } else aiFallback = 'NO_USABLE_DRAFT';
       }
       const id = await this.composer.draft(t, auth.tenantId, {
         template,
@@ -465,10 +414,9 @@ export class CancelMessage {
     return this.tx.inTenant(auth, async (t) => {
       const m = await this.repo.getMessage(t, id, true);
       if (!m) throw notFound();
-      if (m.status !== "DRAFT")
-        throw conflict("MESSAGE_ALREADY_DECIDED", { status: m.status });
+      if (m.status !== 'DRAFT') throw conflict('MESSAGE_ALREADY_DECIDED', { status: m.status });
       await this.repo.decideMessage(t, id, {
-        status: "CANCELLED",
+        status: 'CANCELLED',
         sentBy: null,
         sentAutomatically: false,
         refusalReason: null,
@@ -476,8 +424,8 @@ export class CancelMessage {
       await this.audit.record(t, {
         tenantId: auth.tenantId,
         actorUserId: auth.userId,
-        action: "message.cancelled",
-        entityType: "message",
+        action: 'message.cancelled',
+        entityType: 'message',
         entityId: id,
       });
       return this.reader.get(t, auth.tenantId, id);
@@ -493,28 +441,17 @@ export class ListMessages {
     private readonly reader: MessageReader,
   ) {}
 
-  execute(
-    auth: AuthContext,
-    p: { customerId: string | null; limit: number },
-  ): Promise<MessageView[]> {
-    return this.tx.inTenant(auth, async (t) =>
-      (await this.repo.listMessages(t, p)).map((m) =>
-        this.reader.view(auth.tenantId, m),
-      ),
-    );
+  execute(auth: AuthContext, p: { customerId: string | null; limit: number }): Promise<MessageView[]> {
+    return this.tx.inTenant(auth, async (t) => (await this.repo.listMessages(t, p)).map((m) => this.reader.view(auth.tenantId, m)));
   }
 }
 
 export type AutoSendOutcome =
   | {
-      outcome: "NOT_ALLOWED";
-      reason:
-        | "TEMPLATE_NOT_ALLOWED"
-        | "TEMPLATE_NOT_LOW_RISK"
-        | "NO_AUTOMATIC_CHANNEL"
-        | "TEMPLATE_NOT_FOUND";
+      outcome: 'NOT_ALLOWED';
+      reason: 'TEMPLATE_NOT_ALLOWED' | 'TEMPLATE_NOT_LOW_RISK' | 'NO_AUTOMATIC_CHANNEL' | 'TEMPLATE_NOT_FOUND';
     }
-  | { outcome: "SENT" | "REFUSED"; messageId: string };
+  | { outcome: 'SENT' | 'REFUSED'; messageId: string };
 
 /**
  * Sends without a person (FR-MSG-3), only when all hold: the owner listed the template in the approved
@@ -542,33 +479,28 @@ export class AutoSendMessage {
     },
   ): Promise<AutoSendOutcome> {
     return this.tx.inTenant({ tenantId }, async (t) => {
-      const allowed = (await this.policies.get(t, "messaging")).value
-        .autoSendTemplates;
-      if (!allowed.includes(p.templateKey))
-        return { outcome: "NOT_ALLOWED", reason: "TEMPLATE_NOT_ALLOWED" };
+      const allowed = (await this.policies.get(t, 'messaging')).value.autoSendTemplates;
+      if (!allowed.includes(p.templateKey)) return { outcome: 'NOT_ALLOWED', reason: 'TEMPLATE_NOT_ALLOWED' };
       const template = await this.repo.activeTemplate(t, p.templateKey);
-      if (!template)
-        return { outcome: "NOT_ALLOWED", reason: "TEMPLATE_NOT_FOUND" };
-      if (template.risk !== "LOW" || template.purpose !== "ORDER_UPDATES")
-        return { outcome: "NOT_ALLOWED", reason: "TEMPLATE_NOT_LOW_RISK" };
-      if (!this.channels.forDelivery("SIMULATED"))
-        return { outcome: "NOT_ALLOWED", reason: "NO_AUTOMATIC_CHANNEL" };
+      if (!template) return { outcome: 'NOT_ALLOWED', reason: 'TEMPLATE_NOT_FOUND' };
+      if (template.risk !== 'LOW' || template.purpose !== 'ORDER_UPDATES') return { outcome: 'NOT_ALLOWED', reason: 'TEMPLATE_NOT_LOW_RISK' };
+      if (!this.channels.forDelivery('SIMULATED')) return { outcome: 'NOT_ALLOWED', reason: 'NO_AUTOMATIC_CHANNEL' };
       const id = await this.composer.draft(t, tenantId, {
         template,
         body: template.body,
         customerId: p.customerId,
         orderId: p.orderId,
         contactChannel: p.contactChannel,
-        delivery: "SIMULATED",
+        delivery: 'SIMULATED',
         aiRequestId: null,
         draftedBy: null,
       });
       const m = await this.repo.getMessage(t, id, true);
-      if (!m) throw new Error("message vanished after insert");
-      await this.composer.send(t, tenantId, m, "automatic");
+      if (!m) throw new Error('message vanished after insert');
+      await this.composer.send(t, tenantId, m, 'automatic');
       const after = await this.repo.getMessage(t, id);
       return {
-        outcome: after?.status === "SENT" ? "SENT" : "REFUSED",
+        outcome: after?.status === 'SENT' ? 'SENT' : 'REFUSED',
         messageId: id,
       };
     });

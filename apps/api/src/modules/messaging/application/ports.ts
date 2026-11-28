@@ -1,12 +1,12 @@
-import type { Tx } from "../../../shared/application/transaction";
+import type { Tx } from '../../../shared/application/transaction';
 
-export type MessagePurpose = "ORDER_UPDATES" | "MARKETING";
-export type TemplateRisk = "LOW" | "NORMAL";
-export type ContactChannel = "MESSENGER" | "ZALO" | "SMS" | "PHONE" | "EMAIL";
+export type MessagePurpose = 'ORDER_UPDATES' | 'MARKETING';
+export type TemplateRisk = 'LOW' | 'NORMAL';
+export type ContactChannel = 'MESSENGER' | 'ZALO' | 'SMS' | 'PHONE' | 'EMAIL';
 /** CLIPBOARD: staff paste the text into their own app (a person always sends). SIMULATED: the test channel. */
-export type Delivery = "CLIPBOARD" | "SIMULATED";
-export type MessageStatus = "DRAFT" | "SENT" | "REFUSED" | "CANCELLED";
-export type RefusalReason = "NO_CONSENT" | "CONSENT_WITHDRAWN";
+export type Delivery = 'CLIPBOARD' | 'SIMULATED';
+export type MessageStatus = 'DRAFT' | 'SENT' | 'REFUSED' | 'CANCELLED';
+export type RefusalReason = 'NO_CONSENT' | 'CONSENT_WITHDRAWN';
 
 export interface TemplateRow {
   id: string;
@@ -16,7 +16,7 @@ export interface TemplateRow {
   risk: TemplateRisk;
   body: string;
   variables: string[];
-  status: "ACTIVE" | "ARCHIVED";
+  status: 'ACTIVE' | 'ARCHIVED';
   createdBy: string;
   createdAt: Date;
 }
@@ -56,48 +56,25 @@ export abstract class MessagingRepository {
       createdBy: string;
     },
   ): Promise<{ id: string; version: number }>;
-  abstract activeTemplate(
-    tx: Tx,
-    key: string,
-  ): Promise<TemplateRow | undefined>;
+  abstract activeTemplate(tx: Tx, key: string): Promise<TemplateRow | undefined>;
   abstract getTemplate(tx: Tx, id: string): Promise<TemplateRow | undefined>;
-  abstract listTemplates(
-    tx: Tx,
-    p: { includeArchived: boolean },
-  ): Promise<TemplateRow[]>;
+  abstract listTemplates(tx: Tx, p: { includeArchived: boolean }): Promise<TemplateRow[]>;
   abstract insertMessage(
     tx: Tx,
-    p: Omit<
-      MessageRow,
-      | "id"
-      | "status"
-      | "sentBy"
-      | "sentAutomatically"
-      | "refusalReason"
-      | "isSimulated"
-      | "createdAt"
-      | "decidedAt"
-    > & { tenantId: string },
+    p: Omit<MessageRow, 'id' | 'status' | 'sentBy' | 'sentAutomatically' | 'refusalReason' | 'isSimulated' | 'createdAt' | 'decidedAt'> & { tenantId: string },
   ): Promise<string>;
-  abstract getMessage(
-    tx: Tx,
-    id: string,
-    lock?: boolean,
-  ): Promise<MessageRow | undefined>;
+  abstract getMessage(tx: Tx, id: string, lock?: boolean): Promise<MessageRow | undefined>;
   abstract decideMessage(
     tx: Tx,
     id: string,
     p: {
-      status: "SENT" | "REFUSED" | "CANCELLED";
+      status: 'SENT' | 'REFUSED' | 'CANCELLED';
       sentBy: string | null;
       sentAutomatically: boolean;
       refusalReason: RefusalReason | null;
     },
   ): Promise<void>;
-  abstract listMessages(
-    tx: Tx,
-    p: { customerId: string | null; limit: number },
-  ): Promise<MessageRow[]>;
+  abstract listMessages(tx: Tx, p: { customerId: string | null; limit: number }): Promise<MessageRow[]>;
   abstract shopName(tx: Tx, tenantId: string): Promise<string>;
 }
 
@@ -108,12 +85,7 @@ export abstract class MessagingRepository {
 export abstract class MessageChannel {
   abstract readonly name: string;
   abstract readonly simulated: boolean;
-  abstract deliver(p: {
-    tenantId: string;
-    messageId: string;
-    contactChannel: ContactChannel;
-    text: string;
-  }): Promise<void>;
+  abstract deliver(p: { tenantId: string; messageId: string; contactChannel: ContactChannel; text: string }): Promise<void>;
 }
 
 export abstract class MessageChannels {

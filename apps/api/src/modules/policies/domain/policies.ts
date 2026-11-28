@@ -1,4 +1,4 @@
-import { z } from "zod";
+import { z } from 'zod';
 
 /**
  * Policy catalog for Phase 6 (AUTOMATION_WORKFLOWS §9). Every schema is `strict`: an unknown field is
@@ -10,7 +10,7 @@ export const POLICY_SCHEMAS = {
   shipping_fee: z
     .object({
       collectFromRecipient: z.boolean(),
-      appliesTo: z.enum(["UNPAID_ONLY", "UNPAID_AND_PARTIAL"]),
+      appliesTo: z.enum(['UNPAID_ONLY', 'UNPAID_AND_PARTIAL']),
     })
     .strict(),
   /** FINANCIAL_AND_COD_RULES §4 rows 8–9. */
@@ -32,10 +32,7 @@ export const POLICY_SCHEMAS = {
       autoVerifyExactMatch: z.boolean(),
     })
     .strict()
-    .refine((v) => v.autoMatchExactReference || !v.autoVerifyExactMatch, {
-      message: "autoVerifyExactMatch needs autoMatchExactReference",
-      path: ["autoVerifyExactMatch"],
-    }),
+    .refine((v) => v.autoMatchExactReference || !v.autoVerifyExactMatch, { message: 'autoVerifyExactMatch needs autoMatchExactReference', path: ['autoVerifyExactMatch'] }),
   /**
    * ORDER_APPROVAL §2 SoD-2: by default the approver must not be the user who generated the version.
    * A single-person shop's owner may waive it; every approval made under the waiver records it.
@@ -51,53 +48,29 @@ export const POLICY_SCHEMAS = {
     .object({
       thresholds: z
         .object({
-          extractOrderIntent: z
-            .object({
-              autoAccept: z.number().min(0).max(1),
-              review: z.number().min(0).max(1),
-            })
-            .strict(),
+          extractOrderIntent: z.object({ autoAccept: z.number().min(0).max(1), review: z.number().min(0).max(1) }).strict(),
         })
         .strict(),
     })
     .strict()
-    .refine(
-      (v) =>
-        v.thresholds.extractOrderIntent.review <=
-        v.thresholds.extractOrderIntent.autoAccept,
-      {
-        message: "review must not exceed autoAccept",
-        path: ["thresholds", "extractOrderIntent"],
-      },
-    ),
+    .refine((v) => v.thresholds.extractOrderIntent.review <= v.thresholds.extractOrderIntent.autoAccept, { message: 'review must not exceed autoAccept', path: ['thresholds', 'extractOrderIntent'] }),
   /**
    * FR-MSG-3: templates the owner allows to be sent without a person (low-risk order updates only; the send
    * still checks consent and needs an automatic channel). Empty = every message is sent by a person.
    */
   messaging: z
-    .object({
-      autoSendTemplates: z.array(z.string().regex(/^[a-z0-9_]{2,40}$/)).max(20),
-    })
+    .object({ autoSendTemplates: z.array(z.string().regex(/^[a-z0-9_]{2,40}$/)).max(20) })
     .strict(),
 } as const;
 
 export type PolicyKey = keyof typeof POLICY_SCHEMAS;
-export type PolicyValue<K extends PolicyKey> = z.infer<
-  (typeof POLICY_SCHEMAS)[K]
->;
+export type PolicyValue<K extends PolicyKey> = z.infer<(typeof POLICY_SCHEMAS)[K]>;
 export const POLICY_KEYS = Object.keys(POLICY_SCHEMAS) as PolicyKey[];
 
 export const POLICY_DEFAULTS: { [K in PolicyKey]: PolicyValue<K> } = {
-  shipping_fee: { collectFromRecipient: false, appliesTo: "UNPAID_ONLY" },
-  payment_rules: {
-    depositRequired: false,
-    blockWithoutRequiredDeposit: true,
-    blockOnPaymentFailed: false,
-  },
-  reconciliation: {
-    autoMatchExactReference: false,
-    autoVerifyExactMatch: false,
-  },
+  shipping_fee: { collectFromRecipient: false, appliesTo: 'UNPAID_ONLY' },
+  payment_rules: { depositRequired: false, blockWithoutRequiredDeposit: true, blockOnPaymentFailed: false },
+  reconciliation: { autoMatchExactReference: false, autoVerifyExactMatch: false },
   approval: { sodWaiver: false },
   ai: { thresholds: { extractOrderIntent: { autoAccept: 0.9, review: 0.6 } } },
   messaging: { autoSendTemplates: [] },
