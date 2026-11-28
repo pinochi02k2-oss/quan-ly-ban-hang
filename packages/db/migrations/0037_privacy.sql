@@ -23,7 +23,8 @@ BEGIN
   IF OLD.redacted_at IS NOT NULL AND NEW.redacted_at IS DISTINCT FROM OLD.redacted_at THEN
     RAISE EXCEPTION '%: a redaction is final', TG_TABLE_NAME USING ERRCODE = 'integrity_constraint_violation';
   END IF;
-  FOREACH col IN ARRAY TG_ARGV LOOP
+  -- TG_ARGV is NULL when the trigger has no arguments (live_comments: finality only).
+  FOREACH col IN ARRAY coalesce(TG_ARGV, ARRAY[]::text[]) LOOP
     EXECUTE format('SELECT ($1).%1$I IS DISTINCT FROM ($2).%1$I', col) INTO changed USING NEW, OLD;
     IF changed AND NOT (OLD.redacted_at IS NULL AND NEW.redacted_at IS NOT NULL) THEN
       RAISE EXCEPTION '%: % changes only by redaction', TG_TABLE_NAME, col USING ERRCODE = 'integrity_constraint_violation';
