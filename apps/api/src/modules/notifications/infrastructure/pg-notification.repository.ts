@@ -3,11 +3,11 @@ import { z } from 'zod';
 import type { Tx } from '../../../shared/application/transaction';
 import { execute, queryMany, queryOne } from '../../../shared/infrastructure/db/sql';
 import { NotificationRepository, type NotificationRow } from '../application/notifications';
-import type { Message, VersionFacts } from '../domain/messages';
+import { NOTIFICATION_KINDS, type Message, type VersionFacts } from '../domain/messages';
 
 const row: z.ZodType<NotificationRow> = z.object({
   id: z.string(),
-  kind: z.enum(['APPROVAL_REQUIRED', 'APPROVAL_DECIDED', 'APPROVAL_INVALIDATED']),
+  kind: z.enum(NOTIFICATION_KINDS),
   title: z.string(),
   body: z.string(),
   link: z.string().nullable(),

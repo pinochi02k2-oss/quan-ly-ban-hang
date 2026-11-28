@@ -2,7 +2,9 @@
  * In-app notification texts and recipients per event (AUTOMATION_WORKFLOWS §8). Pure.
  * Texts carry references and counts only: never a buyer's name, phone or address.
  */
-export type NotificationKind = 'APPROVAL_REQUIRED' | 'APPROVAL_DECIDED' | 'APPROVAL_INVALIDATED' | 'FOLLOWUP_HANDED_TO_STAFF';
+export const NOTIFICATION_KINDS = ['APPROVAL_REQUIRED', 'APPROVAL_DECIDED', 'APPROVAL_INVALIDATED', 'FOLLOWUP_HANDED_TO_STAFF'] as const;
+/** Must match the notifications.kind CHECK (migrations 0025, 0035). */
+export type NotificationKind = (typeof NOTIFICATION_KINDS)[number];
 
 export interface VersionFacts {
   batchId: string;
