@@ -117,3 +117,22 @@ export class QueueSimulatorFaults {
     });
   }
 }
+
+/** Test/demo only: queues a tracking event in the simulated carrier's feed for one of its waybills. Real accounts: 409. */
+@Injectable()
+export class PushSimulatorTracking {
+  constructor(
+    private readonly tx: TransactionRunner,
+    private readonly accounts: ShippingAccountRepository,
+  ) {}
+
+  execute(auth: AuthContext, id: string, e: { waybill: string; rawStatus: string; occurredAt: Date }): Promise<{ queued: true }> {
+    return this.tx.inTenant(auth, async (t) => {
+      const a = await this.accounts.get(t, id);
+      if (!a) throw notFound();
+      if (!a.isSimulated) throw conflict('NOT_A_SIMULATED_ACCOUNT');
+      await this.accounts.pushSimTracking(t, auth.tenantId, id, e);
+      return { queued: true as const };
+    });
+  }
+}

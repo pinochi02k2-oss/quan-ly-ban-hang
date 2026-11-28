@@ -158,11 +158,45 @@ export async function createWorld(admin: pg.Pool, label: string): Promise<World>
       [b.id, b.owner.id],
     )
   ).rows[0]!.id;
+  // A minimal approved-and-shipped chain for tenant B, built through the guarded path (every trigger on).
+  await admin.query('UPDATE order_export_batches SET current_version_id = $2 WHERE id = $1', [bBatch, bVersion]);
+  const bExportItem = (
+    await admin.query<{ id: string }>(
+      "INSERT INTO order_export_items (tenant_id, version_id, position, order_id, order_version, order_ref, merchandise_total, verified_deposits, net_verified_paid, outstanding_merchandise, final_cod, payment_status, blocks_submission, calc_version, address_result, exception_codes, reason_codes, row_enc, item_hash) VALUES ($1, $2, 1, $3, 1, 'B-REF', 0, 0, 0, 0, 0, 'UNPAID', false, 'FIN-1', 'VALID', '{}', '{}', 'v1.x', repeat('e', 64)) RETURNING id",
+      [b.id, bVersion, bOrder],
+    )
+  ).rows[0]!.id;
+  await admin.query("UPDATE order_export_versions SET status = 'PENDING_APPROVAL' WHERE id = $1", [bVersion]);
+  const bRequest = (await admin.query<{ id: string }>('INSERT INTO order_approval_requests (tenant_id, batch_id, version_id) VALUES ($1, $2, $3) RETURNING id', [b.id, bBatch, bVersion])).rows[0]!.id;
+  const bDecision = (
+    await admin.query<{ id: string }>(
+      "INSERT INTO approval_decisions (tenant_id, request_id, export_batch_id, export_version_id, version_no, decision, resulting_status, approved_by, actor_kind, sod_waived, content_hash_seen, financial_snapshot, idempotency_key) VALUES ($1, $2, $3, $4, 1, 'APPROVE_ALL', 'APPROVED', $5, 'shop_user', false, repeat('c', 64), '{}', 'b-key') RETURNING id",
+      [b.id, bRequest, bBatch, bVersion, b.owner.id],
+    )
+  ).rows[0]!.id;
+  const bApprovalItem = (await admin.query<{ id: string }>("INSERT INTO approval_items (tenant_id, decision_id, version_id, export_item_id, order_id, outcome) VALUES ($1, $2, $3, $4, $5, 'APPROVED') RETURNING id", [b.id, bDecision, bVersion, bExportItem, bOrder])).rows[0]!.id;
+  await admin.query("UPDATE order_approval_requests SET status = 'DECIDED', closed_at = now() WHERE id = $1", [bRequest]);
+  await admin.query("UPDATE order_export_versions SET status = 'APPROVED' WHERE id = $1", [bVersion]);
+  const bResult = (
+    await admin.query<{ id: string }>(
+      "INSERT INTO carrier_batch_results (tenant_id, approval_item_id, decision_id, version_id, export_item_id, order_id, shipping_account_id, carrier_code, client_order_code, status, cod_sent, cod_accepted, waybill, is_simulated) VALUES ($1, $2, $3, $4, $5, $6, $7, 'GHN', 'LSC-B', 'SUCCEEDED', 0, 0, 'SIMGHNB000000001', true) RETURNING id",
+      [b.id, bApprovalItem, bDecision, bVersion, bExportItem, bOrder, bShipping],
+    )
+  ).rows[0]!.id;
+  const bShipment = (
+    await admin.query<{ id: string }>(
+      "INSERT INTO shipments (tenant_id, result_id, version_id, export_item_id, order_id, shipping_account_id, carrier_code, waybill, cod_amount, is_simulated) VALUES ($1, $2, $3, $4, $5, $6, 'GHN', 'SIMGHNB000000001', 0, true) RETURNING id",
+      [b.id, bResult, bVersion, bExportItem, bOrder, bShipping],
+    )
+  ).rows[0]!.id;
+  const bShipmentException = (
+    await admin.query<{ id: string }>("INSERT INTO shipment_exceptions (tenant_id, shipment_id, kind, detail, dedupe_key) VALUES ($1, $2, 'UNKNOWN_CARRIER_STATUS', $3::jsonb, 'b') RETURNING id", [b.id, bShipment, JSON.stringify({ raw: 'B secret status' })])
+  ).rows[0]!.id;
   const bUsers = [b.owner, b.staff, b.admin];
   return {
     a,
     b,
-    bEntities: { membership: bUsers.map((u) => u.membershipId), role: bRoles, service_authorization: [bAuthorization], product: [bProduct], variant: [bVariant], customer: [bCustomer], address: [bAddress], order: [bOrder], order_item: [bOrderItem], payment: [bPayment], social_account: [bSocial], livestream: [bLive], review_item: [bReview], reconciliation_run: [bRun], reconciliation_item: [bRecItem], policy_version: [bPolicy], export_batch: [bBatch], export_version: [bVersion], export_file: [bFile], notification: [bNotification], shipping_account: [bShipping] },
-    bIdentifiers: [b.id, b.slug, ...bUsers.flatMap((u) => [u.id, u.email, u.membershipId]), ...bRoles, bAuthorization, bProduct, bVariant, 'B secret product', bCustomer, bAddress, 'B secret customer', bOrder, bOrderItem, 'B secret order', bPayment, bSocial, 'B secret page', bLive, 'B secret live', bReview, 'B secret comment', 'B secret author', bRun, bRecItem, 'B secret transfer', 'b-secret.csv', bPolicy, 'B secret policy', bBatch, bVersion, bFile, 'B secret file', bNotification, 'B secret notice', bShipping, 'B secret shipping'],
+    bEntities: { membership: bUsers.map((u) => u.membershipId), role: bRoles, service_authorization: [bAuthorization], product: [bProduct], variant: [bVariant], customer: [bCustomer], address: [bAddress], order: [bOrder], order_item: [bOrderItem], payment: [bPayment], social_account: [bSocial], livestream: [bLive], review_item: [bReview], reconciliation_run: [bRun], reconciliation_item: [bRecItem], policy_version: [bPolicy], export_batch: [bBatch], export_version: [bVersion], export_file: [bFile], notification: [bNotification], shipping_account: [bShipping], shipment: [bShipment], shipment_exception: [bShipmentException] },
+    bIdentifiers: [b.id, b.slug, ...bUsers.flatMap((u) => [u.id, u.email, u.membershipId]), ...bRoles, bAuthorization, bProduct, bVariant, 'B secret product', bCustomer, bAddress, 'B secret customer', bOrder, bOrderItem, 'B secret order', bPayment, bSocial, 'B secret page', bLive, 'B secret live', bReview, 'B secret comment', 'B secret author', bRun, bRecItem, 'B secret transfer', 'b-secret.csv', bPolicy, 'B secret policy', bBatch, bVersion, bFile, 'B secret file', bNotification, 'B secret notice', bShipping, 'B secret shipping', bShipment, 'SIMGHNB000000001', bShipmentException, 'B secret status'],
   };
 }

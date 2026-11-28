@@ -61,6 +61,21 @@ financial summary recomputed on every ledger event ─► payment status (FINANC
 
 Out-of-order events (by carrier `occurred_at`) are stored, but they move the status only forward in this graph. Invalid transitions go to review, and the shipment is not corrupted.
 
+**Built in 8.4:**
+- **Shipments:** `carrier.item_succeeded` → `CreateShipment` (one shipment per successful submission, CREATED, COD as accepted). A COD mismatch opens `CARRIER_COD_MISMATCH` on the shipment.
+- **Tracking:** `IngestTrackingEvents`. Each carrier event is stored once (dedupe by carrier event id) and the events are applied in time order. Every event's outcome is recorded:
+  - APPLIED, NO_CHANGE;
+  - OUT_OF_ORDER: older than the last applied event, kept as history, never moves the status back, even on an allowed edge;
+  - INVALID_TRANSITION, UNKNOWN_STATUS: open an exception for a person.
+  The database enforces the same edges (`shipment_transition_allowed`).
+- **Sources:**
+  - polling: `POST /shipments/{id}/refresh`, and the `tracking.poll` job per shop (`PollActiveShipments`); the 30-minute schedule is a deployment setting, not wired yet;
+  - the simulator's feed: `POST /shipping-accounts/{id}/simulator/tracking`;
+  - **webhooks are not built**: no carrier webhook format is claimed before 8.7.
+- **Status mappings:** `carrier_status_mappings` holds only the simulator's `SIM` profile.
+- **ORDER_APPROVAL §6:** after an order or ledger event, `CheckPostSubmissionChange` compares the live final COD with each non-cancelled, non-returned shipment's COD. A difference opens `POST_SUBMISSION_FINANCIAL_CHANGE` (once per new value). The order is not re-approved; staff fix it with the carrier.
+- **Exceptions:** `GET /shipment-exceptions`, `POST /shipment-exceptions/{id}/resolve` (`shipments.dispatch`, with a resolution note). The web page `/app/shipments` lists shipments and open exceptions.
+
 ## 5. Shipper follow-up (directive §12)
 ```
 trigger: shipment enters AT_DELIVERY_HUB (or configured status) and no progress for policy.idle_hours (default 12h)

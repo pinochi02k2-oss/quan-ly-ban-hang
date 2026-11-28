@@ -1,8 +1,8 @@
 import { randomInt } from 'node:crypto';
 import { z } from 'zod';
 import { TransactionRunner, type Tx } from '../../../shared/application/transaction';
-import { execute, queryOne } from '../../../shared/infrastructure/db/sql';
-import { CarrierAdapter, type CarrierContext, type SimFaultKind } from '../application/ports';
+import { execute, queryMany, queryOne } from '../../../shared/infrastructure/db/sql';
+import { CarrierAdapter, type CarrierContext, type RawTrackingEvent, type SimFaultKind } from '../application/ports';
 import { baseDraftIssues, draftHash, type CarrierCode, type CarrierCreateResult, type CarrierLookupResult, type CarrierOrderDraft, type DraftIssue } from '../domain/carrier';
 
 /** The simulator's own limit, not a carrier rule (no carrier rule is claimed before 8.7). */
@@ -20,6 +20,7 @@ export class SimulatedCarrier extends CarrierAdapter {
   readonly capabilities = { idempotencyKey: false, lookupByClientCode: true, cancel: false, label: false, webhook: true, codReadback: true };
   /** Calls received (tests assert "zero carrier calls" with these, like a spy). */
   readonly calls = { create: 0, lookup: 0 };
+  readonly statusProfile = 'SIM';
 
   constructor(
     readonly carrier: CarrierCode,
@@ -68,6 +69,20 @@ export class SimulatedCarrier extends CarrierAdapter {
       if ((await this.nextFault(t, ctx, true)) === 'LOOKUP_UNAVAILABLE') return { kind: 'UNAVAILABLE' };
       const o = await this.find(t, ctx, clientOrderCode);
       return o ? { kind: 'FOUND', ref: { waybill: o.waybill, clientOrderCode }, codAccepted: o.cod } : { kind: 'ABSENT' };
+    });
+  }
+
+  /** The simulator's tracking feed for a waybill, in the order it was reported (not necessarily by time). */
+  async trackingEvents(ctx: CarrierContext, waybill: string): Promise<{ kind: 'OK'; events: RawTrackingEvent[] } | { kind: 'UNAVAILABLE' }> {
+    this.assertOwn(ctx);
+    return this.tx.inTenant({ tenantId: ctx.tenantId }, async (t) => {
+      const rows = await queryMany(
+        t,
+        z.object({ id: z.string(), raw: z.string(), at: z.date() }),
+        'SELECT id, raw_status AS raw, occurred_at AS at FROM carrier_sim_events WHERE shipping_account_id = $1 AND waybill = $2 ORDER BY created_at, id',
+        [ctx.account.id, waybill],
+      );
+      return { kind: 'OK', events: rows.map((r) => ({ carrierEventId: r.id, rawStatus: r.raw, occurredAt: r.at })) };
     });
   }
 

@@ -1,6 +1,12 @@
 import type { Tx } from '../../../shared/application/transaction';
 import type { CarrierCapabilities, CarrierCode, CarrierCreateResult, CarrierLookupResult, CarrierOrderDraft, DraftIssue } from '../domain/carrier';
 
+export interface RawTrackingEvent {
+  carrierEventId: string;
+  rawStatus: string;
+  occurredAt: Date;
+}
+
 export interface ShippingAccountRow {
   id: string;
   carrierCode: CarrierCode;
@@ -31,6 +37,8 @@ export abstract class ShippingAccountRepository {
   abstract disable(tx: Tx, id: string): Promise<void>;
   abstract readiness(tx: Tx, provider: string): Promise<string | undefined>;
   abstract queueFaults(tx: Tx, tenantId: string, accountId: string, kinds: SimFaultKind[]): Promise<void>;
+  /** Simulator only: what the "carrier" will report for a waybill on the next poll. */
+  abstract pushSimTracking(tx: Tx, tenantId: string, accountId: string, e: { waybill: string; rawStatus: string; occurredAt: Date }): Promise<void>;
 }
 
 /** Which account a carrier call is for. Adapters resolve credentials (real) or state (simulator) from it. */
@@ -48,9 +56,13 @@ export abstract class CarrierAdapter {
   abstract readonly carrier: CarrierCode;
   abstract readonly simulated: boolean;
   abstract readonly capabilities: CarrierCapabilities;
+  /** Which raw status vocabulary this adapter speaks (carrier_status_mappings.profile). */
+  abstract readonly statusProfile: string;
   abstract validate(draft: CarrierOrderDraft): DraftIssue[];
   abstract createOrder(ctx: CarrierContext, draft: CarrierOrderDraft): Promise<CarrierCreateResult>;
   abstract findByClientCode(ctx: CarrierContext, clientOrderCode: string): Promise<CarrierLookupResult>;
+  /** Polling: every tracking event the carrier reports for a waybill (FR-TRK-1). */
+  abstract trackingEvents(ctx: CarrierContext, waybill: string): Promise<{ kind: 'OK'; events: RawTrackingEvent[] } | { kind: 'UNAVAILABLE' }>;
 }
 
 export type ResultStatus = 'REQUESTING' | 'SUCCEEDED' | 'FAILED_RETRYABLE' | 'FAILED_FINAL' | 'UNKNOWN_NEEDS_RECONCILIATION' | 'MANUAL_RECONCILIATION';

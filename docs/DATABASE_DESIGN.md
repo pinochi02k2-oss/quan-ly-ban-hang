@@ -149,9 +149,10 @@ Status: ✅ exists (Phase 0) · 🔁 rename (ADR-004) · 🆕 to create (phase n
 | carrier_batch_jobs | T | decision_id NOT NULL, carrier_code, status | 🆕 P8 |
 | carrier_batch_results | T | approval_item_id, decision_id, version_id, export_item_id (UNIQUE: the idempotency key), order_id, shipping_account_id, carrier_code, client_order_code UNIQUE, status (REQUESTING / SUCCEEDED / FAILED_RETRYABLE / FAILED_FINAL / UNKNOWN_NEEDS_RECONCILIATION / MANUAL_RECONCILIATION), cod_sent, cod_accepted, waybill (UNIQUE per carrier), last_error_code, exception_code, attempts, lease_until, is_simulated; **partial UNIQUE(tenant_id, export_item_id) WHERE status = 'SUCCEEDED'** (DB-5); trigger DB-4/DB-6, facts immutable, SUCCEEDED/FAILED_FINAL final | ✅ 0027 |
 | carrier_dispatches / carrier_dispatch_items | T | a round (INITIAL or RETRY_FAILED) per version with its items, try counter, outcome; one open round per version, one INITIAL per version | ✅ 0028 |
-| shipments | T | result_id, carrier_code, waybill UNIQUE per carrier, status, cod_amount | 🆕 P8 |
-| shipment_events | T **AO** | shipment_id, carrier_status_raw, normalized_status, occurred_at, source (WEBHOOK/POLL/MANUAL), dedupe key UNIQUE | 🆕 P8 |
-| carrier_status_mappings | G | carrier_code, raw_status → normalized | 🆕 P8 |
+| shipments | T | result_id UNIQUE, version_id, export_item_id, order_id, shipping_account_id, carrier_code, waybill UNIQUE per carrier, status (11, guarded by `shipment_transition_allowed`), cod_amount, last_event_at, is_simulated; facts immutable | ✅ 0029 |
+| shipment_events | T **AO** | shipment_id, source (WEBHOOK/POLL/MANUAL), carrier_event_id (UNIQUE per shipment: dedupe), carrier_status_raw, normalized_status, occurred_at, outcome (APPLIED/NO_CHANGE/OUT_OF_ORDER/INVALID_TRANSITION/UNKNOWN_STATUS) | ✅ 0029 |
+| shipment_exceptions | T | shipment_id, kind (INVALID_TRANSITION / UNKNOWN_CARRIER_STATUS / CARRIER_COD_MISMATCH / POST_SUBMISSION_FINANCIAL_CHANGE), detail, dedupe_key UNIQUE per shipment, OPEN→RESOLVED with resolution and resolver | ✅ 0029 |
+| carrier_status_mappings | G | (profile, raw_status) → normalized; only the simulator profile `SIM` is seeded | ✅ 0029 |
 
 ### 2.6 Automation, messaging, notifications, billing, privacy
 | Table | RLS | Key columns / constraints | Status |

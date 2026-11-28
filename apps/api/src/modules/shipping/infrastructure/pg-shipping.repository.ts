@@ -51,6 +51,10 @@ export class PgShippingAccountRepository extends ShippingAccountRepository {
     return (await queryOne(tx, z.object({ level: z.string() }), 'SELECT level FROM integration_readiness WHERE provider = $1', [provider]))?.level;
   }
 
+  async pushSimTracking(tx: Tx, tenantId: string, accountId: string, e: { waybill: string; rawStatus: string; occurredAt: Date }): Promise<void> {
+    await execute(tx, 'INSERT INTO carrier_sim_events (tenant_id, shipping_account_id, waybill, raw_status, occurred_at) VALUES ($1, $2, $3, $4, $5)', [tenantId, accountId, e.waybill, e.rawStatus, e.occurredAt]);
+  }
+
   async queueFaults(tx: Tx, tenantId: string, accountId: string, kinds: SimFaultKind[]): Promise<void> {
     for (const k of kinds) await execute(tx, 'INSERT INTO carrier_sim_faults (tenant_id, shipping_account_id, kind) VALUES ($1, $2, $3)', [tenantId, accountId, k]);
   }

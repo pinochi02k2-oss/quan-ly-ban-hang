@@ -74,6 +74,11 @@ export class SubmissionGate {
     return { ok: true, decisionId: d.id, isSimulated: v.isSimulated, approvedItemIds: await this.approvals.approvedItemIds(tx, d.id) };
   }
 
+  /** The order's final COD computed now from live data (post-submission change detection, ORDER_APPROVAL §6). */
+  async liveFinalCod(tx: Tx, actor: { tenantId: string; userId: string | null }, orderId: string): Promise<string | undefined> {
+    return (await this.builder.buildOrder(tx, actor, orderId))?.money.finalCod;
+  }
+
   /** RLS-scoped: another shop's version does not exist here (no existence leak through empty lists). */
   async versionExists(tx: Tx, versionId: string): Promise<boolean> {
     return (await this.exports.getVersion(tx, versionId)) !== undefined;

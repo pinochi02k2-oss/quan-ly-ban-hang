@@ -19,6 +19,7 @@ import { GenerateExportFiles } from './modules/exports/application/files';
 import { OpenApprovalRequest } from './modules/exports/application/approvals';
 import { NotifyApprovalEvent } from './modules/notifications/application/notifications';
 import { ProcessDispatchItem } from './modules/shipping/application/dispatch';
+import { CheckPostSubmissionChange, CreateShipment, PollActiveShipments } from './modules/shipping/application/tracking';
 import { TransactionRunner } from './shared/application/transaction';
 
 /** Outbox consumers. Most are still no-ops; real consumers (Excel, carrier submission, …) arrive in later phases. */
@@ -35,7 +36,11 @@ function buildHandlers(app: INestApplicationContext): OutboxHandlers {
   };
   // 7.4: any order or ledger change re-checks the export version of the order's livestream (ORD-02).
   const recheck = (cause: string) => async (event: { tenantId: string; payload: unknown }) => {
-    await app.get(MarkStaleVersions).execute({ tenantId: event.tenantId, userId: null }, { orderId: orderEvent.parse(event.payload).orderId }, cause);
+    const actor = { tenantId: event.tenantId, userId: null };
+    const { orderId } = orderEvent.parse(event.payload);
+    await app.get(MarkStaleVersions).execute(actor, { orderId }, cause);
+    // 8.4: an order that already shipped and changed its money needs a person (POST_SUBMISSION_FINANCIAL_CHANGE).
+    await app.get(CheckPostSubmissionChange).execute(actor, orderId);
   };
   return {
     'membership.roles_changed': () => Promise.resolve(),
@@ -82,7 +87,10 @@ function buildHandlers(app: INestApplicationContext): OutboxHandlers {
     'approval.rejected': notifyDecision('approval.rejected'),
     'approval.invalidated': notifyDecision('approval.invalidated'),
     // 8.2: carrier submission outcomes. Consumers (tracking, notifications, COD alerts) arrive in 8.3–8.4.
-    'carrier.item_succeeded': () => Promise.resolve(),
+    // 8.4: every successful submission becomes a shipment (a COD mismatch opens an exception there).
+    'carrier.item_succeeded': async (event) => {
+      await app.get(CreateShipment).execute({ tenantId: event.tenantId, userId: null }, z.object({ resultId: z.uuid() }).parse(event.payload).resultId);
+    },
     'carrier.item_failed': () => Promise.resolve(),
     'carrier.cod_mismatch': () => Promise.resolve(),
     // 8.3: one job per dispatched item; unsettled outcomes throw and are retried by the outbox with backoff.
@@ -90,6 +98,12 @@ function buildHandlers(app: INestApplicationContext): OutboxHandlers {
       await app.get(ProcessDispatchItem).execute(event.tenantId, z.object({ dispatchItemId: z.uuid() }).parse(event.payload).dispatchItemId);
     },
     'shipping.dispatch_completed': () => Promise.resolve(),
+    'shipment.status_changed': () => Promise.resolve(),
+    'shipment.exception_opened': () => Promise.resolve(),
+    // Scheduled per shop (every 30 min, AUTOMATION_WORKFLOWS §4): poll every active shipment.
+    'tracking.poll': async (event) => {
+      await app.get(PollActiveShipments).execute({ tenantId: event.tenantId, userId: null });
+    },
     'export.version_stale': () => Promise.resolve(),
   };
 }

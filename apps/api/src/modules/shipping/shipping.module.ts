@@ -5,7 +5,11 @@ import { AdapterRegistry } from '../../shared/infrastructure/adapter-registry';
 import { AuditModule } from '../audit/audit.module';
 import { ExportsModule } from '../exports/exports.module';
 import { OutboxModule } from '../outbox/outbox.module';
-import { ConnectShippingAccount, DisableShippingAccount, ListShippingAccounts, QueueSimulatorFaults } from './application/accounts';
+import { ConnectShippingAccount, DisableShippingAccount, ListShippingAccounts, PushSimulatorTracking, QueueSimulatorFaults } from './application/accounts';
+import { ShipmentRepository } from './application/shipment-ports';
+import { CheckPostSubmissionChange, CreateShipment, IngestTrackingEvents, PollActiveShipments, ReadShipments, RefreshShipment, ResolveShipmentException } from './application/tracking';
+import { PgShipmentRepository } from './infrastructure/pg-shipment.repository';
+import { ShipmentsController } from './interface/http/shipments.controller';
 import { CarrierAdapters, CarrierResultRepository, ShippingAccountRepository } from './application/ports';
 import { SubmitApprovedItem } from './application/submit-approved-item';
 import { DispatchVersion, ProcessDispatchItem, ReadSubmissions } from './application/dispatch';
@@ -20,11 +24,12 @@ import { ShippingAccountsController } from './interface/http/shipping-accounts.c
 /** Shipping (Phase 8): accounts and the carrier port (8.1); submission of approved items (8.2). Every bound adapter is declared in the registry (ADR-010). */
 @Module({
   imports: [AuditModule, OutboxModule, ExportsModule],
-  controllers: [ShippingAccountsController, DispatchController],
+  controllers: [ShippingAccountsController, DispatchController, ShipmentsController],
   providers: [
     { provide: ShippingAccountRepository, useClass: PgShippingAccountRepository },
     { provide: CarrierResultRepository, useClass: PgCarrierResultRepository },
     { provide: DispatchRepository, useClass: PgDispatchRepository },
+    { provide: ShipmentRepository, useClass: PgShipmentRepository },
     {
       provide: CarrierAdapters,
       inject: [APP_CONFIG, AdapterRegistry, TransactionRunner],
@@ -46,7 +51,15 @@ import { ShippingAccountsController } from './interface/http/shipping-accounts.c
     DispatchVersion,
     ProcessDispatchItem,
     ReadSubmissions,
+    PushSimulatorTracking,
+    CreateShipment,
+    IngestTrackingEvents,
+    RefreshShipment,
+    PollActiveShipments,
+    CheckPostSubmissionChange,
+    ReadShipments,
+    ResolveShipmentException,
   ],
-  exports: [CarrierAdapters, ShippingAccountRepository, SubmitApprovedItem, ProcessDispatchItem],
+  exports: [CarrierAdapters, ShippingAccountRepository, SubmitApprovedItem, ProcessDispatchItem, CreateShipment, PollActiveShipments, CheckPostSubmissionChange],
 })
 export class ShippingModule {}
