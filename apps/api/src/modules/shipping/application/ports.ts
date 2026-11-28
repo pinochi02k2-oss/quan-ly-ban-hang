@@ -74,8 +74,11 @@ export interface CarrierResultRow {
   versionId: string;
   exportItemId: string;
   orderId: string;
-  shippingAccountId: string;
-  carrierCode: CarrierCode;
+  /** Null for a MANUAL_IMPORT (the carrier was used through its portal, not an account here). */
+  shippingAccountId: string | null;
+  carrierCode: string;
+  source: 'API' | 'MANUAL_IMPORT';
+  isSimulated: boolean;
   clientOrderCode: string;
   status: ResultStatus;
   codSent: string;
@@ -96,8 +99,14 @@ export abstract class CarrierResultRepository {
   /** Status REQUESTING with a lease; the DB-4/DB-6 trigger checks the approval and the COD. */
   abstract insertRequesting(
     tx: Tx,
-    r: Pick<CarrierResultRow, 'approvalItemId' | 'decisionId' | 'versionId' | 'exportItemId' | 'orderId' | 'shippingAccountId' | 'carrierCode' | 'clientOrderCode' | 'codSent'> & { tenantId: string; isSimulated: boolean; createdBy: string | null },
+    r: Pick<CarrierResultRow, 'approvalItemId' | 'decisionId' | 'versionId' | 'exportItemId' | 'orderId' | 'clientOrderCode' | 'codSent'> & { shippingAccountId: string; carrierCode: CarrierCode; tenantId: string; isSimulated: boolean; createdBy: string | null },
   ): Promise<string>;
+  /** EXCEL §7: a submission done through the carrier portal, recorded SUCCEEDED (the DB-4/DB-6 trigger checks it). */
+  abstract insertImported(
+    tx: Tx,
+    r: Pick<CarrierResultRow, 'approvalItemId' | 'decisionId' | 'versionId' | 'exportItemId' | 'orderId' | 'carrierCode' | 'clientOrderCode' | 'codSent'> & { tenantId: string; waybill: string; codAccepted: string; exceptionCode: string | null; isSimulated: boolean; createdBy: string },
+  ): Promise<string>;
+  abstract waybillInUse(tx: Tx, carrierCode: string, waybill: string): Promise<boolean>;
   /** FAILED_RETRYABLE → REQUESTING (attempt + 1, lease); the trigger re-checks DB-4/DB-6. */
   abstract restart(tx: Tx, id: string): Promise<void>;
   /** Takes the lease for a reconciliation lookup (REQUESTING after a crash, or UNKNOWN). */

@@ -42,6 +42,6 @@ import { ExportsController } from './interface/http/exports.controller';
     ListExportFiles,
     DownloadExportFile,
   ],
-  exports: [ExcelWriter, CreateBatchForRun, MarkStaleVersions, GenerateExportFiles, OpenApprovalRequest, SubmissionGate],
+  exports: [ExcelWriter, CreateBatchForRun, MarkStaleVersions, GenerateExportFiles, OpenApprovalRequest, SubmissionGate, FileStore],
 })
 export class ExportsModule {}

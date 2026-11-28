@@ -1,5 +1,4 @@
 import type { Tx } from '../../../shared/application/transaction';
-import type { CarrierCode } from '../domain/carrier';
 import type { EventOutcome, ShipmentStatus } from '../domain/tracking';
 
 export interface ShipmentRow {
@@ -8,8 +7,9 @@ export interface ShipmentRow {
   versionId: string;
   exportItemId: string;
   orderId: string;
-  shippingAccountId: string;
-  carrierCode: CarrierCode;
+  /** Null for a shipment recorded from a portal import (no account, no tracking feed here). */
+  shippingAccountId: string | null;
+  carrierCode: string;
   waybill: string;
   status: ShipmentStatus;
   codAmount: string;

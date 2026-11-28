@@ -7,6 +7,9 @@ import { ExportsModule } from '../exports/exports.module';
 import { OutboxModule } from '../outbox/outbox.module';
 import { ConnectShippingAccount, DisableShippingAccount, ListShippingAccounts, PushSimulatorTracking, QueueSimulatorFaults } from './application/accounts';
 import { ShipmentRepository } from './application/shipment-ports';
+import { ImportCarrierResults, ListResultImports } from './application/result-import';
+import { ResultImportRepository } from './application/result-import-ports';
+import { PgResultImportRepository } from './infrastructure/pg-result-import.repository';
 import { CheckPostSubmissionChange, CreateShipment, IngestTrackingEvents, PollActiveShipments, ReadShipments, RefreshShipment, ResolveShipmentException } from './application/tracking';
 import { PgShipmentRepository } from './infrastructure/pg-shipment.repository';
 import { ShipmentsController } from './interface/http/shipments.controller';
@@ -30,6 +33,7 @@ import { ShippingAccountsController } from './interface/http/shipping-accounts.c
     { provide: CarrierResultRepository, useClass: PgCarrierResultRepository },
     { provide: DispatchRepository, useClass: PgDispatchRepository },
     { provide: ShipmentRepository, useClass: PgShipmentRepository },
+    { provide: ResultImportRepository, useClass: PgResultImportRepository },
     {
       provide: CarrierAdapters,
       inject: [APP_CONFIG, AdapterRegistry, TransactionRunner],
@@ -59,6 +63,8 @@ import { ShippingAccountsController } from './interface/http/shipping-accounts.c
     CheckPostSubmissionChange,
     ReadShipments,
     ResolveShipmentException,
+    ImportCarrierResults,
+    ListResultImports,
   ],
   exports: [CarrierAdapters, ShippingAccountRepository, SubmitApprovedItem, ProcessDispatchItem, CreateShipment, PollActiveShipments, CheckPostSubmissionChange],
 })

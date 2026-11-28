@@ -105,6 +105,14 @@ A version becomes **STALE** when any included order's data or financial summary 
 - Upload a carrier result file → parse it against the template's import mapping.
 - Match rows by our order reference (client order code) → create `carrier_batch_results` with `source = MANUAL_IMPORT`. This is only possible for items that are APPROVED and not yet submitted.
 - Unmatched or duplicate rows go to review. The import is audited, and the uploaded file and its checksum are retained.
+- **Built in 8.5:**
+  - **Endpoint:** `POST /export-versions/{id}/carrier-results/import` (`shipments.dispatch`, Idempotency-Key) with `{carrierCode, filename, csv}`. The format is GENERIC_CSV: header row first; columns matched without accents or case; "Mã đơn hàng" (our order reference, as in File B) and "Mã vận đơn" are required, "Tiền thu hộ (COD)" is optional.
+  - **Version:** it must be current, with an effective approving decision, and APPROVED, PARTIALLY_APPROVED or PARTIALLY_SUBMITTED.
+  - **Row outcomes:** MATCHED (approved and not yet submitted), UNKNOWN_ORDER_REF, NOT_APPROVED, ALREADY_SUBMITTED, DUPLICATE_IN_FILE, WAYBILL_IN_USE, INVALID_ROW. Only MATCHED rows are applied.
+  - **Matched rows** become `carrier_batch_results` with source MANUAL_IMPORT, SUCCEEDED and no shipping account. The DB-4/DB-6 trigger checks them, and a different COD reported by the portal is flagged CARRIER_COD_MISMATCH. The version moves to SUBMITTED or PARTIALLY_SUBMITTED, and shipments follow.
+  - **If nothing matches**, the import is still recorded and the version is unchanged.
+  - **Records:** the file is kept (stored_files) with its SHA-256 and is refused if imported again (`FILE_ALREADY_IMPORTED`). `GET .../carrier-results/imports` lists the imports and their rows.
+  - **Tracking:** a shipment from an import has no tracking feed here (no account).
 
 ## 8. Tests
 - EXP-01: X-1 partition invariant.

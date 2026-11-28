@@ -79,6 +79,32 @@ export class SubmissionGate {
     return (await this.builder.buildOrder(tx, actor, orderId))?.money.finalCod;
   }
 
+  /** For the manual result import (EXCEL §7): the version's state and its effective decision, without changing anything. */
+  async versionState(tx: Tx, versionId: string): Promise<{ status: string; isCurrent: boolean; isSimulated: boolean; decisionId: string | null; effective: boolean } | undefined> {
+    const v = await this.exports.getVersion(tx, versionId);
+    if (!v) return undefined;
+    const batch = await this.exports.getBatch(tx, v.batchId);
+    const d = await this.approvals.decisionForVersion(tx, v.id);
+    return {
+      status: v.status,
+      isCurrent: batch?.currentVersionId === v.id,
+      isSimulated: v.isSimulated,
+      decisionId: d?.id ?? null,
+      effective: d !== undefined && d.effectiveState === 'EFFECTIVE' && d.resultingStatus !== 'REJECTED',
+    };
+  }
+
+  /** Order reference → the export item and its approval outcome (null when it was never decided). */
+  async importTargets(tx: Tx, versionId: string, decisionId: string | null): Promise<Map<string, { exportItemId: string; orderId: string; finalCod: string; approvalItemId: string | null; outcome: 'APPROVED' | 'REJECTED' | null }>> {
+    const outcomes = new Map((decisionId ? await this.approvals.itemsOf(tx, decisionId) : []).map((a) => [a.exportItemId, a]));
+    const out = new Map<string, { exportItemId: string; orderId: string; finalCod: string; approvalItemId: string | null; outcome: 'APPROVED' | 'REJECTED' | null }>();
+    for (const i of await this.exports.itemsOf(tx, versionId)) {
+      const a = outcomes.get(i.id);
+      out.set(i.orderRef, { exportItemId: i.id, orderId: i.orderId, finalCod: i.finalCod, approvalItemId: a?.id ?? null, outcome: a?.outcome ?? null });
+    }
+    return out;
+  }
+
   /** RLS-scoped: another shop's version does not exist here (no existence leak through empty lists). */
   async versionExists(tx: Tx, versionId: string): Promise<boolean> {
     return (await this.exports.getVersion(tx, versionId)) !== undefined;

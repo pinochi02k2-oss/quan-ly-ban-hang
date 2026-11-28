@@ -14,8 +14,10 @@ const row: z.ZodType<CarrierResultRow> = z.object({
   versionId: z.string(),
   exportItemId: z.string(),
   orderId: z.string(),
-  shippingAccountId: z.string(),
-  carrierCode: z.enum(['GHN', 'GHTK']),
+  shippingAccountId: z.string().nullable(),
+  carrierCode: z.string(),
+  source: z.enum(['API', 'MANUAL_IMPORT']),
+  isSimulated: z.boolean(),
   clientOrderCode: z.string(),
   status: z.enum(['REQUESTING', 'SUCCEEDED', 'FAILED_RETRYABLE', 'FAILED_FINAL', 'UNKNOWN_NEEDS_RECONCILIATION', 'MANUAL_RECONCILIATION']),
   codSent: z.string(),
@@ -29,7 +31,7 @@ const row: z.ZodType<CarrierResultRow> = z.object({
   updatedAt: z.date(),
 });
 const SELECT = `SELECT id, approval_item_id AS "approvalItemId", decision_id AS "decisionId", version_id AS "versionId", export_item_id AS "exportItemId", order_id AS "orderId",
-  shipping_account_id AS "shippingAccountId", carrier_code AS "carrierCode", client_order_code AS "clientOrderCode", status, cod_sent::text AS "codSent",
+  shipping_account_id AS "shippingAccountId", carrier_code AS "carrierCode", source, is_simulated AS "isSimulated", client_order_code AS "clientOrderCode", status, cod_sent::text AS "codSent",
   cod_accepted::text AS "codAccepted", waybill, last_error_code AS "lastErrorCode", exception_code AS "exceptionCode", attempts,
   coalesce(lease_until > clock_timestamp(), false) AS "leaseActive", created_at AS "createdAt", updated_at AS "updatedAt" FROM carrier_batch_results`;
 
@@ -45,7 +47,7 @@ export class PgCarrierResultRepository extends CarrierResultRepository {
 
   async insertRequesting(
     tx: Tx,
-    r: Pick<CarrierResultRow, 'approvalItemId' | 'decisionId' | 'versionId' | 'exportItemId' | 'orderId' | 'shippingAccountId' | 'carrierCode' | 'clientOrderCode' | 'codSent'> & { tenantId: string; isSimulated: boolean; createdBy: string | null },
+    r: Pick<CarrierResultRow, 'approvalItemId' | 'decisionId' | 'versionId' | 'exportItemId' | 'orderId' | 'clientOrderCode' | 'codSent'> & { shippingAccountId: string; carrierCode: string; tenantId: string; isSimulated: boolean; createdBy: string | null },
   ): Promise<string> {
     const res = await queryOne(
       tx,
@@ -57,6 +59,26 @@ export class PgCarrierResultRepository extends CarrierResultRepository {
     );
     if (!res) throw new Error('carrier result insert returned no id');
     return res.id;
+  }
+
+  async insertImported(
+    tx: Tx,
+    r: Pick<CarrierResultRow, 'approvalItemId' | 'decisionId' | 'versionId' | 'exportItemId' | 'orderId' | 'carrierCode' | 'clientOrderCode' | 'codSent'> & { tenantId: string; waybill: string; codAccepted: string; exceptionCode: string | null; isSimulated: boolean; createdBy: string },
+  ): Promise<string> {
+    const res = await queryOne(
+      tx,
+      z.object({ id: z.string() }),
+      `INSERT INTO carrier_batch_results (tenant_id, approval_item_id, decision_id, version_id, export_item_id, order_id, shipping_account_id, carrier_code, client_order_code,
+                                          status, cod_sent, cod_accepted, waybill, exception_code, source, is_simulated, created_by)
+       VALUES ($1, $2, $3, $4, $5, $6, NULL, $7, $8, 'SUCCEEDED', $9::numeric, $10::numeric, $11, $12, 'MANUAL_IMPORT', $13, $14) RETURNING id`,
+      [r.tenantId, r.approvalItemId, r.decisionId, r.versionId, r.exportItemId, r.orderId, r.carrierCode, r.clientOrderCode, r.codSent, r.codAccepted, r.waybill, r.exceptionCode, r.isSimulated, r.createdBy],
+    );
+    if (!res) throw new Error('imported result insert returned no id');
+    return res.id;
+  }
+
+  async waybillInUse(tx: Tx, carrierCode: string, waybill: string): Promise<boolean> {
+    return (await queryOne(tx, z.object({ ok: z.boolean() }), 'SELECT EXISTS (SELECT 1 FROM carrier_batch_results WHERE carrier_code = $1 AND waybill = $2) AS ok', [carrierCode, waybill]))?.ok ?? false;
   }
 
   async restart(tx: Tx, id: string): Promise<void> {

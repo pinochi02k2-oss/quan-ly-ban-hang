@@ -21,7 +21,6 @@ export class CreateShipment {
     private readonly tx: TransactionRunner,
     private readonly results: CarrierResultRepository,
     private readonly shipments: ShipmentRepository,
-    private readonly accounts: ShippingAccountRepository,
     private readonly audit: AuditLog,
   ) {}
 
@@ -31,8 +30,6 @@ export class CreateShipment {
       if (!r || r.status !== 'SUCCEEDED' || !r.waybill || r.codAccepted === null) return undefined;
       const existing = await this.shipments.forResult(t, r.id);
       if (existing) return existing;
-      const account = await this.accounts.get(t, r.shippingAccountId);
-      if (!account) return undefined;
       const id = await this.shipments.insert(t, {
         tenantId: actor.tenantId,
         resultId: r.id,
@@ -43,7 +40,7 @@ export class CreateShipment {
         carrierCode: r.carrierCode,
         waybill: r.waybill,
         codAmount: r.codAccepted,
-        isSimulated: account.isSimulated,
+        isSimulated: r.isSimulated,
       });
       const s = id ? await this.shipments.get(t, id) : await this.shipments.forResult(t, r.id);
       if (!s) return undefined;
@@ -84,7 +81,7 @@ export class IngestTrackingEvents {
     return this.tx.inTenant(actor, async (t) => {
       const s = await this.shipments.get(t, shipmentId, true);
       if (!s) throw notFound();
-      const account = await this.accounts.get(t, s.shippingAccountId);
+      const account = s.shippingAccountId ? await this.accounts.get(t, s.shippingAccountId) : undefined;
       const adapter = account ? this.adapters.for(account) : undefined;
       if (!adapter) throw conflict('CARRIER_ADAPTER_UNAVAILABLE');
       const outcomes: Record<EventOutcome, number> = { APPLIED: 0, NO_CHANGE: 0, OUT_OF_ORDER: 0, INVALID_TRANSITION: 0, UNKNOWN_STATUS: 0 };
@@ -135,7 +132,7 @@ export class RefreshShipment {
     const { shipment, account } = await this.tx.inTenant(actor, async (t) => {
       const s = await this.shipments.get(t, shipmentId);
       if (!s) throw notFound();
-      return { shipment: s, account: await this.accounts.get(t, s.shippingAccountId) };
+      return { shipment: s, account: s.shippingAccountId ? await this.accounts.get(t, s.shippingAccountId) : undefined };
     });
     const adapter = account ? this.adapters.for(account) : undefined;
     if (!account || !adapter) throw conflict('CARRIER_ADAPTER_UNAVAILABLE');
