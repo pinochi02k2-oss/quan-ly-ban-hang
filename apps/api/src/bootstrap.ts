@@ -7,10 +7,17 @@ import { API_PREFIX } from './shared/interface/openapi';
 import { ProblemDetailsFilter } from './shared/interface/problem-details.filter';
 
 const REQUEST_ID = /^[A-Za-z0-9._-]{8,64}$/;
+/** The largest input is a 2 MB statement or carrier file sent as a JSON string (plus escaping). */
+export const BODY_LIMIT = '3mb';
 
 /** HTTP hardening, request IDs, structured logging, route prefix and error rendering — shared by main.ts and tests. */
 export function configureApp(app: INestApplication): INestApplication {
-  (app as NestExpressApplication).disable('x-powered-by');
+  const express = app as NestExpressApplication;
+  express.disable('x-powered-by');
+  // SR-05: Express accepts 100 kB of JSON by default, below the 2 MB statements and carrier files the API
+  // validates. The limit matches the largest accepted input; anything bigger is refused with 413.
+  express.useBodyParser('json', { limit: BODY_LIMIT });
+  express.useBodyParser('urlencoded', { limit: BODY_LIMIT, extended: false });
   app.useLogger(app.get(Logger));
   app.setGlobalPrefix(API_PREFIX, { exclude: ['health'] });
   app.use((req: Request & { id?: string }, res: Response, next: NextFunction) => {
@@ -20,6 +27,8 @@ export function configureApp(app: INestApplication): INestApplication {
     res.setHeader('X-Content-Type-Options', 'nosniff');
     res.setHeader('Referrer-Policy', 'no-referrer');
     res.setHeader('Cache-Control', 'no-store');
+    // SR-02: TLS terminates in front of the API in production; browsers must never fall back to HTTP.
+    if (process.env.NODE_ENV === 'production') res.setHeader('Strict-Transport-Security', 'max-age=31536000; includeSubDomains');
     next();
   });
   app.useGlobalFilters(new ProblemDetailsFilter());

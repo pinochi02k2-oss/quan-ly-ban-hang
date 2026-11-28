@@ -178,6 +178,7 @@ Also executed in Phase 5 (all ✅ CI #4): OPS-09 (assignment rules), OPS-10 (ope
 | SIM-01 | Production boot refuses simulators | ✅ CI #4 |
 | SIM-02 | DB rejects simulated rows in production | ✅ CI #4 |
 | SIM-03 | Exports show the simulated banner | P7 |
+| SR-01..05 (10.1) | Security review regressions: same-origin CSP (no eval in production); notes with contact data refused (never reach the audit); bodies up to the largest accepted input reach validation, larger ones get 413; hardening headers on every API response | P10 (10.1) |
 | BKP-01 | Restore drill: data and audit chain verify after restore | P10 |
 
 ## 3. Test data

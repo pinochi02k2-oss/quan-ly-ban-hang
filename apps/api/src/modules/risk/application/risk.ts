@@ -2,6 +2,7 @@ import { randomUUID } from 'node:crypto';
 import { Injectable } from '@nestjs/common';
 import type { AuthContext } from '../../../shared/domain/auth-context';
 import { invalid, notFound } from '../../../shared/application/errors';
+import { containsContactData } from '../../../shared/domain/contact-data';
 import { TransactionRunner, type Tx } from '../../../shared/application/transaction';
 import { AuditLog } from '../../audit/application/audit-log.port';
 import { CustomerRepository } from '../../customers/application/ports';
@@ -102,6 +103,7 @@ export class RecordUnreachable {
   ) {}
 
   execute(auth: AuthContext, customerId: string, p: { orderId: string | null; reason: string }): Promise<{ id: string }> {
+    if (containsContactData(p.reason)) throw invalid('CONTACT_DATA_IN_NOTE');
     return this.tx.inTenant(auth, async (t) => {
       if (!(await this.customers.getCustomer(t, customerId))) throw notFound();
       if (p.orderId && (await this.repo.orderCustomer(t, p.orderId)) !== customerId) throw invalid('ORDER_NOT_OF_CUSTOMER', { orderId: p.orderId });

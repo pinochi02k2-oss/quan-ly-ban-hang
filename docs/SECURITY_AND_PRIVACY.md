@@ -66,6 +66,8 @@ Hash chain per tenant (Phase 0). Covered actions:
 
 Periodic head-hash anchoring to external write-once storage is planned for Phase 10.
 
+**Phase 10.1 internal review:** [SECURITY_REVIEW.md](phase-10/SECURITY_REVIEW.md) (0 critical/high; CSP and HSTS added; free-text notes with contact data refused; explicit body limit).
+
 ## 4. Vietnamese legal considerations (questions for counsel)
 - **Law 91/2025/QH15 on Personal Data Protection + Decree 356/2025/NĐ-CP** (effective 2026-01-01):
   - who is controller and who is processor: shop = controller of buyer data; platform = processor, and controller for its own staff/operator data;

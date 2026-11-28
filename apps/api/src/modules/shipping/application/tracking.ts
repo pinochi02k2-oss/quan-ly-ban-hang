@@ -1,6 +1,7 @@
 import { Injectable } from '@nestjs/common';
 import type { AuthContext } from '../../../shared/domain/auth-context';
-import { conflict, notFound } from '../../../shared/application/errors';
+import { conflict, notFound, invalid } from '../../../shared/application/errors';
+import { containsContactData } from '../../../shared/domain/contact-data';
 import { TransactionRunner } from '../../../shared/application/transaction';
 import { AuditLog } from '../../audit/application/audit-log.port';
 import { SubmissionGate } from '../../exports/application/submission-gate';
@@ -238,6 +239,7 @@ export class ResolveShipmentException {
   ) {}
 
   execute(auth: AuthContext, id: string, resolution: string): Promise<ShipmentExceptionRow> {
+    if (containsContactData(resolution)) throw invalid('CONTACT_DATA_IN_NOTE');
     return this.tx.inTenant(auth, async (t) => {
       const x = await this.shipments.getException(t, id, true);
       if (!x) throw notFound();

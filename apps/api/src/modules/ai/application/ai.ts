@@ -1,7 +1,8 @@
 import { createHash } from 'node:crypto';
 import { Injectable } from '@nestjs/common';
 import type { AuthContext } from '../../../shared/domain/auth-context';
-import { conflict, notFound } from '../../../shared/application/errors';
+import { conflict, invalid, notFound } from '../../../shared/application/errors';
+import { containsContactData } from '../../../shared/domain/contact-data';
 import { TransactionRunner, type Tx } from '../../../shared/application/transaction';
 import { Outbox } from '../../outbox/application/outbox.port';
 import { PolicyReader } from '../../policies/application/policies';
@@ -111,6 +112,7 @@ export class AiReviewQueue {
   }
 
   decide(auth: AuthContext, id: string, p: { decision: 'ACCEPT' | 'REJECT'; note: string | null }): Promise<AiReviewRow> {
+    if (p.note && containsContactData(p.note)) throw invalid('CONTACT_DATA_IN_NOTE');
     return this.tx.inTenant(auth, async (t) => {
       const r = await this.repo.getReview(t, id, true);
       if (!r) throw notFound();

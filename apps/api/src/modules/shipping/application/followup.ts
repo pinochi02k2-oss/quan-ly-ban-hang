@@ -1,6 +1,7 @@
 import { Injectable } from '@nestjs/common';
 import type { AuthContext } from '../../../shared/domain/auth-context';
-import { conflict, notFound } from '../../../shared/application/errors';
+import { conflict, invalid, notFound } from '../../../shared/application/errors';
+import { containsContactData } from '../../../shared/domain/contact-data';
 import { TransactionRunner, type Tx } from '../../../shared/application/transaction';
 import { AuditLog } from '../../audit/application/audit-log.port';
 import { Outbox } from '../../outbox/application/outbox.port';
@@ -214,6 +215,7 @@ export class ResolveFollowUp {
   ) {}
 
   execute(auth: AuthContext, id: string, note: string): Promise<FollowUpRow> {
+    if (containsContactData(note)) throw invalid('CONTACT_DATA_IN_NOTE');
     return this.tx.inTenant(auth, async (t) => {
       const f = await this.repo.get(t, id, true);
       if (!f) throw notFound();
