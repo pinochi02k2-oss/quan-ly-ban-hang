@@ -160,8 +160,8 @@ Status: ✅ exists (Phase 0) · 🔁 rename (ADR-004) · 🆕 to create (phase n
 | Table | RLS | Key columns / constraints | Status |
 |---|---|---|---|
 | followup_policies / followup_tasks / followup_attempts | T (attempts **AO**) | trigger status, wait durations, level 1–3, stop reason; UNIQUE active task per shipment | 🆕 P9 |
-| message_templates | T | channel, locale, body, variables, approved_by | 🆕 P9 |
-| conversations / messages | T | channel, direction, status, ai_drafted, approved_by | 🆕 P9 |
+| message_templates | T | key, version, locale, purpose, risk (marketing never LOW), body, variables, status (one ACTIVE per key); immutable per version | ✅ 9.3 |
+| messages | T | customer, order, template, purpose, contact_channel, delivery (CLIPBOARD/SIMULATED), body_enc (PII), ai_drafted, status DRAFT→SENT/REFUSED/CANCELLED, sent_by XOR sent_automatically, never automatic when AI-drafted; immutable, final once decided | ✅ 9.3 (outbound only; conversations later) |
 | notifications | T | recipient_user_id, kind, title, body, link, entity_type/id, source_event_id; UNIQUE(tenant, source_event_id, recipient); guard: only read_at, once | ✅ 0025 |
 | ai_requests | T **AO** | task, provider, model, prompt_version, input_sha256 (never the text), output_sha256, pii_masked, confidence, outcome, latency, tokens, subject, is_simulated (guarded) | ✅ 0032 |
 | ai_review_items | T | request_id UNIQUE, task, subject, proposal (immutable), confidence, reason (LOW_CONFIDENCE / INVALID_OUTPUT), status OPEN→ACCEPTED/REJECTED once; an INVALID_OUTPUT can never be ACCEPTED (CHECK) | ✅ 0032 |

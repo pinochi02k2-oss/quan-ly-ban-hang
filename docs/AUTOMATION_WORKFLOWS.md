@@ -98,6 +98,36 @@ stop immediately (and cancel all pending timers) when: DELIVERED | CANCELLED | R
 ## 7. Customer messaging
 Templates are per tenant and per locale. AI may draft. Sending requires a human, unless the tenant enables auto-send for a specific low-risk template (order confirmation, payment instructions). Consent and platform policy are checked on every send.
 
+**Built in 9.3:**
+- **Templates:**
+  - versioned per key: a new version archives the old one and a version is never changed (DB trigger);
+  - locale `vi`;
+  - purpose ORDER_UPDATES or MARKETING; risk LOW or NORMAL. Marketing is never LOW (CHECK);
+  - variables: `{{ten_khach}}`, `{{ma_don}}`, `{{tien_cod}}` and `{{ten_shop}}`. Any other variable is refused (`UNKNOWN_VARIABLE`);
+  - only `tenant.settings_manage` creates templates.
+- **Draft** (`messaging.send`):
+  - rendered from the customer and the order. `tien_cod` is the calculator's `finalCod`, never recomputed;
+  - a missing value is refused (`MISSING_VALUE`), and so is an order of another customer;
+  - the text is personal data: sealed as PII field `message.body`.
+- **AI rewording** (optional, `reword: true`):
+  - the AI receives the template text with its `{{variables}}`, never customer data;
+  - a draft that adds or drops a variable, or no usable answer, falls back to the template as written (`aiFallback`);
+  - an AI draft is only ever sent by a person.
+- **Send:**
+  - consent is checked at the moment of sending: the latest record for (purpose, contact channel) must be GRANTED;
+  - otherwise the message is REFUSED with `NO_CONSENT` or `CONSENT_WITHDRAWN`. The refusal is recorded and audited, not thrown away;
+  - delivery CLIPBOARD returns the text for the person to paste into their own app. SIMULATED delivers to the simulator (`isSimulated`, refused in production);
+  - no real channel is connected;
+  - `message.sent` goes to the outbox.
+- **Automatic send** (`AutoSendMessage`, system actor `system:messaging`) only when all hold:
+  - the owner listed the template in the approved `messaging` policy (`autoSendTemplates`, empty by default);
+  - the template is LOW-risk ORDER_UPDATES;
+  - the text is the template as written. AI-drafted is impossible: DB CHECK;
+  - an automatic channel is bound (only the simulator today);
+  - consent stands at that moment.
+
+  Nothing triggers it yet: the shipper follow-up (9.5) is its first caller.
+
 ## 8. Notifications (directive §16)
 | Event | Default recipients |
 |---|---|

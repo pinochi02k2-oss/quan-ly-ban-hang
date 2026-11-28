@@ -1,7 +1,11 @@
-import { randomBytes } from 'node:crypto';
-import type pg from 'pg';
-import type { TenantEntityKind } from '../../src/shared/interface/decorators';
-import { addMember, createUser, provisionTenant } from '../../src/modules/tenancy/infrastructure/provisioning';
+import { randomBytes } from "node:crypto";
+import type pg from "pg";
+import type { TenantEntityKind } from "../../src/shared/interface/decorators";
+import {
+  addMember,
+  createUser,
+  provisionTenant,
+} from "../../src/modules/tenancy/infrastructure/provisioning";
 
 export interface TestUser {
   id: string;
@@ -28,22 +32,51 @@ export interface World {
   bIdentifiers: string[];
 }
 
-async function makeUser(admin: pg.Pool, name: string, sfx: string): Promise<Omit<TestUser, 'membershipId'>> {
+async function makeUser(
+  admin: pg.Pool,
+  name: string,
+  sfx: string,
+): Promise<Omit<TestUser, "membershipId">> {
   const email = `${name}.${sfx}@example.test`;
-  const password = `Pw-${randomBytes(9).toString('base64url')}`;
-  const id = await createUser(admin, { email, displayName: `${name} ${sfx}`, password });
+  const password = `Pw-${randomBytes(9).toString("base64url")}`;
+  const id = await createUser(admin, {
+    email,
+    displayName: `${name} ${sfx}`,
+    password,
+  });
   return { id, email, password };
 }
 
-async function makeTenant(admin: pg.Pool, prefix: string, sfx: string): Promise<TestTenant> {
+async function makeTenant(
+  admin: pg.Pool,
+  prefix: string,
+  sfx: string,
+): Promise<TestTenant> {
   const slug = `${prefix}-${sfx}`;
   const ownerU = await makeUser(admin, `owner-${prefix}`, sfx);
-  const id = await provisionTenant(admin, { slug, name: `Tenant ${slug}`, ownerUserId: ownerU.id });
-  const ownerMid = (await admin.query('SELECT id FROM tenant_members WHERE tenant_id = $1 AND user_id = $2', [id, ownerU.id])).rows[0].id;
+  const id = await provisionTenant(admin, {
+    slug,
+    name: `Tenant ${slug}`,
+    ownerUserId: ownerU.id,
+  });
+  const ownerMid = (
+    await admin.query(
+      "SELECT id FROM tenant_members WHERE tenant_id = $1 AND user_id = $2",
+      [id, ownerU.id],
+    )
+  ).rows[0].id;
   const staffU = await makeUser(admin, `staff-${prefix}`, sfx);
-  const staffMid = await addMember(admin, { tenantId: id, userId: staffU.id, roleCodes: ['order_staff'] });
+  const staffMid = await addMember(admin, {
+    tenantId: id,
+    userId: staffU.id,
+    roleCodes: ["order_staff"],
+  });
   const adminU = await makeUser(admin, `admin-${prefix}`, sfx);
-  const adminMid = await addMember(admin, { tenantId: id, userId: adminU.id, roleCodes: ['shop_admin'] });
+  const adminMid = await addMember(admin, {
+    tenantId: id,
+    userId: adminU.id,
+    roleCodes: ["shop_admin"],
+  });
   return {
     id,
     slug,
@@ -53,11 +86,19 @@ async function makeTenant(admin: pg.Pool, prefix: string, sfx: string): Promise<
   };
 }
 
-export async function createWorld(admin: pg.Pool, label: string): Promise<World> {
-  const sfx = `${label}-${randomBytes(3).toString('hex')}`;
-  const a = await makeTenant(admin, 'a', sfx);
-  const b = await makeTenant(admin, 'b', sfx);
-  const bRoles = (await admin.query<{ id: string }>('SELECT id FROM roles WHERE tenant_id = $1', [b.id])).rows.map((r) => r.id);
+export async function createWorld(
+  admin: pg.Pool,
+  label: string,
+): Promise<World> {
+  const sfx = `${label}-${randomBytes(3).toString("hex")}`;
+  const a = await makeTenant(admin, "a", sfx);
+  const b = await makeTenant(admin, "b", sfx);
+  const bRoles = (
+    await admin.query<{ id: string }>(
+      "SELECT id FROM roles WHERE tenant_id = $1",
+      [b.id],
+    )
+  ).rows.map((r) => r.id);
   const bAuthorization = (
     await admin.query<{ id: string }>(
       `INSERT INTO service_authorizations (tenant_id, scopes, valid_until, terms_version, granted_by)
@@ -65,11 +106,24 @@ export async function createWorld(admin: pg.Pool, label: string): Promise<World>
       [b.id, b.owner.id],
     )
   ).rows[0]!.id;
-  const bProduct = (await admin.query<{ id: string }>("INSERT INTO products (tenant_id, name) VALUES ($1, 'B secret product') RETURNING id", [b.id])).rows[0]!.id;
-  const bVariant = (
-    await admin.query<{ id: string }>("INSERT INTO product_variants (tenant_id, product_id, sku, price) VALUES ($1, $2, $3, 99000) RETURNING id", [b.id, bProduct, `B-${sfx}`])
+  const bProduct = (
+    await admin.query<{ id: string }>(
+      "INSERT INTO products (tenant_id, name) VALUES ($1, 'B secret product') RETURNING id",
+      [b.id],
+    )
   ).rows[0]!.id;
-  const bCustomer = (await admin.query<{ id: string }>("INSERT INTO customers (tenant_id, display_name) VALUES ($1, 'B secret customer') RETURNING id", [b.id])).rows[0]!.id;
+  const bVariant = (
+    await admin.query<{ id: string }>(
+      "INSERT INTO product_variants (tenant_id, product_id, sku, price) VALUES ($1, $2, $3, 99000) RETURNING id",
+      [b.id, bProduct, `B-${sfx}`],
+    )
+  ).rows[0]!.id;
+  const bCustomer = (
+    await admin.query<{ id: string }>(
+      "INSERT INTO customers (tenant_id, display_name) VALUES ($1, 'B secret customer') RETURNING id",
+      [b.id],
+    )
+  ).rows[0]!.id;
   const bAddress = (
     await admin.query<{ id: string }>(
       `INSERT INTO customer_addresses (tenant_id, customer_id, recipient_name, phone_enc, phone_hmac, province_code, ward_code, line_enc)
@@ -78,7 +132,10 @@ export async function createWorld(admin: pg.Pool, label: string): Promise<World>
     )
   ).rows[0]!.id;
   const bOrder = (
-    await admin.query<{ id: string }>("INSERT INTO orders (tenant_id, customer_id, source, notes) VALUES ($1, $2, 'MANUAL', 'B secret order') RETURNING id", [b.id, bCustomer])
+    await admin.query<{ id: string }>(
+      "INSERT INTO orders (tenant_id, customer_id, source, notes) VALUES ($1, $2, 'MANUAL', 'B secret order') RETURNING id",
+      [b.id, bCustomer],
+    )
   ).rows[0]!.id;
   const bOrderItem = (
     await admin.query<{ id: string }>(
@@ -99,7 +156,10 @@ export async function createWorld(admin: pg.Pool, label: string): Promise<World>
     )
   ).rows[0]!.id;
   const bLive = (
-    await admin.query<{ id: string }>("INSERT INTO livestreams (tenant_id, social_account_id, title) VALUES ($1, $2, 'B secret live') RETURNING id", [b.id, bSocial])
+    await admin.query<{ id: string }>(
+      "INSERT INTO livestreams (tenant_id, social_account_id, title) VALUES ($1, $2, 'B secret live') RETURNING id",
+      [b.id, bSocial],
+    )
   ).rows[0]!.id;
   const bComment = (
     await admin.query<{ id: string }>(
@@ -108,7 +168,10 @@ export async function createWorld(admin: pg.Pool, label: string): Promise<World>
     )
   ).rows[0]!.id;
   const bReview = (
-    await admin.query<{ id: string }>("INSERT INTO review_queue_items (tenant_id, kind, comment_id, reasons) VALUES ($1, 'COMMENT_PARSE', $2, '{UNKNOWN_CODE}') RETURNING id", [b.id, bComment])
+    await admin.query<{ id: string }>(
+      "INSERT INTO review_queue_items (tenant_id, kind, comment_id, reasons) VALUES ($1, 'COMMENT_PARSE', $2, '{UNKNOWN_CODE}') RETURNING id",
+      [b.id, bComment],
+    )
   ).rows[0]!.id;
   const bRun = (
     await admin.query<{ id: string }>(
@@ -129,9 +192,17 @@ export async function createWorld(admin: pg.Pool, label: string): Promise<World>
     )
   ).rows[0]!.id;
   const bRunRow = (
-    await admin.query<{ id: string }>("INSERT INTO consolidation_runs (tenant_id, livestream_id, run_no, trigger, status, completed_at) VALUES ($1, $2, 1, 'MANUAL', 'COMPLETED', now()) RETURNING id", [b.id, bLive])
+    await admin.query<{ id: string }>(
+      "INSERT INTO consolidation_runs (tenant_id, livestream_id, run_no, trigger, status, completed_at) VALUES ($1, $2, 1, 'MANUAL', 'COMPLETED', now()) RETURNING id",
+      [b.id, bLive],
+    )
   ).rows[0]!.id;
-  const bBatch = (await admin.query<{ id: string }>('INSERT INTO order_export_batches (tenant_id, livestream_id, run_id) VALUES ($1, $2, $3) RETURNING id', [b.id, bLive, bRunRow])).rows[0]!.id;
+  const bBatch = (
+    await admin.query<{ id: string }>(
+      "INSERT INTO order_export_batches (tenant_id, livestream_id, run_id) VALUES ($1, $2, $3) RETURNING id",
+      [b.id, bLive, bRunRow],
+    )
+  ).rows[0]!.id;
   const bVersion = (
     await admin.query<{ id: string }>(
       "INSERT INTO order_export_versions (tenant_id, batch_id, version_no, content_hash, calc_version, order_count, order_ids) VALUES ($1, $2, 1, repeat('c', 64), 'FIN-1', 0, '{}') RETURNING id",
@@ -139,7 +210,10 @@ export async function createWorld(admin: pg.Pool, label: string): Promise<World>
     )
   ).rows[0]!.id;
   const bKey = `t/${b.id}/exports/${bBatch}/${bVersion}/shop-summary.xlsx`;
-  await admin.query("INSERT INTO stored_files (tenant_id, storage_key, content, sha256, byte_size) VALUES ($1, $2, 'B secret file', repeat('d', 64), 13)", [b.id, bKey]);
+  await admin.query(
+    "INSERT INTO stored_files (tenant_id, storage_key, content, sha256, byte_size) VALUES ($1, $2, 'B secret file', repeat('d', 64), 13)",
+    [b.id, bKey],
+  );
   const bFile = (
     await admin.query<{ id: string }>(
       "INSERT INTO export_files (tenant_id, version_id, kind, storage_key, sha256, byte_size, row_count) VALUES ($1, $2, 'SHOP_SUMMARY', $3, repeat('d', 64), 13, 0) RETURNING id",
@@ -159,28 +233,58 @@ export async function createWorld(admin: pg.Pool, label: string): Promise<World>
     )
   ).rows[0]!.id;
   // A minimal approved-and-shipped chain for tenant B, built through the guarded path (every trigger on).
-  await admin.query('UPDATE order_export_batches SET current_version_id = $2 WHERE id = $1', [bBatch, bVersion]);
+  await admin.query(
+    "UPDATE order_export_batches SET current_version_id = $2 WHERE id = $1",
+    [bBatch, bVersion],
+  );
   const bExportItem = (
     await admin.query<{ id: string }>(
       "INSERT INTO order_export_items (tenant_id, version_id, position, order_id, order_version, order_ref, merchandise_total, verified_deposits, net_verified_paid, outstanding_merchandise, final_cod, payment_status, blocks_submission, calc_version, address_result, exception_codes, reason_codes, row_enc, item_hash) VALUES ($1, $2, 1, $3, 1, 'B-REF', 0, 0, 0, 0, 0, 'UNPAID', false, 'FIN-1', 'VALID', '{}', '{}', 'v1.x', repeat('e', 64)) RETURNING id",
       [b.id, bVersion, bOrder],
     )
   ).rows[0]!.id;
-  await admin.query("UPDATE order_export_versions SET status = 'PENDING_APPROVAL' WHERE id = $1", [bVersion]);
-  const bRequest = (await admin.query<{ id: string }>('INSERT INTO order_approval_requests (tenant_id, batch_id, version_id) VALUES ($1, $2, $3) RETURNING id', [b.id, bBatch, bVersion])).rows[0]!.id;
+  await admin.query(
+    "UPDATE order_export_versions SET status = 'PENDING_APPROVAL' WHERE id = $1",
+    [bVersion],
+  );
+  const bRequest = (
+    await admin.query<{ id: string }>(
+      "INSERT INTO order_approval_requests (tenant_id, batch_id, version_id) VALUES ($1, $2, $3) RETURNING id",
+      [b.id, bBatch, bVersion],
+    )
+  ).rows[0]!.id;
   const bDecision = (
     await admin.query<{ id: string }>(
       "INSERT INTO approval_decisions (tenant_id, request_id, export_batch_id, export_version_id, version_no, decision, resulting_status, approved_by, actor_kind, sod_waived, content_hash_seen, financial_snapshot, idempotency_key) VALUES ($1, $2, $3, $4, 1, 'APPROVE_ALL', 'APPROVED', $5, 'shop_user', false, repeat('c', 64), '{}', 'b-key') RETURNING id",
       [b.id, bRequest, bBatch, bVersion, b.owner.id],
     )
   ).rows[0]!.id;
-  const bApprovalItem = (await admin.query<{ id: string }>("INSERT INTO approval_items (tenant_id, decision_id, version_id, export_item_id, order_id, outcome) VALUES ($1, $2, $3, $4, $5, 'APPROVED') RETURNING id", [b.id, bDecision, bVersion, bExportItem, bOrder])).rows[0]!.id;
-  await admin.query("UPDATE order_approval_requests SET status = 'DECIDED', closed_at = now() WHERE id = $1", [bRequest]);
-  await admin.query("UPDATE order_export_versions SET status = 'APPROVED' WHERE id = $1", [bVersion]);
+  const bApprovalItem = (
+    await admin.query<{ id: string }>(
+      "INSERT INTO approval_items (tenant_id, decision_id, version_id, export_item_id, order_id, outcome) VALUES ($1, $2, $3, $4, $5, 'APPROVED') RETURNING id",
+      [b.id, bDecision, bVersion, bExportItem, bOrder],
+    )
+  ).rows[0]!.id;
+  await admin.query(
+    "UPDATE order_approval_requests SET status = 'DECIDED', closed_at = now() WHERE id = $1",
+    [bRequest],
+  );
+  await admin.query(
+    "UPDATE order_export_versions SET status = 'APPROVED' WHERE id = $1",
+    [bVersion],
+  );
   const bResult = (
     await admin.query<{ id: string }>(
       "INSERT INTO carrier_batch_results (tenant_id, approval_item_id, decision_id, version_id, export_item_id, order_id, shipping_account_id, carrier_code, client_order_code, status, cod_sent, cod_accepted, waybill, is_simulated) VALUES ($1, $2, $3, $4, $5, $6, $7, 'GHN', 'LSC-B', 'SUCCEEDED', 0, 0, 'SIMGHNB000000001', true) RETURNING id",
-      [b.id, bApprovalItem, bDecision, bVersion, bExportItem, bOrder, bShipping],
+      [
+        b.id,
+        bApprovalItem,
+        bDecision,
+        bVersion,
+        bExportItem,
+        bOrder,
+        bShipping,
+      ],
     )
   ).rows[0]!.id;
   const bShipment = (
@@ -190,10 +294,16 @@ export async function createWorld(admin: pg.Pool, label: string): Promise<World>
     )
   ).rows[0]!.id;
   const bShipmentException = (
-    await admin.query<{ id: string }>("INSERT INTO shipment_exceptions (tenant_id, shipment_id, kind, detail, dedupe_key) VALUES ($1, $2, 'UNKNOWN_CARRIER_STATUS', $3::jsonb, 'b') RETURNING id", [b.id, bShipment, JSON.stringify({ raw: 'B secret status' })])
+    await admin.query<{ id: string }>(
+      "INSERT INTO shipment_exceptions (tenant_id, shipment_id, kind, detail, dedupe_key) VALUES ($1, $2, 'UNKNOWN_CARRIER_STATUS', $3::jsonb, 'b') RETURNING id",
+      [b.id, bShipment, JSON.stringify({ raw: "B secret status" })],
+    )
   ).rows[0]!.id;
-  const bRemitKey = `t/${b.id}/cod-remittances/${'f'.repeat(64)}.csv`;
-  await admin.query("INSERT INTO stored_files (tenant_id, storage_key, content, sha256, byte_size) VALUES ($1, $2, 'B secret remit', repeat('f', 64), 14)", [b.id, bRemitKey]);
+  const bRemitKey = `t/${b.id}/cod-remittances/${"f".repeat(64)}.csv`;
+  await admin.query(
+    "INSERT INTO stored_files (tenant_id, storage_key, content, sha256, byte_size) VALUES ($1, $2, 'B secret remit', repeat('f', 64), 14)",
+    [b.id, bRemitKey],
+  );
   const bRemittance = (
     await admin.query<{ id: string }>(
       "INSERT INTO cod_remittance_runs (tenant_id, carrier_code, format, filename, file_sha256, storage_key, line_count, matched_count, difference_count, review_count, total_collected, total_fees, total_net, uploaded_by) VALUES ($1, 'GHN', 'GENERIC_CSV', 'b-secret-remit.csv', repeat('f', 64), $2, 0, 0, 0, 0, 0, 0, 0, $3) RETURNING id",
@@ -209,14 +319,101 @@ export async function createWorld(admin: pg.Pool, label: string): Promise<World>
   const bAiReview = (
     await admin.query<{ id: string }>(
       "INSERT INTO ai_review_items (tenant_id, request_id, task, subject_type, subject_id, proposal, confidence, reason) VALUES ($1, $2, 'extractOrderIntent', 'live_comment', gen_random_uuid(), $3::jsonb, 0.7, 'LOW_CONFIDENCE') RETURNING id",
-      [b.id, bAiRequest, JSON.stringify({ note: 'B secret proposal' })],
+      [b.id, bAiRequest, JSON.stringify({ note: "B secret proposal" })],
+    )
+  ).rows[0]!.id;
+  const bTemplate = (
+    await admin.query<{ id: string }>(
+      "INSERT INTO message_templates (tenant_id, key, version, purpose, risk, body, variables, created_by) VALUES ($1, 'b_secret', 1, 'ORDER_UPDATES', 'LOW', 'B secret template', '{}', $2) RETURNING id",
+      [b.id, b.owner.id],
+    )
+  ).rows[0]!.id;
+  const bMessage = (
+    await admin.query<{ id: string }>(
+      "INSERT INTO messages (tenant_id, customer_id, template_id, purpose, contact_channel, delivery, body_enc, drafted_by, is_simulated) VALUES ($1, $2, $3, 'ORDER_UPDATES', 'ZALO', 'CLIPBOARD', 'v1.bsecret', $4, false) RETURNING id",
+      [b.id, bCustomer, bTemplate, b.owner.id],
     )
   ).rows[0]!.id;
   const bUsers = [b.owner, b.staff, b.admin];
   return {
     a,
     b,
-    bEntities: { membership: bUsers.map((u) => u.membershipId), role: bRoles, service_authorization: [bAuthorization], product: [bProduct], variant: [bVariant], customer: [bCustomer], address: [bAddress], order: [bOrder], order_item: [bOrderItem], payment: [bPayment], social_account: [bSocial], livestream: [bLive], review_item: [bReview], reconciliation_run: [bRun], reconciliation_item: [bRecItem], policy_version: [bPolicy], export_batch: [bBatch], export_version: [bVersion], export_file: [bFile], notification: [bNotification], shipping_account: [bShipping], shipment: [bShipment], shipment_exception: [bShipmentException], cod_remittance: [bRemittance], ai_review: [bAiReview] },
-    bIdentifiers: [b.id, b.slug, ...bUsers.flatMap((u) => [u.id, u.email, u.membershipId]), ...bRoles, bAuthorization, bProduct, bVariant, 'B secret product', bCustomer, bAddress, 'B secret customer', bOrder, bOrderItem, 'B secret order', bPayment, bSocial, 'B secret page', bLive, 'B secret live', bReview, 'B secret comment', 'B secret author', bRun, bRecItem, 'B secret transfer', 'b-secret.csv', bPolicy, 'B secret policy', bBatch, bVersion, bFile, 'B secret file', bNotification, 'B secret notice', bShipping, 'B secret shipping', bShipment, 'SIMGHNB000000001', bShipmentException, 'B secret status', bRemittance, 'b-secret-remit.csv', bAiReview, 'B secret proposal'],
+    bEntities: {
+      membership: bUsers.map((u) => u.membershipId),
+      role: bRoles,
+      service_authorization: [bAuthorization],
+      product: [bProduct],
+      variant: [bVariant],
+      customer: [bCustomer],
+      address: [bAddress],
+      order: [bOrder],
+      order_item: [bOrderItem],
+      payment: [bPayment],
+      social_account: [bSocial],
+      livestream: [bLive],
+      review_item: [bReview],
+      reconciliation_run: [bRun],
+      reconciliation_item: [bRecItem],
+      policy_version: [bPolicy],
+      export_batch: [bBatch],
+      export_version: [bVersion],
+      export_file: [bFile],
+      notification: [bNotification],
+      shipping_account: [bShipping],
+      shipment: [bShipment],
+      shipment_exception: [bShipmentException],
+      cod_remittance: [bRemittance],
+      ai_review: [bAiReview],
+      message: [bMessage],
+    },
+    bIdentifiers: [
+      b.id,
+      b.slug,
+      ...bUsers.flatMap((u) => [u.id, u.email, u.membershipId]),
+      ...bRoles,
+      bAuthorization,
+      bProduct,
+      bVariant,
+      "B secret product",
+      bCustomer,
+      bAddress,
+      "B secret customer",
+      bOrder,
+      bOrderItem,
+      "B secret order",
+      bPayment,
+      bSocial,
+      "B secret page",
+      bLive,
+      "B secret live",
+      bReview,
+      "B secret comment",
+      "B secret author",
+      bRun,
+      bRecItem,
+      "B secret transfer",
+      "b-secret.csv",
+      bPolicy,
+      "B secret policy",
+      bBatch,
+      bVersion,
+      bFile,
+      "B secret file",
+      bNotification,
+      "B secret notice",
+      bShipping,
+      "B secret shipping",
+      bShipment,
+      "SIMGHNB000000001",
+      bShipmentException,
+      "B secret status",
+      bRemittance,
+      "b-secret-remit.csv",
+      bAiReview,
+      "B secret proposal",
+      bTemplate,
+      bMessage,
+      "B secret template",
+    ],
   };
 }

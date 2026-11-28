@@ -155,6 +155,11 @@ Also executed in Phase 5 (all ✅ CI #4): OPS-09 (assignment rules), OPS-10 (ope
 | AI-02..06 (9.1) | The AI module cannot reach money/approval/shipping/audit (dependency rule + source scan); thresholds auto-accept / review / reject, nonsense confidence reviewed; strict output schema, an invalid output is reviewed and can only be rejected (use case + CHECK); no provider → rules; masking of phones, e-mails, account numbers and names, the provider sees only masked text, the log keeps hashes only; thresholds from the owner-approved policy | P9 (9.1) |
 | AI-01, AI-03/05 in the pipeline (9.2) | A comment saying it was paid becomes at most an order line: payment status UNPAID, no ledger row; a proposal carrying payment fields is rejected by its schema; no provider → unchanged review; a confident proposal → line via the rule parser and catalogue, audited as system:ai, the commenter's name never sent; low confidence waits, a person accepts and the line is added as that person, idempotently; "not an order" → NO_INTENT; an unknown code → review, never guessed | P9 (9.2) |
 | AI-01 | "Paid" message/screenshot doesn't change payment status | P9 |
+| MSG-01 (9.3) | Templates use known variables only; rendering fills every one or refuses; COD text comes from the calculator's decimal string; versions are immutable; marketing is never low-risk | P9 (9.3) |
+| MSG-02 (9.3) | Consent: the latest record per purpose and channel wins; none = no | P9 (9.3) |
+| MSG-03 (9.3) | A send without consent (or after withdrawal, or on another channel) is REFUSED and recorded; with consent a person sends (clipboard text / simulated delivery, outbox event); a decided message is final; the text is stored sealed | P9 (9.3) |
+| MSG-04 (9.3) | AI rewording sees the template only (no name, phone, amounts); a draft changing the variables falls back; an AI draft can never be sent automatically (DB CHECK) | P9 (9.3) |
+| FR-MSG-3 (9.3) | Automatic send only for an owner-allowed LOW-risk template on an automatic channel, consent checked; audited as system:messaging | P9 (9.3) |
 | AI-02 | AI cannot approve | P9 |
 | AI-03 | Low confidence → review | P9 |
 | AI-04 | Schema-invalid output rejected | P9 |
