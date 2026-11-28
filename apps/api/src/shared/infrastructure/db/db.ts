@@ -46,6 +46,13 @@ export class Db extends TransactionRunner implements OnModuleDestroy {
   private async transaction<T>(fn: (tx: Tx) => Promise<T>, init?: (client: PoolClient) => Promise<void>): Promise<T> {
     const client = await this.pool.connect();
     let broken: Error | undefined;
+    // FAIL-01: while checked out, a client whose connection dies emits 'error' (the pool only listens to idle
+    // clients). Unhandled, that crashes the process; here it marks the client broken, the pending query fails
+    // and the transaction is retried by its caller (the outbox redelivers).
+    const onError = (e: Error) => {
+      broken = e;
+    };
+    client.on('error', onError);
     try {
       await client.query('BEGIN');
       if (init) await init(client);
@@ -59,6 +66,7 @@ export class Db extends TransactionRunner implements OnModuleDestroy {
       });
       throw err;
     } finally {
+      client.removeListener('error', onError);
       client.release(broken);
     }
   }
