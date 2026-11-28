@@ -65,12 +65,12 @@ function apiClient(agent: Agent): ApiClient {
 }
 
 export async function createHarness(
-  opts: { controllers?: Type[]; providers?: Provider[]; logDestination?: DestinationStream; logLevel?: string } = {},
+  opts: { controllers?: Type[]; providers?: Provider[]; logDestination?: DestinationStream; logLevel?: string; databaseUrl?: string } = {},
 ): Promise<Harness> {
   const clock = new TestClock();
   const moduleRef = await Test.createTestingModule({
     imports: [
-      AppModule.register(opts.logLevel ? { ...testConfig(), LOG_LEVEL: opts.logLevel as AppConfig['LOG_LEVEL'] } : testConfig(), {
+      AppModule.register({ ...testConfig(), ...(opts.logLevel ? { LOG_LEVEL: opts.logLevel as AppConfig['LOG_LEVEL'] } : {}), ...(opts.databaseUrl ? { DATABASE_URL: opts.databaseUrl } : {}) }, {
         clock: clock.now,
         logDestination: opts.logDestination,
       }),

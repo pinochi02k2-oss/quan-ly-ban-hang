@@ -54,6 +54,13 @@ Current state: `.github/workflows/ci.yml` exists but has **never run**, because 
 - Targets: **RPO ≤ 5 min, RTO ≤ 4 h** (pilot).
 - **Quarterly restore drill** (BKP-01): restore to an isolated environment → run migrations check → run `audit:verify` for all tenants → sample financial summaries recomputed and compared to the stored ones. The drill is recorded in PROJECT_STATUS.md.
 - Redis is rebuildable from the outbox (ADR-008), so it needs no backup beyond persistence.
+- **Drill procedure (automated as BKP-01 in CI since 10.4):**
+  1. `pg_dump -Fc -f drill.dump <db>` (or the provider's snapshot / PITR target);
+  2. `createdb <db>_restored` and `pg_restore --exit-on-error -d <db>_restored drill.dump` on an isolated server, with the same roles (`lsc_app`);
+  3. check the migrations, the row counts of every table, `audit_verify_chain` for every tenant, RLS (the app role sees nothing without a tenant);
+  4. start the API on the restored copy with the **same encryption keys** and recompute a sample of order summaries. Without the keys the restored PII is unreadable: the keys are backed up separately (KMS, 10.6);
+  5. record the times and the result in PROJECT_STATUS.md.
+- **Not provable before hosting:** PITR and WAL archiving (RPO ≤ 5 min), cross-region copies, and the real RTO with production data volume.
 
 ## 6. Operations procedures
 | Procedure | Summary |
