@@ -13,3 +13,4 @@ test-results/
 *.tsbuildinfo
 reports/
 .stryker-tmp/
+apps/api/load-results.json

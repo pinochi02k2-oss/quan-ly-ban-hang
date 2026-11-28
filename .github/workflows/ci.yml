@@ -143,6 +143,42 @@ jobs:
           path: apps/web/playwright-report
           retention-days: 7
 
+  # Phase 10.2: NFR-2 (50 comments/s, p95 < 300 ms, zero loss) and NFR-3 (File A/B for 2,000 orders < 60 s).
+  # A shared runner gives a regression baseline, not production capacity; the figures go to the job summary.
+  load:
+    runs-on: ubuntu-latest
+    needs: verify
+    timeout-minutes: 20
+    services:
+      postgres:
+        image: postgres:16-alpine
+        env:
+          POSTGRES_PASSWORD: postgres
+        ports: ["5432:5432"]
+        options: >-
+          --health-cmd "pg_isready -U postgres"
+          --health-interval 5s
+          --health-retries 10
+    env:
+      TEST_DATABASE_ADMIN_URL: postgres://postgres:postgres@localhost:5432/postgres
+      VITE_CONFIG_NATIVE_IGNORE_WARNING: "true"
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version-file: .nvmrc
+          cache: npm
+      - run: npm ci
+      - name: Load tests (NFR-2, NFR-3)
+        run: npm run test:load -w @lsc/api
+      - name: Upload load results
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: load-results
+          path: apps/api/load-results.json
+          retention-days: 30
+
   # Phase 6 gate: mutation score >= 90 % on the financial calculator (Stryker breaks the build below 90).
   mutation:
     runs-on: ubuntu-latest

@@ -67,7 +67,10 @@ export class WebhooksController {
    */
   @Post('webhooks/:provider')
   @Public()
-  @RateLimit(600, 60)
+  // NFR-2 / LOAD-01: a platform delivers every shop's comments from a few IPs, so the per-IP ceiling must sit
+  // well above 50 comments/s per shop. 600/min (10/s) refused real load; 12,000/min (200/s) per source IP.
+  // Webhooks are authenticated by signature, so this limit only bounds abuse cost.
+  @RateLimit(12_000, 60)
   @HttpCode(200)
   async receive(@Param('provider') provider: string, @Req() req: RawBodyRequest<Request>, @Res({ passthrough: true }) res: Response) {
     if (!/^[a-z0-9_]{1,40}$/.test(provider)) throw invalid('UNKNOWN_PROVIDER');

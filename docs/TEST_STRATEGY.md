@@ -179,6 +179,8 @@ Also executed in Phase 5 (all ✅ CI #4): OPS-09 (assignment rules), OPS-10 (ope
 | SIM-02 | DB rejects simulated rows in production | ✅ CI #4 |
 | SIM-03 | Exports show the simulated banner | P7 |
 | SR-01..05 (10.1) | Security review regressions: same-origin CSP (no eval in production); notes with contact data refused (never reach the audit); bodies up to the largest accepted input reach validation, larger ones get 413; hardening headers on every API response | P10 (10.1) |
+| LOAD-01 (10.2) | NFR-2: 50 comments/s for 60 s through signed webhooks (open loop): all accepted, p95 < 300 ms, zero loss, every ordering comment an order line, backlog drained < 30 s; own CI job, figures in the job summary | P10 (10.2) |
+| LOAD-02 (10.2) | NFR-3: File A and File B for 2,000+ orders in < 60 s | P10 (10.2) |
 | BKP-01 | Restore drill: data and audit chain verify after restore | P10 |
 
 ## 3. Test data

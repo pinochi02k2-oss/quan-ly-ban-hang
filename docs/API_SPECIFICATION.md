@@ -84,7 +84,7 @@ Code catalog (excerpt):
 | Method | Path | P |
 |---|---|---|
 | GET/POST | /social-accounts (POST: 409 INTEGRATION_NOT_VERIFIED for a real platform below SANDBOX_VERIFIED; 409 SOCIAL_ACCOUNT_UNAVAILABLE; `webhookSecret` is write-only) · POST /social-accounts/:id/disconnect (revokes secrets) | integrations.manage |
-| POST | /webhooks/:provider — public, signed, 600/min per IP. 200 accepted / duplicate, 202 ignored (unknown or disconnected account), 401 WEBHOOK_SIGNATURE_INVALID / WEBHOOK_STALE (±5 min), 400 MALFORMED_WEBHOOK. Bound providers: `facebook_page_sim` (simulator, never in production) | public |
+| POST | /webhooks/:provider — public, signed, 12,000/min per source IP (raised in 10.2: 600/min refused NFR-2 load). 200 accepted / duplicate, 202 ignored (unknown or disconnected account), 401 WEBHOOK_SIGNATURE_INVALID / WEBHOOK_STALE (±5 min), 400 MALFORMED_WEBHOOK. Bound providers: `facebook_page_sim` (simulator, never in production) | public |
 | GET/POST | /customers/:id/consents (append-only; returns current state + history) | customers.manage |
 
 ### Catalog, customers, orders [P6]

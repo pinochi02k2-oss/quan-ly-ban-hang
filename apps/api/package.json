@@ -12,7 +12,8 @@
     "seed": "tsc -p tsconfig.json && node --env-file-if-exists=../../.env dist/cli/seed.js",
     "audit:verify": "tsc -p tsconfig.json && node --env-file-if-exists=../../.env dist/cli/audit-verify.js",
     "openapi": "tsc -p tsconfig.json && node dist/cli/openapi.js",
-    "test:mutation": "stryker run"
+    "test:mutation": "stryker run",
+    "test:load": "vitest run --config vitest.load.config.ts"
   },
   "devDependencies": {
     "@lsc/db": "0.1.0",
