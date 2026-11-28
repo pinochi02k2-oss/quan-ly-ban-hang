@@ -44,16 +44,29 @@ export class MemoryRateLimiter extends RateLimiter {
   }
 }
 
-/** Shared limiter across API instances: INCR + EXPIRE in one MULTI. */
+/**
+ * Shared limiter across API instances: INCR + EXPIRE in one MULTI. FAIL-03: when Redis is unreachable the
+ * limiter falls back to a per-instance memory limiter (limits still apply, per instance) instead of failing
+ * every login and webhook with 500.
+ */
 export class RedisRateLimiter extends RateLimiter implements OnModuleDestroy {
   constructor(
     private readonly redis: Redis,
     private readonly prefix = 'rl:',
+    private readonly fallback: RateLimiter = new MemoryRateLimiter({ now: () => Date.now() }),
   ) {
     super();
   }
 
   async hit(key: string, limit: number, windowSeconds: number): Promise<RateDecision> {
+    try {
+      return await this.redisHit(key, limit, windowSeconds);
+    } catch {
+      return this.fallback.hit(key, limit, windowSeconds);
+    }
+  }
+
+  private async redisHit(key: string, limit: number, windowSeconds: number): Promise<RateDecision> {
     const k = this.prefix + key;
     const res = await this.redis.multi().incr(k).expire(k, windowSeconds, 'NX').ttl(k).exec();
     const count = Number(res?.[0]?.[1] ?? 0);
@@ -63,12 +76,17 @@ export class RedisRateLimiter extends RateLimiter implements OnModuleDestroy {
 
   async peek(key: string, windowSeconds: number): Promise<RateDecision & { limitUnknown: true }> {
     const k = this.prefix + key;
-    const [count, ttl] = await Promise.all([this.redis.get(k), this.redis.ttl(k)]);
-    return { allowed: true, count: Number(count ?? 0), retryAfterSeconds: ttl > 0 ? ttl : windowSeconds, limitUnknown: true };
+    try {
+      const [count, ttl] = await Promise.all([this.redis.get(k), this.redis.ttl(k)]);
+      return { allowed: true, count: Number(count ?? 0), retryAfterSeconds: ttl > 0 ? ttl : windowSeconds, limitUnknown: true };
+    } catch {
+      return this.fallback.peek(key, windowSeconds);
+    }
   }
 
   async reset(key: string): Promise<void> {
-    await this.redis.del(this.prefix + key);
+    await this.redis.del(this.prefix + key).catch(() => undefined);
+    await this.fallback.reset(key);
   }
 
   onModuleDestroy(): void {

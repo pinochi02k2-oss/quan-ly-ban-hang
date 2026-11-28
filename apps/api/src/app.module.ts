@@ -72,7 +72,10 @@ class SharedModule {
           provide: RateLimiter,
           inject: [Clock],
           useFactory: (clock: Clock): RateLimiter =>
-            config.REDIS_URL ? new RedisRateLimiter(new Redis(config.REDIS_URL, { maxRetriesPerRequest: 2, lazyConnect: true })) : new MemoryRateLimiter(clock),
+            config.REDIS_URL
+              ? // enableOfflineQueue off: while Redis is down commands fail at once and the memory fallback answers (FAIL-03).
+                new RedisRateLimiter(new Redis(config.REDIS_URL, { maxRetriesPerRequest: 1, lazyConnect: true, enableOfflineQueue: false }), 'rl:', new MemoryRateLimiter(clock))
+              : new MemoryRateLimiter(clock),
         },
         // Registered before the identity module's AuthGuard, so IP limits apply before any auth work.
         { provide: APP_GUARD, useClass: RateLimitGuard },

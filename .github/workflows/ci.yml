@@ -169,7 +169,7 @@ jobs:
           node-version-file: .nvmrc
           cache: npm
       - run: npm ci
-      - name: Load tests (NFR-2, NFR-3)
+      - name: Load and recovery tests (NFR-2, NFR-3, FAIL-01/02)
         run: npm run test:load -w @lsc/api
       - name: Upload load results
         if: always()

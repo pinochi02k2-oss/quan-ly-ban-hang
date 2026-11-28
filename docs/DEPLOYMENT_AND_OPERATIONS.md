@@ -66,7 +66,19 @@ Current state: `.github/workflows/ci.yml` exists but has **never run**, because 
 | Data-subject request | Via `/privacy/dsr-requests` within the legal deadline |
 | Release | Weekly train; hotfix path with the same gates |
 
-## 7. Incident runbooks (to be expanded in Phase 10)
+## 7. Failure modes and recovery (tested, Phase 10.3)
+| Failure | Behaviour | Test |
+|---|---|---|
+| Worker or DB connection lost mid-transaction | The transaction rolls back; the outbox redelivers; effects are all-or-nothing and idempotent | FAIL-01 |
+| DB restart / failover (idle connections dropped) | The process survives; broken connections are discarded; the next requests succeed | FAIL-02 |
+| Redis unreachable | Rate limits fall back to per-instance memory; queued jobs are rebuilt from the outbox when Redis returns | FAIL-03, QUE-05 |
+| Relay crash between publish and mark | One job, handled once | QUE-01 |
+| Poison event | Dead-lettered after max attempts; audited manual replay | QUE-02 |
+| Carrier timeout / 5xx / lost answer | Looked up, never resent; retried within limits; retry-failed resubmits only failed items | SHP-01..04, APR-05/06 |
+| Client retries a request | Idempotency-Key replays the first answer | idempotency tests |
+| Concurrent webhooks on one livestream | Serialized by the livestream lock (taken before the insert) | WHK-02 |
+
+## 8. Incident runbooks (to be expanded in Phase 10)
 1. **Suspected cross-tenant leak (Sev-1):** freeze the affected endpoints (feature flag) → preserve logs → identify scope via the audit → notify tenants and authorities as required by law → fix + regression test → post-mortem.
 2. **COD mismatch with a carrier:** halt submissions for that carrier → reconcile the affected shipments → correct with the carrier → root cause.
 3. **Audit chain verify failure:** treat as tampering → isolate DB access → compare against backups → forensic review.

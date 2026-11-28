@@ -182,6 +182,9 @@ Also executed in Phase 5 (all ✅ CI #4): OPS-09 (assignment rules), OPS-10 (ope
 | LOAD-01 (10.2) | NFR-2: 50 comments/s for 60 s through signed webhooks (open loop): all accepted, p95 < 300 ms, zero loss, every ordering comment an order line, backlog drained < 30 s; own CI job, figures in the job summary | P10 (10.2) |
 | LOAD-02 (10.2) | NFR-3: File A and File B (2,000+ shippable rows each) in < 60 s | P10 (10.2) |
 | WHK-02 (10.2) | Concurrent webhooks of one livestream never deadlock: the livestream is locked before the comment insert (deadlock found by LOAD-01) | P10 (10.2) |
+| FAIL-01 (10.3) | DB connections killed every 150 ms while 400 comments are processed by 4 consumers; failed events redelivered: every event processed once, one order line per comment, stock = initial − reserved, audit chain verifies (load job, alone) | P10 (10.3) |
+| FAIL-02 (10.3) | Every idle app connection terminated by the server: the process survives (pool error handler) and the next requests succeed (broken clients are discarded) | P10 (10.3) |
+| FAIL-03 (10.3) | Redis unreachable: the shared rate limiter answers from its per-instance fallback, at once, and still limits | P10 (10.3) |
 | BKP-01 | Restore drill: data and audit chain verify after restore | P10 |
 
 ## 3. Test data

@@ -22,6 +22,11 @@ export class Db extends TransactionRunner implements OnModuleDestroy {
   constructor(@Inject(APP_CONFIG) config: AppConfig) {
     super();
     this.pool = new Pool({ connectionString: config.DATABASE_URL, max: 10 });
+    // FAIL-02: an idle connection the server drops (restart, failover, admin termination) emits 'error' on the
+    // pool. Unhandled, that event crashes the process; handled, pg discards the client and opens a new one.
+    this.pool.on('error', (err) => {
+      process.emitWarning(`PostgreSQL idle client error: ${err.message}`, { code: 'LSC_DB_IDLE_CLIENT' });
+    });
   }
 
   inTenant<T>(scope: TenantScope, fn: (tx: Tx) => Promise<T>): Promise<T> {
@@ -40,6 +45,7 @@ export class Db extends TransactionRunner implements OnModuleDestroy {
 
   private async transaction<T>(fn: (tx: Tx) => Promise<T>, init?: (client: PoolClient) => Promise<void>): Promise<T> {
     const client = await this.pool.connect();
+    let broken: Error | undefined;
     try {
       await client.query('BEGIN');
       if (init) await init(client);
@@ -47,10 +53,13 @@ export class Db extends TransactionRunner implements OnModuleDestroy {
       await client.query('COMMIT');
       return result;
     } catch (err) {
-      await client.query('ROLLBACK').catch(() => undefined);
+      // A failed ROLLBACK means the connection itself is gone: it must not go back into the pool (FAIL-01).
+      await client.query('ROLLBACK').catch((e: unknown) => {
+        broken = e instanceof Error ? e : new Error(String(e));
+      });
       throw err;
     } finally {
-      client.release();
+      client.release(broken);
     }
   }
 
