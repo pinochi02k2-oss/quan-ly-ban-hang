@@ -17,7 +17,18 @@ export interface ReviewItem {
   row: { customerName: string; phone: string; provinceName: string; wardName: string; addressLine: string; products: string[]; variants: string[]; quantities: number[]; deliveryNotes: string };
   outcome: 'APPROVED' | 'REJECTED' | null;
   outcomeReason: string | null;
+  /** The carrier submission of this item (8.3), if any. */
+  shipping: { status: string; waybill: string | null; errorCode: string | null } | null;
 }
+
+const SHIPPING_LABEL: Record<string, string> = {
+  REQUESTING: 'Đang gửi',
+  SUCCEEDED: 'Đã tạo vận đơn',
+  FAILED_RETRYABLE: 'Lỗi, có thể gửi lại',
+  FAILED_FINAL: 'Bị hãng từ chối',
+  UNKNOWN_NEEDS_RECONCILIATION: 'Đang đối soát với hãng',
+  MANUAL_RECONCILIATION: 'Cần đối soát thủ công',
+};
 
 const ADDRESS_LABEL = { VALID: 'Hợp lệ', NEEDS_REVIEW: 'Cần kiểm tra', INVALID: 'Không hợp lệ' } as const;
 const ERROR_TEXT: Record<string, string> = {
@@ -80,6 +91,7 @@ export function ReviewTable({ versionId, contentHash, items, canDecide }: { vers
               <th>COD</th>
               <th>Cảnh báo</th>
               <th>Kết quả</th>
+              <th>Vận đơn</th>
             </tr>
           </thead>
           <tbody>
@@ -132,6 +144,17 @@ export function ReviewTable({ versionId, contentHash, items, canDecide }: { vers
                     {blocked && <div className="error">Không đủ điều kiện duyệt</div>}
                   </td>
                   <td data-testid="outcome">{i.outcome === null ? '—' : `${i.outcome === 'APPROVED' ? 'Đã duyệt' : 'Từ chối'}${i.outcomeReason ? ` (${i.outcomeReason})` : ''}`}</td>
+                  <td data-testid="shipping">
+                    {i.shipping === null ? (
+                      '—'
+                    ) : (
+                      <>
+                        <span className="badge">{SHIPPING_LABEL[i.shipping.status] ?? i.shipping.status}</span>
+                        {i.shipping.waybill && <code data-testid="waybill">{i.shipping.waybill}</code>}
+                        {i.shipping.errorCode && i.shipping.status !== 'SUCCEEDED' && <div className="muted">{i.shipping.errorCode}</div>}
+                      </>
+                    )}
+                  </td>
                 </tr>
               );
             })}

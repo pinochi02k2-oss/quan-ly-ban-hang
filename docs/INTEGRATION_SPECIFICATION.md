@@ -93,6 +93,20 @@ type CarrierCreateResult =
 - **Guards:** a simulated version can only go to a simulated account. Every request, refusal and result is audited.
 - **Not yet:** retries are explicit re-runs. Batch dispatch, backoff and "retry failed only" come in 8.3.
 
+### Built in 8.3
+- **Dispatch:** `POST /export-versions/{id}/dispatch` (`shipments.dispatch`, Idempotency-Key, 202) works on the current version with an effective approving decision.
+  - The version moves APPROVED / PARTIALLY_APPROVED → SUBMITTING.
+  - A `carrier_dispatches` row lists exactly the approved items, and one `carrier.submit_item` job is queued per item.
+- **Job:** `ProcessDispatchItem` runs `SubmitApprovedItem`.
+  - An unsettled outcome (retryable failure, unknown answer, in progress) throws, so the outbox retries it with its backoff, up to 5 tries per item (our own counter).
+  - When every item is done, the round ends: SUBMITTED if every approved item has a waybill, otherwise PARTIALLY_SUBMITTED.
+- **Retry failed only (APR-06):** `POST /export-versions/{id}/dispatch/retry-failed` takes a PARTIALLY_SUBMITTED version back to SUBMITTING and dispatches only items whose record is FAILED_RETRYABLE, UNKNOWN or an expired REQUESTING. It never touches SUCCEEDED, FAILED_FINAL or MANUAL_RECONCILIATION items, and it uses the same shipping account (409 `NOTHING_TO_DISPATCH` otherwise).
+- **Read:** `GET /export-versions/{id}/submissions` returns the rounds and the per-item records.
+- **Web:** the batch page has the dispatch panel (simulated accounts are labelled), a waybill column, and "Gửi lại đơn lỗi".
+- **Not yet:**
+  - the jobs go through the default `events` queue; routing to `carrier-submit` with a per-carrier concurrency limit is a configuration step;
+  - an order changed while its version is SUBMITTING is refused before the call (`STALE_ITEM`) and stays unsubmitted. It goes into the next batch: a new version is not generated for a version that has started shipping, to avoid shipping its other orders twice.
+
 ### Carrier-specific notes (from public docs, to be confirmed in sandbox)
 - **GHN:** headers `Token`, `ShopId`; staging `dev-online-gateway.ghn.vn`, production `online-gateway.ghn.vn`; uses GHN's own district/ward IDs, so a mapping table is required.
 - **GHTK:** headers `Token`, `X-Client-Source`; staging `services-staging.ghtklab.com`; the token has scopes and an expiry.

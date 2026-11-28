@@ -26,6 +26,8 @@ const API = 'http://localhost:3000/api/v1/';
 let worker: ChildProcess | undefined;
 let api: APIRequestContext;
 let live: { id: string; title: string; batchId: string };
+let builderAuth: Record<string, string>;
+let shippingAccountId: string;
 
 async function apiLogin(email: string, password: string): Promise<string> {
   const r = await api.post('auth/login', { data: { email, password, tenant: env('E2E_TENANT') } });
@@ -39,6 +41,26 @@ async function apiLogin(email: string, password: string): Promise<string> {
   return ((await act.json()) as { accessToken: string }).accessToken;
 }
 
+const totpSecrets = new Map<string, string>();
+const totpSteps = new Map<string, number>();
+
+/** First login enrolls 2FA (the secret is kept for this run); later logins answer the TOTP challenge. */
+async function enrollOrLogin(page: Page, email: string, password: string) {
+  const secret = totpSecrets.get(email);
+  if (!secret) return enrollInBrowser(page, email, password);
+  await page.goto('/login');
+  await page.getByLabel('Mã shop').fill(env('E2E_TENANT'));
+  await page.getByLabel('Email').fill(email);
+  await page.getByLabel('Mật khẩu').fill(password);
+  await page.getByRole('button', { name: 'Đăng nhập' }).click();
+  await expect(page.getByTestId('login-step-mfa')).toBeVisible();
+  // A code is accepted once: wait for the next 30-second step if this one was used at enrollment.
+  if (totpSteps.get(email) === Math.floor(Date.now() / 30_000)) await page.waitForTimeout(30_000 - (Date.now() % 30_000) + 500);
+  await page.getByLabel('Mã xác thực 6 số').fill(totp(base32Decode(secret), Date.now()));
+  await page.getByRole('button', { name: 'Xác nhận' }).click();
+  await expect(page).toHaveURL(/\/app$/);
+}
+
 async function enrollInBrowser(page: Page, email: string, password: string) {
   await page.goto('/login');
   await page.getByLabel('Mã shop').fill(env('E2E_TENANT'));
@@ -47,6 +69,8 @@ async function enrollInBrowser(page: Page, email: string, password: string) {
   await page.getByRole('button', { name: 'Đăng nhập' }).click();
   await expect(page.getByTestId('login-step-enroll')).toBeVisible();
   const secret = (await page.getByTestId('totp-secret').innerText()).trim();
+  totpSecrets.set(email, secret);
+  totpSteps.set(email, Math.floor(Date.now() / 30_000));
   await page.getByLabel('Mã xác thực 6 số').fill(totp(base32Decode(secret), Date.now()));
   await page.getByRole('button', { name: 'Xác nhận' }).click();
   await expect(page).toHaveURL(/\/app$/);
@@ -58,6 +82,7 @@ test.beforeAll(async () => {
   worker = spawn(process.execPath, [path.resolve(__dirname, '../../api/dist/worker.js')], { env: { ...process.env, NODE_ENV: 'test', LOG_LEVEL: 'warn' }, stdio: 'inherit' });
   api = await request.newContext({ baseURL: API });
   const builder = { Authorization: `Bearer ${await apiLogin(env('E2E_BUILDER_EMAIL'), env('E2E_BUILDER_PASSWORD'))}` };
+  builderAuth = builder;
   const staff = { Authorization: `Bearer ${await apiLogin(env('E2E_STAFF_EMAIL'), env('E2E_STAFF_PASSWORD'))}` };
   const post = async <T>(url: string, data: unknown, headers: Record<string, string> = builder): Promise<T> => {
     const r = await api.post(url, { headers, data });
@@ -125,6 +150,10 @@ test.beforeAll(async () => {
     )
     .toBe('PENDING_APPROVAL');
   live = { id: ls.id, title, batchId };
+  // 8.3: a simulated carrier account for the dispatch (a real one is refused until the carrier is SANDBOX_VERIFIED).
+  shippingAccountId = (
+    await post<{ id: string }>('shipping-accounts', { carrierCode: 'GHN', displayName: `GHN mô phỏng ${sfx}`, simulated: true, pickup: { name: 'Kho E2E', phone: '0901234567', addressLine: '12 Lê Lợi, kho 2', provinceCode: '01', wardCode: '00004' } })
+  ).id;
   // …and the approval.requested event becomes an in-app notification for the approvers (7.8).
   const db2 = new pg.Client({ connectionString: env('DATABASE_ADMIN_URL') });
   await db2.connect();
@@ -190,6 +219,47 @@ test('E2E-04 a shop manager reviews the frozen snapshot, downloads File A with i
   await expect(page.getByTestId('batches-table').getByRole('link', { name: live.title })).toBeVisible();
 });
 
+test('E2E-06 (Phase 8 gate) the approved batch is dispatched to the simulated carrier under injected faults: every approved order gets exactly one waybill', async ({ page }) => {
+  test.setTimeout(180_000);
+  // A 5xx and a lost answer after creation: the worker must retry the first and look the second up — never resend.
+  const f = await api.post(`shipping-accounts/${shippingAccountId}/simulator/faults`, { headers: builderAuth, data: { faults: ['HTTP_5XX', 'TIMEOUT_AFTER_CREATE'] } });
+  expect(f.ok()).toBe(true);
+  await enrollOrLogin(page, env('E2E_MANAGER_EMAIL'), env('E2E_MANAGER_PASSWORD'));
+  await page.goto(`/app/batches/${live.batchId}`);
+  const panel = page.getByTestId('dispatch-panel');
+  await expect(panel.getByLabel('Tài khoản vận chuyển')).toContainText('(mô phỏng)');
+  await panel.getByRole('button', { name: 'Gửi đơn sang hãng vận chuyển' }).click();
+  await expect
+    .poll(
+      async () => {
+        await page.reload();
+        return page.getByTestId('version-status').innerText();
+      },
+      { timeout: 150_000, intervals: [3000] },
+    )
+    .toBe('Đã gửi');
+  const waybills = await page.getByTestId('review-table').getByTestId('waybill').allInnerTexts();
+  expect(waybills).toHaveLength(2);
+  expect(new Set(waybills).size).toBe(2);
+  for (const w of waybills) expect(w).toMatch(/^SIMGHN\d{10}$/);
+  await expect(page.getByTestId('simulated-banner')).toBeVisible();
+  // No duplicate at the "carrier": exactly one simulator order per approved item, despite the faults.
+  const db = new pg.Client({ connectionString: env('DATABASE_ADMIN_URL') });
+  await db.connect();
+  try {
+    const r = await db.query(
+      `SELECT count(*)::int AS results, count(*) FILTER (WHERE r.status = 'SUCCEEDED')::int AS ok,
+              (SELECT count(*)::int FROM carrier_sim_orders o WHERE o.shipping_account_id = $2) AS sim_orders,
+              (SELECT count(*)::int FROM carrier_sim_faults x WHERE x.shipping_account_id = $2 AND x.consumed_at IS NULL) AS unused_faults
+         FROM carrier_batch_results r JOIN order_export_batches b ON b.current_version_id = r.version_id WHERE b.id = $1`,
+      [live.batchId, shippingAccountId],
+    );
+    expect(r.rows[0]).toEqual({ results: 2, ok: 2, sim_orders: 2, unused_faults: 0 });
+  } finally {
+    await db.end();
+  }
+});
+
 test('E2E-05 order staff can open the batch but has no approval controls', async ({ page }) => {
   await page.goto('/login');
   await page.getByLabel('Mã shop').fill(env('E2E_TENANT'));
@@ -200,5 +270,6 @@ test('E2E-05 order staff can open the batch but has no approval controls', async
   await page.goto(`/app/batches/${live.batchId}`);
   await expect(page.getByTestId('review-table')).toBeVisible();
   await expect(page.getByTestId('decision-form')).toHaveCount(0);
+  await expect(page.getByTestId('dispatch-panel')).toHaveCount(0); // no shipments.dispatch
   await expect(page.getByTestId('decision-result')).toHaveText('Duyệt một phần');
 });

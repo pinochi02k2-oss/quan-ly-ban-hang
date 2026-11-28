@@ -1,7 +1,16 @@
 import Link from 'next/link';
 import { fillPath, formatVnd, label, VERSION_STATUS_LABEL, vnTime } from '../../../../lib/format';
 import { api, type Me } from '../../../../lib/session';
+import { DispatchPanel } from './dispatch-panel';
 import { ReviewTable, type ReviewItem } from './review-table';
+
+interface SubmissionsBody {
+  results: { exportItemId: string; status: string; waybill: string | null; lastErrorCode: string | null }[];
+  dispatches: { kind: string; itemCount: number; succeededCount: number | null; completedAt: string | null; createdAt: string }[];
+}
+interface AccountsBody {
+  items: { id: string; carrierCode: string; displayName: string; isSimulated: boolean; status: string }[];
+}
 
 interface BatchBody {
   id: string;
@@ -63,8 +72,17 @@ export default async function BatchPage({ params }: { params: Promise<{ id: stri
   ]);
   if (version.status !== 200 || files.status !== 200 || approval.status !== 200) return <p role="alert">Không tải được dữ liệu.</p>;
   const v = version.body;
+  const perms = me.status === 200 ? me.body.permissions : [];
+  const [subs, accounts] = perms.includes('shipments.read')
+    ? await Promise.all([api<SubmissionsBody>(fillPath('/api/v1/export-versions/{id}/submissions', { id: versionId })), api<AccountsBody>('/api/v1/shipping-accounts')])
+    : [null, null];
+  const shipped = new Map((subs?.status === 200 ? subs.body.results : []).map((r) => [r.exportItemId, { status: r.status, waybill: r.waybill, errorCode: r.lastErrorCode }]));
   const outcomes = new Map(approval.body.items.map((i) => [i.exportItemId, i]));
-  const items: ReviewItem[] = v.items.map((i) => ({ ...i, outcome: outcomes.get(i.id)?.outcome ?? null, outcomeReason: outcomes.get(i.id)?.reason ?? null }));
+  const items: ReviewItem[] = v.items.map((i) => ({ ...i, outcome: outcomes.get(i.id)?.outcome ?? null, outcomeReason: outcomes.get(i.id)?.reason ?? null, shipping: shipped.get(i.id) ?? null }));
+  const canDispatch = perms.includes('shipments.dispatch') && approval.body.decision?.effectiveState === 'EFFECTIVE';
+  const activeAccounts = (accounts?.status === 200 ? accounts.body.items : [])
+    .filter((a) => a.status === 'active' && (!v.isSimulated || a.isSimulated))
+    .map((a) => ({ id: a.id, label: `${a.carrierCode} — ${a.displayName}${a.isSimulated ? ' (mô phỏng)' : ''}` }));
   const canDecide = me.status === 200 && me.body.permissions.includes('batches.approve') && v.status === 'PENDING_APPROVAL' && approval.body.request?.status === 'OPEN';
   const d = approval.body.decision;
 
@@ -139,6 +157,10 @@ export default async function BatchPage({ params }: { params: Promise<{ id: stri
         </section>
       )}
       {!d && approval.body.request?.status === 'OPEN' && !canDecide && <p data-testid="awaiting">Đang chờ người có quyền duyệt.</p>}
+
+      {canDispatch && (v.status === 'APPROVED' || v.status === 'PARTIALLY_APPROVED') && <DispatchPanel versionId={v.id} mode="initial" accounts={activeAccounts} />}
+      {canDispatch && v.status === 'PARTIALLY_SUBMITTED' && <DispatchPanel versionId={v.id} mode="retry" accounts={[]} />}
+      {v.status === 'SUBMITTING' && <p data-testid="submitting">Đang gửi đơn sang hãng vận chuyển… (tải lại trang để cập nhật)</p>}
 
       <h2>Đơn hàng</h2>
       <ReviewTable versionId={v.id} contentHash={v.contentHash} items={items} canDecide={canDecide} />

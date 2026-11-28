@@ -8,6 +8,10 @@ import { OutboxModule } from '../outbox/outbox.module';
 import { ConnectShippingAccount, DisableShippingAccount, ListShippingAccounts, QueueSimulatorFaults } from './application/accounts';
 import { CarrierAdapters, CarrierResultRepository, ShippingAccountRepository } from './application/ports';
 import { SubmitApprovedItem } from './application/submit-approved-item';
+import { DispatchVersion, ProcessDispatchItem, ReadSubmissions } from './application/dispatch';
+import { DispatchRepository } from './application/dispatch-ports';
+import { PgDispatchRepository } from './infrastructure/pg-dispatch.repository';
+import { DispatchController } from './interface/http/dispatch.controller';
 import { PgCarrierResultRepository } from './infrastructure/pg-carrier-result.repository';
 import { BoundCarrierAdapters } from './infrastructure/carrier-adapters';
 import { PgShippingAccountRepository } from './infrastructure/pg-shipping.repository';
@@ -16,10 +20,11 @@ import { ShippingAccountsController } from './interface/http/shipping-accounts.c
 /** Shipping (Phase 8): accounts and the carrier port (8.1); submission of approved items (8.2). Every bound adapter is declared in the registry (ADR-010). */
 @Module({
   imports: [AuditModule, OutboxModule, ExportsModule],
-  controllers: [ShippingAccountsController],
+  controllers: [ShippingAccountsController, DispatchController],
   providers: [
     { provide: ShippingAccountRepository, useClass: PgShippingAccountRepository },
     { provide: CarrierResultRepository, useClass: PgCarrierResultRepository },
+    { provide: DispatchRepository, useClass: PgDispatchRepository },
     {
       provide: CarrierAdapters,
       inject: [APP_CONFIG, AdapterRegistry, TransactionRunner],
@@ -38,7 +43,10 @@ import { ShippingAccountsController } from './interface/http/shipping-accounts.c
     DisableShippingAccount,
     QueueSimulatorFaults,
     SubmitApprovedItem,
+    DispatchVersion,
+    ProcessDispatchItem,
+    ReadSubmissions,
   ],
-  exports: [CarrierAdapters, ShippingAccountRepository, SubmitApprovedItem],
+  exports: [CarrierAdapters, ShippingAccountRepository, SubmitApprovedItem, ProcessDispatchItem],
 })
 export class ShippingModule {}

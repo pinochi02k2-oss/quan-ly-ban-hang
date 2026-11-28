@@ -4,6 +4,7 @@ import { PiiCipher } from '../../../shared/application/pii';
 import type { Tx } from '../../../shared/application/transaction';
 import { itemHash, type FrozenRow } from '../domain/snapshot';
 import { ApprovalRepository, type SubmissionFacts } from './approval-ports';
+import { ExportRepository } from './ports';
 import { SnapshotBuilder } from './snapshot-builder';
 
 const frozenRow: z.ZodType<FrozenRow> = z.object({
@@ -43,7 +44,49 @@ export class SubmissionGate {
     private readonly approvals: ApprovalRepository,
     private readonly builder: SnapshotBuilder,
     private readonly pii: PiiCipher,
+    private readonly exports: ExportRepository,
   ) {}
+
+  /**
+   * Starts (or, for a retry of failed items, restarts) the submission of a whole version: the batch's
+   * current version, with an effective approving decision, moves to SUBMITTING. Locks batch then version,
+   * the same order as approval and invalidation.
+   */
+  async beginSubmission(
+    tx: Tx,
+    actor: { tenantId: string; userId: string | null },
+    versionId: string,
+    kind: 'INITIAL' | 'RETRY_FAILED',
+  ): Promise<{ ok: true; decisionId: string; isSimulated: boolean; approvedItemIds: string[] } | { ok: false; refusal: 'NOT_FOUND' | 'VERSION_NOT_CURRENT' | 'NOT_APPROVED' | 'APPROVAL_INVALIDATED' | 'VERSION_NOT_DISPATCHABLE' }> {
+    const v0 = await this.exports.getVersion(tx, versionId);
+    if (!v0) return { ok: false, refusal: 'NOT_FOUND' };
+    const batch = await this.exports.getBatch(tx, v0.batchId, true);
+    const v = await this.exports.getVersion(tx, versionId, true);
+    if (!batch || !v) return { ok: false, refusal: 'NOT_FOUND' };
+    if (batch.currentVersionId !== v.id) return { ok: false, refusal: 'VERSION_NOT_CURRENT' };
+    const d = await this.approvals.decisionForVersion(tx, v.id);
+    if (!d || d.resultingStatus === 'REJECTED') return { ok: false, refusal: 'NOT_APPROVED' };
+    if (d.effectiveState === 'INVALIDATED') return { ok: false, refusal: 'APPROVAL_INVALIDATED' };
+    const allowed = kind === 'INITIAL' ? ['APPROVED', 'PARTIALLY_APPROVED'] : ['PARTIALLY_SUBMITTED'];
+    if (!allowed.includes(v.status)) return { ok: false, refusal: 'VERSION_NOT_DISPATCHABLE' };
+    await this.exports.setStatus(tx, v.id, 'SUBMITTING');
+    await this.exports.addEvent(tx, { tenantId: actor.tenantId, versionId: v.id, fromStatus: v.status, toStatus: 'SUBMITTING', reason: kind === 'INITIAL' ? 'dispatched to the carrier' : 'retry of failed items', actorUserId: actor.userId });
+    return { ok: true, decisionId: d.id, isSimulated: v.isSimulated, approvedItemIds: await this.approvals.approvedItemIds(tx, d.id) };
+  }
+
+  /** RLS-scoped: another shop's version does not exist here (no existence leak through empty lists). */
+  async versionExists(tx: Tx, versionId: string): Promise<boolean> {
+    return (await this.exports.getVersion(tx, versionId)) !== undefined;
+  }
+
+  /** Ends a submission round: SUBMITTING → SUBMITTED (every approved item has a waybill) or PARTIALLY_SUBMITTED. */
+  async finishSubmission(tx: Tx, actor: { tenantId: string; userId: string | null }, versionId: string, status: 'SUBMITTED' | 'PARTIALLY_SUBMITTED', reason: string): Promise<boolean> {
+    const v = await this.exports.getVersion(tx, versionId, true);
+    if (!v || v.status !== 'SUBMITTING') return false;
+    await this.exports.setStatus(tx, v.id, status);
+    await this.exports.addEvent(tx, { tenantId: actor.tenantId, versionId: v.id, fromStatus: 'SUBMITTING', toStatus: status, reason, actorUserId: actor.userId });
+    return true;
+  }
 
   async load(tx: Tx, tenantId: string, approvalItemId: string): Promise<{ ok: true; facts: OpenedSubmission } | { ok: false; refusal: GateRefusal; facts?: SubmissionFacts }> {
     const f = await this.approvals.submissionFacts(tx, approvalItemId);

@@ -18,6 +18,7 @@ import { CreateBatchForRun, MarkStaleVersions } from './modules/exports/applicat
 import { GenerateExportFiles } from './modules/exports/application/files';
 import { OpenApprovalRequest } from './modules/exports/application/approvals';
 import { NotifyApprovalEvent } from './modules/notifications/application/notifications';
+import { ProcessDispatchItem } from './modules/shipping/application/dispatch';
 import { TransactionRunner } from './shared/application/transaction';
 
 /** Outbox consumers. Most are still no-ops; real consumers (Excel, carrier submission, …) arrive in later phases. */
@@ -84,6 +85,11 @@ function buildHandlers(app: INestApplicationContext): OutboxHandlers {
     'carrier.item_succeeded': () => Promise.resolve(),
     'carrier.item_failed': () => Promise.resolve(),
     'carrier.cod_mismatch': () => Promise.resolve(),
+    // 8.3: one job per dispatched item; unsettled outcomes throw and are retried by the outbox with backoff.
+    'carrier.submit_item': async (event) => {
+      await app.get(ProcessDispatchItem).execute(event.tenantId, z.object({ dispatchItemId: z.uuid() }).parse(event.payload).dispatchItemId);
+    },
+    'shipping.dispatch_completed': () => Promise.resolve(),
     'export.version_stale': () => Promise.resolve(),
   };
 }
