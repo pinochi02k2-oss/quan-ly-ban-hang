@@ -224,11 +224,12 @@ export async function createWorld(admin: pg.Pool, label: string): Promise<World>
       [b.id, bCustomer, bTemplate, b.owner.id],
     )
   ).rows[0]!.id;
+  await admin.query("INSERT INTO customer_risk_events (tenant_id, customer_id, kind, source_type, source_ref, reason, occurred_at, recorded_by) VALUES ($1, $2, 'UNREACHABLE_CONFIRMATION', 'MANUAL', 'manual:b', 'B secret risk', now(), $3)", [b.id, bCustomer, b.owner.id]);
   const bUsers = [b.owner, b.staff, b.admin];
   return {
     a,
     b,
     bEntities: { membership: bUsers.map((u) => u.membershipId), role: bRoles, service_authorization: [bAuthorization], product: [bProduct], variant: [bVariant], customer: [bCustomer], address: [bAddress], order: [bOrder], order_item: [bOrderItem], payment: [bPayment], social_account: [bSocial], livestream: [bLive], review_item: [bReview], reconciliation_run: [bRun], reconciliation_item: [bRecItem], policy_version: [bPolicy], export_batch: [bBatch], export_version: [bVersion], export_file: [bFile], notification: [bNotification], shipping_account: [bShipping], shipment: [bShipment], shipment_exception: [bShipmentException], cod_remittance: [bRemittance], ai_review: [bAiReview], message: [bMessage] },
-    bIdentifiers: [b.id, b.slug, ...bUsers.flatMap((u) => [u.id, u.email, u.membershipId]), ...bRoles, bAuthorization, bProduct, bVariant, 'B secret product', bCustomer, bAddress, 'B secret customer', bOrder, bOrderItem, 'B secret order', bPayment, bSocial, 'B secret page', bLive, 'B secret live', bReview, 'B secret comment', 'B secret author', bRun, bRecItem, 'B secret transfer', 'b-secret.csv', bPolicy, 'B secret policy', bBatch, bVersion, bFile, 'B secret file', bNotification, 'B secret notice', bShipping, 'B secret shipping', bShipment, 'SIMGHNB000000001', bShipmentException, 'B secret status', bRemittance, 'b-secret-remit.csv', bAiReview, 'B secret proposal', bTemplate, bMessage, 'B secret template'],
+    bIdentifiers: [b.id, b.slug, ...bUsers.flatMap((u) => [u.id, u.email, u.membershipId]), ...bRoles, bAuthorization, bProduct, bVariant, 'B secret product', bCustomer, bAddress, 'B secret customer', bOrder, bOrderItem, 'B secret order', bPayment, bSocial, 'B secret page', bLive, 'B secret live', bReview, 'B secret comment', 'B secret author', bRun, bRecItem, 'B secret transfer', 'b-secret.csv', bPolicy, 'B secret policy', bBatch, bVersion, bFile, 'B secret file', bNotification, 'B secret notice', bShipping, 'B secret shipping', bShipment, 'SIMGHNB000000001', bShipmentException, 'B secret status', bRemittance, 'b-secret-remit.csv', bAiReview, 'B secret proposal', bTemplate, bMessage, 'B secret template', 'B secret risk'],
   };
 }

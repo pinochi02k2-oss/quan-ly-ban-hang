@@ -19,6 +19,7 @@ import { CreateBatchForRun, MarkStaleVersions } from './modules/exports/applicat
 import { GenerateExportFiles } from './modules/exports/application/files';
 import { OpenApprovalRequest } from './modules/exports/application/approvals';
 import { NotifyApprovalEvent } from './modules/notifications/application/notifications';
+import { RecordShipmentOutcome } from './modules/risk/application/risk';
 import { ProcessDispatchItem } from './modules/shipping/application/dispatch';
 import { CheckPostSubmissionChange, CreateShipment, PollActiveShipments } from './modules/shipping/application/tracking';
 import { TransactionRunner } from './shared/application/transaction';
@@ -99,7 +100,10 @@ function buildHandlers(app: INestApplicationContext): OutboxHandlers {
       await app.get(ProcessDispatchItem).execute(event.tenantId, z.object({ dispatchItemId: z.uuid() }).parse(event.payload).dispatchItemId);
     },
     'shipping.dispatch_completed': () => Promise.resolve(),
-    'shipment.status_changed': () => Promise.resolve(),
+    // 9.4: delivery outcomes become explainable customer risk events (idempotent per shipment and kind).
+    'shipment.status_changed': async (event) => {
+      await app.get(RecordShipmentOutcome).execute(event.tenantId, z.object({ shipmentId: z.uuid(), to: z.string() }).parse(event.payload));
+    },
     // 9.2: the module owning the subject applies an accepted AI proposal through its own use case.
     'ai.review_decided': async (event) => {
       const e = z

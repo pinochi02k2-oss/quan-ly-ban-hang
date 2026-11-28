@@ -61,6 +61,27 @@ export const POLICY_SCHEMAS = {
   messaging: z
     .object({ autoSendTemplates: z.array(z.string().regex(/^[a-z0-9_]{2,40}$/)).max(20) })
     .strict(),
+  /**
+   * Customer risk (directive §7): weights per event kind, the window, and the floors that keep one bad
+   * delivery from ever making a customer high risk (minNegativeEvents can never go below 2).
+   */
+  risk: z
+    .object({
+      windowDays: z.number().int().min(7).max(730),
+      minOrders: z.number().int().min(1).max(50),
+      minNegativeEvents: z.number().int().min(2).max(20),
+      thresholds: z.object({ medium: z.number().int().min(1).max(100), high: z.number().int().min(1).max(100) }).strict(),
+      weights: z
+        .object({
+          DELIVERY_FAILED: z.number().int().min(0).max(20),
+          RETURNED: z.number().int().min(0).max(20),
+          UNREACHABLE_CONFIRMATION: z.number().int().min(0).max(20),
+          PAID_ON_TIME: z.number().int().min(-20).max(0),
+        })
+        .strict(),
+    })
+    .strict()
+    .refine((v) => v.thresholds.medium <= v.thresholds.high, { message: 'medium must not exceed high', path: ['thresholds'] }),
 } as const;
 
 export type PolicyKey = keyof typeof POLICY_SCHEMAS;
@@ -74,6 +95,7 @@ export const POLICY_DEFAULTS: { [K in PolicyKey]: PolicyValue<K> } = {
   approval: { sodWaiver: false },
   ai: { thresholds: { extractOrderIntent: { autoAccept: 0.9, review: 0.6 } } },
   messaging: { autoSendTemplates: [] },
+  risk: { windowDays: 180, minOrders: 3, minNegativeEvents: 2, thresholds: { medium: 3, high: 6 }, weights: { DELIVERY_FAILED: 3, RETURNED: 4, UNREACHABLE_CONFIRMATION: 2, PAID_ON_TIME: -1 } },
 };
 
 export function isPolicyKey(k: string): k is PolicyKey {

@@ -165,9 +165,9 @@ Also executed in Phase 5 (all ✅ CI #4): OPS-09 (assignment rules), OPS-10 (ope
 | AI-04 | Schema-invalid output rejected | P9 |
 | AI-05 | Provider missing → rules fallback | P9 |
 | AI-06 | PII masked in prompts | P9 |
-| RSK-01 | One failed delivery ≠ high risk | P9 |
-| RSK-02 | The score explanation lists its events | P9 |
-| RSK-03 | No automatic fraud label | P9 |
+| RSK-01 | One failed delivery ≠ high risk — whatever its weight; minNegativeEvents < 2 is refused by the policy schema and floored in code; too little history caps HIGH at MEDIUM | P9 (9.4) |
+| RSK-02 | The score is the sum of the listed contributions (kind, weight, reason); the window and owner-approved weights apply; shipment outcomes become one event each, idempotently | P9 (9.4) |
+| RSK-03 | No fraud label anywhere in the output; HIGH only suggests (call, deposit); customer, orders and payments untouched; events append-only | P9 (9.4) |
 | SIM-01 | Production boot refuses simulators | ✅ CI #4 |
 | SIM-02 | DB rejects simulated rows in production | ✅ CI #4 |
 | SIM-03 | Exports show the simulated banner | P7 |

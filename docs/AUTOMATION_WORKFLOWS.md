@@ -95,6 +95,26 @@ stop immediately (and cancel all pending timers) when: DELIVERED | CANCELLED | R
 - **🔒 A single failed delivery never yields "high risk".** Defaults: minimum 3 orders observed, and high risk requires ≥ 2 negative events.
 - **🔒 No automatic "fraud" label.** High risk can only *suggest* actions (require a deposit, call before shipping), and a human decides.
 
+**Built in 9.4:**
+- **Events** (`customer_risk_events`, append-only):
+  - the `shipment.status_changed` consumer records one event per shipment and kind: DELIVERY_FAILED (reason = the carrier's status), RETURNED, or DELIVERED → PAID_ON_TIME (COD paid on delivery);
+  - staff record UNREACHABLE_CONFIRMATION by hand (`customers.manage`, a reason without personal data). It is the only kind a person can enter.
+- **Weights at read time:** the weights come from the owner-approved `risk` policy when the risk is read, so a policy change re-weighs history. Defaults:
+  - window 180 days, minimum 3 confirmed orders, minimum 2 negative events;
+  - thresholds MEDIUM ≥ 3, HIGH ≥ 6;
+  - weights: DELIVERY_FAILED 3, RETURNED 4, UNREACHABLE 2, PAID_ON_TIME −1.
+- **Floor on negative events:** the policy schema refuses minNegativeEvents below 2, and the scorer applies the floor again.
+- **Capping:** a HIGH score without enough history or negatives is shown as MEDIUM, with `caps` saying why.
+- **`GET /customers/:id/risk`** (`orders.read`) returns:
+  - level and score;
+  - every contributing event with its weight and reason;
+  - orders observed and negative events;
+  - caps;
+  - suggestions: MEDIUM → call before shipping; HIGH → also require a deposit;
+  - the policy version;
+  - `decidedBy: HUMAN`.
+- **Nothing is applied:** reading the risk changes no customer, order or payment, and the output carries no label. Showing risk on order and approval screens comes with the dashboards (9.6).
+
 ## 7. Customer messaging
 Templates are per tenant and per locale. AI may draft. Sending requires a human, unless the tenant enables auto-send for a specific low-risk template (order confirmation, payment instructions). Consent and platform policy are checked on every send.
 

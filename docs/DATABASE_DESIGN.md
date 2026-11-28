@@ -108,7 +108,7 @@ Status: ✅ exists (Phase 0) · 🔁 rename (ADR-004) · 🆕 to create (phase n
 | customers | T | display_name, phone_enc, phone_hmac (tenant-bound HMAC, non-unique index: households share phones), note, status, version | ✅ 0013 |
 | customer_identities | T | customer_id, platform, platform_user_id, UNIQUE(tenant_id, platform, platform_user_id); platform ∈ FACEBOOK_PAGE, TIKTOK, MANUAL; insert-only | ✅ 0013 |
 | customer_addresses | T | recipient_name, phone_enc + phone_hmac, province_code (2 digits), district_code (nullable, legacy), ward_code (5 digits), line_enc, validation_status (reset to `unverified` when the location changes), is_default (at most one per customer), status, version | ✅ 0013 |
-| customer_risk_events | T **AO** | customer_id, kind, weight, source_ref, explanation | 🆕 P9 |
+| customer_risk_events | T **AO** | customer_id, order_id, kind, source_type (SHIPMENT/MANUAL), source_ref (unique per kind), reason, occurred_at, recorded_by; weights come from the `risk` policy at read time; no label column | ✅ 9.4 |
 | consent_records | T **AO** | customer_id, purpose ORDER_UPDATES/MARKETING, channel MESSENGER/ZALO/SMS/PHONE/EMAIL, action GRANTED/WITHDRAWN, notice_version, evidence_ref, recorded_by; latest per (customer, purpose, channel) = current state | ✅ 0016 |
 
 ### 2.4 Orders and money
