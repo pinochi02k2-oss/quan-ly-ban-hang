@@ -137,7 +137,7 @@ stop immediately (and cancel all pending timers) when: DELIVERED | CANCELLED | R
   - suggestions: MEDIUM → call before shipping; HIGH → also require a deposit;
   - the policy version;
   - `decidedBy: HUMAN`.
-- **Nothing is applied:** reading the risk changes no customer, order or payment, and the output carries no label. Showing risk on order and approval screens comes with the dashboards (9.6).
+- **Nothing is applied:** reading the risk changes no customer, order or payment, and the output carries no label. In 9.6 the shop dashboard shows a risk watch list (customers with at least two negative events, scored by these rules). A per-order risk badge on the order and approval screens is not built yet.
 
 ## 7. Customer messaging
 Templates are per tenant and per locale. AI may draft. Sending requires a human, unless the tenant enables auto-send for a specific low-risk template (order confirmation, payment instructions). Consent and platform policy are checked on every send.

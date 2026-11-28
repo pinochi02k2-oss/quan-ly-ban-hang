@@ -33,6 +33,7 @@ test('E2E-02 order staff: password login, role-based navigation, hidden page sti
   const nav = page.getByTestId('main-nav');
   await expect(nav.getByRole('link', { name: 'Tổng quan' })).toBeVisible();
   await expect(nav.getByRole('link', { name: 'Thành viên & vai trò' })).toHaveCount(0);
+  await expect(page.getByTestId('dashboard')).toHaveCount(0); // order staff have no analytics.read
   await page.goto('/app/members');
   await expect(page.getByTestId('page-forbidden')).toContainText('không có quyền');
 
@@ -54,6 +55,8 @@ test('E2E-03 shop owner: forced 2FA enrollment, then full navigation and member 
   await page.getByRole('button', { name: 'Xác nhận' }).click();
   await expect(page).toHaveURL(/\/app$/);
 
+  await expect(page.getByTestId('dashboard')).toBeVisible(); // FR-ANA-1 for the owner
+  await expect(page.getByTestId('dash-cod')).toContainText('₫');
   const nav = page.getByTestId('main-nav');
   await expect(nav.getByRole('link', { name: 'Thành viên & vai trò' })).toBeVisible();
   await expect(nav.getByRole('link', { name: 'Nhật ký kiểm toán' })).toBeVisible();

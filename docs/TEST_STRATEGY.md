@@ -168,6 +168,9 @@ Also executed in Phase 5 (all ✅ CI #4): OPS-09 (assignment rules), OPS-10 (ope
 | RSK-01 | One failed delivery ≠ high risk — whatever its weight; minNegativeEvents < 2 is refused by the policy schema and floored in code; too little history caps HIGH at MEDIUM | P9 (9.4) |
 | RSK-02 | The score is the sum of the listed contributions (kind, weight, reason); the window and owner-approved weights apply; shipment outcomes become one event each, idempotently | P9 (9.4) |
 | RSK-03 | No fraud label anywhere in the output; HIGH only suggests (call, deposit); customer, orders and payments untouched; events append-only | P9 (9.4) |
+| DSH-01 (9.6) | Every dashboard figure equals an independent count of the shop's own source tables over the same period (tenant B never counted) | P9 (9.6) |
+| DSH-02 (9.6) | Dashboard COD, outstanding and payment-status counts equal the sums of each confirmed order's live financial view (calculator); decimal strings | P9 (9.6) |
+| DSH-03 (9.6) | The risk watch lists customers scored by the risk rules, with suggestions only; reading is permissioned (analytics.read) and audited | P9 (9.6) |
 | SIM-01 | Production boot refuses simulators | ✅ CI #4 |
 | SIM-02 | DB rejects simulated rows in production | ✅ CI #4 |
 | SIM-03 | Exports show the simulated banner | P7 |
