@@ -23,6 +23,13 @@ const schema = z.object({
   CREDENTIAL_ENCRYPTION_KEY: z
     .string()
     .refine((v) => Buffer.from(v, 'base64').length === 32, 'must be 32 bytes, base64-encoded'),
+  /** ADR-014: who wraps the per-tenant data keys. "simulated" is the KMS simulator (never in production). */
+  KMS_PROVIDER: z.enum(['local', 'simulated']).default('local'),
+  /** Local KEKs, "id:base64[,id:base64…]", the first active (older ones kept to unwrap until re-wrapped). Required in production with the local provider. */
+  DATA_KEKS: z
+    .string()
+    .regex(/^[A-Za-z0-9_-]{1,40}:[A-Za-z0-9+/=]{43,44}(,[A-Za-z0-9_-]{1,40}:[A-Za-z0-9+/=]{43,44})*$/, 'must be id:base64 pairs of 32-byte keys')
+    .optional(),
   ACCESS_TOKEN_TTL_SECONDS: z.coerce.number().int().positive().max(3600).default(900),
   REFRESH_TOKEN_TTL_SECONDS: z.coerce.number().int().positive().default(60 * 60 * 24 * 14),
   MFA_TOKEN_TTL_SECONDS: z.coerce.number().int().positive().max(900).default(300),
@@ -43,6 +50,9 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): AppConfig {
   }
   if (result.data.NODE_ENV === 'production' && /postgres:\/\/postgres[:@]/.test(result.data.DATABASE_URL)) {
     throw new Error('DATABASE_URL must use the least-privilege lsc_app role, not the superuser');
+  }
+  if (result.data.NODE_ENV === 'production' && result.data.KMS_PROVIDER === 'local' && !result.data.DATA_KEKS) {
+    throw new Error('DATA_KEKS is required in production (a key-encryption key not derived from PII_ENCRYPTION_KEY)');
   }
   return result.data;
 }

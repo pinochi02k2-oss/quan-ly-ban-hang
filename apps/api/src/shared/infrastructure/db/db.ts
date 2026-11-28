@@ -29,8 +29,21 @@ export class Db extends TransactionRunner implements OnModuleDestroy {
     });
   }
 
-  inTenant<T>(scope: TenantScope, fn: (tx: Tx) => Promise<T>): Promise<T> {
+  private keyLoader?: (tenantId: string) => Promise<void>;
+
+  /** ADR-014: the key ring loads the tenant's data keys before each tenant transaction (cached). */
+  setTenantKeyLoader(loader: (tenantId: string) => Promise<void>): void {
+    this.keyLoader = loader;
+  }
+
+  async inTenant<T>(scope: TenantScope, fn: (tx: Tx) => Promise<T>): Promise<T> {
     if (!scope.tenantId) throw new Error('inTenant requires a tenantId');
+    if (this.keyLoader) await this.keyLoader(scope.tenantId);
+    return this.inTenantRaw(scope, fn);
+  }
+
+  /** A tenant transaction without loading keys (the key ring's own reads and writes). */
+  inTenantRaw<T>(scope: TenantScope, fn: (tx: Tx) => Promise<T>): Promise<T> {
     return this.transaction(fn, async (client) => {
       await client.query("SELECT set_config('app.tenant_id', $1, true), set_config('app.user_id', $2, true)", [
         scope.tenantId,

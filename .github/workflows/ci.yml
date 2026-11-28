@@ -112,6 +112,9 @@ jobs:
           echo "::add-mask::$PII_HMAC"
           CRED_KEY="$(openssl rand -base64 32 | tr -d '\n')"
           echo "::add-mask::$CRED_KEY"
+          # ADR-014: the local key provider with an explicit KEK, shared by the API and the worker processes.
+          KEK="$(openssl rand -base64 32 | tr -d '\n')"
+          echo "::add-mask::$KEK"
           {
             echo "APP_DB_PASSWORD=$APP_DB_PASSWORD"
             echo "DATABASE_URL=postgres://lsc_app:$APP_DB_PASSWORD@localhost:5432/lsc_e2e"
@@ -120,6 +123,7 @@ jobs:
             echo "PII_ENCRYPTION_KEY=$PII_KEY"
             echo "PII_HMAC_KEY=$PII_HMAC"
             echo "CREDENTIAL_ENCRYPTION_KEY=$CRED_KEY"
+            echo "DATA_KEKS=e2e-1:$KEK"
           } >> "$GITHUB_ENV"
       - name: Migrate
         run: npm run db:migrate

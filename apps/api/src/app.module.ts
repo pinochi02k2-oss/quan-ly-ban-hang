@@ -21,6 +21,7 @@ import { RiskModule } from './modules/risk/risk.module';
 import { AnalyticsModule } from './modules/analytics/analytics.module';
 import { BillingModule } from './modules/billing/billing.module';
 import { PrivacyModule } from './modules/privacy/privacy.module';
+import { KeysModule } from './modules/keys/keys.module';
 import { IdentityModule } from './modules/identity/identity.module';
 import { OperationsModule } from './modules/operations/operations.module';
 import { OutboxModule } from './modules/outbox/outbox.module';
@@ -32,6 +33,9 @@ import { PgIdempotencyStore } from './shared/infrastructure/pg-idempotency.store
 import { IdempotencyInterceptor } from './shared/interface/idempotency.interceptor';
 import { TransactionRunner } from './shared/application/transaction';
 import { MemoryRateLimiter, RedisRateLimiter } from './shared/infrastructure/rate-limiters';
+import { KeyManagement, KeyProvider } from './shared/application/keys';
+import { KeyRing } from './shared/infrastructure/security/key-ring';
+import { LocalKeyProvider, SimulatedKms } from './shared/infrastructure/security/key-providers';
 import { RateLimitGuard } from './shared/interface/rate-limit.guard';
 import { AdapterRegistry } from './shared/infrastructure/adapter-registry';
 import { Db } from './shared/infrastructure/db/db';
@@ -67,7 +71,31 @@ class SharedModule {
         },
         { provide: Clock, useValue: overrides.clock ? new FunctionClock(overrides.clock) : new SystemClock() },
         Db,
-        { provide: PiiCipher, useValue: new NodePiiCipher(config.PII_ENCRYPTION_KEY, config.PII_HMAC_KEY) },
+        // ADR-014: envelope encryption. The key provider wraps per-tenant data keys; the key ring keeps them
+        // unwrapped in memory and is loaded before each tenant transaction.
+        {
+          provide: KeyProvider,
+          inject: [AdapterRegistry],
+          useFactory: (registry: AdapterRegistry): KeyProvider => {
+            if (config.KMS_PROVIDER === 'simulated') {
+              registry.register({ port: 'kms', provider: 'simulated', simulated: true });
+              registry.assertSafeFor(config.NODE_ENV);
+              return new SimulatedKms(Buffer.from(config.PII_ENCRYPTION_KEY, 'base64'));
+            }
+            return LocalKeyProvider.fromConfig(config);
+          },
+        },
+        {
+          provide: KeyRing,
+          inject: [Db, KeyProvider],
+          useFactory: (db: Db, provider: KeyProvider): KeyRing => {
+            const ring = new KeyRing(db, provider);
+            db.setTenantKeyLoader((tenantId) => ring.ensure(tenantId));
+            return ring;
+          },
+        },
+        { provide: KeyManagement, useExisting: KeyRing },
+        { provide: PiiCipher, inject: [KeyRing], useFactory: (ring: KeyRing) => new NodePiiCipher(config.PII_ENCRYPTION_KEY, config.PII_HMAC_KEY, ring) },
         { provide: TransactionRunner, useExisting: Db },
         {
           provide: RateLimiter,
@@ -84,7 +112,7 @@ class SharedModule {
         Idempotency,
         { provide: APP_INTERCEPTOR, useClass: IdempotencyInterceptor },
       ],
-      exports: [APP_CONFIG, Clock, Db, TransactionRunner, RateLimiter, AdapterRegistry, PiiCipher],
+      exports: [APP_CONFIG, Clock, Db, TransactionRunner, RateLimiter, AdapterRegistry, PiiCipher, KeyProvider, KeyManagement],
     };
   }
 }
@@ -94,7 +122,7 @@ export class AppModule {
   static register(config: AppConfig, overrides: AppOverrides = {}): DynamicModule {
     return {
       module: AppModule,
-      imports: [SharedModule.register(config, overrides), PlatformModule, AuditModule, OutboxModule, OperationsModule, IdentityModule, CatalogModule, CustomersModule, OrdersModule, PaymentsModule, IntegrationsModule, LiveModule, PoliciesModule, ExportsModule, NotificationsModule, ShippingModule, AiModule, MessagingModule, RiskModule, AnalyticsModule, BillingModule, PrivacyModule],
+      imports: [SharedModule.register(config, overrides), PlatformModule, AuditModule, OutboxModule, OperationsModule, IdentityModule, CatalogModule, CustomersModule, OrdersModule, PaymentsModule, IntegrationsModule, LiveModule, PoliciesModule, ExportsModule, NotificationsModule, ShippingModule, AiModule, MessagingModule, RiskModule, AnalyticsModule, BillingModule, PrivacyModule, KeysModule],
     };
   }
 }

@@ -1,0 +1,41 @@
+import { Injectable } from '@nestjs/common';
+import { z } from 'zod';
+import type { Tx } from '../../../shared/application/transaction';
+import { execute, queryMany } from '../../../shared/infrastructure/db/sql';
+import { SealedColumnRepository, type SealedColumn } from '../application/reencrypt';
+
+/** The re-encryptable columns. Table and column names are fixed here, never taken from input. */
+const COLUMNS: (SealedColumn & { table: string; column: string })[] = [
+  { name: 'customers.phone_enc', field: 'customer.phone', table: 'customers', column: 'phone_enc' },
+  { name: 'customer_addresses.phone_enc', field: 'address.phone', table: 'customer_addresses', column: 'phone_enc' },
+  { name: 'customer_addresses.line_enc', field: 'address.line', table: 'customer_addresses', column: 'line_enc' },
+  { name: 'orders.ship_address_enc', field: 'order.ship_address', table: 'orders', column: 'ship_address_enc' },
+  { name: 'shipping_accounts.pickup_enc', field: 'shipping.pickup', table: 'shipping_accounts', column: 'pickup_enc' },
+];
+const byName = (name: string) => {
+  const c = COLUMNS.find((x) => x.name === name);
+  if (!c) throw new Error(`unknown sealed column ${name}`);
+  return c;
+};
+
+@Injectable()
+export class PgSealedColumnRepository extends SealedColumnRepository {
+  columns(): readonly SealedColumn[] {
+    return COLUMNS;
+  }
+
+  stale(tx: Tx, column: string, activeKeyId: string, limit: number): Promise<{ id: string; sealed: string }[]> {
+    const c = byName(column);
+    return queryMany(
+      tx,
+      z.object({ id: z.string(), sealed: z.string() }),
+      `SELECT id, ${c.column} AS sealed FROM ${c.table} WHERE ${c.column} IS NOT NULL AND ${c.column} NOT LIKE $1 ORDER BY id LIMIT $2`,
+      [`v2.${activeKeyId}.%`, limit],
+    );
+  }
+
+  async rewrite(tx: Tx, column: string, id: string, sealed: string): Promise<void> {
+    const c = byName(column);
+    await execute(tx, `UPDATE ${c.table} SET ${c.column} = $2 WHERE id = $1`, [id, sealed]);
+  }
+}

@@ -22,6 +22,8 @@ export function testConfig(): AppConfig {
     PII_ENCRYPTION_KEY: Buffer.alloc(32, 8).toString('base64'),
     PII_HMAC_KEY: Buffer.alloc(32, 9).toString('base64'),
     CREDENTIAL_ENCRYPTION_KEY: Buffer.alloc(32, 10).toString('base64'),
+    // The KMS simulator, so rotation paths are testable (KMS-02/03).
+    KMS_PROVIDER: 'simulated',
   });
 }
 

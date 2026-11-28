@@ -194,7 +194,7 @@ describe('messaging: drafts, consent-checked sends, automatic sends (9.3)', () =
     });
     expect(d.body.text).toBe(`Chào Chị Hoa, ${shopName} đã gửi đơn ${orderId.slice(0, 8).toUpperCase()}. Tiền thu khi nhận: ${formatVnd(finalCod)}.`);
     const stored = (await admin.query('SELECT body_enc FROM messages WHERE id = $1', [d.body.id])).rows[0] as { body_enc: string };
-    expect(stored.body_enc).toMatch(/^v1\./);
+    expect(stored.body_enc).toMatch(/^v2\./); // envelope-encrypted with the shop's data key (ADR-014)
     expect(stored.body_enc).not.toContain('Hoa');
     const s = await h.http().post(`/messages/${d.body.id}/send`).set(bearer(owner));
     expect(s.body).toMatchObject({

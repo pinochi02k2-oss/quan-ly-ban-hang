@@ -190,6 +190,10 @@ Also executed in Phase 5 (all ✅ CI #4): OPS-09 (assignment rules), OPS-10 (ope
 | DSR-03 (10.5) | Erase pseudonymises once and for good (DB refuses any way back); money, payments and the audit chain intact; a later export shows markers only | P10 (10.5) |
 | RET-01 (10.5) | Retention redacts raw text past its period once (idempotent), logs every run per category, never touches money or orders; a redacted message body is final | P10 (10.5) |
 | RET-02 (10.5) | The retention policy is bounded (1–120 months) | P10 (10.5) |
+| KMS-01 (10.6) | New PII sealed with the shop's own data key (v2), stored only wrapped; legacy v1 still opens; no cross-shop or cross-field opening | P10 (10.6) |
+| KMS-02 (10.6) | KEK rotation re-wraps data keys without rewriting data; the old master key can then be destroyed and data still opens after a restart | P10 (10.6) |
+| KMS-03 (10.6) | Data-key rotation: new writes use the new key, retired keys still decrypt and never come back; re-encryption moves current data and legacy v1 (idempotent, audited) | P10 (10.6) |
+| KMS-04 (10.6) | Production needs DATA_KEKS (no derived KEK) and refuses the KMS simulator; KEK rotation window (two KEKs) works; wraps are bound to the tenant | P10 (10.6) |
 | BKP-01 (10.4) | Restore drill (logical backup, `pg_dump -Fc` → `pg_restore` with the server's own tools, CI): same migrations, same row count in every table, every shop's audit chain verifies, RLS holds, the app on the restored copy recomputes every order's money to its stored summary and opens sealed PII; dump/restore times recorded. PITR (RPO) needs the hosting | P10 (10.4) |
 
 ## 3. Test data
