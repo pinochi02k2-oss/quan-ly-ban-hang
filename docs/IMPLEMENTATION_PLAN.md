@@ -89,6 +89,8 @@ Version 1.0 · 2026-11-27. Each phase ends with a **review gate**: a demo, a tes
 **Acceptance:** AI-01..06, RSK-01..03, FUP-01..04 pass; dashboard numbers reconcile with the source tables (test).
 **Gate:** demo + guardrail test report.
 
+**Accepted 2026-11-28** on the guardrail report and CI (no live demo), with rules-only AI and simulated channels. A real AI provider, messaging channel, plan list and prices are founder decisions still open; they do not block Phase 10.
+
 ## Phase 10 — Security, QA and production readiness
 **Steps:**
 1. Internal security review + third-party penetration test.

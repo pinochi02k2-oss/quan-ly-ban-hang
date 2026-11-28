@@ -2,7 +2,7 @@
 
 Date: 2026-11-28 · Branch `phase-9/automation` (branched from `phase-8/shipping`; none of phases 5–9 is merged into `main`) · Repository `github.com/pinochi02k2-oss/quan-ly-ban-hang` (private).
 
-Status: **presented for founder acceptance.** The plan was approved on 2026-11-28 ("Duyệt, làm GĐ 9") without choosing an AI provider or messaging channels, so the defaults apply:
+Status: **accepted by the founder on 2026-11-28** ("Nghiệm thu GĐ 9"), with deviations 1–8 and ADR-013. Decisions 2–5 in §8 were not answered, so the defaults below stay in force. The plan was approved on 2026-11-28 ("Duyệt, làm GĐ 9") without choosing an AI provider or messaging channels, so the defaults apply:
 - **AI:** rules-only. No real provider, and no customer text leaves the system.
 - **Messaging:** clipboard plus a simulated channel only.
 

@@ -1,6 +1,6 @@
 # ADR-013 — Follow-up calls under lock, and usage metered by the database
 
-**Status:** Proposed · 2026-11-28 · Phase 9 (steps 9.5 and 9.7). Presented with the Phase 9 report for the founder's acceptance.
+**Status:** Accepted · 2026-11-28 · Phase 9 (steps 9.5 and 9.7), accepted with the Phase 9 report.
 
 ## Context
 1. The carrier port says calls are made outside database transactions ("write before call", ORDER_APPROVAL §7). That rule protects `createOrder`: an unknown outcome must be looked up, never resent, and a long transaction must not hold locks during a carrier call.

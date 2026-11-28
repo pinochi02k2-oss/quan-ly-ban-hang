@@ -16,6 +16,6 @@ An ADR records one significant decision: its context, the decision itself, the a
 | [010](ADR-010-simulators-and-readiness-levels.md) | Simulators and integration readiness levels | Accepted | 2026-11-27 |
 | [011](ADR-011-data-access.md) | Data access: SQL migrations + Drizzle query builder behind repositories | Accepted | 2026-11-27 |
 | [012](ADR-012-dependency-versions.md) | Dependency versions, upgrade to NestJS 12, Excel library evaluation | Accepted | 2026-11-27 |
-| [013](ADR-013-locked-followup-calls-and-db-metering.md) | Follow-up carrier calls under lock; usage metered and limits enforced by the database | Proposed | 2026-11-28 |
+| [013](ADR-013-locked-followup-calls-and-db-metering.md) | Follow-up carrier calls under lock; usage metered and limits enforced by the database | Accepted | 2026-11-28 |
 
 Template: Context → Decision → Alternatives → Consequences → Verification.
