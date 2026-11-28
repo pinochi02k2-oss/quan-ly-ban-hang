@@ -71,7 +71,12 @@ export class Db extends TransactionRunner implements OnModuleDestroy {
     }
   }
 
+  private ended = false;
+
+  /** Idempotent: Nest may call it from both app.close() and the shutdown hooks. */
   async onModuleDestroy(): Promise<void> {
+    if (this.ended) return;
+    this.ended = true;
     await this.pool.end();
   }
 }

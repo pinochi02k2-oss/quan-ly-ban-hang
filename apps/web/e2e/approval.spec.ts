@@ -54,8 +54,10 @@ async function enrollOrLogin(page: Page, email: string, password: string) {
   await page.getByLabel('Mật khẩu').fill(password);
   await page.getByRole('button', { name: 'Đăng nhập' }).click();
   await expect(page.getByTestId('login-step-mfa')).toBeVisible();
-  // A code is accepted once: wait for the next 30-second step if this one was used at enrollment.
+  // A code is accepted once per user and 30-second step (replay protection): wait for the next step if the
+  // last enrollment or login of this user already used the current one.
   if (totpSteps.get(email) === Math.floor(Date.now() / 30_000)) await page.waitForTimeout(30_000 - (Date.now() % 30_000) + 500);
+  totpSteps.set(email, Math.floor(Date.now() / 30_000));
   await page.getByLabel('Mã xác thực 6 số').fill(totp(base32Decode(secret), Date.now()));
   await page.getByRole('button', { name: 'Xác nhận' }).click();
   await expect(page).toHaveURL(/\/app$/);
