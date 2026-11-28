@@ -198,6 +198,10 @@ Also executed in Phase 5 (all ✅ CI #4): OPS-09 (assignment rules), OPS-10 (ope
 | KMS-02 (10.6) | KEK rotation re-wraps data keys without rewriting data; the old master key can then be destroyed and data still opens after a restart | P10 (10.6) |
 | KMS-03 (10.6) | Data-key rotation: new writes use the new key, retired keys still decrypt and never come back; re-encryption moves current data and legacy v1 (idempotent, audited) | P10 (10.6) |
 | KMS-04 (10.6) | Production needs DATA_KEKS (no derived KEK) and refuses the KMS simulator; KEK rotation window (two KEKs) works; wraps are bound to the tenant | P10 (10.6) |
+| DOC-01 (10.8) | `.env.example` documents every configuration key and every environment variable the API reads | P10 (10.8) |
+| DOC-02 (10.8) | Every ADR is in the ADR index with a status; the index links no missing ADR | P10 (10.8) |
+| DOC-03 (10.8) | Every relative link in README, PROJECT_STATUS, CLAUDE.md and docs/ resolves | P10 (10.8) |
+| DOC-04 (10.8) | Every `npm run` command in the README and the runbooks exists | P10 (10.8) |
 | BKP-01 (10.4) | Restore drill (logical backup, `pg_dump -Fc` → `pg_restore` with the server's own tools, CI): same migrations, same row count in every table, every shop's audit chain verifies, RLS holds, the app on the restored copy recomputes every order's money to its stored summary and opens sealed PII; dump/restore times recorded. PITR (RPO) needs the hosting | P10 (10.4) |
 
 ## 3. Test data

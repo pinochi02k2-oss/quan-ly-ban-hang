@@ -42,6 +42,9 @@ const schema = z.object({
   MFA_TOKEN_TTL_SECONDS: z.coerce.number().int().positive().max(900).default(300),
 });
 
+/** Every configuration key (DOC-01 checks that .env.example documents each one). */
+export const CONFIG_KEYS = Object.keys(schema.shape);
+
 export type AppConfig = Omit<z.infer<typeof schema>, 'AUDIT_ANCHOR_STORE'> & { AUDIT_ANCHOR_STORE: 'simulated' | 'disabled' };
 
 export const APP_CONFIG = Symbol('APP_CONFIG');

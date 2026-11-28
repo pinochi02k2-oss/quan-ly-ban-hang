@@ -35,7 +35,7 @@ Version 1.0 · 2026-11-27 · Directive §4, §15 · **Not legal advice: professi
 ### 3.3 Data protection
 | Data | At rest | Access |
 |---|---|---|
-| Phone numbers | AES-256-GCM column encryption (`PII_ENCRYPTION_KEY`, AAD = tenant + field, so ciphertext moved to another shop or column fails to decrypt) + HMAC-SHA256 lookup column (`PII_HMAC_KEY`, a different key, input = tenant + normalized phone) | Decrypt only in the customer/order use cases that need it. Lists show `091****678`; clear-text detail reads are audited (`customer.viewed`). Audit records never contain PII values |
+| Phone numbers | AES-256-GCM column encryption under the shop's data key (ADR-014, v2; legacy v1 under `PII_ENCRYPTION_KEY`), AAD = tenant + field + key id, so ciphertext moved to another shop or column fails to decrypt) + HMAC-SHA256 lookup column (`PII_HMAC_KEY`, a different key, input = tenant + normalized phone) | Decrypt only in the customer/order use cases that need it. Lists show `091****678`; clear-text detail reads are audited (`customer.viewed`). Audit records never contain PII values |
 | Addresses (detail line) | Encrypted the same way; recipient name, province and ward codes clear (needed for routing and search) | Same |
 | Integration credentials | Now: AES-256-GCM with `CREDENTIAL_ENCRYPTION_KEY` (AAD = tenant + credential id), write-only via the API. Target: envelope encryption (per-tenant data key wrapped by KMS / Vault) | Ciphertext not selectable by the runtime role; only `credential_reveal()`, logged per call (`credential_access_log`); decrypted per call inside adapters |
 | TOTP seeds | AES-256-GCM (static key; moving to envelope keys is a follow-up of ADR-014) | Auth only |

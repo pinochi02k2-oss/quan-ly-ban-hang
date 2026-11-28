@@ -13,6 +13,7 @@
     "audit:verify": "tsc -p tsconfig.json && node --env-file-if-exists=../../.env dist/cli/audit-verify.js",
     "audit:anchor": "tsc -p tsconfig.json && node --env-file-if-exists=../../.env dist/cli/audit-anchor.js",
     "keys": "tsc -p tsconfig.json && node --env-file-if-exists=../../.env dist/cli/keys.js",
+    "queue:replay": "tsc -p tsconfig.json && node --env-file-if-exists=../../.env dist/cli/queue-replay.js",
     "openapi": "tsc -p tsconfig.json && node dist/cli/openapi.js",
     "test:mutation": "stryker run",
     "test:load": "vitest run --config vitest.load.config.ts"
