@@ -1,7 +1,7 @@
 # Phase 8 Report — Shipping
 
 Date: 2026-11-28 · Branch `phase-8/shipping` (branched from `phase-7/export-approval`; none of phases 5–8 is merged into `main`) · Repository `github.com/pinochi02k2-oss/quan-ly-ban-hang` (private).
-Status: **presented for founder acceptance — with the carrier simulator only.** No sandbox account was provided, so step 8.7 (a real GHN or GHTK adapter and its sandbox contract test) was not built, as the plan foresaw. Acceptance criteria: [IMPLEMENTATION_PLAN.md](../IMPLEMENTATION_PLAN.md) §Phase 8.
+Status: **accepted by the founder on 2026-11-28, with the carrier simulator only** (deviations 1–10 accepted; 8.7 — a real adapter and its sandbox contract test — stays open until a sandbox account is provided). No sandbox account was provided, so step 8.7 (a real GHN or GHTK adapter and its sandbox contract test) was not built, as the plan foresaw. Acceptance criteria: [IMPLEMENTATION_PLAN.md](../IMPLEMENTATION_PLAN.md) §Phase 8.
 
 ## 1. Results per step
 | Step | What was built | Result | Evidence (actually executed) |

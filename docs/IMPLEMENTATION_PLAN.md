@@ -73,6 +73,8 @@ Version 1.0 · 2026-11-27. Each phase ends with a **review gate**: a demo, a tes
 **Acceptance:** APR-05/06, SHP-01..04, TRK-01..03 pass, plus the items moved from Phase 7 at its acceptance (EXP-12, APR-01, and the "0 carrier calls" halves of APR-02/03 and COD-11/12); the sandbox contract test is recorded with its CI run ID.
 **Gate:** an approved batch → sandbox waybills; no duplicates under fault injection.
 
+**Accepted 2026-11-28 with the carrier simulator only.** Step 2 (first real adapter) and the sandbox contract test remain open and are done as soon as a sandbox account exists; they do not block Phase 9.
+
 ## Phase 9 — Automation and AI
 **Depends on:** Phase 8. An AI provider account (otherwise rules-only, behind the same port).
 **Steps:**
