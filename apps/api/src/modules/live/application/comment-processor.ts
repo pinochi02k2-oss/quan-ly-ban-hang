@@ -157,11 +157,11 @@ export class CommentProcessor {
       return 'review';
     }
     if (p.outcome === 'INVALID_OUTPUT') {
-      await this.toReview(tx, actor, c, [...rules.reasons, 'AI_INVALID_OUTPUT'], { ...base, ai: { outcome: p.outcome, requestId: p.requestId, reviewId: p.reviewId } });
+      await this.toReview(tx, actor, c, [...rules.reasons, 'AI_INVALID_OUTPUT'], { ...base, reasons: [...rules.reasons, 'AI_INVALID_OUTPUT'], ai: { outcome: p.outcome, requestId: p.requestId, reviewId: p.reviewId } });
       return 'review';
     }
     if (p.outcome === 'REVIEW') {
-      await this.toReview(tx, actor, c, [...rules.reasons, 'AI_LOW_CONFIDENCE'], { ...base, ai: { outcome: p.outcome, requestId: p.requestId, reviewId: p.reviewId, proposal: p.output, confidence: p.confidence } });
+      await this.toReview(tx, actor, c, [...rules.reasons, 'AI_LOW_CONFIDENCE'], { ...base, reasons: [...rules.reasons, 'AI_LOW_CONFIDENCE'], ai: { outcome: p.outcome, requestId: p.requestId, reviewId: p.reviewId, proposal: p.output, confidence: p.confidence } });
       return 'review';
     }
     if (p.outcome !== 'AUTO_ACCEPTED') return 'review'; // unreachable: every other outcome is handled above
@@ -172,12 +172,12 @@ export class CommentProcessor {
     }
     const resolved = this.resolveIntent(p.output, lineup);
     if (resolved.kind !== 'ORDER') {
-      await this.toReview(tx, actor, c, [...rules.reasons, 'AI_PROPOSAL_UNRESOLVED'], { ...base, ai: { ...ai, proposal: p.output } });
+      await this.toReview(tx, actor, c, [...rules.reasons, 'AI_PROPOSAL_UNRESOLVED'], { ...base, reasons: [...rules.reasons, 'AI_PROPOSAL_UNRESOLVED'], ai: { ...ai, proposal: p.output } });
       return 'review';
     }
     const done = await this.orderLine(tx, actor, live, c, { variantId: resolved.variantId, quantity: resolved.quantity }, 'ai', { aiRequestId: p.requestId, aiConfidence: p.confidence });
     if (done.ok) return 'ordered';
-    await this.toReview(tx, actor, c, [done.reason], { ...base, ai: { ...ai, proposal: p.output } });
+    await this.toReview(tx, actor, c, [done.reason], { ...base, reasons: [done.reason], ai: { ...ai, proposal: p.output } });
     return 'review';
   }
 
