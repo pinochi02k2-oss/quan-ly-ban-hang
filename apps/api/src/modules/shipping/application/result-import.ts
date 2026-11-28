@@ -47,10 +47,11 @@ export class ImportCarrierResults {
     return this.tx.inTenant(auth, async (t) => {
       const state = await this.gate.versionState(t, versionId);
       if (!state) throw notFound();
+      // The same file first: the most precise answer, whatever the version became since.
+      if (await this.imports.fileSeen(t, versionId, sha)) throw conflict('FILE_ALREADY_IMPORTED');
       if (!state.isCurrent) throw conflict('VERSION_NOT_CURRENT');
       if (!state.effective || !state.decisionId) throw conflict('NOT_APPROVED');
       if (!IMPORTABLE.has(state.status)) throw conflict('VERSION_NOT_IMPORTABLE', { status: state.status });
-      if (await this.imports.fileSeen(t, versionId, sha)) throw conflict('FILE_ALREADY_IMPORTED');
 
       const targets = await this.gate.importTargets(t, versionId, state.decisionId);
       const done = new Set((await this.results.listForVersion(t, versionId)).map((r) => r.exportItemId));
