@@ -17,6 +17,15 @@ const open = (kek: Buffer, wrapped: string, aad: string) => {
   return Buffer.concat([d.update(Buffer.from(ct, 'base64url')), d.final()]);
 };
 
+/** A failed unwrap (wrong key, tampered, another tenant) is a rejected promise, never a synchronous throw. */
+const attempt = (fn: () => Buffer): Promise<Buffer> => {
+  try {
+    return Promise.resolve(fn());
+  } catch (e) {
+    return Promise.reject(e instanceof Error ? e : new Error(String(e)));
+  }
+};
+
 /**
  * KEKs from the environment (`DATA_KEKS="id:base64[,id:base64…]"`, the first is active; older ones stay for
  * unwrapping until every data key is re-wrapped). Outside production, without DATA_KEKS, one KEK is derived
@@ -59,7 +68,7 @@ export class LocalKeyProvider extends KeyProvider {
   unwrap(wrapped: string, kekId: string, context: string): Promise<Buffer> {
     const kek = this.keks.get(kekId);
     if (!kek) return Promise.reject(new Error(`KEK ${kekId} is not available`));
-    return Promise.resolve(open(kek, wrapped, `kek:${kekId}:${context}`));
+    return attempt(() => open(kek, wrapped, `kek:${kekId}:${context}`));
   }
 }
 
@@ -113,6 +122,6 @@ export class SimulatedKms extends KeyProvider {
     this.calls.unwrap++;
     const kek = this.master(kekId);
     if (!kek) return Promise.reject(new Error(`master key ${kekId} is destroyed or unknown`));
-    return Promise.resolve(open(kek, wrapped, `kms:${kekId}:${context}`));
+    return attempt(() => open(kek, wrapped, `kms:${kekId}:${context}`));
   }
 }
