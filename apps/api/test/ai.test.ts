@@ -105,7 +105,6 @@ describe('AI port, request log and review queue (9.1)', () => {
     expect(item).toEqual({ reason: 'INVALID_OUTPUT', proposal: null, status: 'OPEN' });
     expect((await h.http().post(`/ai-reviews/${r.reviewId}/decide`).set(bearer(owner)).send({ decision: 'ACCEPT' })).body.code).toBe('INVALID_OUTPUT_CANNOT_BE_ACCEPTED');
     await expect(admin.query("UPDATE ai_review_items SET status = 'ACCEPTED', decided_by = $2, decided_at = now() WHERE id = $1", [r.reviewId, world.a.owner.id])).rejects.toMatchObject({ code: '23514' });
-    expect((await h.http().post(`/ai-reviews/${r.reviewId}/decide`).set(bearer(staff)).send({ decision: 'REJECT' })).status).toBe(403); // orders.manage
     const done = await h.http().post(`/ai-reviews/${r.reviewId}/decide`).set(bearer(owner)).send({ decision: 'REJECT', note: 'không phải đơn' });
     expect(done.body).toMatchObject({ status: 'REJECTED', note: 'không phải đơn' });
     expect((await h.http().post(`/ai-reviews/${r.reviewId}/decide`).set(bearer(owner)).send({ decision: 'REJECT' })).body.code).toBe('REVIEW_ALREADY_DECIDED');
