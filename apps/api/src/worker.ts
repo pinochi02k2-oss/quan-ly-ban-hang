@@ -21,6 +21,7 @@ import { OpenApprovalRequest } from './modules/exports/application/approvals';
 import { NotifyApprovalEvent, NotifyFollowUpHandedToStaff } from './modules/notifications/application/notifications';
 import { RecordShipmentOutcome } from './modules/risk/application/risk';
 import { RunFollowUps, StopFollowUps } from './modules/shipping/application/followup';
+import { RunRetention } from './modules/privacy/application/privacy';
 import { ProcessDispatchItem } from './modules/shipping/application/dispatch';
 import { CheckPostSubmissionChange, CreateShipment, PollActiveShipments } from './modules/shipping/application/tracking';
 import { TransactionRunner } from './shared/application/transaction';
@@ -117,6 +118,10 @@ function buildHandlers(app: INestApplicationContext): OutboxHandlers {
         .object({ followupId: z.uuid(), shipmentId: z.uuid(), waybill: z.string(), carrierCode: z.string(), reason: z.enum(['NO_CHANNEL', 'LEVELS_EXHAUSTED']), level: z.number().int() })
         .parse(event.payload);
       await app.get(NotifyFollowUpHandedToStaff).execute(event.tenantId, { id: event.id, payload });
+    },
+    // 10.5: scheduled daily per shop: redact raw personal text past its retention period.
+    'privacy.retention': async (event) => {
+      await app.get(RunRetention).execute({ tenantId: event.tenantId });
     },
     // 9.3: no consumer yet (dashboards count sent messages from the table).
     'message.sent': () => Promise.resolve(),

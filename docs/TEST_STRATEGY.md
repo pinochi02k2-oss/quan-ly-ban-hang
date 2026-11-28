@@ -185,6 +185,11 @@ Also executed in Phase 5 (all ✅ CI #4): OPS-09 (assignment rules), OPS-10 (ope
 | FAIL-01 (10.3) | DB connections killed every 150 ms while 400 comments are processed by 4 consumers; failed events redelivered: every event processed once, one order line per comment, stock = initial − reserved, audit chain verifies; and **no uncaught exception** (a connection dying while checked out must not crash the process) — vitest fails the job on any (load job, alone) | P10 (10.3) |
 | FAIL-02 (10.3) | Every idle app connection terminated by the server: the process survives (pool error handler) and the next requests succeed (broken clients are discarded) | P10 (10.3) |
 | FAIL-03 (10.3) | Redis unreachable: the shared rate limiter answers from its per-instance fallback, at once, and still limits | P10 (10.3) |
+| DSR-01 (10.5) | Export: one decrypted JSON package (addresses, orders with ship-to, payments, comments, messages, consents); recorded with counts only; audited | P10 (10.5) |
+| DSR-02 (10.5) | Erase refused while an order is on its way (recorded); owners/admins only; explicit confirmation | P10 (10.5) |
+| DSR-03 (10.5) | Erase pseudonymises once and for good (DB refuses any way back); money, payments and the audit chain intact; a later export shows markers only | P10 (10.5) |
+| RET-01 (10.5) | Retention redacts raw text past its period once (idempotent), logs every run per category, never touches money or orders; a redacted message body is final | P10 (10.5) |
+| RET-02 (10.5) | The retention policy is bounded (1–120 months) | P10 (10.5) |
 | BKP-01 (10.4) | Restore drill (logical backup, `pg_dump -Fc` → `pg_restore` with the server's own tools, CI): same migrations, same row count in every table, every shop's audit chain verifies, RLS holds, the app on the restored copy recomputes every order's money to its stored summary and opens sealed PII; dump/restore times recorded. PITR (RPO) needs the hosting | P10 (10.4) |
 
 ## 3. Test data

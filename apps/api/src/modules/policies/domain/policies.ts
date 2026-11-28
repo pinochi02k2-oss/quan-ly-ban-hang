@@ -91,6 +91,14 @@ export const POLICY_SCHEMAS = {
       levelWaitsHours: z.array(z.number().int().min(1).max(72)).min(1).max(3),
     })
     .strict(),
+  /** Retention of raw personal text (SECURITY_AND_PRIVACY §5; proposed to counsel). Financial and audit records are not in scope. */
+  retention: z
+    .object({
+      liveCommentMonths: z.number().int().min(1).max(120),
+      webhookPayloadMonths: z.number().int().min(1).max(120),
+      messageMonths: z.number().int().min(1).max(120),
+    })
+    .strict(),
 } as const;
 
 export type PolicyKey = keyof typeof POLICY_SCHEMAS;
@@ -106,6 +114,7 @@ export const POLICY_DEFAULTS: { [K in PolicyKey]: PolicyValue<K> } = {
   messaging: { autoSendTemplates: [] },
   risk: { windowDays: 180, minOrders: 3, minNegativeEvents: 2, thresholds: { medium: 3, high: 6 }, weights: { DELIVERY_FAILED: 3, RETURNED: 4, UNREACHABLE_CONFIRMATION: 2, PAID_ON_TIME: -1 } },
   followup: { enabled: true, triggerStatuses: ['AT_DELIVERY_HUB', 'OUT_FOR_DELIVERY'], idleHours: 12, levelWaitsHours: [4, 6] },
+  retention: { liveCommentMonths: 12, webhookPayloadMonths: 12, messageMonths: 24 },
 };
 
 export function isPolicyKey(k: string): k is PolicyKey {

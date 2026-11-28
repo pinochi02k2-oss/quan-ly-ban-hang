@@ -8,7 +8,7 @@ import type { PolicyKey } from '../domain/policies';
 
 const row: z.ZodType<PolicyVersionRow> = z.object({
   id: z.string(),
-  key: z.enum(['shipping_fee', 'payment_rules', 'reconciliation', 'approval', 'ai', 'messaging', 'risk', 'followup']),
+  key: z.enum(['shipping_fee', 'payment_rules', 'reconciliation', 'approval', 'ai', 'messaging', 'risk', 'followup', 'retention']),
   version: z.number().int(),
   value: z.unknown(),
   status: z.enum(['PROPOSED', 'ACTIVE', 'SUPERSEDED', 'REJECTED']),

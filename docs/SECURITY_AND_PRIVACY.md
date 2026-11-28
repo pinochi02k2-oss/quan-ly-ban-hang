@@ -92,6 +92,25 @@ Periodic head-hash anchoring to external write-once storage is planned for Phase
 - **DSR (export / correct / erase):** export produces a JSON+XLSX package. Erase pseudonymises the customer while keeping financial and audit records with tokens, as the law allows (to confirm).
 - **Cross-tenant:** customer history is never shared across unrelated tenants (directive §7).
 
+**Built in 10.5:**
+- **Retention job:** `privacy.retention`, daily per shop, under the owner-approved `retention` policy. Defaults, proposed to counsel: comment text 12 months, raw webhook payloads 12 months, message bodies 24 months.
+  - Data past its period is redacted once and each run is logged per category in `data_retention_records`.
+  - Orders, payments, approvals, export snapshots and the audit log are never touched by jobs.
+- **DSR export:** `POST /customers/:id/dsr/export` (customers.manage) returns one JSON package with the data decrypted. The request is recorded in `dsr_requests` (counts only) and audited.
+  - Deviation: JSON only, no XLSX.
+- **DSR correction:** the ordinary customer and address updates.
+- **DSR erase:** `POST /customers/:id/dsr/erase` (tenant.settings_manage, `confirm: true`) pseudonymises the customer.
+  - Refused while an order is open (not cancelled and without a final shipment), with `OPEN_ORDERS`, and when the customer is already erased.
+  - Personal data becomes markers: name, phone and note; identities (`erased:<id>`); addresses (archived, with province and ward kept); ship-to snapshots on orders; comment text and author; raw webhook payloads; message bodies; risk reasons.
+  - Orders, amounts, payments, consent records and the audit log stay with their ids.
+  - Every redaction is final at the database (`redaction_once`, `customers_erasure_final`).
+  - A later comment from the same platform account creates a new customer.
+- **Open for counsel:**
+  1. export snapshots and stored Excel files (approval and financial evidence) still contain names, phones and addresses;
+  2. bank-statement lines may contain payer names;
+  3. the retention periods themselves;
+  4. whether pseudonymisation is enough, or certain records must be deleted outright.
+
 ## 6. Incident response
 - **Severities:** Sev-1 (data leak, financial integrity) through Sev-4.
 - **Process:** on-call → contain → assess → notify (tenant, and authorities per the PDP law timelines) → post-mortem.
