@@ -3,6 +3,7 @@ import type { AuthContext } from '../../../shared/domain/auth-context';
 import { forbidden, invalid, notFound } from '../../../shared/application/errors';
 import { TransactionRunner } from '../../../shared/application/transaction';
 import { AuditLog } from '../../audit/application/audit-log.port';
+import { UsageReader } from '../../billing/application/billing';
 import { OperationsRepository, type OperatorShopView, type ServiceAuthorizationView, type ShopSummaryView } from './ports';
 
 const MAX_AUTHORIZATION_DAYS = 366;
@@ -151,15 +152,19 @@ export class OpsDashboardSummary {
     private readonly tx: TransactionRunner,
     private readonly ops: OperationsRepository,
     private readonly audit: AuditLog,
+    private readonly usage: UsageReader,
   ) {}
 
   async execute(auth: AuthContext): Promise<ShopSummaryView[]> {
     const rows = await this.tx.inTenant(auth, (t) => this.ops.shopSummaries(t));
+    const out: ShopSummaryView[] = [];
     for (const r of rows) {
-      await this.tx.inTenant({ tenantId: r.tenantId, userId: auth.userId }, (t) =>
-        this.audit.record(t, { tenantId: r.tenantId, actorUserId: auth.userId, action: 'ops.dashboard_read', entityType: 'tenant', entityId: r.tenantId }),
-      );
+      const u = await this.tx.inTenant({ tenantId: r.tenantId, userId: auth.userId }, async (t) => {
+        await this.audit.record(t, { tenantId: r.tenantId, actorUserId: auth.userId, action: 'ops.dashboard_read', entityType: 'tenant', entityId: r.tenantId });
+        return this.usage.summary(t);
+      });
+      out.push({ ...r, plan: u.plan?.code ?? null, ordersThisMonth: u.usage.orders, ordersPerMonthLimit: u.plan?.ordersPerMonth ?? null, overLimit: u.overLimit });
     }
-    return rows;
+    return out;
   }
 }

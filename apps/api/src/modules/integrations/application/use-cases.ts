@@ -6,6 +6,7 @@ import { Clock } from '../../../shared/application/clock';
 import { TransactionRunner } from '../../../shared/application/transaction';
 import { AuditLog } from '../../audit/application/audit-log.port';
 import { Outbox } from '../../outbox/application/outbox.port';
+import { PlanLimits } from '../../billing/application/billing';
 import { CredentialVault, SocialAccountRepository, WEBHOOK_SOURCES, WebhookEventRepository, type SocialAccountRow, type SocialPlatform, type WebhookSource } from './ports';
 
 /** Readiness provider key per platform (integration_readiness). */
@@ -23,6 +24,7 @@ export class ConnectSocialAccount {
     private readonly accounts: SocialAccountRepository,
     private readonly vault: CredentialVault,
     private readonly audit: AuditLog,
+    private readonly limits: PlanLimits,
   ) {}
 
   /**
@@ -38,6 +40,8 @@ export class ConnectSocialAccount {
         if (!level || !USABLE_LEVELS.has(level)) throw conflict('INTEGRATION_NOT_VERIFIED', { provider, level: level ?? 'UNKNOWN' });
       }
       if (p.platform === 'FACEBOOK_PAGE' && !p.webhookSecret) throw invalid('WEBHOOK_SECRET_REQUIRED');
+      // FR-BIL-1: the plan's channel limit (the database refuses it too).
+      await this.limits.assertCanAddChannel(t);
       const id = await this.accounts.insert(t, { tenantId: auth.tenantId, platform: p.platform, externalId: p.externalId, displayName: p.displayName, isSimulated: p.simulated, connectedBy: auth.userId });
       if (p.webhookSecret) {
         await this.vault.store(t, { tenantId: auth.tenantId, ownerKind: 'social_account', ownerId: id, purpose: 'webhook_secret', secret: p.webhookSecret, createdBy: auth.userId });

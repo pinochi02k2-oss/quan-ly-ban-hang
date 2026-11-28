@@ -21,6 +21,7 @@ const GLOBAL_TABLES = [
   'platform_operators',
   'schema_migrations',
   'sim_guard_probe',
+  'subscription_plans',
   'system_role_template_permissions',
   'system_role_templates',
   'tenants',

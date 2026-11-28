@@ -19,6 +19,7 @@ import { AiModule } from './modules/ai/ai.module';
 import { MessagingModule } from './modules/messaging/messaging.module';
 import { RiskModule } from './modules/risk/risk.module';
 import { AnalyticsModule } from './modules/analytics/analytics.module';
+import { BillingModule } from './modules/billing/billing.module';
 import { IdentityModule } from './modules/identity/identity.module';
 import { OperationsModule } from './modules/operations/operations.module';
 import { OutboxModule } from './modules/outbox/outbox.module';
@@ -89,7 +90,7 @@ export class AppModule {
   static register(config: AppConfig, overrides: AppOverrides = {}): DynamicModule {
     return {
       module: AppModule,
-      imports: [SharedModule.register(config, overrides), PlatformModule, AuditModule, OutboxModule, OperationsModule, IdentityModule, CatalogModule, CustomersModule, OrdersModule, PaymentsModule, IntegrationsModule, LiveModule, PoliciesModule, ExportsModule, NotificationsModule, ShippingModule, AiModule, MessagingModule, RiskModule, AnalyticsModule],
+      imports: [SharedModule.register(config, overrides), PlatformModule, AuditModule, OutboxModule, OperationsModule, IdentityModule, CatalogModule, CustomersModule, OrdersModule, PaymentsModule, IntegrationsModule, LiveModule, PoliciesModule, ExportsModule, NotificationsModule, ShippingModule, AiModule, MessagingModule, RiskModule, AnalyticsModule, BillingModule],
     };
   }
 }

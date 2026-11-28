@@ -44,6 +44,11 @@ export interface ShopSummaryView {
   name: string;
   activeMembers: number;
   auditEvents24h: number;
+  /** Subscription usage (FR-ANA-2), read in the shop's own context. */
+  plan?: string | null;
+  ordersThisMonth?: number;
+  ordersPerMonthLimit?: number | null;
+  overLimit?: string[];
 }
 
 export abstract class OperationsRepository {

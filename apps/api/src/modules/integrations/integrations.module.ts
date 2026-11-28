@@ -3,6 +3,7 @@ import { APP_CONFIG, type AppConfig } from '../../config';
 import { AdapterRegistry } from '../../shared/infrastructure/adapter-registry';
 import { AuditModule } from '../audit/audit.module';
 import { OutboxModule } from '../outbox/outbox.module';
+import { BillingModule } from '../billing/billing.module';
 import { CredentialVault, SocialAccountRepository, WEBHOOK_SOURCES, WebhookEventRepository, type WebhookSource } from './application/ports';
 import { ConnectSocialAccount, DisconnectSocialAccount, IngestWebhook, ListSocialAccounts } from './application/use-cases';
 import { FacebookPageSimWebhookSource } from './infrastructure/adapters/facebook-page-sim/webhook-source';
@@ -18,7 +19,7 @@ export function webhookSourcesFor(environment: AppConfig['NODE_ENV']): WebhookSo
 }
 
 @Module({
-  imports: [AuditModule, OutboxModule],
+  imports: [AuditModule, OutboxModule, BillingModule],
   controllers: [SocialAccountsController, WebhooksController],
   providers: [
     { provide: CredentialVault, useClass: PgCredentialVault },

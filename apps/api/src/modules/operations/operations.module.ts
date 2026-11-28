@@ -1,4 +1,5 @@
 import { Module } from '@nestjs/common';
+import { BillingModule } from '../billing/billing.module';
 import { AuditModule } from '../audit/audit.module';
 import { OperationsRepository, OperatorAccess } from './application/ports';
 import {
@@ -13,7 +14,7 @@ import { PgOperationsRepository, PgOperatorAccess } from './infrastructure/pg-op
 import { OperationsController, ServiceAuthorizationsController } from './interface/http/operations.controller';
 
 @Module({
-  imports: [AuditModule],
+  imports: [AuditModule, BillingModule],
   controllers: [ServiceAuthorizationsController, OperationsController],
   providers: [
     { provide: OperationsRepository, useClass: PgOperationsRepository },

@@ -167,8 +167,8 @@ Status: ✅ exists (Phase 0) · 🔁 rename (ADR-004) · 🆕 to create (phase n
 | notifications | T | recipient_user_id, kind, title, body, link, entity_type/id, source_event_id; UNIQUE(tenant, source_event_id, recipient); guard: only read_at, once | ✅ 0025 |
 | ai_requests | T **AO** | task, provider, model, prompt_version, input_sha256 (never the text), output_sha256, pii_masked, confidence, outcome, latency, tokens, subject, is_simulated (guarded) | ✅ 0032 |
 | ai_review_items | T | request_id UNIQUE, task, subject, proposal (immutable), confidence, reason (LOW_CONFIDENCE / INVALID_OUTPUT), status OPEN→ACCEPTED/REJECTED once; an INVALID_OUTPUT can never be ACCEPTED (CHECK) | ✅ 0032 |
-| subscription_plans | G | limits jsonb, price | 🆕 P9 |
-| subscriptions / usage_records | T (usage **AO**) | plan, period; metric, quantity, occurred_at | 🆕 P9 |
+| subscription_plans | G | code, name, orders_per_month / staff_seats / channels (NULL = no limit), price_vnd (NULL until the founder sets it), status; seeded: UNLIMITED only | ✅ 9.7 |
+| tenant_subscriptions / usage_records | T (usage **AO**) | plan, status (one ACTIVE per shop; new shops get UNLIMITED by trigger); metric ORDER_CREATED / MESSAGE_SENT / AI_REQUEST, quantity, source_ref (unique per metric), occurred_at — written only by database meters; seats and channels over the limit refused by trigger | ✅ 9.7 |
 | data_retention_records | T **AO** | entity, rule, executed_at, outcome | 🆕 P10 |
 | dsr_requests | T | type (EXPORT/CORRECT/ERASE), subject, status, handled_by | 🆕 P10 |
 

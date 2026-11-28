@@ -52,6 +52,7 @@ Code catalog (excerpt):
 | POST | /service-authorizations/:id/revoke | owner |
 | GET | /ops/shops | operator — lists assigned, authorized shops only |
 | GET | /ops/dashboard/summary | operator analytics.read — multi-tenant summary views |
+| GET | /subscription | analytics.read — the shop's plan, limits and this month's metered usage (Vietnamese calendar month), atLimit / overLimit (9.7, FR-BIL-1); no invoicing |
 | GET | /dashboard?from&to | analytics.read — the shop dashboard (FR-ANA-1, 9.6): live, orders and payment status, COD and outstanding totals (calculator outputs, decimal strings), export versions and approvals, carrier results, shipments, open exceptions, remittances, follow-ups, AI reviews, messages, risk watch list; default the last 30 days, at most 366; audited as analytics.dashboard_read |
 | POST | /ops/assignments | platform operations admin, IK |
 

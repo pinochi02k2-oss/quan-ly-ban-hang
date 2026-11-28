@@ -170,6 +170,10 @@ Also executed in Phase 5 (all ✅ CI #4): OPS-09 (assignment rules), OPS-10 (ope
 | RSK-03 | No fraud label anywhere in the output; HIGH only suggests (call, deposit); customer, orders and payments untouched; events append-only | P9 (9.4) |
 | DSH-01 (9.6) | Every dashboard figure equals an independent count of the shop's own source tables over the same period (tenant B never counted) | P9 (9.6) |
 | DSH-02 (9.6) | Dashboard COD, outstanding and payment-status counts equal the sums of each open (not cancelled) order's live financial view (calculator); decimal strings | P9 (9.6) |
+| BIL-01 (9.7) | Every shop (old and new) has an active plan; default UNLIMITED with no price set; only analytics.read reads it | P9 (9.7) |
+| BIL-02 (9.7) | Orders, sent messages and provider AI calls are metered once each by the database; metered orders = orders created in the Vietnamese month; rules-only AI is not metered; usage is read-only for the app | P9 (9.7) |
+| BIL-03 (9.7) | Channel and seat limits are hard: 409 PLAN_LIMIT_REACHED from the API, refused by the database too | P9 (9.7) |
+| BIL-04 (9.7) | Orders per month is soft: an order over the limit is still created and reported as overLimit | P9 (9.7) |
 | DSH-03 (9.6) | The risk watch lists customers scored by the risk rules, with suggestions only; reading is permissioned (analytics.read) and audited | P9 (9.6) |
 | SIM-01 | Production boot refuses simulators | ✅ CI #4 |
 | SIM-02 | DB rejects simulated rows in production | ✅ CI #4 |
