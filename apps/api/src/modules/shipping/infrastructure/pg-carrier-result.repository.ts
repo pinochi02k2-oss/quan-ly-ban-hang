@@ -1,0 +1,83 @@
+import { Injectable } from '@nestjs/common';
+import { z } from 'zod';
+import type { Tx } from '../../../shared/application/transaction';
+import { execute, queryMany, queryOne } from '../../../shared/infrastructure/db/sql';
+import { CarrierResultRepository, type CarrierResultRow, type ResultStatus } from '../application/ports';
+
+/** How long a REQUESTING row is protected from a concurrent reconciliation (one carrier call's worth). */
+const LEASE = "interval '2 minutes'";
+
+const row: z.ZodType<CarrierResultRow> = z.object({
+  id: z.string(),
+  approvalItemId: z.string(),
+  decisionId: z.string(),
+  versionId: z.string(),
+  exportItemId: z.string(),
+  orderId: z.string(),
+  shippingAccountId: z.string(),
+  carrierCode: z.enum(['GHN', 'GHTK']),
+  clientOrderCode: z.string(),
+  status: z.enum(['REQUESTING', 'SUCCEEDED', 'FAILED_RETRYABLE', 'FAILED_FINAL', 'UNKNOWN_NEEDS_RECONCILIATION', 'MANUAL_RECONCILIATION']),
+  codSent: z.string(),
+  codAccepted: z.string().nullable(),
+  waybill: z.string().nullable(),
+  lastErrorCode: z.string().nullable(),
+  exceptionCode: z.string().nullable(),
+  attempts: z.number().int(),
+  leaseActive: z.boolean(),
+  createdAt: z.date(),
+  updatedAt: z.date(),
+});
+const SELECT = `SELECT id, approval_item_id AS "approvalItemId", decision_id AS "decisionId", version_id AS "versionId", export_item_id AS "exportItemId", order_id AS "orderId",
+  shipping_account_id AS "shippingAccountId", carrier_code AS "carrierCode", client_order_code AS "clientOrderCode", status, cod_sent::text AS "codSent",
+  cod_accepted::text AS "codAccepted", waybill, last_error_code AS "lastErrorCode", exception_code AS "exceptionCode", attempts,
+  coalesce(lease_until > clock_timestamp(), false) AS "leaseActive", created_at AS "createdAt", updated_at AS "updatedAt" FROM carrier_batch_results`;
+
+@Injectable()
+export class PgCarrierResultRepository extends CarrierResultRepository {
+  forExportItem(tx: Tx, exportItemId: string, lock = false): Promise<CarrierResultRow | undefined> {
+    return queryOne(tx, row, `${SELECT} WHERE export_item_id = $1${lock ? ' FOR UPDATE' : ''}`, [exportItemId]);
+  }
+
+  get(tx: Tx, id: string, lock = false): Promise<CarrierResultRow | undefined> {
+    return queryOne(tx, row, `${SELECT} WHERE id = $1${lock ? ' FOR UPDATE' : ''}`, [id]);
+  }
+
+  async insertRequesting(
+    tx: Tx,
+    r: Pick<CarrierResultRow, 'approvalItemId' | 'decisionId' | 'versionId' | 'exportItemId' | 'orderId' | 'shippingAccountId' | 'carrierCode' | 'clientOrderCode' | 'codSent'> & { tenantId: string; isSimulated: boolean; createdBy: string | null },
+  ): Promise<string> {
+    const res = await queryOne(
+      tx,
+      z.object({ id: z.string() }),
+      `INSERT INTO carrier_batch_results (tenant_id, approval_item_id, decision_id, version_id, export_item_id, order_id, shipping_account_id, carrier_code, client_order_code,
+                                          status, cod_sent, lease_until, is_simulated, created_by)
+       VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, 'REQUESTING', $10::numeric, clock_timestamp() + ${LEASE}, $11, $12) RETURNING id`,
+      [r.tenantId, r.approvalItemId, r.decisionId, r.versionId, r.exportItemId, r.orderId, r.shippingAccountId, r.carrierCode, r.clientOrderCode, r.codSent, r.isSimulated, r.createdBy],
+    );
+    if (!res) throw new Error('carrier result insert returned no id');
+    return res.id;
+  }
+
+  async restart(tx: Tx, id: string): Promise<void> {
+    await execute(tx, `UPDATE carrier_batch_results SET status = 'REQUESTING', attempts = attempts + 1, lease_until = clock_timestamp() + ${LEASE}, updated_at = now() WHERE id = $1 AND status = 'FAILED_RETRYABLE'`, [id]);
+  }
+
+  async lease(tx: Tx, id: string): Promise<void> {
+    await execute(tx, `UPDATE carrier_batch_results SET lease_until = clock_timestamp() + ${LEASE}, updated_at = now() WHERE id = $1`, [id]);
+  }
+
+  async record(tx: Tx, id: string, r: { status: ResultStatus; waybill?: string; codAccepted?: string; errorCode?: string | null; exceptionCode?: string | null }): Promise<void> {
+    await execute(
+      tx,
+      `UPDATE carrier_batch_results SET status = $2, waybill = coalesce($3, waybill), cod_accepted = coalesce($4::numeric, cod_accepted),
+              last_error_code = $5, exception_code = coalesce($6, exception_code), lease_until = NULL, updated_at = now()
+        WHERE id = $1`,
+      [id, r.status, r.waybill ?? null, r.codAccepted ?? null, r.errorCode ?? null, r.exceptionCode ?? null],
+    );
+  }
+
+  listForVersion(tx: Tx, versionId: string): Promise<CarrierResultRow[]> {
+    return queryMany(tx, row, `${SELECT} WHERE version_id = $1 ORDER BY created_at, id`, [versionId]);
+  }
+}

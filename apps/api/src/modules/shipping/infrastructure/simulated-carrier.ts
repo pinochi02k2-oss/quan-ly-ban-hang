@@ -18,6 +18,8 @@ const SIM_COD_MAX = 100_000_000n;
 export class SimulatedCarrier extends CarrierAdapter {
   readonly simulated = true;
   readonly capabilities = { idempotencyKey: false, lookupByClientCode: true, cancel: false, label: false, webhook: true, codReadback: true };
+  /** Calls received (tests assert "zero carrier calls" with these, like a spy). */
+  readonly calls = { create: 0, lookup: 0 };
 
   constructor(
     readonly carrier: CarrierCode,
@@ -32,6 +34,7 @@ export class SimulatedCarrier extends CarrierAdapter {
 
   async createOrder(ctx: CarrierContext, draft: CarrierOrderDraft): Promise<CarrierCreateResult> {
     this.assertOwn(ctx);
+    this.calls.create++;
     return this.tx.inTenant({ tenantId: ctx.tenantId }, async (t) => {
       const fault = await this.nextFault(t, ctx, false);
       if (fault === 'TIMEOUT_BEFORE_CREATE') return { kind: 'UNKNOWN', reason: 'TIMEOUT' };
@@ -60,6 +63,7 @@ export class SimulatedCarrier extends CarrierAdapter {
 
   async findByClientCode(ctx: CarrierContext, clientOrderCode: string): Promise<CarrierLookupResult> {
     this.assertOwn(ctx);
+    this.calls.lookup++;
     return this.tx.inTenant({ tenantId: ctx.tenantId }, async (t) => {
       if ((await this.nextFault(t, ctx, true)) === 'LOOKUP_UNAVAILABLE') return { kind: 'UNAVAILABLE' };
       const o = await this.find(t, ctx, clientOrderCode);

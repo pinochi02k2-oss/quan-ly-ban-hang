@@ -2,6 +2,18 @@ import tseslint from 'typescript-eslint';
 
 const API_SRC = 'apps/api/src/**/*.ts';
 const MONEY_NAME = '/(amount|total|cod|fee|price|balance|deposit|refund)$/i';
+const MONEY_RULES = [
+  {
+    selector: `:matches(TSPropertySignature, PropertyDefinition)[key.name=${MONEY_NAME}] > TSTypeAnnotation > TSNumberKeyword`,
+    message: 'Money must be the Money value object (bigint) or a decimal string, never number (ADR-003).',
+  },
+  {
+    selector: `Identifier[name=${MONEY_NAME}] > TSTypeAnnotation > TSNumberKeyword`,
+    message: 'Money must be the Money value object (bigint) or a decimal string, never number (ADR-003).',
+  },
+];
+/** ORDER_APPROVAL §7 layer 4: a carrier order is created only by the submission use case. */
+const SUBMIT_FILE = 'apps/api/src/modules/shipping/application/submit-approved-item.ts';
 
 export default tseslint.config(
   { ignores: ['**/dist/**', '**/node_modules/**', '.local/**', '**/coverage/**', '.dependency-cruiser.cjs', '**/.next/**', 'apps/web/next-env.d.ts', 'apps/web/src/lib/api-types.ts', '**/playwright-report/**', '**/test-results/**'] },
@@ -47,15 +59,20 @@ export default tseslint.config(
     // ADR-003: money is never a JavaScript number. Properties/variables named like money must not be typed `number`.
     files: [API_SRC, 'apps/web/**/*.{ts,tsx}'],
     rules: {
+      'no-restricted-syntax': ['error', ...MONEY_RULES],
+    },
+  },
+  {
+    // Same rule key, so the money selectors are repeated: this block replaces the one above for API source.
+    files: [API_SRC],
+    ignores: [SUBMIT_FILE],
+    rules: {
       'no-restricted-syntax': [
         'error',
+        ...MONEY_RULES,
         {
-          selector: `:matches(TSPropertySignature, PropertyDefinition)[key.name=${MONEY_NAME}] > TSTypeAnnotation > TSNumberKeyword`,
-          message: 'Money must be the Money value object (bigint) or a decimal string, never number (ADR-003).',
-        },
-        {
-          selector: `Identifier[name=${MONEY_NAME}] > TSTypeAnnotation > TSNumberKeyword`,
-          message: 'Money must be the Money value object (bigint) or a decimal string, never number (ADR-003).',
+          selector: "CallExpression[callee.property.name='createOrder']",
+          message: `Carrier orders are created only by ${SUBMIT_FILE} (ORDER_APPROVAL_WORKFLOW §7 layer 4).`,
         },
       ],
     },

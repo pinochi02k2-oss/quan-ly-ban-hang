@@ -80,6 +80,10 @@ function buildHandlers(app: INestApplicationContext): OutboxHandlers {
     'approval.granted': notifyDecision('approval.granted'),
     'approval.rejected': notifyDecision('approval.rejected'),
     'approval.invalidated': notifyDecision('approval.invalidated'),
+    // 8.2: carrier submission outcomes. Consumers (tracking, notifications, COD alerts) arrive in 8.3–8.4.
+    'carrier.item_succeeded': () => Promise.resolve(),
+    'carrier.item_failed': () => Promise.resolve(),
+    'carrier.cod_mismatch': () => Promise.resolve(),
     'export.version_stale': () => Promise.resolve(),
   };
 }

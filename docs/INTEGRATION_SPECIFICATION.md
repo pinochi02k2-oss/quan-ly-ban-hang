@@ -77,6 +77,22 @@ type CarrierCreateResult =
   - scripted faults (`POST /shipping-accounts/{id}/simulator/faults`, simulated accounts only) are consumed in order: `TIMEOUT_AFTER_CREATE` (created, answer lost), `TIMEOUT_BEFORE_CREATE`, `HTTP_5XX`, `REJECT`, `MALFORMED`, `COD_MISMATCH` (+1,000đ accepted), `LOOKUP_UNAVAILABLE`;
   - its COD limit (100,000,000đ) is the simulator's own, not a carrier rule.
 
+### Built in 8.2
+- **Use case:** `SubmitApprovedItem` follows the algorithm above.
+  1. The record (`carrier_batch_results`, one per export item; the idempotency key is the export item) is written REQUESTING with a 2-minute lease and committed before the call.
+  2. The client order code is `LSC-{tenant 8 hex}-{export item 12 hex}`.
+  3. Outcomes:
+     - SUCCEEDED, with `CARRIER_COD_MISMATCH` flagged and alerted (`carrier.cod_mismatch`) when the accepted COD differs;
+     - REJECTED → FAILED_FINAL, except a duplicate-code rejection, which is reconciled by lookup;
+     - FAILED → FAILED_RETRYABLE or FAILED_FINAL;
+     - UNKNOWN (timeout, network, malformed) → UNKNOWN_NEEDS_RECONCILIATION → lookup:
+       - FOUND → SUCCEEDED;
+       - ABSENT → FAILED_RETRYABLE;
+       - outage → still UNKNOWN;
+       - no lookup capability → MANUAL_RECONCILIATION.
+- **Guards:** a simulated version can only go to a simulated account. Every request, refusal and result is audited.
+- **Not yet:** retries are explicit re-runs. Batch dispatch, backoff and "retry failed only" come in 8.3.
+
 ### Carrier-specific notes (from public docs, to be confirmed in sandbox)
 - **GHN:** headers `Token`, `ShopId`; staging `dev-online-gateway.ghn.vn`, production `online-gateway.ghn.vn`; uses GHN's own district/ward IDs, so a mapping table is required.
 - **GHTK:** headers `Token`, `X-Client-Source`; staging `services-staging.ghtklab.com`; the token has scopes and an expiry.

@@ -24,9 +24,22 @@ export class SnapshotBuilder {
     const policy = await this.service.financialPolicy(tx);
     const out: FrozenItem[] = [];
     for (const id of ids) {
+      const item = await this.item(tx, auth, id, policy);
+      if (item) out.push(item);
+    }
+    return out;
+  }
+
+  /** One order's frozen item from live data (the per-item recheck before a carrier call, ORDER_APPROVAL §7 layer 2). */
+  async buildOrder(tx: Tx, auth: TenantRef, orderId: string): Promise<FrozenItem | undefined> {
+    return this.item(tx, auth, orderId, await this.service.financialPolicy(tx));
+  }
+
+  private async item(tx: Tx, auth: TenantRef, id: string, policy: Awaited<ReturnType<OrderService['financialPolicy']>>): Promise<FrozenItem | undefined> {
+    {
       const o = await this.orders.getOrder(tx, id);
       const view = await this.service.view(tx, auth, id);
-      if (!o || !view) continue;
+      if (!o || !view) return undefined;
       const items = await this.orders.itemsFor(tx, [id]);
       const s = this.service.summarize(o, items, await this.orders.ledgerFor(tx, [id]), policy);
       const address = await this.addresses.judgeOrder(tx, auth, id);
@@ -42,7 +55,7 @@ export class SnapshotBuilder {
         calcVersion: s.calcVersion,
         reasonCodes: [...s.reasonCodes],
       };
-      out.push({
+      return {
         orderId: id,
         orderVersion: view.version,
         row: {
@@ -64,8 +77,7 @@ export class SnapshotBuilder {
         money,
         addressResult: address.result,
         exceptionCodes: exceptionCodes({ addressResult: address.result, money, hasWaitlistedItems: view.items.some((i) => i.status === 'WAITLISTED') }),
-      });
+      };
     }
-    return out;
   }
 }

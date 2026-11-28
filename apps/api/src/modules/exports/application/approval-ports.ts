@@ -45,6 +45,28 @@ export interface ApprovalItemRow {
   reason: string | null;
 }
 
+/** Everything the carrier submission needs about one approval item, read in one query (ORDER_APPROVAL §7 layer 1). */
+export interface SubmissionFacts {
+  approvalItemId: string;
+  outcome: 'APPROVED' | 'REJECTED';
+  decisionId: string;
+  resultingStatus: 'APPROVED' | 'PARTIALLY_APPROVED' | 'REJECTED';
+  invalidated: boolean;
+  versionId: string;
+  versionStatus: string;
+  isCurrent: boolean;
+  isSimulated: boolean;
+  batchId: string;
+  livestreamId: string;
+  exportItemId: string;
+  orderId: string;
+  orderVersion: number;
+  itemHash: string;
+  finalCod: string;
+  merchandiseTotal: string;
+  rowEnc: string;
+}
+
 export type NewDecision = Omit<ApprovalDecisionRow, 'id' | 'approvedAt' | 'effectiveState' | 'invalidatedAt' | 'invalidationCause'> & { tenantId: string };
 
 export abstract class ApprovalRepository {
@@ -58,4 +80,7 @@ export abstract class ApprovalRepository {
   abstract itemsOf(tx: Tx, decisionId: string): Promise<ApprovalItemRow[]>;
   /** False when the decision was already invalidated. */
   abstract invalidate(tx: Tx, p: { tenantId: string; decisionId: string; cause: string }): Promise<boolean>;
+  abstract submissionFacts(tx: Tx, approvalItemId: string): Promise<SubmissionFacts | undefined>;
+  /** Approved items of a decision, in export order. */
+  abstract approvedItemIds(tx: Tx, decisionId: string): Promise<string[]>;
 }

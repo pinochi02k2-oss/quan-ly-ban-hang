@@ -53,6 +53,47 @@ export abstract class CarrierAdapter {
   abstract findByClientCode(ctx: CarrierContext, clientOrderCode: string): Promise<CarrierLookupResult>;
 }
 
+export type ResultStatus = 'REQUESTING' | 'SUCCEEDED' | 'FAILED_RETRYABLE' | 'FAILED_FINAL' | 'UNKNOWN_NEEDS_RECONCILIATION' | 'MANUAL_RECONCILIATION';
+
+export interface CarrierResultRow {
+  id: string;
+  approvalItemId: string;
+  decisionId: string;
+  versionId: string;
+  exportItemId: string;
+  orderId: string;
+  shippingAccountId: string;
+  carrierCode: CarrierCode;
+  clientOrderCode: string;
+  status: ResultStatus;
+  codSent: string;
+  codAccepted: string | null;
+  waybill: string | null;
+  lastErrorCode: string | null;
+  exceptionCode: string | null;
+  attempts: number;
+  leaseActive: boolean;
+  createdAt: Date;
+  updatedAt: Date;
+}
+
+/** The submission record (INTEGRATION §3 step 2), written before the carrier call. */
+export abstract class CarrierResultRepository {
+  abstract forExportItem(tx: Tx, exportItemId: string, lock?: boolean): Promise<CarrierResultRow | undefined>;
+  abstract get(tx: Tx, id: string, lock?: boolean): Promise<CarrierResultRow | undefined>;
+  /** Status REQUESTING with a lease; the DB-4/DB-6 trigger checks the approval and the COD. */
+  abstract insertRequesting(
+    tx: Tx,
+    r: Pick<CarrierResultRow, 'approvalItemId' | 'decisionId' | 'versionId' | 'exportItemId' | 'orderId' | 'shippingAccountId' | 'carrierCode' | 'clientOrderCode' | 'codSent'> & { tenantId: string; isSimulated: boolean; createdBy: string | null },
+  ): Promise<string>;
+  /** FAILED_RETRYABLE → REQUESTING (attempt + 1, lease); the trigger re-checks DB-4/DB-6. */
+  abstract restart(tx: Tx, id: string): Promise<void>;
+  /** Takes the lease for a reconciliation lookup (REQUESTING after a crash, or UNKNOWN). */
+  abstract lease(tx: Tx, id: string): Promise<void>;
+  abstract record(tx: Tx, id: string, r: { status: ResultStatus; waybill?: string; codAccepted?: string; errorCode?: string | null; exceptionCode?: string | null }): Promise<void>;
+  abstract listForVersion(tx: Tx, versionId: string): Promise<CarrierResultRow[]>;
+}
+
 /** Picks the adapter for an account: the simulator for a simulated account; a real adapter only once verified. */
 export abstract class CarrierAdapters {
   /** Undefined when no adapter is bound for that account (e.g. a real carrier before 8.7). */

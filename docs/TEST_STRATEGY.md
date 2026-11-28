@@ -138,6 +138,7 @@ Also executed in Phase 5 (all ✅ CI #4): OPS-09 (assignment rules), OPS-10 (ope
 | ADDR-01..04 | Valid / needs review / invalid / carrier mapping missing (pure rules) | ✅ CI #33 |
 | ADDR-05..08 | Bundled dataset (34 / 3,321, NOT_VERIFIED); real orders validated and logged; per-carrier mapping; reference data read-only, logs append-only | ✅ CI #33 |
 | SIM-04, CAR-01..03 (8.1) | No simulator in production and no real adapter bound; real account refused (INTEGRATION_NOT_VERIFIED); pickup sealed; simulator contract: one order per client code, duplicate refused, lookup FOUND/ABSENT, every scripted fault reproduces; another shop's account 404 | P8 (8.1) |
+| APR-01/02/03/05, COD-11/12, DB-4/5/6, SHP-01..04 (8.2) | SubmitApprovedItem against the simulator, zero calls counted: not-approved / unknown items refused, forged inserts refused by the trigger (DB-4, DB-6); one waybill per item, a rerun calls nothing; a payment verified after approval is caught before the call and the decision invalidated; lost answers looked up, never resent; 5xx retried, rejections final; garbled answers resolved; COD mismatch flagged and alerted; audit chain verifies | P8 (8.2) |
 | SHP-01 | Timeout → UNKNOWN → lookup → no duplicate | P8 |
 | SHP-02 | 5xx retry only when retryable | P8 |
 | SHP-03 | Malformed response → UNKNOWN | P8 |

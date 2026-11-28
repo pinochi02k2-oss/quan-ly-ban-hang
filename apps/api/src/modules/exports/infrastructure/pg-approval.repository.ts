@@ -2,7 +2,7 @@ import { Injectable } from '@nestjs/common';
 import { z } from 'zod';
 import type { Tx } from '../../../shared/application/transaction';
 import { execute, queryMany, queryOne } from '../../../shared/infrastructure/db/sql';
-import { ApprovalRepository, type ApprovalDecisionRow, type ApprovalItemRow, type ApprovalRequestRow, type NewDecision } from '../application/approval-ports';
+import { ApprovalRepository, type ApprovalDecisionRow, type ApprovalItemRow, type ApprovalRequestRow, type NewDecision, type SubmissionFacts } from '../application/approval-ports';
 
 const requestRow: z.ZodType<ApprovalRequestRow> = z.object({
   id: z.string(),
@@ -141,5 +141,54 @@ export class PgApprovalRepository extends ApprovalRepository {
       p.cause.slice(0, 500),
     ]);
     return r !== undefined;
+  }
+
+  submissionFacts(tx: Tx, approvalItemId: string): Promise<SubmissionFacts | undefined> {
+    return queryOne(
+      tx,
+      z.object({
+        approvalItemId: z.string(),
+        outcome: z.enum(['APPROVED', 'REJECTED']),
+        decisionId: z.string(),
+        resultingStatus: z.enum(['APPROVED', 'PARTIALLY_APPROVED', 'REJECTED']),
+        invalidated: z.boolean(),
+        versionId: z.string(),
+        versionStatus: z.string(),
+        isCurrent: z.boolean(),
+        isSimulated: z.boolean(),
+        batchId: z.string(),
+        livestreamId: z.string(),
+        exportItemId: z.string(),
+        orderId: z.string(),
+        orderVersion: z.number().int(),
+        itemHash: z.string(),
+        finalCod: z.string(),
+        merchandiseTotal: z.string(),
+        rowEnc: z.string(),
+      }),
+      `SELECT ai.id AS "approvalItemId", ai.outcome, d.id AS "decisionId", d.resulting_status AS "resultingStatus", (inv.id IS NOT NULL) AS invalidated,
+              v.id AS "versionId", v.status AS "versionStatus", (b.current_version_id = v.id) AS "isCurrent", v.is_simulated AS "isSimulated",
+              b.id AS "batchId", b.livestream_id AS "livestreamId", e.id AS "exportItemId", e.order_id AS "orderId", e.order_version AS "orderVersion",
+              e.item_hash AS "itemHash", e.final_cod::text AS "finalCod", e.merchandise_total::text AS "merchandiseTotal", e.row_enc AS "rowEnc"
+         FROM approval_items ai
+         JOIN approval_decisions d ON d.tenant_id = ai.tenant_id AND d.id = ai.decision_id
+         LEFT JOIN approval_invalidations inv ON inv.tenant_id = d.tenant_id AND inv.decision_id = d.id
+         JOIN order_export_versions v ON v.tenant_id = ai.tenant_id AND v.id = ai.version_id
+         JOIN order_export_batches b ON b.tenant_id = v.tenant_id AND b.id = v.batch_id
+         JOIN order_export_items e ON e.tenant_id = ai.tenant_id AND e.id = ai.export_item_id
+        WHERE ai.id = $1`,
+      [approvalItemId],
+    );
+  }
+
+  async approvedItemIds(tx: Tx, decisionId: string): Promise<string[]> {
+    const rows = await queryMany(
+      tx,
+      z.object({ id: z.string() }),
+      `SELECT a.id FROM approval_items a JOIN order_export_items e ON e.tenant_id = a.tenant_id AND e.id = a.export_item_id
+        WHERE a.decision_id = $1 AND a.outcome = 'APPROVED' ORDER BY e.position`,
+      [decisionId],
+    );
+    return rows.map((r) => r.id);
   }
 }

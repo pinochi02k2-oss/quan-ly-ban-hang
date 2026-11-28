@@ -78,6 +78,13 @@ Already-succeeded carrier results stay valid. Only items not yet submitted are a
 3. **Database:** inserting `carrier_batch_results` requires a valid `approval_item_id`. A trigger verifies APPROVED, not invalidated, version current, and `cod_sent = order_export_items.final_cod` (DB-4, DB-6).
 4. **Architecture test:** the carrier adapters' `createOrder` is importable only from `shipping/application/submit-approved-item.ts`.
 
+### Built in 8.2
+- **Layer 1:** `SubmissionGate.load` (exports module) refuses an item that is not APPROVED, a non-approving or invalidated decision, a version that is not current, or a version that is not in APPROVED / PARTIALLY_APPROVED / SUBMITTING / PARTIALLY_SUBMITTED.
+- **Layer 2:** `SubmissionGate.stillFresh` rebuilds the order from live data and compares the order version, the final COD and the item hash with the frozen item. On a mismatch: zero calls, refusal `STALE_ITEM`, then `MarkStaleVersions` (the decision is invalidated).
+- **Layer 3:** a trigger on `carrier_batch_results` (insert, and every restart to REQUESTING) enforces DB-4 and DB-6. DB-5 is a partial unique index. The submission facts are immutable, and SUCCEEDED and FAILED_FINAL are final.
+- **Layer 4:** ESLint forbids calling `createOrder` anywhere except `shipping/application/submit-approved-item.ts`.
+- **Exception:** a lost answer (UNKNOWN, or REQUESTING after its lease) is looked up even if the approval was invalidated since, because the order may already exist at the carrier. Nothing new is ever created without layers 1–3.
+
 ## 8. UI requirements
 - Batch list with status chips: awaiting approval, stale, approved, partially submitted.
 - Version diff (vN vs vN-1) on regeneration.
