@@ -18,8 +18,9 @@ import { RefreshOrderSummaries } from './modules/orders/application/use-cases';
 import { CreateBatchForRun, MarkStaleVersions } from './modules/exports/application/versions';
 import { GenerateExportFiles } from './modules/exports/application/files';
 import { OpenApprovalRequest } from './modules/exports/application/approvals';
-import { NotifyApprovalEvent } from './modules/notifications/application/notifications';
+import { NotifyApprovalEvent, NotifyFollowUpHandedToStaff } from './modules/notifications/application/notifications';
 import { RecordShipmentOutcome } from './modules/risk/application/risk';
+import { RunFollowUps, StopFollowUps } from './modules/shipping/application/followup';
 import { ProcessDispatchItem } from './modules/shipping/application/dispatch';
 import { CheckPostSubmissionChange, CreateShipment, PollActiveShipments } from './modules/shipping/application/tracking';
 import { TransactionRunner } from './shared/application/transaction';
@@ -101,9 +102,24 @@ function buildHandlers(app: INestApplicationContext): OutboxHandlers {
     },
     'shipping.dispatch_completed': () => Promise.resolve(),
     // 9.4: delivery outcomes become explainable customer risk events (idempotent per shipment and kind).
+    // 9.5: a final status stops every open follow-up of the shipment at once.
     'shipment.status_changed': async (event) => {
-      await app.get(RecordShipmentOutcome).execute(event.tenantId, z.object({ shipmentId: z.uuid(), to: z.string() }).parse(event.payload));
+      const p = z.object({ shipmentId: z.uuid(), to: z.string() }).parse(event.payload);
+      await app.get(StopFollowUps).execute(event.tenantId, p);
+      await app.get(RecordShipmentOutcome).execute(event.tenantId, p);
     },
+    // 9.5: scheduled per shop like tracking.poll: start follow-ups for stalled shipments and run the due ones.
+    'followup.tick': async (event) => {
+      await app.get(RunFollowUps).execute({ tenantId: event.tenantId });
+    },
+    'followup.handed_to_staff': async (event) => {
+      const payload = z
+        .object({ followupId: z.uuid(), shipmentId: z.uuid(), waybill: z.string(), carrierCode: z.string(), reason: z.enum(['NO_CHANNEL', 'LEVELS_EXHAUSTED']), level: z.number().int() })
+        .parse(event.payload);
+      await app.get(NotifyFollowUpHandedToStaff).execute(event.tenantId, { id: event.id, payload });
+    },
+    // 9.3: no consumer yet (dashboards count sent messages from the table).
+    'message.sent': () => Promise.resolve(),
     // 9.2: the module owning the subject applies an accepted AI proposal through its own use case.
     'ai.review_decided': async (event) => {
       const e = z

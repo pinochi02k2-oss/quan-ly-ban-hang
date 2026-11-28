@@ -148,10 +148,10 @@ Also executed in Phase 5 (all ✅ CI #4): OPS-09 (assignment rules), OPS-10 (ope
 | SHP-03 | Malformed response → UNKNOWN | P8 |
 | SHP-04 | COD readback mismatch alert | P8 |
 | TRK-01..03 | Valid transitions, invalid → review, out-of-order events | P8 |
-| FUP-01 | Escalation 1 → 2 → 3 → staff | P9 |
-| FUP-02 | Stop on delivered/cancelled/returned/resolved | P9 |
-| FUP-03 | No send after stop (race test) | P9 |
-| FUP-04 | No authorized channel → staff task | P9 |
+| FUP-01 | Escalation 1 → 2 → 3 → staff: starts after idleHours at a trigger status; one carrier request per level with its wait; then handed to staff and managers notified in-app | P9 (9.5) |
+| FUP-02 | Stop on delivered/cancelled/returned/resolved/account withdrawn; nothing sent afterwards; no restart without new carrier activity | P9 (9.5) |
+| FUP-03 | No send after stop: the run re-checks under lock (a delivered shipment whose consumer has not run is not contacted); the DB refuses a late attempt; a concurrent resolve leaves no attempt newer than the stop | P9 (9.5) |
+| FUP-04 | No authorized channel → staff task: a portal-recorded shipment gets a STAFF_TASK and is handed to staff, nothing automated is sent | P9 (9.5) |
 | AI-02..06 (9.1) | The AI module cannot reach money/approval/shipping/audit (dependency rule + source scan); thresholds auto-accept / review / reject, nonsense confidence reviewed; strict output schema, an invalid output is reviewed and can only be rejected (use case + CHECK); no provider → rules; masking of phones, e-mails, account numbers and names, the provider sees only masked text, the log keeps hashes only; thresholds from the owner-approved policy | P9 (9.1) |
 | AI-01, AI-03/05 in the pipeline (9.2) | A comment saying it was paid becomes at most an order line: payment status UNPAID, no ledger row; a proposal carrying payment fields is rejected by its schema; no provider → unchanged review; a confident proposal → line via the rule parser and catalogue, audited as system:ai, the commenter's name never sent; low confidence waits, a person accepts and the line is added as that person, idempotently; "not an order" → NO_INTENT; an unknown code → review, never guessed | P9 (9.2) |
 | AI-01 | "Paid" message/screenshot doesn't change payment status | P9 |

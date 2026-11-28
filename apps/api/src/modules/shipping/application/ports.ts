@@ -63,6 +63,12 @@ export abstract class CarrierAdapter {
   abstract findByClientCode(ctx: CarrierContext, clientOrderCode: string): Promise<CarrierLookupResult>;
   /** Polling: every tracking event the carrier reports for a waybill (FR-TRK-1). */
   abstract trackingEvents(ctx: CarrierContext, waybill: string): Promise<{ kind: 'OK'; events: RawTrackingEvent[] } | { kind: 'UNAVAILABLE' }>;
+  /**
+   * Shipper follow-up through the carrier's own channel (only when `capabilities.followUp`). Unlike
+   * createOrder it is called inside the follow-up's locked transaction: holding that lock is what guarantees
+   * no request goes out after a stop (FUP-03). A failure rolls the attempt back; it is retried next tick.
+   */
+  abstract requestFollowUp(ctx: CarrierContext, p: { waybill: string; message: string }): Promise<{ kind: 'SENT' } | { kind: 'UNAVAILABLE' }>;
 }
 
 export type ResultStatus = 'REQUESTING' | 'SUCCEEDED' | 'FAILED_RETRYABLE' | 'FAILED_FINAL' | 'UNKNOWN_NEEDS_RECONCILIATION' | 'MANUAL_RECONCILIATION';

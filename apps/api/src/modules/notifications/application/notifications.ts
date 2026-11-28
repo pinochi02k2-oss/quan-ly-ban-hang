@@ -2,7 +2,7 @@ import { Injectable } from '@nestjs/common';
 import type { AuthContext } from '../../../shared/domain/auth-context';
 import { notFound } from '../../../shared/application/errors';
 import { TransactionRunner, type Tx } from '../../../shared/application/transaction';
-import { approvalDecided, approvalInvalidated, approvalRequired, type Message, type NotificationKind, type VersionFacts } from '../domain/messages';
+import { approvalDecided, approvalInvalidated, approvalRequired, followUpHandedToStaff, type Message, type NotificationKind, type VersionFacts } from '../domain/messages';
 
 export interface NotificationRow {
   id: string;
@@ -69,6 +69,24 @@ export class NotifyApprovalEvent {
       const recipients = (await this.repo.membersWith(t, message.recipientsWith)).filter((u) => u !== exclude);
       if (recipients.length === 0) return { created: 0 };
       return { created: await this.repo.insert(t, { tenantId, recipients, message, entityType: entity.type, entityId: entity.id, sourceEventId: event.id }) };
+    });
+  }
+}
+
+/** `followup.handed_to_staff` consumer (9.5): shop managers learn that a stalled shipment needs a person. Idempotent per event. */
+@Injectable()
+export class NotifyFollowUpHandedToStaff {
+  constructor(
+    private readonly tx: TransactionRunner,
+    private readonly repo: NotificationRepository,
+  ) {}
+
+  execute(tenantId: string, event: { id: string; payload: { followupId: string; waybill: string; carrierCode: string; reason: 'NO_CHANNEL' | 'LEVELS_EXHAUSTED'; level: number } }): Promise<{ created: number }> {
+    return this.tx.inTenant({ tenantId }, async (t) => {
+      const message = followUpHandedToStaff(event.payload);
+      const recipients = await this.repo.membersWith(t, message.recipientsWith);
+      if (recipients.length === 0) return { created: 0 };
+      return { created: await this.repo.insert(t, { tenantId, recipients, message, entityType: 'shipment_followup', entityId: event.payload.followupId, sourceEventId: event.id }) };
     });
   }
 }

@@ -8,7 +8,7 @@ export const REQUIRED_PERMISSIONS = 'lsc:requiredPermissions';
 export const TENANT_SCOPE = 'lsc:tenantScope';
 
 /** Entity kinds that cross-tenant tests know how to look up in another tenant. */
-export type TenantEntityKind = 'membership' | 'role' | 'service_authorization' | 'product' | 'variant' | 'customer' | 'address' | 'order' | 'order_item' | 'payment' | 'social_account' | 'livestream' | 'review_item' | 'reconciliation_run' | 'reconciliation_item' | 'policy_version' | 'export_batch' | 'export_version' | 'export_file' | 'notification' | 'shipping_account' | 'shipment' | 'shipment_exception' | 'cod_remittance' | 'ai_review' | 'message';
+export type TenantEntityKind = 'membership' | 'role' | 'service_authorization' | 'product' | 'variant' | 'customer' | 'address' | 'order' | 'order_item' | 'payment' | 'social_account' | 'livestream' | 'review_item' | 'reconciliation_run' | 'reconciliation_item' | 'policy_version' | 'export_batch' | 'export_version' | 'export_file' | 'notification' | 'shipping_account' | 'shipment' | 'shipment_exception' | 'cod_remittance' | 'ai_review' | 'message' | 'shipment_followup';
 
 /**
  * Every route must declare how it is tenant-scoped. The cross-tenant test suite reads this

@@ -16,7 +16,11 @@ import { ResultImportRepository } from './application/result-import-ports';
 import { PgResultImportRepository } from './infrastructure/pg-result-import.repository';
 import { CheckPostSubmissionChange, CreateShipment, IngestTrackingEvents, PollActiveShipments, ReadShipments, RefreshShipment, ResolveShipmentException } from './application/tracking';
 import { PgShipmentRepository } from './infrastructure/pg-shipment.repository';
+import { FollowUpRepository, ListFollowUps, ResolveFollowUp, RunFollowUps, StopFollowUps } from './application/followup';
+import { PgFollowUpRepository } from './infrastructure/pg-followup.repository';
+import { PoliciesModule } from '../policies/policies.module';
 import { ShipmentsController } from './interface/http/shipments.controller';
+import { FollowUpsController } from './interface/http/followups.controller';
 import { CarrierAdapters, CarrierResultRepository, ShippingAccountRepository } from './application/ports';
 import { SubmitApprovedItem } from './application/submit-approved-item';
 import { DispatchVersion, ProcessDispatchItem, ReadSubmissions } from './application/dispatch';
@@ -30,13 +34,18 @@ import { ShippingAccountsController } from './interface/http/shipping-accounts.c
 
 /** Shipping (Phase 8): accounts and the carrier port (8.1); submission of approved items (8.2). Every bound adapter is declared in the registry (ADR-010). */
 @Module({
-  imports: [AuditModule, OutboxModule, ExportsModule],
-  controllers: [ShippingAccountsController, DispatchController, ShipmentsController, RemittancesController],
+  imports: [AuditModule, OutboxModule, ExportsModule, PoliciesModule],
+  controllers: [ShippingAccountsController, DispatchController, ShipmentsController, RemittancesController, FollowUpsController],
   providers: [
     { provide: ShippingAccountRepository, useClass: PgShippingAccountRepository },
     { provide: CarrierResultRepository, useClass: PgCarrierResultRepository },
     { provide: DispatchRepository, useClass: PgDispatchRepository },
     { provide: ShipmentRepository, useClass: PgShipmentRepository },
+    { provide: FollowUpRepository, useClass: PgFollowUpRepository },
+    RunFollowUps,
+    StopFollowUps,
+    ResolveFollowUp,
+    ListFollowUps,
     { provide: ResultImportRepository, useClass: PgResultImportRepository },
     { provide: RemittanceRepository, useClass: PgRemittanceRepository },
     {
@@ -73,6 +82,6 @@ import { ShippingAccountsController } from './interface/http/shipping-accounts.c
     ImportCodRemittance,
     ReadRemittances,
   ],
-  exports: [CarrierAdapters, ShippingAccountRepository, SubmitApprovedItem, ProcessDispatchItem, CreateShipment, PollActiveShipments, CheckPostSubmissionChange],
+  exports: [RunFollowUps, StopFollowUps, CarrierAdapters, ShippingAccountRepository, SubmitApprovedItem, ProcessDispatchItem, CreateShipment, PollActiveShipments, CheckPostSubmissionChange],
 })
 export class ShippingModule {}

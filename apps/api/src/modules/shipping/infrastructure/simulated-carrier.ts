@@ -17,9 +17,11 @@ const SIM_COD_MAX = 100_000_000n;
  */
 export class SimulatedCarrier extends CarrierAdapter {
   readonly simulated = true;
-  readonly capabilities = { idempotencyKey: false, lookupByClientCode: true, cancel: false, label: false, webhook: true, codReadback: true };
+  readonly capabilities = { idempotencyKey: false, lookupByClientCode: true, cancel: false, label: false, webhook: true, codReadback: true, followUp: true };
   /** Calls received (tests assert "zero carrier calls" with these, like a spy). */
   readonly calls = { create: 0, lookup: 0 };
+  /** Follow-up requests received (9.5); nothing leaves the process. */
+  readonly followUps: { tenantId: string; waybill: string; message: string }[] = [];
   readonly statusProfile = 'SIM';
 
   constructor(
@@ -73,6 +75,12 @@ export class SimulatedCarrier extends CarrierAdapter {
   }
 
   /** The simulator's tracking feed for a waybill, in the order it was reported (not necessarily by time). */
+  requestFollowUp(ctx: CarrierContext, p: { waybill: string; message: string }): Promise<{ kind: 'SENT' } | { kind: 'UNAVAILABLE' }> {
+    this.assertOwn(ctx);
+    this.followUps.push({ tenantId: ctx.tenantId, ...p });
+    return Promise.resolve({ kind: 'SENT' });
+  }
+
   async trackingEvents(ctx: CarrierContext, waybill: string): Promise<{ kind: 'OK'; events: RawTrackingEvent[] } | { kind: 'UNAVAILABLE' }> {
     this.assertOwn(ctx);
     return this.tx.inTenant({ tenantId: ctx.tenantId }, async (t) => {

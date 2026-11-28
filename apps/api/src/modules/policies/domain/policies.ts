@@ -82,6 +82,15 @@ export const POLICY_SCHEMAS = {
     })
     .strict()
     .refine((v) => v.thresholds.medium <= v.thresholds.high, { message: 'medium must not exceed high', path: ['thresholds'] }),
+  /** Shipper follow-up timings (FR-FUP-1/2): when a stalled shipment starts it, and the wait after each of up to 3 levels. */
+  followup: z
+    .object({
+      enabled: z.boolean(),
+      triggerStatuses: z.array(z.enum(['PICKED_UP', 'IN_TRANSIT', 'AT_DELIVERY_HUB', 'OUT_FOR_DELIVERY', 'DELIVERY_FAILED'])).min(1).max(5),
+      idleHours: z.number().int().min(1).max(168),
+      levelWaitsHours: z.array(z.number().int().min(1).max(72)).min(1).max(3),
+    })
+    .strict(),
 } as const;
 
 export type PolicyKey = keyof typeof POLICY_SCHEMAS;
@@ -96,6 +105,7 @@ export const POLICY_DEFAULTS: { [K in PolicyKey]: PolicyValue<K> } = {
   ai: { thresholds: { extractOrderIntent: { autoAccept: 0.9, review: 0.6 } } },
   messaging: { autoSendTemplates: [] },
   risk: { windowDays: 180, minOrders: 3, minNegativeEvents: 2, thresholds: { medium: 3, high: 6 }, weights: { DELIVERY_FAILED: 3, RETURNED: 4, UNREACHABLE_CONFIRMATION: 2, PAID_ON_TIME: -1 } },
+  followup: { enabled: true, triggerStatuses: ['AT_DELIVERY_HUB', 'OUT_FOR_DELIVERY'], idleHours: 12, levelWaitsHours: [4, 6] },
 };
 
 export function isPolicyKey(k: string): k is PolicyKey {

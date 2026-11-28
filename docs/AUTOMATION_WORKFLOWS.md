@@ -89,6 +89,30 @@ stop immediately (and cancel all pending timers) when: DELIVERED | CANCELLED | R
 - **🔒 No contact after a stop condition.** Every send re-checks the shipment status and the stop flags inside the same transaction that records the attempt (FUP tests).
 - If no authorized channel exists for a carrier, level 1 is a staff task (manual call), not an automated message.
 
+**Built in 9.5:**
+- **Scheduling:** the tick (`followup.tick`, scheduled per shop like `tracking.poll`) does two things:
+  - it starts follow-ups for shipments at a trigger status that have been idle for `idleHours`;
+  - it runs each due follow-up in its own transaction.
+- **Policy** (`followup`, owner-approved). Defaults:
+  - trigger statuses AT_DELIVERY_HUB and OUT_FOR_DELIVERY;
+  - 12 h idle;
+  - levels `[4, 6]` (the wait in hours after each level; 1–3 levels).
+- **Channel:**
+  - the channel is the carrier's own (`CarrierAdapter.requestFollowUp`, capability `followUp`). Only the simulator has it today; no real carrier channel is claimed;
+  - a shipment without a channel (for example one recorded from a carrier portal) becomes a STAFF_TASK and is HANDED_TO_STAFF at once;
+  - after the last level the follow-up is HANDED_TO_STAFF;
+  - both hand-offs notify the members holding `shipments.dispatch` in-app (`FOLLOWUP_HANDED_TO_STAFF`).
+- **Message text:** it names the shop and the waybill and says it is not from carrier staff. It holds no buyer data.
+- **Stop conditions:**
+  - the `shipment.status_changed` consumer stops open follow-ups on DELIVERED, CANCELLED or RETURNED;
+  - staff can resolve one (`POST /shipment-followups/:id/resolve`, `shipments.dispatch`);
+  - a disabled shipping account stops it (AUTHORIZATION_WITHDRAWN).
+- **Restarts:** a closed follow-up is not restarted unless the carrier reports new activity.
+- **🔒 FUP-03, three layers:**
+  - each run locks the follow-up and then the shipment, and checks every stop condition first;
+  - the attempt is recorded before the request is made, in the same locked transaction (a deliberate exception to "carrier calls outside transactions": the lock is the guarantee);
+  - a database trigger refuses any attempt once the follow-up is no longer ACTIVE or the shipment is final.
+
 ## 6. Customer risk (directive §7)
 - Indicators are explainable events, e.g. `DELIVERY_FAILED` (with the reason), `RETURNED`, `UNREACHABLE_CONFIRMATION` and `PAID_ON_TIME` (positive), each weighted per policy.
 - The score is the sum of weighted events in a window. The output shows every contributing event.

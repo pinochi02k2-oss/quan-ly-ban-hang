@@ -2,7 +2,7 @@
  * In-app notification texts and recipients per event (AUTOMATION_WORKFLOWS §8). Pure.
  * Texts carry references and counts only: never a buyer's name, phone or address.
  */
-export type NotificationKind = 'APPROVAL_REQUIRED' | 'APPROVAL_DECIDED' | 'APPROVAL_INVALIDATED';
+export type NotificationKind = 'APPROVAL_REQUIRED' | 'APPROVAL_DECIDED' | 'APPROVAL_INVALIDATED' | 'FOLLOWUP_HANDED_TO_STAFF';
 
 export interface VersionFacts {
   batchId: string;
@@ -17,7 +17,21 @@ export interface Message {
   body: string;
   link: string;
   /** Members holding this permission receive it (operators are notified from their own console later). */
-  recipientsWith: 'batches.approve' | 'batches.generate';
+  recipientsWith: 'batches.approve' | 'batches.generate' | 'shipments.dispatch';
+}
+
+/** FR-NTF-1 "follow-up intervention": a stalled shipment needs a person (no channel, or the levels ran out). */
+export function followUpHandedToStaff(p: { waybill: string; carrierCode: string; reason: 'NO_CHANNEL' | 'LEVELS_EXHAUSTED'; level: number }): Message {
+  return {
+    kind: 'FOLLOWUP_HANDED_TO_STAFF',
+    title: 'Đơn đứng yên cần nhân viên xử lý',
+    body:
+      p.reason === 'NO_CHANNEL'
+        ? `Vận đơn ${p.waybill} (${p.carrierCode}) đứng yên và nhà vận chuyển không có kênh nhắc tự động: cần gọi bưu cục.`
+        : `Vận đơn ${p.waybill} (${p.carrierCode}) vẫn chưa giao sau ${p.level - 1} lần nhắc: cần nhân viên xử lý.`,
+    link: '/app/shipments',
+    recipientsWith: 'shipments.dispatch',
+  };
 }
 
 const clip = (s: string, n: number) => (s.length > n ? `${s.slice(0, n - 1)}…` : s);

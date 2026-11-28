@@ -38,6 +38,8 @@ export interface CarrierCapabilities {
   label: boolean;
   webhook: boolean;
   codReadback: boolean;
+  /** A carrier-supported way to ask the delivery hub to follow up a stalled shipment (9.5). */
+  followUp: boolean;
 }
 
 export interface DraftIssue {

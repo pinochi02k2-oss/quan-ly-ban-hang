@@ -161,6 +161,8 @@ Status: ✅ exists (Phase 0) · 🔁 rename (ADR-004) · 🆕 to create (phase n
 |---|---|---|---|
 | followup_policies / followup_tasks / followup_attempts | T (attempts **AO**) | trigger status, wait durations, level 1–3, stop reason; UNIQUE active task per shipment | 🆕 P9 |
 | message_templates | T | key, version, locale, purpose, risk (marketing never LOW), body, variables, status (one ACTIVE per key); immutable per version | ✅ 9.3 |
+| shipment_followups | T | shipment, status ACTIVE/HANDED_TO_STAFF/STOPPED, level 0–3, next_due_at, stop_reason, resolved_by; one open per shipment; stopped is final, level never decreases | ✅ 9.5 |
+| followup_attempts | T **AO** | followup, level, kind MESSAGE/STAFF_TASK/HANDED_TO_STAFF, channel, message (no buyer data), is_simulated; refused by trigger once stopped or the shipment is final | ✅ 9.5 |
 | messages | T | customer, order, template, purpose, contact_channel, delivery (CLIPBOARD/SIMULATED), body_enc (PII), ai_drafted, status DRAFT→SENT/REFUSED/CANCELLED, sent_by XOR sent_automatically, never automatic when AI-drafted; immutable, final once decided | ✅ 9.3 (outbound only; conversations later) |
 | notifications | T | recipient_user_id, kind, title, body, link, entity_type/id, source_event_id; UNIQUE(tenant, source_event_id, recipient); guard: only read_at, once | ✅ 0025 |
 | ai_requests | T **AO** | task, provider, model, prompt_version, input_sha256 (never the text), output_sha256, pii_masked, confidence, outcome, latency, tokens, subject, is_simulated (guarded) | ✅ 0032 |
