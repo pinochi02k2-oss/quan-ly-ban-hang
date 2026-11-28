@@ -97,20 +97,20 @@ describe('shop dashboard (9.6, FR-ANA-1)', () => {
     expect(d.ai.openReviews).toBe(Number(await scalar("SELECT count(*)::int AS v FROM ai_review_items WHERE tenant_id = $1 AND status = 'OPEN'", [world.a.id])));
     // The scenario is really there (the figures are not trivially empty).
     expect(d.live.sessionsByStatus.ENDED).toBeGreaterThanOrEqual(1);
-    expect(d.orders.byStatus.CONFIRMED).toBeGreaterThanOrEqual(3);
+    expect((d.orders.byStatus.DRAFT ?? 0) + (d.orders.byStatus.CONFIRMED ?? 0)).toBeGreaterThanOrEqual(3);
     expect(d.shipping.shipmentsByStatus.DELIVERED).toBe(1);
     expect(d.orders.fullyPaid).toBeGreaterThanOrEqual(1);
     // Tenant B's seeded rows (a shipment, an export version, an AI review, an exception…) are not in A's figures.
     expect(d.ai.openReviews).toBe(0);
   });
 
-  it('DSH-02 the money reconciles with the calculator: COD and outstanding equal the sums of each confirmed order’s live financial view', async () => {
+  it('DSH-02 the money reconciles with the calculator: COD and outstanding equal the sums of each open order’s live financial view', async () => {
     const d = (await get()).body as {
       period: { from: string; to: string };
-      orders: { codTotal: string; outstandingTotal: string; fullyPaid: number; confirmedByPaymentStatus: Counts };
+      orders: { codTotal: string; outstandingTotal: string; fullyPaid: number; byPaymentStatus: Counts };
     };
     const ids = (
-      await admin.query<{ id: string }>("SELECT id FROM orders WHERE tenant_id = $1 AND status = 'CONFIRMED' AND created_at >= $2 AND created_at <= $3", [
+      await admin.query<{ id: string }>("SELECT id FROM orders WHERE tenant_id = $1 AND status <> 'CANCELLED' AND created_at >= $2 AND created_at <= $3", [
         world.a.id,
         d.period.from,
         d.period.to,
@@ -128,7 +128,7 @@ describe('shop dashboard (9.6, FR-ANA-1)', () => {
     }
     expect(d.orders.codTotal).toBe(cod.toString());
     expect(d.orders.outstandingTotal).toBe(outstanding.toString());
-    expect(d.orders.confirmedByPaymentStatus).toEqual(byStatus);
+    expect(d.orders.byPaymentStatus).toEqual(byStatus);
     expect(d.orders.fullyPaid).toBe(byStatus.FULLY_PAID ?? 0);
     expect(d.orders.codTotal).toMatch(/^\d+$/); // a decimal string, never a float
   });

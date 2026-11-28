@@ -7,7 +7,7 @@ type Counts = Record<string, number>;
 interface DashboardBody {
   period: { from: string; to: string };
   live: { sessionsByStatus: Counts; comments: number; commentsByParseStatus: Counts };
-  orders: { byStatus: Counts; confirmedByPaymentStatus: Counts; fullyPaid: number; codTotal: string; outstandingTotal: string; addressMissing: number };
+  orders: { byStatus: Counts; byPaymentStatus: Counts; fullyPaid: number; codTotal: string; outstandingTotal: string; addressMissing: number };
   exports: { versionsByStatus: Counts; awaitingApproval: number };
   shipping: { carrierResultsByStatus: Counts; shipmentsByStatus: Counts; deliveredCod: string; openExceptionsByKind: Counts; remittances: { files: number; collected: string; fees: string; net: string } };
   followUps: Counts;
@@ -79,10 +79,10 @@ export default async function Dashboard() {
             <div className="card">
               <h3>Tiền</h3>
               <p>
-                COD phải thu (đơn đã xác nhận): <strong data-testid="dash-cod">{formatVnd(d.body.orders.codTotal)}</strong>
+                COD phải thu (đơn chưa huỷ): <strong data-testid="dash-cod">{formatVnd(d.body.orders.codTotal)}</strong>
               </p>
               <p>Còn thiếu tiền hàng: {formatVnd(d.body.orders.outstandingTotal)}</p>
-              <CountList counts={d.body.orders.confirmedByPaymentStatus} labels={PAYMENT_STATUS_LABEL} testId="dash-payments" />
+              <CountList counts={d.body.orders.byPaymentStatus} labels={PAYMENT_STATUS_LABEL} testId="dash-payments" />
             </div>
             <div className="card">
               <h3>Lô xuất &amp; duyệt</h3>

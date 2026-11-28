@@ -12,10 +12,10 @@ export interface DashboardFigures {
   live: { sessionsByStatus: Counts; comments: number; commentsByParseStatus: Counts };
   orders: {
     byStatus: Counts;
-    /** Confirmed orders by the calculator's stored payment status (order_payment_summaries). */
-    confirmedByPaymentStatus: Counts;
+    /** Orders not cancelled (draft live orders are exported and shipped too), by the calculator's stored payment status. */
+    byPaymentStatus: Counts;
     fullyPaid: number;
-    /** Sums of the calculator's stored outputs for confirmed orders, as decimal strings (whole đồng). */
+    /** Sums of the calculator's stored outputs for orders not cancelled, as decimal strings (whole đồng). */
     codTotal: string;
     outstandingTotal: string;
     addressMissing: number;

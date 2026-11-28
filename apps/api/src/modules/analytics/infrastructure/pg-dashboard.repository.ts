@@ -32,18 +32,18 @@ export class PgDashboardRepository extends DashboardRepository {
       },
       orders: {
         byStatus: await counts(`SELECT status AS k, count(*)::int AS n FROM orders WHERE ${inRange('created_at')} GROUP BY status`),
-        confirmedByPaymentStatus: await counts(
+        byPaymentStatus: await counts(
           `SELECT s.payment_status AS k, count(*)::int AS n FROM orders o JOIN order_payment_summaries s ON s.order_id = o.id
-            WHERE o.status = 'CONFIRMED' AND ${inRange('o.created_at')} GROUP BY s.payment_status`,
+            WHERE o.status <> 'CANCELLED' AND ${inRange('o.created_at')} GROUP BY s.payment_status`,
         ),
         fullyPaid: await one(
-          `SELECT count(*)::int AS n FROM orders o JOIN order_payment_summaries s ON s.order_id = o.id WHERE o.status = 'CONFIRMED' AND s.payment_status = 'FULLY_PAID' AND ${inRange('o.created_at')}`,
+          `SELECT count(*)::int AS n FROM orders o JOIN order_payment_summaries s ON s.order_id = o.id WHERE o.status <> 'CANCELLED' AND s.payment_status = 'FULLY_PAID' AND ${inRange('o.created_at')}`,
         ),
         codTotal: await sum(
-          `SELECT coalesce(sum(s.final_cod), 0)::text AS v FROM orders o JOIN order_payment_summaries s ON s.order_id = o.id WHERE o.status = 'CONFIRMED' AND ${inRange('o.created_at')}`,
+          `SELECT coalesce(sum(s.final_cod), 0)::text AS v FROM orders o JOIN order_payment_summaries s ON s.order_id = o.id WHERE o.status <> 'CANCELLED' AND ${inRange('o.created_at')}`,
         ),
         outstandingTotal: await sum(
-          `SELECT coalesce(sum(s.outstanding_merchandise), 0)::text AS v FROM orders o JOIN order_payment_summaries s ON s.order_id = o.id WHERE o.status = 'CONFIRMED' AND ${inRange('o.created_at')}`,
+          `SELECT coalesce(sum(s.outstanding_merchandise), 0)::text AS v FROM orders o JOIN order_payment_summaries s ON s.order_id = o.id WHERE o.status <> 'CANCELLED' AND ${inRange('o.created_at')}`,
         ),
         addressMissing: await one(`SELECT count(*)::int AS n FROM orders WHERE status <> 'CANCELLED' AND ship_address_enc IS NULL AND ${inRange('created_at')}`),
       },
