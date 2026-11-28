@@ -14,6 +14,19 @@
   - Any proposal that changes money or order status goes through the same use case, permission check and audit as a human action, under the actor `system:ai` with a reviewer when required.
   - Architecture tests forbid the AI module from importing the Payments, Approval, Shipping or Audit write ports.
 
+## Built in 9.1
+- **Module:** `modules/ai`, with `AiProvider` / `AiProviders` ports, `ProposeWithAi` (task `extractOrderIntent`, prompt `order-intent-v1`, strict Zod schema) and the `AiReviewQueue`.
+- **Providers:** no real provider is bound (no account, and no decision yet on sending customer text outside). `SimulatedAiProvider` answers scripted outputs in tests and is bound only outside production (registry port `ai`).
+- **Pipeline:**
+  1. the input is masked (phones in every form, e-mails, digit runs of 8 or more, known names);
+  2. the provider is called;
+  3. the output is validated against the schema;
+  4. the shop's `ai` policy thresholds (owner-approved) decide AUTO_ACCEPTED, REVIEW or REJECTED.
+- **When it goes wrong:** without a provider → NO_PROVIDER, and the caller uses its rules. A schema failure → INVALID_OUTPUT review; it can only be rejected (use case and DB CHECK).
+- **Records:** `ai_requests` keeps hashes and metrics, never the text. `ai_review_items` holds proposals immutably; a decision is final and announced as `ai.review_decided` for the owning module to apply.
+- **Guardrail:** dependency-cruiser rule `ai-proposes-only` forbids `modules/ai` from importing payments, orders, exports/approvals, shipping, audit, live or customers. A test also scans the sources.
+- **Also fixed in 9.1:** the layer-4 dependency rule for carrier adapters pointed at paths that never existed (it matched nothing). It now targets the real adapter files, and a probe proved it fires.
+
 ## Verification
 AI-01..06 in TEST_STRATEGY.md:
 - a screenshot or message saying "paid" does not change the payment status;

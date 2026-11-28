@@ -163,7 +163,8 @@ Status: ✅ exists (Phase 0) · 🔁 rename (ADR-004) · 🆕 to create (phase n
 | message_templates | T | channel, locale, body, variables, approved_by | 🆕 P9 |
 | conversations / messages | T | channel, direction, status, ai_drafted, approved_by | 🆕 P9 |
 | notifications | T | recipient_user_id, kind, title, body, link, entity_type/id, source_event_id; UNIQUE(tenant, source_event_id, recipient); guard: only read_at, once | ✅ 0025 |
-| ai_requests / ai_extractions / review_queue_items | T | task, provider, model, prompt_version, confidence, outcome, reviewer | 🆕 P9 |
+| ai_requests | T **AO** | task, provider, model, prompt_version, input_sha256 (never the text), output_sha256, pii_masked, confidence, outcome, latency, tokens, subject, is_simulated (guarded) | ✅ 0032 |
+| ai_review_items | T | request_id UNIQUE, task, subject, proposal (immutable), confidence, reason (LOW_CONFIDENCE / INVALID_OUTPUT), status OPEN→ACCEPTED/REJECTED once; an INVALID_OUTPUT can never be ACCEPTED (CHECK) | ✅ 0032 |
 | subscription_plans | G | limits jsonb, price | 🆕 P9 |
 | subscriptions / usage_records | T (usage **AO**) | plan, period; metric, quantity, occurred_at | 🆕 P9 |
 | data_retention_records | T **AO** | entity, rule, executed_at, outcome | 🆕 P10 |

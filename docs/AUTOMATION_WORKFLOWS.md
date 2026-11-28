@@ -123,6 +123,7 @@ Channels: in-app + email (MVP); others via adapters later.
   - `shipping_fee` {collectFromRecipient, appliesTo};
   - `payment_rules` {depositRequired, blockWithoutRequiredDeposit, blockOnPaymentFailed};
   - `reconciliation` {autoMatchExactReference, autoVerifyExactMatch};
+  - `ai` {thresholds.extractOrderIntent: {autoAccept, review}} (9.1): AI confidence thresholds, default 0.9 / 0.6;
   - `approval` {sodWaiver} (7.6): SoD-2 waiver for single-person shops. Every approval made under it records `sod_waived`. It can never skip the approval itself.
 - **Lifecycle:** each change is a new version, PROPOSED by `tenant.settings_manage`, and ACTIVE only after the **shop owner** approves it (an operator never can). Values are immutable and history is kept.
 - **Hard rules:** schemas are strict, so no key can override a 🔒 rule. Fully paid ⇒ COD 0 holds whatever `shipping_fee` says (COD-13).

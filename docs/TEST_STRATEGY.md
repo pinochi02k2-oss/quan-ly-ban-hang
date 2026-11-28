@@ -152,6 +152,7 @@ Also executed in Phase 5 (all ✅ CI #4): OPS-09 (assignment rules), OPS-10 (ope
 | FUP-02 | Stop on delivered/cancelled/returned/resolved | P9 |
 | FUP-03 | No send after stop (race test) | P9 |
 | FUP-04 | No authorized channel → staff task | P9 |
+| AI-02..06 (9.1) | The AI module cannot reach money/approval/shipping/audit (dependency rule + source scan); thresholds auto-accept / review / reject, nonsense confidence reviewed; strict output schema, an invalid output is reviewed and can only be rejected (use case + CHECK); no provider → rules; masking of phones, e-mails, account numbers and names, the provider sees only masked text, the log keeps hashes only; thresholds from the owner-approved policy | P9 (9.1) |
 | AI-01 | "Paid" message/screenshot doesn't change payment status | P9 |
 | AI-02 | AI cannot approve | P9 |
 | AI-03 | Low confidence → review | P9 |

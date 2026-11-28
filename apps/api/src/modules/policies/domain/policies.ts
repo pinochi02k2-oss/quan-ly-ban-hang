@@ -39,6 +39,21 @@ export const POLICY_SCHEMAS = {
    * Nothing here can skip the approval itself (🔒).
    */
   approval: z.object({ sodWaiver: z.boolean() }).strict(),
+  /**
+   * ADR-009: per-task confidence thresholds. At or above `autoAccept` a proposal is applied through the normal
+   * use case (as `system:ai`); between `review` and `autoAccept` a person decides; below `review` it is
+   * discarded. Nothing here can let the AI touch money, approvals or audit (🔒, enforced by architecture).
+   */
+  ai: z
+    .object({
+      thresholds: z
+        .object({
+          extractOrderIntent: z.object({ autoAccept: z.number().min(0).max(1), review: z.number().min(0).max(1) }).strict(),
+        })
+        .strict(),
+    })
+    .strict()
+    .refine((v) => v.thresholds.extractOrderIntent.review <= v.thresholds.extractOrderIntent.autoAccept, { message: 'review must not exceed autoAccept', path: ['thresholds', 'extractOrderIntent'] }),
 } as const;
 
 export type PolicyKey = keyof typeof POLICY_SCHEMAS;
@@ -50,6 +65,7 @@ export const POLICY_DEFAULTS: { [K in PolicyKey]: PolicyValue<K> } = {
   payment_rules: { depositRequired: false, blockWithoutRequiredDeposit: true, blockOnPaymentFailed: false },
   reconciliation: { autoMatchExactReference: false, autoVerifyExactMatch: false },
   approval: { sodWaiver: false },
+  ai: { thresholds: { extractOrderIntent: { autoAccept: 0.9, review: 0.6 } } },
 };
 
 export function isPolicyKey(k: string): k is PolicyKey {

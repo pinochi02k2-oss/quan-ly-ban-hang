@@ -99,6 +99,8 @@ function buildHandlers(app: INestApplicationContext): OutboxHandlers {
     },
     'shipping.dispatch_completed': () => Promise.resolve(),
     'shipment.status_changed': () => Promise.resolve(),
+    // 9.2: the module owning the subject applies an accepted AI proposal through its own use case.
+    'ai.review_decided': () => Promise.resolve(),
     'shipment.exception_opened': () => Promise.resolve(),
     // Scheduled per shop (every 30 min, AUTOMATION_WORKFLOWS §4): poll every active shipment.
     'tracking.poll': async (event) => {
