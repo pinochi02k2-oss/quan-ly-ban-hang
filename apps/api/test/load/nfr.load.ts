@@ -9,6 +9,10 @@ import { CreateBatchForRun } from '../../src/modules/exports/application/version
 import { signSimulatedWebhook } from '../../src/modules/integrations/infrastructure/adapters/facebook-page-sim/webhook-source';
 import { ConsolidateLivestream } from '../../src/modules/live/application/consolidation';
 import { ProcessWebhookEvent } from '../../src/modules/live/application/use-cases';
+import { CustomerRepository } from '../../src/modules/customers/application/ports';
+import { CustomerPii } from '../../src/modules/customers/application/use-cases';
+import { PiiCipher } from '../../src/shared/application/pii';
+import { TransactionRunner } from '../../src/shared/application/transaction';
 import { adminPool, bearer, createHarness, login, type Harness } from '../support/harness';
 import { createWorld, type World } from '../support/world';
 
@@ -34,6 +38,34 @@ describe('load: NFR-2 comment ingestion and NFR-3 Excel files', () => {
   let world: World;
   let owner: string;
   let liveId: string;
+
+  /** NFR-3 needs shippable orders: the ordering authors are known customers with a default address (one
+   *  transaction through the repository; not timed). Their comments then land in orders with an address. */
+  const seedCustomers = async (n: number) => {
+    const repo = h.app.get(CustomerRepository);
+    const pii = h.app.get(CustomerPii);
+    const cipher = h.app.get(PiiCipher);
+    const tenantId = world.a.id;
+    await h.app.get(TransactionRunner).inTenant({ tenantId }, async (t) => {
+      for (let i = 0; i < n; i++) {
+        if (i % 4 === 3) continue; // chit-chat authors stay unknown
+        const name = `Khách ${i}`;
+        const id = await repo.createCustomer(t, { tenantId, displayName: name, phone: null, note: null, createdBy: null });
+        await repo.linkIdentity(t, { tenantId, customerId: id, platform: 'FACEBOOK_PAGE', platformUserId: `psid-${i}`, displayName: name });
+        await repo.addAddress(t, {
+          tenantId,
+          customerId: id,
+          recipientName: name,
+          phone: pii.sealPhone(tenantId, 'address.phone', '0912345678'),
+          provinceCode: '01',
+          districtCode: null,
+          wardCode: '00004',
+          lineEnc: cipher.seal(tenantId, 'address.line', `${i} Hàng Bài`),
+          isDefault: true,
+        });
+      }
+    });
+  };
 
   beforeAll(async () => {
     admin = adminPool();
@@ -72,6 +104,7 @@ describe('load: NFR-2 comment ingestion and NFR-3 Excel files', () => {
     await h.http().post(`/livestreams/${liveId}/start`).set(bearer(owner));
 
     const total = RATE * SECONDS;
+    await seedCustomers(total);
     const latencies: number[] = [];
     const statuses: Record<string, number> = {};
     const queue: string[] = [];
@@ -178,6 +211,9 @@ describe('load: NFR-2 comment ingestion and NFR-3 Excel files', () => {
     });
     expect(orders).toBeGreaterThanOrEqual(2000);
     expect(sizes.rows.length).toBeGreaterThanOrEqual(2); // File A and at least one File B
+    const rows = Object.fromEntries(files.files.map((f) => [f.kind, f.rowCount]));
+    expect(rows.SHOP_SUMMARY, 'File A rows').toBeGreaterThanOrEqual(2000);
+    expect(rows.CARRIER_IMPORT, 'File B rows (shippable orders)').toBeGreaterThanOrEqual(2000);
     expect((t2 - t1) / 1000, 'File A/B generation time').toBeLessThan(60);
   });
 });

@@ -254,6 +254,10 @@ export class ProcessWebhookEvent {
         await this.live.markWebhookEvent(t, e.id, 'failed');
         return 'failed';
       }
+      // Lock the livestream before inserting the comment (as the import path does). Inserting first takes a
+      // KEY SHARE lock on the livestream through the foreign key; two webhooks doing that and then asking
+      // FOR UPDATE deadlock each other (found by LOAD-01 with 4 concurrent consumers).
+      await this.live.getLivestream(t, row.id, true);
       await this.processor.intake(
         t,
         actor,

@@ -207,4 +207,31 @@ describe('livestreams, comment intake and comment → order (FR-LIVE, FR-CMT-1..
     const customer = await admin.query("SELECT 1 FROM customer_identities WHERE tenant_id = $1 AND platform = 'FACEBOOK_PAGE' AND platform_user_id = 'psid-777'", [world.a.id]);
     expect(customer.rowCount).toBe(1);
   });
+
+  it('WHK-02 webhooks of one livestream processed concurrently never deadlock (the livestream is locked before the comment is inserted)', async () => {
+    const secret = 'live-webhook-secret-concurrent-01';
+    const pageId = `page-${randomUUID().slice(0, 8)}`;
+    const acc = await h.http().post('/social-accounts').set(bearer(owner)).send({ platform: 'FACEBOOK_PAGE', externalId: pageId, displayName: 'Page', simulated: true, webhookSecret: secret });
+    const platformLiveId = `live-${randomUUID().slice(0, 8)}`;
+    const p = await h.http().post('/products').set(bearer(owner)).send({ name: 'Webhook C9', variants: [{ sku: `WC9-${randomUUID().slice(0, 6)}`, price: '99000', sellableQty: 100 }] });
+    const live = (await h.http().post('/livestreams').set(bearer(owner)).send({ socialAccountId: (acc.body as { id: string }).id, title: 'concurrent', platformLiveId })).body as { id: string };
+    await h.http().post(`/livestreams/${live.id}/items`).set(bearer(owner)).send({ liveCode: 'C9', productId: (p.body as { id: string }).id });
+    await start(live.id);
+    const ids: string[] = [];
+    for (let i = 0; i < 16; i++) {
+      const raw = JSON.stringify({
+        eventId: randomUUID(),
+        pageId,
+        sentAt: new Date(h.clock.now()).toISOString(),
+        type: 'live_comment',
+        data: { liveId: platformLiveId, commentId: `fbc-${randomUUID()}`, authorId: `psid-c-${i}`, authorName: `Khách ${i}`, text: 'C9', createdAt: new Date(h.clock.now() - 1000).toISOString() },
+      });
+      ids.push((await h.http().post('/webhooks/facebook_page_sim').set('Content-Type', 'application/json').set('X-Sim-Signature-256', signSimulatedWebhook(raw, secret)).send(raw)).body.id as string);
+    }
+    const processor = h.app.get(ProcessWebhookEvent);
+    const outcomes = await Promise.all(ids.map((id) => processor.execute(world.a.id, id)));
+    expect(outcomes).toEqual(Array.from({ length: 16 }, () => 'processed'));
+    const n = await admin.query<{ n: number }>("SELECT count(*)::int AS n FROM live_comments WHERE livestream_id = $1 AND parse_status = 'ORDERED'", [live.id]);
+    expect(n.rows[0]!.n).toBe(16);
+  });
 });
