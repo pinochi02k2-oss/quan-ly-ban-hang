@@ -224,7 +224,7 @@ Also: no session refresh in the web app (re-login after 15 minutes); accessibili
 | Merge to `main` | Safety of the work |
 
 ## 12. Run locally
-**Not verified today.** The last recorded full smoke run was in Phase 5. `.env`, `node_modules` and seed credentials exist on this machine. **Do not overwrite `.env`.** Commands are for PowerShell, from the repository root.
+**Not verified today.** The last recorded full smoke run was in Phase 5. `.env` and seed credentials exist on this machine. `node_modules` does **not** exist in `C:\Projects\LiveCommerce` (root or any workspace), so `npm install` must run first. **Do not overwrite `.env`.** Commands are for PowerShell, from the repository root.
 
 ```powershell
 npm install
@@ -240,7 +240,7 @@ npm run dev -w @lsc/web        # window 4: web on http://localhost:3001
 - Demo accounts are in `.seed-credentials.local.json`. Owners must enrol 2FA with an authenticator app.
 - The seed creates shops and users only: no products, orders or livestreams.
 
-Checks that run on this machine:
+Checks that run on this machine (after `npm install`):
 ```powershell
 npm run lint
 npm run arch
