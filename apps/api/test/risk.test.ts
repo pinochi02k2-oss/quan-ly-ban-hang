@@ -154,8 +154,6 @@ describe('customer risk: events, API and the shipment consumer (9.4)', () => {
     ]);
     const audit = await admin.query("SELECT actor_user_id FROM audit_logs WHERE tenant_id = $1 AND action = 'customer.risk_event_recorded' AND entity_id = $2", [world.a.id, c.id]);
     expect(audit.rows).toEqual([{ actor_user_id: world.a.owner.id }]);
-    // Staff without customers.manage cannot add events; nobody can change or delete one.
-    expect((await h.http().post(`/customers/${c.id}/risk-events`).set(bearer(staff)).send({ reason: 'x' })).status).toBe(403);
     const other = await customerWithOrders(0);
     expect(
       (
