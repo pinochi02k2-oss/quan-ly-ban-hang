@@ -153,6 +153,7 @@ Also executed in Phase 5 (all ✅ CI #4): OPS-09 (assignment rules), OPS-10 (ope
 | FUP-03 | No send after stop (race test) | P9 |
 | FUP-04 | No authorized channel → staff task | P9 |
 | AI-02..06 (9.1) | The AI module cannot reach money/approval/shipping/audit (dependency rule + source scan); thresholds auto-accept / review / reject, nonsense confidence reviewed; strict output schema, an invalid output is reviewed and can only be rejected (use case + CHECK); no provider → rules; masking of phones, e-mails, account numbers and names, the provider sees only masked text, the log keeps hashes only; thresholds from the owner-approved policy | P9 (9.1) |
+| AI-01, AI-03/05 in the pipeline (9.2) | A comment saying it was paid becomes at most an order line: payment status UNPAID, no ledger row; a proposal carrying payment fields is rejected by its schema; no provider → unchanged review; a confident proposal → line via the rule parser and catalogue, audited as system:ai, the commenter's name never sent; low confidence waits, a person accepts and the line is added as that person, idempotently; "not an order" → NO_INTENT; an unknown code → review, never guessed | P9 (9.2) |
 | AI-01 | "Paid" message/screenshot doesn't change payment status | P9 |
 | AI-02 | AI cannot approve | P9 |
 | AI-03 | Low confidence → review | P9 |

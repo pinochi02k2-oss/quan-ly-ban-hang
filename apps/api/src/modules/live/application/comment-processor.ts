@@ -1,13 +1,14 @@
 import { Injectable } from '@nestjs/common';
 import { Money } from '../../../shared/domain/money';
 import type { Tx } from '../../../shared/application/transaction';
+import { ProposeWithAi } from '../../ai/application/ai';
 import { AuditLog } from '../../audit/application/audit-log.port';
 import { CatalogRepository } from '../../catalog/application/ports';
 import { CustomerRepository, type IdentityPlatform } from '../../customers/application/ports';
 import type { SocialPlatform } from '../../integrations/application/ports';
 import { OrderService } from '../../orders/application/order-service';
 import { Outbox } from '../../outbox/application/outbox.port';
-import { PARSER_VERSION, parseComment, type LineupEntry } from '../domain/comment-parser';
+import { PARSER_VERSION, parseComment, type LineupEntry, type ParseResult } from '../domain/comment-parser';
 import { LiveRepository, type CommentRow, type LivestreamRow, type NewComment } from './ports';
 
 /** Who is acting: a staff member (import, review) or the system (webhook processing, userId null). */
@@ -37,6 +38,7 @@ export class CommentProcessor {
     private readonly orders: OrderService,
     private readonly audit: AuditLog,
     private readonly outbox: Outbox,
+    private readonly ai: ProposeWithAi,
   ) {}
 
   async intake(tx: Tx, actor: Actor, c: Omit<NewComment, 'tenantId'>, editedAt: Date): Promise<{ outcome: IntakeOutcome; commentId: string }> {
@@ -79,7 +81,7 @@ export class CommentProcessor {
   }
 
   /** Puts one order line for a comment into the customer's live draft order. */
-  async orderLine(tx: Tx, actor: Actor, live: LivestreamRow, c: CommentRow, line: { variantId: string; quantity: number }, via: 'parser' | 'review'): Promise<{ ok: true; itemStatus: string } | { ok: false; reason: string }> {
+  async orderLine(tx: Tx, actor: Actor, live: LivestreamRow, c: CommentRow, line: { variantId: string; quantity: number }, via: 'parser' | 'review' | 'ai' | 'ai-review', extra: Record<string, unknown> = {}): Promise<{ ok: true; itemStatus: string } | { ok: false; reason: string }> {
     // Checked before anything is written, so a refusal never leaves an empty draft or an aborted transaction.
     const variant = await this.catalog.getVariant(tx, line.variantId);
     const product = variant ? await this.catalog.getProduct(tx, variant.productId) : undefined;
@@ -90,14 +92,14 @@ export class CommentProcessor {
     const item = await this.orders.addItem(tx, actor, order.id, { variantId: line.variantId, quantity: line.quantity, lineDiscount: Money.zero(), sourceCommentId: c.id });
     await this.orders.bumpVersion(tx, order);
     await this.orders.refresh(tx, actor, order.id);
-    await this.live.setParse(tx, c.id, { status: 'ORDERED', result: { parser: PARSER_VERSION, via, ...line }, customerId, orderItemId: item.id });
+    await this.live.setParse(tx, c.id, { status: 'ORDERED', result: { parser: PARSER_VERSION, via, ...line, ...extra }, customerId, orderItemId: item.id });
     await this.audit.record(tx, {
       tenantId: actor.tenantId,
       actorUserId: actor.userId,
       action: 'order.item_added',
       entityType: 'order',
       entityId: order.id,
-      data: { itemId: item.id, variantId: line.variantId, quantity: line.quantity, status: item.status, commentId: c.id, via, parser: PARSER_VERSION },
+      data: { itemId: item.id, variantId: line.variantId, quantity: line.quantity, status: item.status, commentId: c.id, via, parser: PARSER_VERSION, ...(via === 'ai' ? { actor: 'system:ai' } : {}), ...extra },
     });
     await this.outbox.enqueue(tx, actor.tenantId, 'order.changed', { orderId: order.id, version: order.version + 1 });
     return { ok: true, itemStatus: item.status };
@@ -124,8 +126,11 @@ export class CommentProcessor {
         await this.live.setParse(tx, c.id, { status: 'NO_INTENT', result: { parser: PARSER_VERSION, ...r } });
         stats.noIntent++;
       } else if (r.kind === 'REVIEW') {
-        await this.toReview(tx, actor, c, r.reasons, { parser: PARSER_VERSION, ...r });
-        stats.review++;
+        // 9.2: the rules are unsure — ask the AI for a proposal (applied only through orderLine, never touching payments).
+        const viaAi = await this.withAi(tx, actor, live, c, r, lineup);
+        if (viaAi === 'ordered') stats.ordered++;
+        else if (viaAi === 'no_intent') stats.noIntent++;
+        else stats.review++;
       } else {
         const done = await this.orderLine(tx, actor, live, c, { variantId: r.variantId, quantity: r.quantity }, 'parser');
         if (done.ok) stats.ordered++;
@@ -136,6 +141,50 @@ export class CommentProcessor {
       }
     }
     return stats;
+  }
+
+  /**
+   * AI assistance for a comment the rules could not settle (ADR-009, FR-AI-1). The AI proposes an intent
+   * (code, quantity, variant words); the proposal is turned back into text and resolved by the same rule
+   * parser against the lineup, so prices, variants and stock come from the catalogue, never from the AI.
+   * Payments are out of reach: a comment saying "đã chuyển khoản" can at most become an order line (AI-01).
+   */
+  private async withAi(tx: Tx, actor: Actor, live: LivestreamRow, c: CommentRow, rules: Extract<ParseResult, { kind: 'REVIEW' }>, lineup: LineupEntry[]): Promise<'ordered' | 'no_intent' | 'review'> {
+    const base = { parser: PARSER_VERSION, ...rules };
+    const p = await this.ai.extractOrderIntent(tx, actor, { comment: c.rawText, knownNames: [c.authorName], subject: { type: 'live_comment', id: c.id } });
+    if (p.outcome === 'NO_PROVIDER' || p.outcome === 'ERROR' || p.outcome === 'REJECTED') {
+      await this.toReview(tx, actor, c, rules.reasons, { ...base, ai: { outcome: p.outcome, requestId: p.requestId } });
+      return 'review';
+    }
+    if (p.outcome === 'INVALID_OUTPUT') {
+      await this.toReview(tx, actor, c, [...rules.reasons, 'AI_INVALID_OUTPUT'], { ...base, ai: { outcome: p.outcome, requestId: p.requestId, reviewId: p.reviewId } });
+      return 'review';
+    }
+    if (p.outcome === 'REVIEW') {
+      await this.toReview(tx, actor, c, [...rules.reasons, 'AI_LOW_CONFIDENCE'], { ...base, ai: { outcome: p.outcome, requestId: p.requestId, reviewId: p.reviewId, proposal: p.output, confidence: p.confidence } });
+      return 'review';
+    }
+    if (p.outcome !== 'AUTO_ACCEPTED') return 'review'; // unreachable: every other outcome is handled above
+    const ai ={ outcome: p.outcome, requestId: p.requestId, confidence: p.confidence };
+    if (!p.output.isOrder) {
+      await this.live.setParse(tx, c.id, { status: 'NO_INTENT', result: { ...base, ai } });
+      return 'no_intent';
+    }
+    const resolved = this.resolveIntent(p.output, lineup);
+    if (resolved.kind !== 'ORDER') {
+      await this.toReview(tx, actor, c, [...rules.reasons, 'AI_PROPOSAL_UNRESOLVED'], { ...base, ai: { ...ai, proposal: p.output } });
+      return 'review';
+    }
+    const done = await this.orderLine(tx, actor, live, c, { variantId: resolved.variantId, quantity: resolved.quantity }, 'ai', { aiRequestId: p.requestId, aiConfidence: p.confidence });
+    if (done.ok) return 'ordered';
+    await this.toReview(tx, actor, c, [done.reason], { ...base, ai: { ...ai, proposal: p.output } });
+    return 'review';
+  }
+
+  /** An AI intent → the same rule parser, on a canonical text built from the intent only. */
+  resolveIntent(intent: { liveCode: string | null; quantity: number; variantHint: string | null }, lineup: readonly LineupEntry[]): ParseResult {
+    if (!intent.liveCode) return { kind: 'NO_INTENT', phone: null };
+    return parseComment(`${intent.liveCode} ${intent.variantHint ?? ''} x${intent.quantity}`.trim(), lineup);
   }
 
   private async toReview(tx: Tx, actor: Actor, c: CommentRow, reasons: string[], result: unknown): Promise<void> {

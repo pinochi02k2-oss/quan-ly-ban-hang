@@ -13,6 +13,7 @@ import { BullmqDispatcher, QUEUES, redisConnection, startEventWorker, type Queue
 import { InlineDispatcher, OutboxRelay, type OutboxHandlers } from './modules/outbox/infrastructure/outbox-relay';
 import { ProcessWebhookEvent } from './modules/live/application/use-cases';
 import { ConsolidateLivestream } from './modules/live/application/consolidation';
+import { ApplyAiReview } from './modules/live/application/apply-ai-review';
 import { RefreshOrderSummaries } from './modules/orders/application/use-cases';
 import { CreateBatchForRun, MarkStaleVersions } from './modules/exports/application/versions';
 import { GenerateExportFiles } from './modules/exports/application/files';
@@ -100,7 +101,12 @@ function buildHandlers(app: INestApplicationContext): OutboxHandlers {
     'shipping.dispatch_completed': () => Promise.resolve(),
     'shipment.status_changed': () => Promise.resolve(),
     // 9.2: the module owning the subject applies an accepted AI proposal through its own use case.
-    'ai.review_decided': () => Promise.resolve(),
+    'ai.review_decided': async (event) => {
+      const e = z
+        .object({ reviewId: z.uuid(), task: z.string(), subjectType: z.string(), subjectId: z.uuid(), decision: z.enum(['ACCEPTED', 'REJECTED']), decidedBy: z.uuid() })
+        .parse(event.payload);
+      await app.get(ApplyAiReview).execute(event.tenantId, e);
+    },
     'shipment.exception_opened': () => Promise.resolve(),
     // Scheduled per shop (every 30 min, AUTOMATION_WORKFLOWS §4): poll every active shipment.
     'tracking.poll': async (event) => {

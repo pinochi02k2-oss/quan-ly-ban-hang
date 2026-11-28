@@ -115,3 +115,13 @@ export class AiReviewQueue {
     });
   }
 }
+
+/** Read-only access to a review for the module that owns its subject (to apply an accepted proposal). */
+@Injectable()
+export class AiReviewLookup {
+  constructor(private readonly repo: AiRepository) {}
+
+  get(tx: Tx, id: string): Promise<AiReviewRow | undefined> {
+    return this.repo.getReview(tx, id);
+  }
+}

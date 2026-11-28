@@ -1,10 +1,12 @@
 import { Module } from '@nestjs/common';
+import { AiModule } from '../ai/ai.module';
 import { AuditModule } from '../audit/audit.module';
 import { CatalogModule } from '../catalog/catalog.module';
 import { CustomersModule } from '../customers/customers.module';
 import { IntegrationsModule } from '../integrations/integrations.module';
 import { OrdersModule } from '../orders/orders.module';
 import { OutboxModule } from '../outbox/outbox.module';
+import { ApplyAiReview } from './application/apply-ai-review';
 import { CommentProcessor } from './application/comment-processor';
 import { ConsolidateLivestream, ListConsolidationRuns } from './application/consolidation';
 import { LiveRepository } from './application/ports';
@@ -25,11 +27,12 @@ import { LiveController } from './interface/http/live.controller';
 
 /** Livestreams, live codes, comment intake (manual, CSV, webhook), the rule parser and the review queue. */
 @Module({
-  imports: [AuditModule, OutboxModule, CatalogModule, CustomersModule, IntegrationsModule, OrdersModule],
+  imports: [AuditModule, OutboxModule, CatalogModule, CustomersModule, IntegrationsModule, OrdersModule, AiModule],
   controllers: [LiveController],
   providers: [
     { provide: LiveRepository, useClass: PgLiveRepository },
     CommentProcessor,
+    ApplyAiReview,
     CreateLivestream,
     ListLivestreams,
     GetLivestream,
@@ -43,6 +46,6 @@ import { LiveController } from './interface/http/live.controller';
     ConsolidateLivestream,
     ListConsolidationRuns,
   ],
-  exports: [ProcessWebhookEvent, ConsolidateLivestream],
+  exports: [ApplyAiReview, ProcessWebhookEvent, ConsolidateLivestream],
 })
 export class LiveModule {}
