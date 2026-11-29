@@ -72,7 +72,7 @@ Decisions X-1 … X-9 (2026-11-29) and where they land:
 
 Decisions Y-1 … Y-4 (2026-11-29) and where they land:
 - 11.B: ABSENT retries only with the evidence criteria E-1 … E-5, else MANUAL_RECONCILIATION (Y-1); lookup failures keep UNKNOWN until an operational threshold (Y-2); reason and before/after audit on every role change (Y-3).
-- **Before the carrier status handling is built:** a separate proposal and tests for the retry count, intervals, schedule and threshold (none is decided).
+- **Before the carrier status handling is built:** a separate proposal and tests for the retry count, intervals, schedule and threshold (N-3 chooses the UNKNOWN lookup schedule provisionally; RT-1 chooses at most three immediate resends, also provisionally).
 - 11.D / 11.E: the two X-1 roles follow Y-4. Their separation of duties is defined by Z-3.
 - Nothing changes today: SHP-01, SHP-02 and the code keep the current behaviour.
 
@@ -91,9 +91,23 @@ Decisions V-1, T-1, T-9, T-11 and C-1 (2026-11-29) and where they land:
 - 11.E: `order_change_approver` (T-1); cancellation by hand on the carrier portal, three outcomes (T-9, C-1); order: approve, portal cancel, shipment CANCELLED on evidence, refund, order CANCELLED, with every refund of the order refused, and no earlier refund verified, while pending or UNKNOWN (U-1, U-4, U-5); a confirmation after pickup counts as not possible (U-3); the two roles exist empty in every tenant (U-2).
 - 11.F, **additional work because the current flow cannot create a new order from a review item** (T-11): a second order for the same customer and livestream with its own source reference; stored links to the original order and the review item; a defined target for that customer's later comments; stock and idempotency for the new path; lock order per X-2. It needs the change requests of 11.E, so this part of 11.F follows 11.E.
 
+Decisions N-1 … N-3 (2026-11-29; N-1 and N-2 with conditions, N-3 partial) and where they land:
+- 11.B: lookup schedule on the result row, periodic job with an expiring lease, 24 hours from the first `uncertain_at`, dispatch round ending without waiting (N-3).
+- Policy head row (N-1) and post-submission check on result rows with outbox and sweep (N-2): in the steps that already carry O-06 and O-07. The policy lock position is fixed only after a deadlock proof, and an activation never waits without bound.
+- Tests: CNF-26 … CNF-30, ONE-60 … ONE-68.
+- The readings NR-1 … NR-6 raised here are decided below.
+
+Decisions NR-1 … NR-6 and MT-1 (2026-11-29) and where they land:
+- 11.B: schedule from `uncertain_at` with one catch-up lookup (NR-1); one lookup of a new send before the 24-hour threshold (NR-2); no new version status, round state from dispatch rows, UNKNOWN distinct from not sent (NR-4); File B start locks and freshness check (NR-5); blocked File B imports keep their rows and raise a warning (MT-1).
+- With O-07: portal COD stored separately (NR-3).
+- With O-06: D1.5 and the R-10 lock order stay hypotheses until proven (NR-6).
+- Tests: ONE-62, ONE-64, ONE-65, ONE-68 restated; ONE-69 … ONE-72 added.
+- 11.B: late File B results complete their placeholder row through a separate path (OD-7, option A); `EXCEL_EXPORT_SPECIFICATION` §7 changes in the same commit. Tests: ONE-73, ONE-74.
+- OD-1 … OD-6 and OD-8 are decided (ADR-016 §2); the lock modes of OD-6 stay open for design.
+
 ## Order of work
 Each step is one change, checked in CI before the next starts:
-1. 11.A accepted. All founder decisions are in ADR-016 §2 and §3 (history in its appendix). X-1 … X-9, Y-1 … Y-4 and Z-1 … Z-6, W-1 … W-4, V-1, T-1, T-9, T-11 and U-1 … U-5 are decided and no question is waiting for the founder. Acceptance still needs: a separate design of the Y-2 retry parameters, counsel input for O-26 and T-10, and a proven design for O-06 and O-07.
+1. Acceptance of 11.A, that is of its documentation and design (ADR-016, the test catalog §2.6, this plan). Not yet given; it would not by itself approve or start Phase 11. All founder decisions are in ADR-016 §2 and §3 (history in its appendix). X-1 … X-9, Y-1 … Y-4 and Z-1 … Z-6, W-1 … W-4, V-1, T-1, T-9, T-11 and U-1 … U-5 and N-1 … N-3 (with conditions or in part), NR-1 … NR-6, MT-1, OD-1 … OD-8 and the immediate-retry count (RT-1) are decided; the lock modes of OD-6 stay open for design. Acceptance still needs: counsel input for O-26 and T-10. The designs for O-06, O-07, the lock order (NR-6) and the lookup schedule are accepted as unproven and are confirmed only by their tests during Phase 11; no lock order is treated as decided before then (NR-6).
 2. 11.B.
 3. 11.C.
 4. 11.G.
@@ -104,7 +118,8 @@ Each step is one change, checked in CI before the next starts:
 9. 11.I design.
 
 ## Gates
-- Every test of TEST_STRATEGY §2.6 passes in CI (vitest does not run on the dev machine).
+- Every test of TEST_STRATEGY §2.6 passes in CI.
+- Verification types R, C and I, their results and criteria are defined only in [TEST_STRATEGY §6](../TEST_STRATEGY.md#6-verification-types-r-c-and-i).
 - The existing suites still pass: APR, CON, PAY, REC, SHP, QUE, OBX, SIM, DOC; E2E-04/06.
 - The restore drill (BKP-01) still passes with the new migrations.
 - The docs are in sync: ORDER_APPROVAL_WORKFLOW, FINANCIAL_AND_COD_RULES, AUTOMATION_WORKFLOWS, DATABASE_DESIGN, SECURITY_AND_PRIVACY, PROJECT_STATUS.

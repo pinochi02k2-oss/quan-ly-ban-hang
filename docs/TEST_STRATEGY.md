@@ -85,7 +85,7 @@ Also executed in Phase 5 (all ✅ CI #4): OPS-09 (assignment rules), OPS-10 (ope
 | PAY-08 | An order holding money cannot be cancelled (FR-ORD-4) | P6 (6.6) |
 | PAY-09 | Idempotency-Key required and replayed (L-3); money input validation | P6 (6.6) |
 | PAY-10 | Summary lists counted and ignored transactions with reasons | P6 (6.6) |
-| QR-01..04 | CRC-16 check value; payload TLV/fields/CRC (property, 1k); order reference extraction; VietQR through the API (payee required, outstanding default, cap) | P6 (6.8) |
+| QR-01..04 | CRC-16 check value; payload TLV/fields/CRC (property, 10k, under the §1 property gate; a round trip with valid inputs only, it does not show that a parser withstands invalid input); order reference extraction; VietQR through the API (payee required, outstanding default, cap) | P6 (6.8) |
 | REC-00 | GENERIC_CSV parsing: UTC+7 dates, separators, debits, row-numbered errors | P6 (6.8) |
 | REC-01 | LSC ref → proposal; nothing counts until a different person confirms; COD drops after | P6 (6.8) |
 | REC-02 | Amount + time proposal of an existing pending payment | P6 (6.8) |
@@ -242,18 +242,23 @@ Phase 11 ([plan](phase-11/PHASE_11_PLAN.md)). All rows are 📝: specified, not 
 | CNF-11 | A CONFIRMED order is never set back to DRAFT: not by invalidation, a later REJECTED outcome or a new version, and no route or change-request kind does it; an unsubmitted CONFIRMED order can only be edited (new snapshot, re-approval) or cancelled; regression APR-01 … APR-10, CON-02, ORD-05, E2E-04/06 (X-5) | 📝 |
 | CNF-12 | A payment verified on an approved order after V-5 and before the order lock (R-07): the outcome matches the option chosen (decision refused as `STALE_VERSION`, or decision kept and invalidated by the `payment.verified` recheck); in both cases no carrier call with the old COD | 📝 |
 | CNF-13 | A statement import that auto-verifies a payment of an order under decision (R-08), run concurrently with `DecideApproval`: no deadlock; no carrier call with the old COD | 📝 |
-| CNF-14 | `DecideApproval` and a MANUAL consolidation (`reallocate`) on the same livestream, with overlapping orders, run concurrently 50 times: no deadlock (R-05) | 📝 |
+| CNF-14 | `DecideApproval` and a MANUAL consolidation (`reallocate`) on the same livestream, with overlapping orders, run concurrently 50 times: no deadlock (R-05). Primary evidence: forced interleavings with each flow first, holding a shared order while the other arrives. The unforced series of 50 is supplementary. The unforced series records the number of runs in which the two transactions were open at the same time (from begin to commit) and, separately, the number in which one was seen waiting for another; neither number has a minimum, and no overlap ratio is required; a series with no overlapping run is not valid and cannot be `PASS`. Overlap in time does not show contention on the right lock; the forced cases do | 📝 |
 | CNF-15 | A policy activation that changes COD, concurrent with a decision (R-09): the version goes STALE and no carrier call uses the old COD | 📝 |
 | CNF-16 | A payment verified between `stillFresh` and the carrier call (R-10): the outcome matches the option chosen; after submission a `POST_SUBMISSION_FINANCIAL_CHANGE` exception is opened | 📝 |
-| CNF-17 | Every flow that locks several orders (decision, consolidation, statement import) locks them by ascending `order_id`; a concurrency run of decision × import × consolidation on overlapping orders, 50 times, has no deadlock (R-05, R-08) | 📝 |
+| CNF-17 | Every flow that locks several orders (decision, consolidation, statement import) locks them by ascending `order_id`; a concurrency run of decision × import × consolidation on overlapping orders, 50 times, has no deadlock (R-05, R-08). Primary evidence: a forced interleaving for each pair of these flows, in each direction. The unforced series of 50 is supplementary. Lock-order cases observed at run time, one each for consolidation, statement import and decision: at least 3 shared orders with distinct `order_id`; the input in reverse `order_id` order; the lock state probed with `FOR NO KEY UPDATE NOWAIT`; the result is a mandatory assertion, and a wrong order is a `FAIL`; before a `PASS` the probe is shown to tell the locks of the target transaction from those held by the controlling transaction, and a lock state that cannot be determined is not a `PASS`. Statement import and decision are checked once R-08 and D1.5 are built. This proves the order only for the branches and data checked | 📝 |
 | CNF-18 | M1: a change of money only (verified payment) or of content only, committed just before the decision takes the order locks, refuses the decision with `STALE_VERSION`; no decision, no item outcome, no CONFIRMED order (R-07) | 📝 |
 | CNF-19 | PL1: an activation concurrent with a decision either waits for it or makes it wait; the decision never reads the default policy because the active row moved (O-06) | 📝 |
 | CNF-20 | A COD-changing policy activation opens an exception for every carrier-locked order whose live COD differs from `cod_sent`, for every live carrier status, not only orders with a shipment (R-09, O-07) | 📝 |
 | CNF-21 | Every application path that writes `order_items`, `stock_reservations` or `product_variants` stock locks the order first; a test enumerates the paths and fails on a new one (O-04) | 📝 |
-| CNF-22 | Concurrency: item writers with and without the order lock, order edits and consolidation on the same orders, 50 runs: no deadlock; refused writes are `55P03` only (O-04) | 📝 |
-| CNF-23 | `PolicyReader` under concurrent activation never returns the defaults for a key that has had an approved version; defaults only for a key never approved; a transient miss retries or errors (O-06) | 📝 |
-| CNF-24 | Comment processing locks the existing orders it will write (consolidation: all of the livestream) by ascending `order_id` before any order or stock write; run concurrently with statement import, decision and consolidation 50 times: no deadlock (X-2, R-05, O-12) | 📝 |
+| CNF-22 | Concurrency: item writers with and without the order lock, order edits and consolidation on the same orders, 50 runs: no deadlock; refused writes are `55P03` only (O-04). Primary evidence: forced interleavings, including one where another transaction holds the order and the item write without the order lock is refused with `55P03`. The unforced series of 50 is supplementary | 📝 |
+| CNF-23 | `PolicyReader` under concurrent activation never returns the defaults for a key that has had an approved version; defaults only for a key never approved; a key with an approved history and no `ACTIVE` version raises an error (O-06, N-1) | 📝 |
+| CNF-24 | Comment processing locks the existing orders it will write (consolidation: all of the livestream) by ascending `order_id` before any order or stock write; run concurrently with statement import, decision and consolidation 50 times: no deadlock (X-2, R-05, O-12). Primary evidence: a forced interleaving of comment processing with each of the three other flows, in each direction. The unforced series of 50 is supplementary. A lock-order case for comment processing under the conditions of CNF-17 (at least 3 orders, comments in reverse `order_id` order, the same probe, mandatory assertion, the same limit; a lock state of the target transaction that cannot be determined is not a `PASS`), also asserting that no stock row of the flow is locked while it waits for an order lock; once X-2 is built | 📝 |
 | CNF-25 | In a shop with one person, manual confirmation is unavailable (no self-grant), and approving an export batch still confirms the approved orders under the existing approval separation of duties (W-3) | 📝 |
+| CNF-26 | A policy head row exists for every (tenant, policy key), including keys never approved, for existing tenants after the migration and for new tenants (N-1) | 📝 |
+| CNF-27 | Decision, submission and activation lock the same head row, so each waits for the other; the `ACTIVE` version is read by a separate statement after the lock and shows an activation that committed during the wait (N-1) | 📝 |
+| CNF-28 | With an approved history and no `ACTIVE` version, decision and submission fail with an error and write nothing; the defaults are not used (N-1) | 📝 |
+| CNF-29 | An activation never waits for a lock without bound, also while decisions and submissions keep arriving: it ends with an error and changes nothing. The bound is not decided (N-1) | 📝 |
+| CNF-30 | Decision, submission, activation, order edits, payments and audit writes run concurrently 50 times, with injected rollbacks: no deadlock and no partial state. The lock order is not decided until this design passes (N-1, NR-6). Primary evidence: a forced interleaving for each pair of flows that take common locks, in each direction, and each injected rollback at a named point that is shown to be reached. The unforced series of 50 is supplementary; 50 is the total number of runs of that one mixed series. The rollback points are listed by rule before the test is written, and approved by the founder: for each of decision, submission, activation, order edits and payments, after each lock acquisition, after the first audit write and just before commit, a point that does not apply being recorded with its reason; each point declares its expected state and asserts it: nothing of the rolled-back transaction remains and the other side reaches its declared outcome. The unforced series records the number of runs in which at least two transactions of different flows were open at the same time (from begin to commit) and, separately, the number in which one was seen waiting for another; neither number has a minimum, and no overlap ratio is required; a series with no overlapping run is not valid and cannot be `PASS`. What counts as overlap in this mixed series (two transactions of different flows) is the drafter's wording, not separately confirmed by the founder | 📝 |
 
 **D2 — one live submission per order, carrier lock, change requests, review items**
 | ID | Test | Status |
@@ -309,14 +314,29 @@ Phase 11 ([plan](phase-11/PHASE_11_PLAN.md)). All rows are 📝: specified, not 
 | ONE-49 | `ResolveCarrierOutcome` is refused for a row in any status other than MANUAL_RECONCILIATION or MANUAL_SUBMITTING, UNKNOWN_NEEDS_RECONCILIATION included; no reconciliation request is opened for an UNKNOWN row (X-6, O-13) | 📝 |
 | ONE-50 | A row in UNKNOWN_NEEDS_RECONCILIATION only ever causes a lookup, never `createOrder`. ABSENT becomes FAILED_RETRYABLE only with the evidence of ONE-51; otherwise the row moves to MANUAL_RECONCILIATION and is never resent automatically (X-6, Y-1) | 📝 |
 | ONE-51 | Evidence for ABSENT, each case alone sends the row to MANUAL_RECONCILIATION with no `createOrder`: another carrier or shipping account, another or missing client code, an adapter that has not declared and verified that its ABSENT proves non-receipt, an ambiguous, empty, partial, malformed or error answer, an answer inside the carrier's stated visibility delay, a client code that could belong to another order or have been reused (Y-1, Z-1, O-09) | 📝 |
-| ONE-52 | The first failed lookup keeps UNKNOWN and schedules another lookup; past the operational threshold the row moves to MANUAL_RECONCILIATION; exhausting attempts never produces FAILED_FINAL and never resends. Attempt count, interval, schedule and threshold are **not decided**: they are designed and tested before this is built (Y-2, Z-1) | 📝 |
+| ONE-52 | The first failed lookup keeps UNKNOWN and schedules another lookup; past the operational threshold the row moves to MANUAL_RECONCILIATION; exhausting attempts never produces FAILED_FINAL and never resends. Schedule and threshold are provisional (N-3, ONE-64, ONE-65), and so is the limit of at most three immediate retries (RT-1, ONE-57). Before this is built, the count, the intervals, the schedule and the threshold still need a proposal and tests (Y-2, Z-1) | 📝 |
 | ONE-53 | The lookup before FAILED_FINAL follows the same rules: a lookup error keeps UNKNOWN and retries on the schedule; FAILED_FINAL only with an ABSENT that meets E-1 … E-5; otherwise MANUAL_RECONCILIATION. FAILED_FINAL never frees the order on attempt count, and a number of attempts is never evidence of ABSENT (Z-1, R-12) | 📝 |
 | ONE-54 | Retry gate: every earlier send that the carrier may have accepted (5xx included) needs ABSENT evidence meeting E-1 … E-5 before a retry; with one earlier send unverified or UNKNOWN there is no `createOrder` call, also when the latest failure is itself eligible for immediate retry (Z-6, W-1) | 📝 |
 | ONE-55 | A retry of the same shipping request keeps the same client order code and request identifier; a code that belongs to another row or order is never used (Z-6, E-5) | 📝 |
 | ONE-56 | A 5xx answer makes the row UNKNOWN_NEEDS_RECONCILIATION, marks `uncertain_at`, and is followed by a lookup before any retry; no `createOrder` happens in between (W-1) | 📝 |
-| ONE-57 | Immediate retry happens only for an error in the adapter's declared list: shown to occur before the request could reach the carrier, or an explicit rejection whose meaning has been verified. Each adapter declares the list and has a test per entry; an error that is only flagged `retryable`, or not listed, is not retried immediately (W-1) | 📝 |
+| ONE-57 | Immediate retry happens only for an error in the adapter's declared list: shown to occur before the request could reach the carrier, or an explicit rejection whose meaning has been verified. Each adapter declares the list and has a test per entry; an error that is only flagged `retryable`, or not listed, is not retried immediately (W-1). At most three immediate resends, at 30 s, 2 min and 10 min, provisional (RT-1) | 📝 |
 | ONE-58 | A person resolving a case cannot record ABSENT without evidence meeting all of E-1 … E-5; TOTP, an independent resolver, reason and audit are required in addition and replace none of them; with insufficient evidence (portal screenshot or manual confirmation that lacks a criterion, a File B row without shipping account) the order stays locked and no retry or new submission is opened (W-2) | 📝 |
 | ONE-59 | A `MANUAL_SUBMITTING` row with insufficient evidence keeps that status: no automatic transition by elapsed time, no retry and no new submission of the order; a result imported later is processed (V-1) | 📝 |
+| ONE-60 | A COD difference is checked through the outbox after a payment, a policy activation and a status change of a result row; the exception is attached to the result row, with or without a shipment, comparing `cod_sent` and `cod_accepted` (N-2) | 📝 |
+| ONE-61 | When the outbox event is dead or lost, the periodic sweep opens the missing exception (N-2) | 📝 |
+| ONE-62 | An open exception is not duplicated; after it is resolved, a reappearing problem opens a new one. Only a person with the right to do so closes an exception, with a reason and stored evidence; it reappears only when the live COD, `cod_sent` or `cod_accepted` differs from the values at closing, and a sweep that finds the same values skips it (N-2, NR-3, OD-4) | 📝 |
+| ONE-63 | A move to payment review with an unchanged COD opens no COD exception, records an event for a separate risk assessment, and is not treated as clearance to continue delivery (N-2) | 📝 |
+| ONE-64 | Lookups of an UNKNOWN row fall at 30 s, 2 min, 10 min, 30 min, 1 h, then hourly, counted from `uncertain_at` (provisional), driven by the row and independent of outbox attempts; after an interruption that missed several slots there is exactly one catch-up lookup, then the next future slot (N-3, NR-1). The first lookup of a new send is made 30 s after it, then the schedule counted from `uncertain_at` continues (OD-2) | 📝 |
+| ONE-65 | The 24-hour threshold counts from the first `uncertain_at`, which no retry or later uncertain result changes; at the threshold an unverified row moves to MANUAL_RECONCILIATION whatever the number of lookups; after a new send the threshold is not applied before at least one lookup of that send; no limit of two lookup errors; Y-2 and Z-1 hold; a lookup error or a number of lookups never counts as ABSENT; no automatic FAILED_FINAL. If the lookup of a new send fails after the threshold, the row stays UNKNOWN for one more scheduled lookup and moves only if still unverified (N-3, NR-2, OD-1) | 📝 |
+| ONE-66 | The scheduled job never calls `createOrder`, and nothing is resent automatically from MANUAL_RECONCILIATION (N-3) | 📝 |
+| ONE-67 | Two workers never look up the same row at once; the lease of a dead worker expires and another worker reclaims the row (N-3) | 📝 |
+| ONE-68 | A dispatch round ends without waiting for the lookup schedule; no new version status exists; the state of the round is determined from each dispatch row, with UNKNOWN distinct from not sent; a later result updates what is shown. A version with an unknown row is never SUBMITTED and unknown rows are not counted as not sent; with no success and an unknown row it is PARTIALLY_SUBMITTED, shown with the unknown count; it becomes SUBMITTED only when every row has SUCCEEDED, which the database allows after a migration (N-3, NR-4, OD-5) | 📝 |
+| ONE-69 | The portal COD declared or observed by staff is stored separately; `cod_sent` and `cod_accepted` are unchanged and the declaration is not treated as carrier acceptance (NR-3). A declared value that differs from the live COD opens an exception; a matching declaration closes or prevents none (OD-4) | 📝 |
+| ONE-70 | The File B start locks the policy head and the orders concerned and re-checks validity and freshness; if order data changed it is refused and writes no channel and no placeholder row; the locks end at commit; step-up and separation of duties are unchanged (NR-5). A COD change caused only by a policy counts as changed data and the refusal is `STALE_VERSION` (OD-6) | 📝 |
+| ONE-71 | With any effective `shipments.dispatch` authorization the File B result import is refused, also for a submission started before the authorization; its `MANUAL_SUBMITTING` rows are not cancelled, failed or resent; after expiry or revocation the import succeeds only if every other check passes (MT-1, O-40) | 📝 |
+| ONE-72 | Rows waiting because of O-40 raise an operational warning. It shows the number of waiting rows, versions, oldest File B start, reason, expiry of the blocking authorization and how to lift the block, without customer data; it goes to `shop_owner` and `shop_manager`, never to an operator; it opens on a refused import under O-40 or on a grant while `MANUAL_SUBMITTING` rows exist, one per shop; it ends when no such row is left or no authorization is effective (MT-1, OD-8) | 📝 |
+| ONE-73 | A result file imported after the version became STALE, SUPERSEDED or no longer current, or its approval was invalidated, completes the existing `MANUAL_SUBMITTING` row with its waybill, once; permission, O-36, O-40/MT-1, channel, order reference and unused waybill are still required; the audit records the approval state and the post-submission COD check runs (V-1, OD-7) | 📝 |
+| ONE-74 | The late completion path never inserts a row: a line without a placeholder is only listed for review; the version status and the approval are unchanged by the import; concurrent imports or a concurrent regeneration complete a row at most once (OD-7) | 📝 |
 | ROL-01 | After the migration every tenant has `carrier_file_submitter` (only `batches.submit_file_b`) and `carrier_reconciliation_resolver` (only `carrier.reconciliation.resolve`) with zero members; no member's effective permissions changed (snapshot before/after over all memberships) (O-15) | 📝 |
 | ROL-02 | Granting one restricted role keeps every other role of the member and their `granted_at`/`granted_by`; it is idempotent and audited (O-15, O-20) | 📝 |
 | ROL-03 | Revoking one restricted role removes only that role; the last-owner rule still holds (O-20) | 📝 |
@@ -337,7 +357,7 @@ Phase 11 ([plan](phase-11/PHASE_11_PLAN.md)). All rows are 📝: specified, not 
 | ROL-18 | Self-revocation of each dedicated role succeeds without a TOTP code and without `members.manage` or `shop_owner`, is audited with actor = member and a reason, and keeps every other role (O-33, O-35, X-8, X-9) | 📝 |
 | ROL-19 | After self-revocation the member cannot re-grant the role to themselves or raise any right; previous audit records, `carrier_dispatches.requested_by` and `carrier_batch_results.created_by` are unchanged (O-33) | 📝 |
 | ROL-20 | A self-revocation concurrent with a running `ResolveCarrierOutcome` or File B start waits until the action ends; the next call by that member is refused; if no eligible resolver remains, the row stays `MANUAL_RECONCILIATION` (O-33, O-21, O-25) | 📝 |
-| ROL-21 | Two concurrent grants, one of each dedicated role to the same member, 50 runs: exactly one succeeds, the other gets `ROLE_CONFLICT`; the member never holds both (O-34) | 📝 |
+| ROL-21 | Two concurrent grants, one of each dedicated role to the same member, 50 runs: exactly one succeeds, the other gets `ROLE_CONFLICT`; the member never holds both (O-34). Separate forced cases, not counted in the 50: each role granted first, the second grant waiting and getting `ROLE_CONFLICT`; and an uncommitted direct `INSERT` against a grant through the use case, which must answer `ROLE_CONFLICT`. The 50-run series records the number of runs in which the two transactions were open at the same time (from begin to commit) and, separately, the number in which one was seen waiting for another; neither number has a minimum, and no overlap ratio is required; a series with no overlapping run is not valid and cannot be `PASS` | 📝 |
 | ROL-22 | Switching needs a revoke then a grant; the grant before the revoke is refused; no grant or migration converts one role into the other (O-34) | 📝 |
 | ROL-23 | `SetMemberRoles` leaves the dedicated-role rows and their `granted_by`/`granted_at` untouched, whatever list it receives (O-20, O-34) | 📝 |
 | ROL-24 | The database refuses `batches.submit_file_b` or `carrier.reconciliation.resolve` on any role other than its dedicated role (O-24, O-34) | 📝 |
@@ -369,7 +389,7 @@ Phase 11 ([plan](phase-11/PHASE_11_PLAN.md)). All rows are 📝: specified, not 
 | STP-04 | Neither the code nor the TOTP secret appears in logs, audit records, outbox payloads or error bodies; the audit record carries `stepUp.method` and the step number only (O-18) | 📝 |
 | STP-05 | A replay with the same Idempotency-Key returns the first answer without a new code and performs nothing; a new key needs a new code (O-18) | 📝 |
 | STP-06 | One code, two purposes: a code used for login is refused for File B start or `ResolveCarrierOutcome` in the same time step, and the reverse; a code of an older step is refused once a newer step was used (O-23) | 📝 |
-| STP-07 | Two concurrent requests with the same code (step-up × step-up, login × step-up), 50 runs: exactly one succeeds; when the first rolls back, the second may succeed; never both (O-23) | 📝 |
+| STP-07 | Two concurrent requests with the same code (step-up × step-up, login × step-up), 50 runs for each pair: exactly one succeeds; when the first rolls back, the second may succeed; never both (O-23). Separate forced cases, not counted in the runs above, for step-up before step-up, login before step-up and step-up before login: one where the first rolls back (the second waits and must then succeed) and one where it commits (the second waits and is then refused). The 50-run series of each pair records the number of runs in which the two transactions were open at the same time (from begin to commit) and, separately, the number in which one was seen waiting for another; neither number has a minimum, and no overlap ratio is required; a series with no overlapping run is not valid and cannot be `PASS` | 📝 |
 | STP-08 | Step-up runs first in the action transaction; concurrent login, refresh and enrolment of the same user with privileged actions do not deadlock; only `users.totp_last_used_step` is stored for replay (O-23, O-28) | 📝 |
 | OPR-01 | Adding `batches.submit_file_b` or `carrier.reconciliation.resolve` to an operator role or to a service authorization's scopes is refused by the database (not in `delegable_scopes`) (O-19) | 📝 |
 | OPR-02 | An assigned operator acting in a shop is refused `403` on both actions, even with a full-scope authorization (O-19) | 📝 |
@@ -385,7 +405,7 @@ Phase 11 ([plan](phase-11/PHASE_11_PLAN.md)). All rows are 📝: specified, not 
 | OPR-12 | A shop with no effective `shipments.dispatch` authorization (none ever, or only authorizations without that scope) imports when every other condition is met (O-40, O-42) | 📝 |
 | OPR-13 | A revoked or expired authorization no longer counts; an active, unexpired one counts even when `valid_from` is in the future (O-42, X-4) | 📝 |
 | OPR-14 | The block applies when no operator is assigned yet, and when the authorized operator is not an active member of the platform tenant (O-42, X-4) | 📝 |
-| OPR-15 | Grant or re-grant concurrent with an import, both orders, 50 runs: either the import commits first or the grant does and the import is refused; never both; no deadlock; a direct SQL write of an authorization or of an import row is serialised by the database too (O-42) | 📝 |
+| OPR-15 | Grant or re-grant concurrent with an import, both orders, 50 runs for each order, each run forced into its series' order, and only a valid run shown to have taken that order counts towards the 50: either the import commits first or the grant does and the import is refused; never both; no deadlock; a direct SQL write of an authorization or into `carrier_result_imports` is serialised by the database too (O-42). Grant and re-grant must both appear in each series of 50, with no fixed ratio; the actual number of each is recorded, and a series with only one of them is not a valid series. The direct SQL writes are two groups of separate forced interleavings, every case forced in both orders, not counted in these series and without the 50-run threshold: writes to `service_authorizations` (`INSERT`; `UPDATE` adding the `shipments.dispatch` scope; `UPDATE` revoking; `DELETE` by the owner) against the import flow, and `INSERT` into `carrier_result_imports` against the grant flow; each checks that PostgreSQL serialises the concurrent operations and reports its result, the order of the transactions and the final data state. For a statement that removes the block (revoke, `DELETE`): "import first" means the import has read the authorizations before the write, it is refused and rolled back, and the write commits afterwards; when the write commits first, the waiting import is allowed, provided no other effective authorization exists and its other preconditions hold. The deleted authorization has no operator assignment. An `INCONCLUSIVE` run counts towards the 50 and makes the series `INCONCLUSIVE`; whether both grant and re-grant appear is judged on valid runs only; the direct `INSERT` into `carrier_result_imports` need not also run against a re-grant. The late completion path of a placeholder row (OD-7) is covered too, by separate forced cases not counted in these series and without the 50-run threshold, against grant and against revoke, each in both orders: grant first, the completion is refused and the row stays `MANUAL_SUBMITTING`; completion first, the grant waits; revoke first, the completion is allowed if no other effective authorization exists and its other preconditions hold; the completion reads first, it is refused and rolled back and the revoke commits afterwards | 📝 |
 | OPR-16 | Revoke the last authorization, then import: allowed at once, with no waiting period; grant again: refused again (O-42) | 📝 |
 | OPR-17 | Grant, revoke and re-grant without a reason are refused; each writes actor, reason and audit, the re-grant naming the earlier authorization; a revoked row cannot be re-activated or extended by an update (O-42) | 📝 |
 | OPR-18 | The authorization block changes only the File B result import: other separation-of-duties checks and API dispatch behave as before (O-40) | 📝 |
@@ -450,3 +470,206 @@ Merge is blocked if any gate fails. The coverage thresholds above are enforced p
 
 ## 5. Reporting
 After every phase, PROJECT_STATUS.md records: the commands run, pass/fail counts, the environment (OS, Node, PostgreSQL), failures and their resolution, and skipped tests with reasons.
+
+## 6. Verification types R, C and I
+
+Approved by the founder on 2026-11-29. This section is the **single source** of the definitions of R, C and I, with their results and criteria. `docs/phase-11/PHASE_11_PLAN.md` only **refers** to it and does not restate or vary the definitions.
+
+Approving the definitions accepted no evidence. Every change to `TEST_STRATEGY.md`, `PHASE_11_PLAN.md` or ADR-016 needs its own stated scope and its own permission.
+
+### 6.1 Definitions
+| Letter | Definition | Explanation |
+|---|---|---|
+| **R** | Reproduce issue on current behavior | A run that makes the stated defect happen, through the application's own use cases, under a described set-up and interleaving |
+| **C** | Confirm after an approved fix | A run, after the fix, from the same conditions as R, showing that the defect no longer happens **and** that the expected business outcome is reached (§6.6) |
+| **I** | Check business invariants | Checks of properties that must hold whatever the outcome of the run. I is recorded inside every R and C run (§6.3) |
+
+**R, C and I are verification types, not statuses.** A finding is never "in state R" or "in state C"; results (§6.3) are recorded per type, per scenario.
+
+**Invariant versus expected business outcome.** An invariant must hold even when a transaction is aborted (for example: the audit chain verifies). An expected business outcome says what should have happened (for example: the version is STALE after its data changed). An R run can keep every invariant and still leave a wrong business state. Both must be recorded, under separate headings.
+
+### 6.2 Preconditions
+
+| | May start when |
+|---|---|
+| R | The hypothesis is written (transactions, resources, expected failure); the set-up data and synchronisation points are listed; the target is a temporary `lsc_test_*` database; the founder has approved the run |
+| Negative control (§6.5) | An R with accepted evidence exists; the C test is written with its expected outcomes; the code is still unfixed; the founder has approved the run |
+| C | An R exists for the **same** scenario with accepted evidence; the C test has passed the negative control, or an exception is recorded under §6.5; a fix is approved and applied; the expected outcome of **each** transaction and the expected final state were written **before** the run; the founder has approved the run |
+| I | The invariants of the scenario are listed before the run, each with the query that measures it |
+
+**Which runs need the founder's approval.** "The founder has approved the run" above applies to runs used as **evidence**: R, the negative control, and a C that confirms a fix. Regression runs of a test **after it has been accepted** (for example in CI) do not need approval each time. A regression run that is to be used as evidence needs approval like any other evidence run.
+
+A scenario without an accepted R cannot receive a C. A new test for it starts at R.
+
+### 6.3 Results
+
+#### Run validity: `INVALID RUN` (R and C)
+`INVALID RUN` is a label about the **validity of a run**. It is **not a verification result**, for R or for C. It marks a run that does not qualify to give a conclusion.
+
+- Use it **only** when the verification conditions were not established or not carried out in full: a problem of set-up or execution. Examples: a harness failure; a required synchronisation point was not reached; an environment error before the verification scenario completed.
+- **Do not use it** when the run is valid but what it shows is not enough to conclude.
+- **Do not use it** merely because the target failure did not appear in a valid run. For R, that run is `NOT REPRODUCED`.
+- An `INVALID RUN` is **not counted** among the valid runs, including when a repetition threshold is assessed.
+- Report the cause and the evidence that makes the run invalid. It is **never turned into `NOT REPRODUCED`, `PASS`, `FAIL` or `INCONCLUSIVE` automatically**.
+
+| | Run | Means |
+|---|---|---|
+| `INVALID RUN` | **not valid** | A set-up or execution problem. The run gets no result |
+| `INCONCLUSIVE` (a C result) | **valid** | The evidence is not enough to conclude |
+| `NO R RESULT` (a record for R, not a result) | **valid** | An observation needed to decide between the two R results is missing |
+
+#### R: two results
+| Result | Meaning |
+|---|---|
+| **REPRODUCED** | Every synchronisation point was observed and the predicted failure occurred. The defect exists |
+| **NOT REPRODUCED** | Every point was observed and the predicted failure did not occur. This refutes the hypothesis for this interleaving only |
+
+**`NOT REPRODUCED` does not mean fixed.** It is not a pass, closes no finding and says nothing about other interleavings or frequency.
+
+**Another error in a valid R run.** If every point was observed, the predicted failure did not occur and a **different** error appeared, the result stays `NOT REPRODUCED`, and the other error **must be reported with it**.
+
+#### `NO R RESULT` (a record, not a third R result)
+- It is **not a third result** of R. The official results stay `REPRODUCED` and `NOT REPRODUCED`.
+- Use it **only** when the run is valid but one or more observations needed to decide between `REPRODUCED` and `NOT REPRODUCED` are missing.
+- Record: the missing evidence or observation, the cause, and how it will be remedied.
+- It is **not turned into `NOT REPRODUCED` or `INVALID RUN`**.
+- The run is **not counted** among the valid R runs that reached a conclusion.
+- The run **may be repeated** once the collection of evidence has been fixed.
+
+#### C: three results
+| Result | Meaning (valid runs only) |
+|---|---|
+| **PASS** | All criteria of §6.6 are met, including §6.6.1 where it applies, every listed invariant was measured and holds, and the test's ability to detect the defect is not recorded as unconfirmed (§6.5) |
+| **FAIL** | The predicted failure occurs; or an outcome or final state differs from what was declared; or an invariant breaks |
+| **INCONCLUSIVE** | The run was set up and carried out in full, but the evidence is not enough to conclude. Examples: the R interleaving could not be built and the reason was not proven (§6.6.1); a required observation is missing; a listed invariant was not measured; the test's ability to detect the defect is not confirmed (§6.5) |
+
+For a synchronisation point of R that C does not reach:
+- because a set-up or execution error takes away the validity of the run: `INVALID RUN`;
+- although the same data, start order and controller lock were established and both transactions ran to their end: a valid run, judged by §6.6.1 (`PASS` or `INCONCLUSIVE`, and `FAIL` if a criterion fails).
+
+**I:** in every R and C run, each listed invariant is recorded as **holds**, **violated** or **not measured**.
+- `not measured` is **never** counted as the invariant being met.
+- **C:** a violated invariant makes the run `FAIL`. With an invariant `not measured` the run is at most `INCONCLUSIVE`; if another criterion fails it is still `FAIL`.
+- **R:** the R result does not change when the observations needed to decide between `REPRODUCED` and `NOT REPRODUCED` are there. Every invariant not measured **must be stated**.
+
+### 6.4 Minimum evidence to keep
+
+| Item | R | C | I |
+|---|---|---|---|
+| Commit hash, and the list of uncommitted files that took part | required | required | — |
+| Test file, helper version, exact command, database name | required | required | — |
+| Set-up data and synchronisation points | required | required | — |
+| Negative control: unfixed commit, observed failure, raw log; **or** the exception record of §6.5 | — | required | — |
+| For each wait: PID, statement, blocking PID | required | required | — |
+| Outcome of each transaction; SQLSTATE and `detail` of any error | required | required | — |
+| Business state before and after, from queries | required | required (asserted) | — |
+| Each invariant: query, value before, value after | — | — | required |
+| Retry: attempts, delays, final status | where a retry is part of the run | required if the design retries | — |
+| The raw run log | required | required | required |
+
+A reporter or log level that hides this output does not satisfy the requirement.
+
+### 6.5 Relation between R, C and I, and the negative control
+Order: **R → negative control → approved fix → C**. I accompanies the runs.
+
+**Negative control (test sensitivity check).** It is **not C** and gets no C result.
+- The test that will later confirm the fix is run on the **unfixed** code.
+- It must **detect the defect**: fail for the predicted reason. A failure for another reason (set-up error, missing API, time-out) detects nothing.
+- Until it has detected the defect, the test may not be used to confirm the fix, except as set out below.
+- The control is **run again** when the detection logic, the test or a helper changes in a way that may affect the ability to detect the defect.
+- A repeated control runs on the **unfixed base commit**, also after the fix has been applied. If the changed test cannot run there, the exception below applies and the founder decides.
+
+**Exception: the negative control cannot be carried out.**
+An exception is allowed when the test needs behaviour that exists only after the fix. **The negative control is never waived automatically.** The exception record must:
+1. state why the control cannot be carried out;
+2. propose an alternative way to show that the test can detect the defect;
+3. classify the evidence of that alternative as **direct** (a test assertion, or an observed log or query, §6.8) or **inference** (§6.8).
+
+If no alternative is convincing enough, the record states plainly that **the test's ability to detect the defect is not confirmed**. A C run of such a test is recorded **at most `INCONCLUSIVE`**: it cannot be `PASS`, even when every criterion of §6.6 is met. A failed criterion is still `FAIL`.
+
+**The founder decides on each exception, before the C run.** That includes whether the alternative is convincing enough.
+
+**C against R**
+- C is only meaningful against its R. If the set-up, synchronisation, helper or the flow's statement order changed in between, the report says what changed and why the two remain comparable.
+- A C PASS covers its own scenario only. It says nothing about other scenarios, other interleavings or frequency.
+- I may find a violation during R. That is a result, recorded as such, not a harness error.
+
+### 6.6 C for deadlock scenarios
+All of the following:
+
+1. **Same conditions as R:** same data, start order and controller lock; the same interleaving where it can still be built, otherwise §6.6.1.
+2. **Both transactions:** each ends with the outcome declared beforehand. "Both commit" is one possible declaration; a business refusal (for example a stale-version refusal) or a designed `55P03` may be another. An undeclared error is a FAIL.
+3. **No `40P01`** in either transaction, also not hidden by an automatic retry. If a retry exists, the first attempt's errors are recorded.
+4. **Final business state** equals the declared one, read by query and asserted by the test, not only printed.
+5. **Invariants** of the scenario hold.
+6. **Retry, if the design has one:** it runs; it reaches the declared state; its behaviour when attempts run out is verified or listed as not verified.
+
+#### 6.6.1 When the R interleaving can no longer be built
+This section judges **valid** runs only (§6.3).
+
+A fix may remove the cycle, for example by making the second transaction wait earlier, so that a synchronisation point of R is never reached. **C is not required to recreate the old deadlock cycle exactly if the fix mechanism has removed it.**
+
+| Situation | Result |
+|---|---|
+| Concrete evidence shows that the fix prevents the deadlock cycle from forming, **and** both transactions and the business state meet the requirements (criteria 2–6) | may be **PASS** |
+| The interleaving cannot be built and the cause cannot be proven | **INCONCLUSIVE** |
+
+A failure of any of criteria 2–6 is a FAIL, whatever the interleaving.
+
+**Concrete evidence** is a specific technical observation showing that the condition that formed the cycle no longer occurs. **Not reproducing the deadlock is not enough.** From the same data, start order and controller lock, observation shows where the second transaction now waits, or why it no longer waits, and that "A holds x and waits for y while B holds y" can no longer arise on the observed statements. Reading the code alone is inference (§6.8) and is not enough.
+
+### 6.7 Number of runs
+- **The existing 50-run thresholds in official documents stay as written.** Nothing here edits or removes one, and the number 50 is not applied to any other scenario.
+- **Each threshold needs its own assessment, separately.** Found in this file: CNF-14, CNF-17, CNF-22, CNF-24, CNF-30, ONE-08, ROL-21, STP-07, OPR-15. ONE-08's "50 times" also appears in ADR-016 and its history appendix. Draft assessments were written on 2026-11-29 and are not approved; the same day the founder decided to keep all ten thresholds unchanged.
+- One other repetition threshold exists in this file (Property-based row of §1): "≥ 10,000 runs per property in CI", a property-test count, not a concurrency scenario. It is an existing repetition threshold too, and so is assessed as well. Both lists come from a text search.
+
+**Assessment of the existing thresholds (directed by the founder, 2026-11-29)**
+- The **coding agent** drafts a separate assessment for each existing repetition threshold in `TEST_STRATEGY.md`.
+- The **founder** reviews and takes the final decision on each threshold.
+- **When:** during the review of TEST_STRATEGY, **before Phase 11 is approved**.
+- Each assessment states: the **objective**, the **risk**, the **stability of the interleaving**, the **reason for the chosen number of runs**, the **recommendation** and the **limits of the evidence**.
+- **No threshold is changed without a founder decision.**
+
+**Scenarios that have no threshold**
+- Each scenario is assessed **separately**, by its **risk** and the **stability of its synchronisation**. **No default number applies to all.**
+- The number is chosen **before** the run, with its reason, and **every run is reported**.
+- A C series is **PASS** only when the chosen number of valid runs has been reached and **all** of them are `PASS`. One `FAIL` makes the series `FAIL`. Otherwise, an `INCONCLUSIVE` run left in the series makes the series `INCONCLUSIVE`.
+- Guidance, not a default number: a **forced** interleaving is meant to be deterministic, so one run that reaches every point shows that the cycle exists (R), or that it did not occur in that interleaving. Each scenario is still assessed on its own.
+
+In addition:
+- Repeating a forced run measures the stability of the harness and of PostgreSQL's choice of victim (which is not guaranteed). It does not measure frequency in operation. A test must accept either victim unless the expectation says otherwise.
+- **Unforced** concurrency (stress) runs are supplementary. A clean series, of any length, never proves absence.
+
+### 6.8 Kinds of evidence
+| Class | Meaning |
+|---|---|
+| **Test assertion** | The test fails if it is not true |
+| **Observed log or query** | Printed or captured in a run, not asserted |
+| **Inference** | From code or from PostgreSQL behaviour |
+| **Not verified** | No evidence |
+
+A report states the class of each claim. For C, the final business state and the invariants should be **test assertions**.
+
+### 6.9 Evidence policy for ADR-016
+- Reports in `.local/` and uncommitted tests are **internal, not accepted** evidence.
+- **The founder must accept evidence** before it is used as grounds to update an official conclusion of ADR-016.
+- **Default:** ADR-016 cites only evidence that is stored in Git at an identified commit. A commit needs its own permission (CLAUDE.md), and `.local/` is git-ignored, so a report there cannot be committed where it is.
+- **Exception:** citing uncommitted evidence needs the founder's separate approval **before** it is cited. The request for the exception states: the **file path**, its **SHA-256**, the **base commit**, the **reason it is not committed** and the **scope of the conclusion** it is meant to be cited for.
+- **Permission to cite is not acceptance.** Allowing a citation does not mean the founder has accepted the evidence or the technical conclusion. Accepting evidence is a separate decision.
+- **A commit is not acceptance.** Committed evidence still needs the founder's acceptance.
+- **No Founder Decision is changed.**
+
+**Location for managed evidence reports (location approved by the founder, 2026-11-29):** `docs/evidence/phase-11/`. The approval covers the location only. On 2026-11-29 the directory had not been created and no file had been moved; doing so, and committing, each need their own request. Moving a report there does not make it accepted evidence.
+
+**Updating ADR-016 wording**
+- A conclusion is updated **only when the founder has accepted the evidence**.
+- The old conclusion stays traceable (the replaced sentence is recorded in the history appendix), together with the new evidence and its **commit**; under an approved exception, its **SHA-256** and **base commit** instead.
+- The edit itself needs the separate permission of §6.
+
+In addition: such an edit changes only the evidence status, never a finding's text or an option.
+
+**Sample wording per finding** (instead of one sentence per section):
+> REPRODUCED in a forced interleaving (R, scenario Kx, date, commit; or SHA-256 and base commit under an approved exception). Frequency unknown. No fix; C not run.
+
+or
+> Not reproduced by any test.

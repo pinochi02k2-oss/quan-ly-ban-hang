@@ -3,7 +3,7 @@
 This file is the history of [ADR-016](../ADR-016-order-confirmation-post-submission-lock.md). It is **not** an ADR and decides nothing: where it differs from ADR-016, ADR-016 applies.
 
 - Part 1 lists what was replaced, by what, and why.
-- Parts 3 to 10 record the rounds held after consolidation.
+- Parts 3 to 15 record the rounds held after consolidation.
 - Part 2 is the full text of ADR-016 as it stood on 2026-11-29 before consolidation: every round, every superseded passage, the original design review and all evidence. Only the relative link prefix was changed so that links still resolve from this folder.
 
 ## Part 1 — Replaced content and the reason
@@ -288,6 +288,230 @@ It answers the question "U-4: chặn mọi khoản hoàn tiền của đơn tron
 > Chặn xác minh
 
 It answers the question "U-5: chặn xác minh khoản hoàn ghi trước yêu cầu hủy?". The option was described as blocking the verification "until the request ends". ADR-016 reads that as: until the shipment is CANCELLED or the request fails, because U-1 requires the refund to be verified before the order becomes CANCELLED.
+
+## Part 11 — O-06, O-07 and retry: N-1 … N-3 (2026-11-29)
+
+### Founder's wording (as given)
+> **1. O-06 — Đồng ý có điều kiện**
+> Chọn phương án dòng đầu mục chính sách cho mỗi cặp (shop, khóa chính sách), thay vì advisory lock.
+> Chấp nhận các nguyên tắc:
+> * Dòng đầu mục tồn tại kể cả khi chưa có bản duyệt.
+> * Duyệt, gửi và kích hoạt phải khóa cùng dòng đầu mục.
+> * Đọc bản `ACTIVE` bằng câu lệnh riêng sau khi khóa.
+> * Nếu từng có bản duyệt nhưng không còn bản `ACTIVE`, phải báo lỗi; không âm thầm dùng mặc định.
+>
+> Chưa chốt thứ tự khóa batch → version → policy → order. Cần chứng minh thứ tự thống nhất giữa tất cả luồng, bao gồm ghi audit, rollback và các giao dịch cạnh tranh. Không chấp nhận tình trạng kích hoạt chính sách chờ khóa vô hạn.
+>
+> **2. O-07 — Đồng ý có điều kiện**
+> Chọn `carrier_batch_results` làm nguồn xác định các dòng gửi hãng còn hiệu lực và gắn ngoại lệ với dòng kết quả, không bắt buộc có `shipment_id`.
+> Chấp nhận:
+> * So sánh COD hiện tại với `cod_sent` và `cod_accepted`.
+> * Xử lý qua outbox khi có thanh toán, kích hoạt chính sách và thay đổi trạng thái.
+> * Có lượt quét định kỳ để bù sự kiện bị chết.
+> * Chỉ chống trùng giữa các ngoại lệ đang mở; ngoại lệ đã xử lý phải có thể được mở lại nếu vấn đề tái xuất hiện.
+>
+> Về trường hợp chuyển sang “cần rà soát thanh toán” nhưng COD không đổi: tôi chọn không tự động mở ngoại lệ COD chỉ vì trạng thái rà soát thay đổi. Tuy nhiên, phải ghi nhận sự kiện và đánh giá riêng rủi ro thanh toán; không được coi COD không đổi là bằng chứng rằng đơn an toàn để tiếp tục giao.
+>
+> **3. Retry — Chưa chốt toàn bộ thông số**
+> Tôi đồng ý hướng thiết kế lưu lịch tra cứu trên dòng kết quả, có job định kỳ và lease để tránh nhiều worker xử lý cùng một dòng.
+> Tạm chọn lịch tra cứu `UNKNOWN`:
+> * 30 giây, 2 phút, 10 phút, 30 phút, 1 giờ.
+> * Sau đó mỗi giờ.
+> * Ngưỡng 24 giờ để chuyển sang `MANUAL_RECONCILIATION`, không dựa vào số lần thử.
+>
+> Nhưng cần thêm điều kiện:
+> * Mốc 24 giờ tính từ `uncertain_at` bất biến của lần đầu tiên có kết quả không xác định, không được đặt lại khi retry.
+> * Khi đã `MANUAL_RECONCILIATION`, không tự gửi lại.
+> * Không dùng lỗi tra cứu làm bằng chứng `ABSENT`.
+> * Không tự chuyển `UNKNOWN` thành `FAILED_FINAL`.
+> * Job phải có lease hết hạn và cơ chế thu hồi lease khi worker chết.
+> * Đợt dispatch không được chờ lịch tra cứu 24 giờ; phải kết thúc với trạng thái chờ đối soát thích hợp, sau đó cập nhật khi có kết quả.
+>
+> Ba lần gửi lại sau lỗi W-1 (30 giây, 2 phút, 10 phút): chưa chốt. Chỉ áp dụng khi adapter chứng minh lỗi thuộc danh sách được phép gửi lại ngay; phải làm rõ ba lần này là ba lần thử lại hay tổng cộng ba lần gửi. Không được tự động retry khi có khả năng hãng đã nhận yêu cầu.
+
+### Replaced content
+| # | Replaced | Replaced by | Reason |
+|---|---|---|---|
+| H-41 | O-06 mechanism open: "lock all rows of the key, or a per-key head row" | N-1: head row | Decided with conditions |
+| H-42 | CNF-23: "a transient miss retries or errors" | An approved history with no `ACTIVE` version raises an error | N-1 |
+| H-43 | O-07: open whether policy-driven exceptions are opened in the activation transaction or through the outbox | N-2: outbox plus periodic sweep | Decided with conditions |
+| H-44 | "Retry parameters (not decided)" | N-3: provisional lookup schedule and threshold; immediate retries still open | Partial decision |
+| H-45 | "No question is waiting for the founder" | Readings NR-1 … NR-6 | Raised while recording N-1 … N-3 |
+
+## Part 12 — NR-1 … NR-6 and MT-1 (2026-11-29)
+
+### Readings as listed before the decision
+| # | Between | Reading to confirm |
+|---|---|---|
+| NR-1 | N-3 schedule | Are 30 s … 1 h the waits between one lookup and the next, or times counted from `uncertain_at`? |
+| NR-2 | N-3 (24 h from the first `uncertain_at`) **vs** a later uncertain send of the same row, after an ABSENT and a resend | If that happens past 24 h, the row moves to MANUAL_RECONCILIATION almost at once. Y-2 keeps UNKNOWN after the first failed lookup: is one lookup enough? |
+| NR-3 | N-2 (reopen when the problem reappears) **vs** the periodic sweep | A difference that persists after resolution (for example corrected on the carrier portal while LSC's `cod_accepted` is unchanged) would be reopened at every sweep. Does "reappears" require the values to have changed or matched in between? |
+| NR-4 | N-3 (the round ends awaiting reconciliation) **vs** the version states | Today a round ends SUBMITTED or PARTIALLY_SUBMITTED. Is a new state wanted, or PARTIALLY_SUBMITTED with the row status? |
+| NR-5 | N-1 ("submission locks the head row") | Does it include the start of a manual File B submission (MANUAL_SUBMITTING)? |
+| NR-6 | N-1 (lock order not decided) **vs** D1.5, R-10 and R-05 text | D1.5 places the policy lock before the order locks and R-10 lists no policy lock. Read both as proposals until the proof exists? |
+
+MT-1 was raised in a read-only analysis given in conversation: V-1 (a result file imported later is still processed) against O-40 (nobody imports while an authorization is effective).
+
+### Founder's wording (as given)
+> **NR-1**
+> * Lịch tra cứu tính từ `uncertain_at`.
+> * Nếu lỡ nhiều mốc do gián đoạn, chỉ thực hiện một lần tra cứu bù.
+> * Sau đó lập lịch cho mốc tương lai tiếp theo.
+>
+> **NR-2**
+> * Giữ nguyên ngưỡng 24 giờ tính từ `uncertain_at` ban đầu.
+> * Sau một lần gửi mới, phải có ít nhất một lần tra cứu kết quả của lần gửi mới trước khi áp dụng ngưỡng 24 giờ.
+> * Không tự đặt giới hạn hai lần lỗi tra cứu.
+> * Tiếp tục tuân thủ Y-2 và Z-1.
+> * Số lần tra cứu không bao giờ thay thế bằng chứng ABSENT theo Y-1.
+>
+> **NR-3**
+> * Lưu COD nhân viên khai báo/quan sát trên cổng hãng thành dữ liệu riêng.
+> * Không ghi đè `cod_sent` hoặc `cod_accepted`.
+> * Không coi khai báo của nhân viên là xác nhận chấp nhận của hãng.
+> * Điều kiện xác minh để đóng ngoại lệ vẫn cần được thiết kế; không tự quyết thêm.
+>
+> **NR-4**
+> * Không thêm trạng thái phiên bản mới.
+> * Trạng thái đợt được xác định từ kết quả từng dòng dispatch.
+> * Phải phân biệt rõ UNKNOWN với chưa gửi.
+> * Chi tiết ánh xạ mọi trạng thái, đặc biệt trường hợp tất cả dòng UNKNOWN và kết quả đến muộn, vẫn cần thiết kế.
+>
+> **NR-5**
+> * Khi bắt đầu gửi File B, phải khóa policy head và các đơn liên quan, sau đó kiểm tra lại tính hợp lệ/tính mới của dữ liệu.
+> * Nếu dữ liệu đơn đã thay đổi thì từ chối bắt đầu.
+> * Khóa chỉ được giữ đến khi giao dịch bắt đầu commit.
+> * Không giữ khóa trong lúc tải file hoặc thao tác trên cổng hãng.
+> * Giữ nguyên các yêu cầu step-up và SoD đã chốt.
+>
+> **NR-6**
+> * D1.5 và thứ tự khóa trong R-10 chỉ là giả thuyết kỹ thuật.
+> * Không đánh dấu an toàn hoặc đã chứng minh.
+> * Chỉ được xác nhận sau khi có phân tích và kiểm thử chứng minh.
+>
+> **MT-1**
+> * O-40 chặn nhập kết quả File B khi shop có bất kỳ ủy quyền `shipments.dispatch` nào đang hiệu lực.
+> * Áp dụng cả khi File B được bắt đầu trước thời điểm có ủy quyền.
+> * Khi ủy quyền hết hiệu lực hoặc bị thu hồi, chỉ được nhập tiếp nếu mọi điều kiện kiểm tra khác đều đạt.
+> * Không tự động hủy, đánh FAILED hoặc gửi lại các dòng `MANUAL_SUBMITTING` bị chặn.
+> * Cần thể hiện cảnh báo vận hành cho các dòng đang chờ do O-40.
+
+### Replaced content
+| # | Replaced | Replaced by | Reason |
+|---|---|---|---|
+| H-46 | "Readings NR-1 … NR-6 wait for the founder" | Decisions NR-1 … NR-6 | Decided |
+| H-47 | ONE-62: "What counts as reappearing waits for NR-3" | Closing verification and reappearance not designed (OD-4) | NR-3 leaves it to design |
+| H-48 | ONE-64: schedule base open (NR-1) | Counted from `uncertain_at`, one catch-up lookup | NR-1 |
+| H-49 | ONE-68: "an awaiting-reconciliation state (NR-4); a later result updates the row, the round and the version" | No new version status; round state from dispatch rows | NR-4 |
+
+## Part 13 — OD-7 (2026-11-29)
+
+### OD-7 as listed before the decision
+| # | From | Open point |
+|---|---|---|
+| OD-7 | MT-1, V-1 | **Possible conflict, not resolved.** The import also requires a current, effective version in an importable status. By code reading, an APPROVED version can be marked STALE or superseded after a File B start, and the start's version status is not defined. A later result file could then never be imported, against V-1 |
+
+### Options presented in conversation (read-only analysis)
+| Option | Content | Main drawback |
+|---|---|---|
+| A (recommended) | Separate completion path for `MANUAL_SUBMITTING` rows, independent of the current version | A success is recorded while the approval is invalidated |
+| B | Freeze the version while a placeholder row is live | One stuck row freezes the batch; hides staleness (APR-09) |
+| C | Only move the version to SUBMITTING at the start | Regeneration still changes the current version |
+| D | Accept the loss and use `ResolveCarrierOutcome` | Needs V-1 to be amended |
+
+Conditions presented with A: update only the existing placeholder of that version and never create a row; still require permission, step-up if already decided for the operation, O-36, O-40 and MT-1, channel FILE_B, order reference match, unused waybill; lines without a placeholder keep today's checks (EXP-12); do not change a STALE or SUPERSEDED version and restore no approval; audit that the result arrived with the approval invalidated and run the post-submission COD check. No step-up is decided for the import, so ADR-016 adds none.
+
+### Founder's answer (as given)
+> Chọn A
+
+### Replaced content
+| # | Replaced | Replaced by | Reason |
+|---|---|---|---|
+| H-50 | OD-7 listed as a possible conflict, not resolved | Option A | Decided |
+
+## Part 14 — Acceptance condition changed (2026-11-29)
+The founder chose that ADR-016 is accepted at the level of its design, and that "tests pass in CI" is a gate at the end of Phase 11. This does not accept the ADR.
+
+Replaced in ADR-016 §9:
+> They must pass in CI before this ADR is accepted.
+
+Replaced in `PHASE_11_PLAN.md`, Order of work, step 1:
+> Acceptance still needs: the immediate-retry decision, counsel input for O-26 and T-10, a proven design for O-06, O-07, the lock order (NR-6) and the lookup schedule.
+
+The "Verification" section in Part 2 keeps the earlier wording as history.
+
+## Part 15 — Retry count and OD-1 … OD-6, OD-8 (2026-11-29)
+The founder chose between options worded by the drafter. ADR-016 stays Proposed.
+
+### Founder's answers (as given)
+Each question was worded by the drafter; the answer is the founder's choice, quoted. The wording of the decision in ADR-016 §2 is the drafter's English rendering.
+
+| ID | Question put | Founder's answer |
+|---|---|---|
+| RT-1 | "Retry tức thời: tối đa 3 lần gửi lại (30 giây, 2 phút, 10 phút), tạm thời?" | "3 lần gửi lại" |
+| OD-1 | "OD-1: giữ UNKNOWN thêm một lượt theo lịch rồi mới chuyển đối soát tay?" | "Thêm một lượt" |
+| OD-2 | "OD-2: lần tra cứu đầu của lần gửi lại đặt sau 30 giây, rồi theo lịch cũ?" | "Sau 30 giây" |
+| OD-3 | "OD-3: giữ nguyên Y-1, ABSENT thiếu bằng chứng chuyển đối soát tay ngay?" | "Giữ nguyên Y-1" |
+| OD-4, closing and reopening | "OD-4: đóng ngoại lệ COD bằng người xác nhận kèm bằng chứng, mở lại chỉ khi giá trị đổi?" | "Đồng ý" |
+| OD-4, portal COD | "OD-4: COD khai trên cổng lệch thì mở ngoại lệ, khớp thì không bao giờ đóng?" | "Chỉ mở, không đóng" |
+| OD-5, unknown rows | "OD-5: còn dòng UNKNOWN thì lượt gửi chưa kết thúc là đã gửi hết?" | "Đồng ý" |
+| OD-5, no success | "OD-5: không dòng nào thành công, còn dòng chưa rõ, thì ghi PARTIALLY_SUBMITTED?" | "PARTIALLY_SUBMITTED" |
+| OD-5, late results | "OD-5: cho phép PARTIALLY_SUBMITTED chuyển sang SUBMITTED khi mọi dòng thành công?" | "Cho phép chuyển" |
+| OD-6, policy-only change | "OD-6: COD đổi chỉ vì chính sách cũng tính là dữ liệu đã đổi khi bắt đầu File B?" | "Có tính" |
+| OD-6, refusal code | "OD-6: từ chối bằng mã có sẵn STALE_VERSION?" | "Dùng STALE_VERSION" |
+| OD-8 | "OD-8: cảnh báo gửi cho shop_owner và shop_manager, kết thúc khi dòng được xử lý?" The accompanying text set out content, recipients, trigger and end, and stated that agreeing meant all four | "Đồng ý" |
+
+### Proposed by the drafter or left open, not decided
+- Whether a row stays FAILED_RETRYABLE after the third resend, and never becomes FAILED_FINAL by count (proposed).
+- Redesigning the outbox limit `MAX_TRIES` so that it adds no send (proposed).
+- Which permission closes a COD exception (open).
+- For OD-5, that only the system makes the PARTIALLY_SUBMITTED → SUBMITTED change, with a version event and audit (proposed).
+- The lock modes of OD-6 (open). The drafter suggested leaving them to design and proof; the founder gave no separate answer to that suggestion.
+
+### Replaced text of ADR-016, as it was:
+
+> | Decide the count of immediate retries, and the points OD-1 … OD-6 and OD-8 left open by NR-1 … NR-6 and MT-1 (the lookup schedule is chosen provisionally, N-3) | §6, §3.3 |
+
+> How an exception is verified before closing, and whether that value takes part in the comparison, are open (OD-4).
+
+> Y-2 and Z-1 apply and there is no two-error limit (NR-2; OD-1, OD-2).
+
+> The mapping and late results are open (OD-5).
+
+> so for a carrier without a verified E-4 the schedule in effect covers lookup errors only (OD-3).
+
+> **Retry parameters (partly decided).**
+
+> The count and intervals of immediate retries are **not** decided: 30 s, 2 min, 10 min were proposed, and whether three means retries or total sends is open.
+
+> After the authorization ends, the import still has to pass every other check (OD-8).
+
+> Lock modes, the refusal code and the position of these locks are open (OD-6; NR-6).
+
+> What they leave open is OD-1, OD-2 and OD-4 … OD-6 in §6; the proof asked by NR-6 stays due.
+
+> | OD-1 | NR-2, Y-2, Z-1 | The lookup after a new send fails and 24 hours have passed. Y-2 and Z-1 keep UNKNOWN on a first failed lookup and continue; NR-2 allows the threshold once one lookup of the send was made. The moment of the move is not decided |
+
+> | OD-2 | NR-1, NR-2 | Slots count from `uncertain_at`, so after a late resend they are hourly. When the first lookup of the new send happens is not decided |
+
+> | OD-3 | Y-1, N-3 | An ABSENT without sufficient evidence goes to MANUAL_RECONCILIATION at the first lookup, also inside a carrier's visibility delay. Recorded as a consequence; Y-1 is unchanged |
+
+> | OD-4 | NR-3, N-2 | Verification needed to close an exception; what counts as a problem reappearing; how a persisting difference is kept from reopening at every sweep; whether the portal COD takes part in the comparison (N-2 names `cod_sent` and `cod_accepted`) |
+
+> | OD-5 | NR-4 | Mapping of row results to the round, all rows UNKNOWN, late results. Today the database allows no PARTIALLY_SUBMITTED → SUBMITTED step, and the dispatch completion counts UNKNOWN in `notSubmitted` (code reading) |
+
+> | OD-6 | NR-5 | Whether a COD change caused only by a policy counts as changed data; lock modes; refusal code |
+
+> | OD-8 | MT-1 | Content, recipients, trigger and end of the operational warning |
+
+### Later wording edits (same day)
+The decisions did not change. Replaced text of ADR-016, as it was:
+
+> | The count of immediate retries and OD-1 … OD-6 and OD-8 are decided (the lock modes of OD-6 stay open for design). The retry count and the lookup schedule are provisional | §2, §3.3 |
+
+> ### Open after NR-1 … NR-6 and MT-1 (no founder decision)
+
+> - **Not part of this choice:** direct writes to `carrier_result_import_rows`, and the concurrency of the late completion path (OD-7) with grant and revoke.
 
 ## Part 2 — Full record before consolidation
 

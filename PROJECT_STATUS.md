@@ -1,6 +1,6 @@
 # Project Status
 
-_Last updated: 2026-11-28_
+_Last updated: 2026-11-29_
 
 ## Current gate
 **Directive Phase 6 — Core commerce: accepted by the founder on 2026-11-27** ([PHASE_6_REPORT.md](docs/phase-6/PHASE_6_REPORT.md)), with the reported deviations and ORD-02 moved to the Phase 7 gate. Branch `phase-6/core-commerce` (from `phase-5/foundation`); neither is merged into `main` yet (founder to merge via a GitHub pull request).
@@ -29,7 +29,7 @@ Phase 5 was **accepted by the founder on 2026-11-27** ([PHASE_5_REPORT.md](docs/
   - vitest (api + web);
   - web build;
   - Playwright E2E.
-- **Dev machine (Windows 11):** vitest cannot start, because Windows Application Control blocks the rolldown native module. These still run locally:
+- **Dev machine (Windows 11):** earlier, vitest could not start, because Windows Application Control blocked the rolldown native module. On 2026-11-29 it started and ran (see Test results); why this changed, and whether it can be blocked again, is not known. CI stays the authoritative runner. These also run locally:
   - lint, typecheck, arch, `openapi:check`;
   - `npm run db:verify-migrations`;
   - `next build`;
@@ -47,6 +47,7 @@ Phase 5 was **accepted by the founder on 2026-11-27** ([PHASE_5_REPORT.md](docs/
 | 2026-11-27 | local | `12fd597` (pre-push) | `db:verify-migrations` 11/11 on a fresh DB; `next build` OK; manual web+API+DB smoke 12/12 |
 | 2026-11-27 | CI #5 / #6 | `12fd597` / `e0ff871` | ❌ e2e (test-harness bugs, see report §2); verify ✅ |
 | 2026-11-27 | CI #7 | `8ad1126` | ✅ **all gates**: 96 api + 2 web unit tests, web build, **E2E 3/3** (Chromium) |
+| 2026-11-29 | local (Windows 11, Node v24.22.3, vitest 5.1.2, embedded PostgreSQL from `embedded-postgres` 19.0.0-beta.20, temporary database) | `653e367` + uncommitted changes (QR-02 raised from 1,000 to 10,000 runs) | ✅ **11/11 (1 file: `reconciliation.test.ts` only)**, QR-02 10,000 runs. No other test, typecheck, lint or CI was run. Command, from `apps/api`: `node ../../node_modules/vitest/vitest.mjs run test/reconciliation.test.ts --reporter=verbose` |
 
 ## Known technical debt / open risks
 - OpenTelemetry export not verified (no collector yet).

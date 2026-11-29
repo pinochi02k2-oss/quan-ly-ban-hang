@@ -13,7 +13,7 @@ describe('VietQR payload and bank-statement parsing (pure)', () => {
     expect(crc16ccitt('123456789')).toBe('29B1');
   });
 
-  it('QR-02 the payload is well-formed EMV TLV with VietQR fields and a valid CRC (property, 1k runs)', () => {
+  it('QR-02 the payload is well-formed EMV TLV with VietQR fields and a valid CRC (property, 10k runs)', () => {
     fc.assert(
       fc.property(fc.stringMatching(/^\d{6}$/), fc.stringMatching(/^\d{6,19}$/), fc.bigInt({ min: 1n, max: 10n ** 12n }), fc.stringMatching(/^[0-9A-F]{10}$/), (bin, acct, amt, ref) => {
         const p = vietQrPayload({ bankBin: bin, accountNumber: acct, amount: Money.of(amt), purpose: `LSC ${ref}` });
@@ -30,7 +30,7 @@ describe('VietQR payload and bank-statement parsing (pure)', () => {
         expect(crc16ccitt(p.slice(0, -4))).toBe(p.slice(-4));
         expect(findOrderRef(`chuyen khoan ${parseTlv(top.get('62')!).get('08')} cam on`)).toBe(ref);
       }),
-      { numRuns: 1000 },
+      { numRuns: 10_000 },
     );
     expect(() => vietQrPayload({ bankBin: '97043', accountNumber: '0123456789', amount: Money.of(1n), purpose: 'x' })).toThrow();
     expect(() => vietQrPayload({ bankBin: '970436', accountNumber: '0123456789', amount: Money.zero(), purpose: 'x' })).toThrow();

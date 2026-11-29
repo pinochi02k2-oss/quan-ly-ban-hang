@@ -7,13 +7,16 @@
 - **Founder Decision** tables quote the decision text as recorded. A decision partly replaced by a later one keeps its text and carries a *Current effect* note.
 - History, superseded text, the original design review and its evidence: [history appendix](appendix/ADR-016-history.md) (not normative).
 - An eleventh round on 2026-11-29 decided X-1 … X-9 (§2). It raised Y-1 … Y-4, decided in a twelfth round (§2). Recording them raised Z-1 … Z-6, decided in a thirteenth round (§2). Recording those raised W-1 … W-4, decided in a fourteenth round (§2). They were checked against the earlier Founder Decisions before editing; no contradiction between decisions was found. One open reading remained: V-1.
-- A fifteenth round on 2026-11-29 decided V-1, T-1, T-9 and T-11, and confirmed that OPEN-6 stays (C-1). Its open readings U-1 … U-3 were confirmed in a sixteenth round. U-4 was decided the same day: every refund of the order is refused while a cancellation is pending or UNKNOWN. U-5 was decided the same day: a refund recorded before the cancel request cannot be verified while it is pending or UNKNOWN. No question is waiting for the founder; design, proof and counsel points remain (§6).
+- A fifteenth round on 2026-11-29 decided V-1, T-1, T-9 and T-11, and confirmed that OPEN-6 stays (C-1). Its open readings U-1 … U-3 were confirmed in a sixteenth round. U-4 was decided the same day: every refund of the order is refused while a cancellation is pending or UNKNOWN. U-5 was decided the same day: a refund recorded before the cancel request cannot be verified while it is pending or UNKNOWN. Design, proof and counsel points remain (§6).
+- A later round on 2026-11-29 decided N-1 … N-3 (O-06 and O-07 with conditions, part of the retry design). Recording them raised the readings NR-1 … NR-6.
+- A further round on 2026-11-29 decided NR-1 … NR-6 and MT-1 (§2). Parts of them still need design (OD-1 … OD-8, §6).
+- OD-7 was decided the same day (option A, §2).
+- A further round on 2026-11-29 decided the count of immediate retries and OD-1 … OD-6 and OD-8 (§2). The lock modes of OD-6 stay open for design.
 - Contents: 1 what you are asked to decide · 2 context and base decisions · 3 design by business area · 4 consequences and alternatives · 5 risks · 6 pending points · 7 conflicts decided and still open · 8 O-point traceability · 9 verification.
 
 ## 1. What the founder is asked to do before accepting
 | Item | Where |
 |---|---|
-| Set the retry parameters of Y-2 after a separate design (T-1, T-9, T-11 are decided; T-2 is answered by X-5) | §3.3, §6 |
 | Counsel: O-26 and T-10 | §6 |
 | Accept that the open technical points and every mechanism still need design or proof | §6, §9 |
 
@@ -73,6 +76,8 @@ English rendering; the founder's wording is in the appendix.
 | Y-3 | A reason is required for every role change, not only for dedicated roles. The audit records the affected member, the actor, the roles before and after, the action, the reason and the time |
 | Y-4 | Two dedicated roles, granted automatically to nobody in existing or new tenants. Only `shop_owner` grants them to or revokes them from others; no self-grant. The recipient is a member of the same tenant meeting the business conditions of the permission. A member may revoke their own role with a valid session, audited. Operators neither receive nor use them, and the permissions are not put in `delegable_scopes`. Separation of duties must be defined before the business operation is allowed. This adds to X-1 only: no new rule for other roles, and its self-revocation is an additionally decided scope that does not change O-33/O-35 |
 
+*Current effect:* Y-2 keeps its text. Where it says the number of attempts, the intervals and the schedule are not decided, that was so then. Since then **N-3** has chosen the lookup schedule and threshold of UNKNOWN and **RT-1** at most three immediate resends, **both provisionally**. A proposal and tests are still needed before this is built.
+
 ### Decisions on Z-1 … Z-6 (Founder Decisions, 2026-11-29)
 English rendering; the founder's wording is in the appendix.
 
@@ -119,7 +124,72 @@ English rendering; the founder's wording is in the appendix.
 
 *Current effect:* U-4 widens the U-1 wording "a refund belonging to the cancellation" to every refund of the order.
 
+### Decisions on N-1 … N-3 (Founder Decisions, 2026-11-29)
+English rendering; the founder's wording is in the appendix. N-1 and N-2 are agreements **with conditions**; N-3 is **partial**.
+
+| ID | Founder Decision |
+|---|---|
+| N-1 | O-06: a policy head row per (shop, policy key), not an advisory lock. The head row exists even when the key has no approved version. Decision, submission and activation lock the same head row. The `ACTIVE` version is read by a separate statement after the lock. A key that has had an approved version and has no `ACTIVE` one raises an error; the defaults are never used silently. The lock order batch → version → policy → order is **not** decided: one consistent order across all flows must be proven, including audit writes, rollback and competing transactions. A policy activation that waits for a lock without bound is not accepted |
+| N-2 | O-07: `carrier_batch_results` determines the live carrier rows, and an exception is attached to the result row without requiring `shipment_id`. The live COD is compared with `cod_sent` and `cod_accepted`. Processing goes through the outbox on payments, policy activation and status changes, with a periodic sweep that makes up for dead events. Duplicates are suppressed only among open exceptions; a resolved one can be opened again when the problem reappears. A move to payment review with an unchanged COD opens no COD exception by itself; the event is recorded and the payment risk assessed separately; an unchanged COD is not evidence that delivery may safely continue |
+| N-3 | Retry: the lookup schedule is kept on the result row, run by a periodic job with a lease. Provisional schedule for UNKNOWN: 30 seconds, 2 minutes, 10 minutes, 30 minutes, 1 hour, then hourly; 24 hours moves the row to MANUAL_RECONCILIATION, whatever the number of attempts. The 24 hours count from `uncertain_at`, set by the first uncertain result, never reset by a retry. Nothing is resent automatically from MANUAL_RECONCILIATION. A lookup error is not evidence of ABSENT. UNKNOWN never becomes FAILED_FINAL by itself. A lease expires and can be reclaimed when a worker dies. A dispatch round does not wait for the 24 hours: it ends in a suitable awaiting-reconciliation state and is updated when a result arrives. The three immediate retries (30 seconds, 2 minutes, 10 minutes) are **not** decided: they would apply only to errors the adapter proves eligible, whether three means three retries or three sends must be made clear, and there is no automatic retry when the carrier may have received the request |
+
+*Current effect (the rows above keep their text as decided at the time):*
+- N-3 says the three immediate retries are **not** decided. That was so then. **RT-1** has since decided them, provisionally: at most three immediate **resends**, at 30 s, 2 min and 10 min. The count, intervals, schedule and threshold still need a proposal and tests before they are built.
+- N-3 schedule and round: OD-1 and OD-2 complete the lookup schedule; OD-5 says how a round ends.
+- N-2: OD-4 says how an exception is closed and reopened, and extends the comparison with the COD declared on the carrier portal.
+- N-1 is unchanged; the lock order stays undecided.
+
+### Decisions on NR-1 … NR-6 and MT-1 (Founder Decisions, 2026-11-29)
+English rendering; the founder's wording is in the appendix.
+
+| ID | Founder Decision |
+|---|---|
+| NR-1 | The lookup schedule counts from `uncertain_at`. If several slots are missed during an interruption, only one catch-up lookup is made, and the next future slot is then scheduled |
+| NR-2 | The 24-hour threshold stays counted from the original `uncertain_at`. After a new send there is at least one lookup of that send's result before the 24-hour threshold is applied. No limit of two lookup errors is introduced. Y-2 and Z-1 continue to apply. A number of lookups never replaces the ABSENT evidence of Y-1 |
+| NR-3 | The COD that staff declare or observe on the carrier portal is stored as separate data. `cod_sent` and `cod_accepted` are not overwritten. A staff declaration is not the carrier's confirmation of acceptance. The verification needed to close an exception is still to be designed; nothing further is decided |
+| NR-4 | No new version status. The state of a round is determined from the result of each dispatch row. UNKNOWN is clearly distinct from not sent. The full mapping of states, especially all rows UNKNOWN and late results, still needs design |
+| NR-5 | Starting a File B submission locks the policy head and the orders concerned, then re-checks the validity and freshness of the data. If order data has changed, the start is refused. The locks are held only until the start transaction commits, never during the file download or the work on the carrier portal. The step-up and separation-of-duties requirements already decided stay |
+| NR-6 | D1.5 and the lock order under R-10 are technical hypotheses only. They are not marked safe or proven, and are confirmed only after analysis and tests prove them |
+| MT-1 | O-40 blocks the File B result import while the shop has any effective `shipments.dispatch` authorization, also when File B was started before the authorization existed. After it expires or is revoked, the import continues only if every other check passes. Blocked `MANUAL_SUBMITTING` rows are not cancelled, failed or resent automatically. An operational warning shows the rows waiting because of O-40 |
+
+*Current effect:* O-40 keeps its text; MT-1 states that it reaches submissions started earlier. V-1 keeps its text; "a result file imported later is still processed" is subject to MT-1 and to the other import checks (see OD-7).
+
+*Current effect of the NR rows (they keep their text):*
+- NR-2: OD-1 and OD-2 decide the points it left open.
+- NR-3 says the verification to close an exception is still to be designed. **OD-4** has since decided closing, reopening and the use of the portal value. Nothing is built.
+- NR-4 says the mapping of states still needs design. **OD-5** has since decided it; the migration it needs is not written.
+- NR-5: OD-6 decides that a policy-only COD change counts and names the refusal; the lock modes stay open.
+- NR-6 is unchanged.
+- Immediate retries are not among the NR points: they are decided provisionally by RT-1.
+
+### Decision on OD-7 (Founder Decision, 2026-11-29)
+The founder chose option A as presented ("Chọn A"); the option's text is in the appendix.
+
+| ID | Founder Decision |
+|---|---|
+| OD-7 | **A.** A separate completion path for an existing `MANUAL_SUBMITTING` row that does not depend on its version still being current. Conditions: (1) it updates only an existing placeholder row of that version and never creates a row; (2) permission, O-36, O-40 with MT-1, channel FILE_B, order reference match and an unused waybill are still required; (3) a line without a placeholder keeps today's checks and is only listed for review; (4) the status of a STALE or SUPERSEDED version is not changed and no approval is restored; (5) the audit records that the result arrived with the approval no longer effective, and the post-submission COD check (O-07) runs |
+
+*Current effect:* MT-1's "every other check" means the checks of this completion path; the current-version, effective-decision and importable-status checks do not apply to it. V-1 and MT-1 keep their text. No step-up is added to the import: O-18 names only the File B start and `ResolveCarrierOutcome`.
+
 On 2026-11-29 the founder approved D1 (two counters) and the per-order unique constraint as architecture, then decided the review options (R-…) and the points O-02 … O-45 in ten rounds.
+
+### Decisions on immediate retry and OD-1 … OD-6, OD-8 (Founder Decisions, 2026-11-29)
+English rendering of the founder's choices between options worded by the drafter. Nothing here is implemented or proven.
+
+| ID | Founder Decision |
+|---|---|
+| RT-1 | At most three immediate resends, at 30 seconds, 2 minutes and 10 minutes. Provisional. W-1 and the Z-6 retry gate are unchanged |
+| OD-1 | When the lookup of a new send fails and 24 hours have already passed, the row stays UNKNOWN for one more scheduled lookup; if still unverified it then moves to MANUAL_RECONCILIATION |
+| OD-2 | The first lookup of a new send is made 30 seconds after it; lookups then follow the schedule counted from `uncertain_at`. The 24-hour threshold is not reset |
+| OD-3 | Y-1 is kept as it is |
+| OD-4 | An exception is closed only by a person with the right to do so, with a reason and stored evidence; the system does not close it by itself. It reappears only when the live COD, `cod_sent` or `cod_accepted` differs from the values at closing; the values considered are stored, and a sweep that finds the same set skips it. A COD declared on the carrier portal that differs from the live COD opens an exception; a matching declaration closes or prevents none |
+| OD-5 | A version with any unknown row is never SUBMITTED, and unknown rows are not counted as not sent. When no row has succeeded and a row is unknown, the version is PARTIALLY_SUBMITTED, shown with the unknown count. PARTIALLY_SUBMITTED may become SUBMITTED when every row has SUCCEEDED |
+| OD-6 | A COD change caused only by a policy counts as changed data at the File B start; the refusal is `STALE_VERSION`. The lock modes are **not decided** (NR-6) |
+| OD-8 | Content: number of waiting rows, versions, oldest File B start, reason, expiry of the blocking authorization and how to lift the block; no customer data. Recipients: `shop_owner` and `shop_manager`, never an operator. Trigger: a refused import under O-40, or a grant while `MANUAL_SUBMITTING` rows exist; one open warning per shop. End: no `MANUAL_SUBMITTING` row left, or no effective authorization (then saying the import is possible) |
+
+*Current effect:* N-3 left the immediate retries open; RT-1 decides their count and intervals. N-2 compares the live COD with `cod_sent` and `cod_accepted`; OD-4 **extends** it with the portal declaration, which still is not carrier acceptance (NR-3). OD-5 needs a migration: today the database allows no PARTIALLY_SUBMITTED → SUBMITTED step.
+
+Not decided with these: whether a row stays FAILED_RETRYABLE after the third resend; how the outbox limit `MAX_TRIES` is kept from adding sends; which permission closes a COD exception.
 
 ## 3. Design by business area
 All design text below is a **proposal, unproven**. D1.x, D2.x and D3.x numbers are used by tests and by the Phase 11 plan.
@@ -165,7 +235,7 @@ All design text below is a **proposal, unproven**. D1.x, D2.x and D3.x numbers a
    - Already-CONFIRMED orders are left as they are. That makes the step idempotent; it is the manual-confirmation case, OPEN-2.
    - Any failed check refuses the whole decision as `STALE_VERSION`; the transaction rolls back, so there is no decision, no item outcome and no confirmation.
    - This is stronger than today: a concurrent edit that commits after V-5 can no longer slip under an approval. The conditional update waits on the row lock and then sees the new `content_version`.
-   - The lock order is batch → version → orders. No existing path takes an order lock and then a batch or version lock (survey of `MarkStaleVersions`, `ApprovalLifecycle`, `SubmitApprovedItem`, payment and order use cases). Among orders the lock order is ascending `order_id`, as in consolidation (R-05). Concurrency tests must prove the absence of deadlock (CNF-10, CNF-14, CNF-17).
+   - The lock order is batch → version → orders (hypothesis, not proven: NR-6). No existing path takes an order lock and then a batch or version lock (survey of `MarkStaleVersions`, `ApprovalLifecycle`, `SubmitApprovedItem`, payment and order use cases). Among orders the lock order is ascending `order_id`, as in consolidation (R-05). Concurrency tests must prove the absence of deadlock (CNF-10, CNF-14, CNF-17).
 6. **Event.** The approval path emits `order.confirmed` with `{ orderId, version, decisionId, source: 'approval' }`. The recheck it triggers finds `content_hash` unchanged and leaves the version alone (`MarkStaleVersions` is idempotent). One audit record `order.confirmed` per order carries `decisionId`.
 7. **Repeated calls.**
    - The same Idempotency-Key replays the first answer (V-9).
@@ -282,10 +352,12 @@ No other `UPDATE orders`, `UPDATE order_items` or `INSERT INTO order_items` exis
   - The defaults stay allowed only when the key has never had an approved version.
   - A transient "no active row" must end in a retry or an error, never in the defaults.
   - Design pending; tests CNF-19 and CNF-23.
+  - *Current effect:* N-1 chooses the mechanism. Under the head-row lock a key with an approved history and no `ACTIVE` version is an error.
 - **O-07.**
   - `CheckPostSubmissionChange` must consider every live carrier row of the order: REQUESTING, SUCCEEDED, FAILED_RETRYABLE, UNKNOWN_NEEDS_RECONCILIATION, MANUAL_RECONCILIATION and MANUAL_SUBMITTING. It must not depend on a shipment having been created.
   - It compares the live COD with `cod_sent`, and with `cod_accepted` once known.
   - Design pending; tests CNF-20 and ONE-25.
+  - *Current effect:* N-2 chooses where the check reads and writes, and what triggers it.
 
 #### Recorder cannot reject (D3)
 1. **`RejectPayment`.**
@@ -303,11 +375,23 @@ No other `UPDATE orders`, `UPDATE order_items` or `INSERT INTO order_items` exis
 
 #### Policy lock and affected orders (R-09)
 - `DecideApproval` and the submission transaction lock the policy versions they read. Activation then waits for them, and they wait for an activation in progress.
-- The mechanism is open (O-06): a lock on `WHERE status = 'ACTIVE'` is not enough.
+- A lock on `WHERE status = 'ACTIVE'` is not enough (O-06). N-1 chooses a head row.
 - The orders a COD-changing activation affects are identified (open orders and carrier-locked orders). For every carrier-locked order whose live COD now differs from the COD sent, an exception is opened. Today's check covers only orders with a shipment (O-07).
 
+**Head row (N-1; design incomplete, unproven):**
+- One row per (tenant, policy key), present also for a key never approved; existing and new tenants both need it.
+- Decision, submission and activation lock it; the readers then read the `ACTIVE` version in a new statement. A statement that locks the head row and reads the version in one go could read from the older snapshot.
+- NR-6: the orders written in D1.5 and in the R-10 list are hypotheses, neither safe nor proven; the R-10 decision itself is unchanged.
+- Open: the position of this lock relative to the batch, version, result-row and order locks and to audit writes; the lock modes; how the wait of an activation is bounded, including when readers keep arriving. The position written in D1.5 and the R-10 lock order are not settled until this is proven (CNF-29, CNF-30).
+
+**Post-submission check (N-2; design incomplete, unproven):**
+- Today, found by reading the code, not by a test: the `policy.activated` handler (`worker.ts`) refreshes open-order summaries and marks versions STALE but never calls `CheckPostSubmissionChange`, so a policy change opens no exception even for an order with a shipment. An exception is deduplicated by `COD:<live value>`, resolved ones included (`pg-shipment.repository.ts`, `tracking.ts`), so a value that comes back is ignored.
+- Exceptions therefore appear after the activation commits, not inside it. N-2 accepts the outbox; R-09 is met only once the event or the sweep has run. The sweep interval is not decided.
+- NR-3: the portal COD declared or observed by staff is separate data; it never overwrites `cod_sent` or `cod_accepted` and is not carrier acceptance. Closing, reopening and the use of the portal value are decided (OD-4).
+- Payment review with an unchanged COD: record the event and assess the risk separately. Where it is recorded, who assesses it and whether delivery is held are open.
+
 #### Payment against submission (R-10)
-- **Lock order of the submission transaction:**
+- **Lock order of the submission transaction** (hypothesis, not proven: NR-6):
   1. the carrier result row (`forExportItem … FOR UPDATE`, `submit-approved-item.ts:60`);
   2. the order `FOR SHARE`;
   3. `stillFresh`;
@@ -408,6 +492,14 @@ Staff cancel on the carrier portal (OPEN-6). LSC calls no adapter; `CarrierAdapt
 - **Lookup not supported by the adapter:** MANUAL_RECONCILIATION, as today.
 - `ResolveCarrierOutcome` does not act on UNKNOWN.
 
+**Lookup schedule (N-3; provisional, unproven).**
+- The row holds the schedule; a periodic job claims due rows under a lease that expires and can be reclaimed. The job only looks up.
+- 30 s, 2 min, 10 min, 30 min, 1 h, then hourly, counted from `uncertain_at`. After an interruption that missed slots there is one catch-up lookup, then the next future slot (NR-1).
+- 24 hours after the immutable `uncertain_at` of the first uncertain result, a row still unverified moves to MANUAL_RECONCILIATION, whatever the count. After a new send the threshold is not applied before at least one lookup of that send; Y-2 and Z-1 apply and there is no two-error limit (NR-2). The first lookup of a new send is made 30 seconds after it (OD-2); if it fails after the threshold, one more scheduled lookup is made first (OD-1). Nothing is resent from there automatically.
+- A dispatch round ends without waiting for the schedule. There is no new version status: the state of a round is determined from each dispatch row, with UNKNOWN distinct from not sent (NR-4). A version with an unknown row is never SUBMITTED; with no success it is PARTIALLY_SUBMITTED; it may become SUBMITTED when every row has SUCCEEDED, which needs a migration (OD-5).
+- Consequence of Y-1: an ABSENT without sufficient evidence moves the row to MANUAL_RECONCILIATION at once, so for a carrier without a verified E-4 the schedule in effect covers lookup errors only (OD-3: Y-1 is kept).
+- Not decided: lease length, job interval.
+
 **Evidence criteria for ABSENT (Y-1; made binding by Z-1; all must hold):**
 
 | # | Criterion |
@@ -420,7 +512,7 @@ Staff cancel on the carrier portal (OPEN-6). LSC calls no adapter; `CarrierAdapt
 
 **Not sufficient, so MANUAL_RECONCILIATION:** a timeout, error, permission failure, empty, partial or malformed answer; an answer from another account; an adapter without the verified declaration of E-4; an answer inside the carrier's visibility delay; any doubt about the code. No real carrier has a verified declaration today, and whether the simulator may carry one is part of the design.
 
-**Retry parameters (not decided).** Attempt count, interval, schedule and operational threshold need their own design and tests before implementation. Today a dispatch item is retried by the outbox with backoff up to `MAX_TRIES = 5` (`dispatch.ts:15, 125–126`) and then recorded as not submitted while the row stays UNKNOWN; a later "retry failed" dispatch looks it up again. That number is existing code, **not** a founder decision.
+**Retry parameters (decided, provisional).** The lookup schedule and threshold of UNKNOWN are chosen provisionally (N-3) and still need tests before implementation. Immediate retries: at most three resends, at 30 s, 2 min and 10 min (RT-1). Today a dispatch item is retried by the outbox with backoff up to `MAX_TRIES = 5` (`dispatch.ts:15, 125–126`) and then recorded as not submitted while the row stays UNKNOWN; a later "retry failed" dispatch looks it up again. That number is existing code, **not** a founder decision.
 
 **Same rules before FAILED_FINAL (Z-1).** The R-12 lookup of a row with an uncertain attempt follows them: a lookup error keeps UNKNOWN and retries; an ABSENT meeting E-1 … E-5 gives FAILED_FINAL with `absence_verified_at`; a result that cannot be verified gives MANUAL_RECONCILIATION. The row remembers that a final refusal is pending, so that a later ABSENT ends it instead of sending again (design choice). FAILED_FINAL never frees the order on attempt count, and a count is never evidence of ABSENT.
 
@@ -467,6 +559,8 @@ Staff cancel on the carrier portal (OPEN-6). LSC calls no adapter; `CarrierAdapt
   - LSC never assumes that a portal upload did or did not happen.
 - **Constraints to change.** `CHECK (source = 'API' OR status = 'SUCCEEDED')` (`0030:12`) becomes `source = 'API' OR status IN ('SUCCEEDED', 'MANUAL_SUBMITTING', 'FAILED_FINAL')`. The status list (`0027:16`) gains `MANUAL_SUBMITTING`. The waybill CHECK (`0027:38`) is unchanged.
 - **Placeholder rows are also live carrier rows** for the lock (D2.1) and for CheckPostSubmissionChange (O-07).
+- **Import blocked by O-40 (MT-1):** the rows stay `MANUAL_SUBMITTING`, are not cancelled, failed or resent, and an operational warning shows them. After the authorization ends, the import still has to pass every other check. The warning is described in OD-8.
+- **Late result (OD-7, design unproven):** a placeholder row is completed through its own path, whether or not its version is still current, STALE or SUPERSEDED. The path only updates that row, locks it, and moves it out of `MANUAL_SUBMITTING` once; a line without a placeholder goes to review. Version status and approval stay as they are. At implementation `EXCEL_EXPORT_SPECIFICATION` §7 (EXP-12) is updated: the item was approved when the placeholder was written. To be reviewed: a file already recorded with no match cannot be imported again (`FILE_ALREADY_IMPORTED`), and whether the web interface can open an old version for import.
 
 #### Migration preflight (R-14)
 - The migration starts with a `DO` block that runs the checks below across all tenants. The migration runs as the table owner, and the tables do not use `FORCE ROW LEVEL SECURITY`.
@@ -543,6 +637,7 @@ This is the target design (R-13). It is switched on only as O-30 allows (§3.7).
 - **Deciders:** no row of `approval_decisions` with this `export_batch_id` has `approved_by` equal to the actor (O-45). `approved_by` holds the decider for approvals and rejections alike. `approval_decisions_guard` refuses a decision whose batch is not its version's batch.
 - **Concurrency:** `DecideApproval` locks the batch row before the version; the start takes the same batch lock before reading the history.
 - **No waiver** applies, the approval SoD waiver included.
+- **Freshness (NR-5):** the start locks the policy head and the orders concerned, re-checks validity and freshness, and refuses if order data changed. The locks end at the commit of the start; none is held during the download or the portal work. A COD change caused only by a policy counts as changed data, and the refusal is `STALE_VERSION` (OD-6). Lock modes and the position of these locks are open (OD-6; NR-6).
 - **Refusals:** `FILE_B_NOT_ELIGIBLE`, `ROLE_CONFLICT`, `STEP_UP_REQUIRED`, `SEPARATION_OF_DUTIES`, `NO_ELIGIBLE_SUBMITTER`; audited as `carrier.file_b_start_refused` in a separate transaction. A rolled-back action does not consume the TOTP step. No channel and no placeholder row is written.
 - **Database backstop:** the write that sets `FILE_B` and the placeholder rows is refused for the generator or any decider of the batch.
 - **History:** a trigger refusing `UPDATE` and `DELETE` on `approval_decisions`, `approval_items` and `approval_invalidations`; today only grants protect them.
@@ -799,6 +894,14 @@ On 2026-11-29 `lsc_dev` had no service authorization and no result import. No en
 - **Not covered:** an operator with the delegated scope can still start an API dispatch and resolve shipment exceptions and follow-ups. PC-1 and PC-2 apply to operator dispatches too. TR-3 stays open until the block ships.
 - Today there is no renewal operation, no reason on grant or revoke, no lock, and a revoked row can be re-activated at database level.
 
+#### Residual risk: direct writes to carrier results (accepted by the founder, 2026-11-29)
+- **Risk.** The serialisation design above guards `service_authorizations` and `carrier_result_imports`. It does not guard `carrier_batch_results`, where the effect of an import is recorded. A direct SQL write there of a `MANUAL_IMPORT` result, while the shop is blocked, is not refused by this design.
+- **Evidence (code read, nothing executed).** `lsc_app` may `SELECT` and `INSERT` on the table, and `UPDATE` some columns (`0027:96–97`). The trigger `carrier_batch_results_guard` (`0027:49–89`) checks approval, version and COD, not authorizations.
+- **Likely effect (inference, not verified).** Such a row would count the item as submitted, without the `carrier.item_succeeded` event that creates a shipment and without changing the version status.
+- **Choice.** The founder chose to record this as a residual risk (option A1): the design is not changed and OPR-15 gets no case for this table.
+- **Not stated by the founder:** whether the O-42 wording "no intermediate state or concurrent operation may bypass the check" covers direct SQL writes.
+- **Not part of this choice:** direct writes to `carrier_result_import_rows`. The concurrency of the late completion path (OD-7) with grant and revoke is also outside A1; it was decided separately: OPR-15 covers it with four forced cases (against grant and against revoke, each in both orders). The OD-7 path is not built, and none of these cases is written or verified.
+
 ### 3.8 Personal data (DSR)
 | ID | Founder Decision |
 |---|---|
@@ -900,7 +1003,7 @@ Transition risks TR-1 … TR-7 are in §3.7.
 | T-10 | The retention, anonymisation and erasure policy (OPEN-8): periods and the list of fields kept for reconciliation and proof need counsel (Phase 10 Part B) |
 | T-11 | A review item resolved after submission: which change-request content it creates (a new line on a shipped order is a new parcel, not a change). A separate flow may be needed |
 
-### Open O-points (no founder decision; O-06 and O-07 have founder criteria in §3.2)
+### Open O-points (no founder decision, except the conditional N-1 for O-06 and N-2 for O-07; rows keep their original wording)
 | O | Open point (original wording) | Needed |
 |---|---|---|
 | O-01 | The R-02 triggers are correct: `SECURITY DEFINER` on the `order_items` trigger function, so that `lsc_app` needs no `UPDATE` grant on the two new columns. The function owner bypasses RLS (no `FORCE`), so it must filter by `tenant_id` itself | CV-11 … CV-15; review of the function |
@@ -915,6 +1018,165 @@ Transition risks TR-1 … TR-7 are in §3.7.
 | O-22 | Prerequisite of O-18: server-side step-up TOTP in action use cases (`TotpChecker` reused). Not built | Design review; STP-01 … STP-05 |
 | O-26 | O-16 needs, per kept field, the legal basis and the review period. These require counsel (T-10). Until then the DSR record can name only the reason and the review condition, not a legal basis | Counsel (Phase 10 Part B) |
 | O-28 | Step-up as the first statement of the action transaction, so the `users` row lock taken by `consumeTotpStep` comes before every tenant lock. Prove no deadlock with login, refresh and enrolment of the same user | STP-08 |
+
+### Points opened by NR-1 … NR-6 and MT-1 (decided later, §2; the lock modes of OD-6 stay open)
+| # | From | Open point |
+|---|---|---|
+| OD-1 | NR-2, Y-2, Z-1 | **Decided** (§2). Original point: The lookup after a new send fails and 24 hours have passed. Y-2 and Z-1 keep UNKNOWN on a first failed lookup and continue; NR-2 allows the threshold once one lookup of the send was made. The moment of the move is not decided |
+| OD-2 | NR-1, NR-2 | **Decided** (§2). Original point: Slots count from `uncertain_at`, so after a late resend they are hourly. When the first lookup of the new send happens is not decided |
+| OD-3 | Y-1, N-3 | **Decided** (§2). Original point: An ABSENT without sufficient evidence goes to MANUAL_RECONCILIATION at the first lookup, also inside a carrier's visibility delay. Recorded as a consequence; Y-1 is unchanged |
+| OD-4 | NR-3, N-2 | **Decided** (§2). Original point: Verification needed to close an exception; what counts as a problem reappearing; how a persisting difference is kept from reopening at every sweep; whether the portal COD takes part in the comparison (N-2 names `cod_sent` and `cod_accepted`) |
+| OD-5 | NR-4 | **Decided** (§2). Original point: Mapping of row results to the round, all rows UNKNOWN, late results. Today the database allows no PARTIALLY_SUBMITTED → SUBMITTED step, and the dispatch completion counts UNKNOWN in `notSubmitted` (code reading) |
+| OD-6 | NR-5 | **Decided except the lock modes** (§2). Original point: Whether a COD change caused only by a policy counts as changed data; lock modes; refusal code |
+| OD-7 | MT-1, V-1 | **Decided** (§2, option A): completion path for placeholder rows. Mechanism unproven; ONE-73, ONE-74 |
+| OD-8 | MT-1 | **Decided** (§2). Original point: Content, recipients, trigger and end of the operational warning |
+
+### Open technical findings: leases (2026-11-29, no founder decision)
+Found by reading the code of today. **Not reproduced by any test.** No fix is chosen or designed. The only carrier adapter today is the simulator, which production refuses.
+
+| # | Finding | Where |
+|---|---|---|
+| TF-1 | A result is written without checking the lease: `record()` updates by `id` alone; there is no owner, token, version or expiry check. A worker whose lease expired can overwrite any row in REQUESTING, UNKNOWN_NEEDS_RECONCILIATION, FAILED_RETRYABLE or MANUAL_RECONCILIATION. The trigger refuses leaving SUCCEEDED or FAILED_FINAL, but not SUCCEEDED → SUCCEEDED with another waybill or accepted COD. A late success refused by the trigger rolls back, so its waybill is recorded nowhere | `pg-carrier-result.repository.ts` (`LEASE`, `record`), `submit-approved-item.ts` (third phase), `0027_carrier_results.sql` (`carrier_batch_results_guard`) |
+| TF-2 | The lease does not protect an UNKNOWN row: only REQUESTING with an active lease is refused, so two workers can look the same row up at once | `submit-approved-item.ts` (claim) |
+| TF-3 | A lookup that throws is recorded as MANUAL_RECONCILIATION with `LOOKUP_NOT_SUPPORTED`: the `catch` sets the create result, not the lookup result. This differs from Y-2 and Z-1, which keep UNKNOWN on a lookup error | `submit-approved-item.ts` (carrier call and LOOKUP branch) |
+| TF-4 | `outbox_complete` and `outbox_fail` check the status only, not who claimed the event. Consequences not analysed | `0006_rename_to_directive_names.sql` |
+
+- **Condition for TF-1:** the first worker is still running after the 2-minute lease (a hanging call, for which the calling code sets no timeout, or a paused process), or a job is delivered twice. How often that happens is not known.
+- **Relation to N-3:** it asks for a lease that expires and can be reclaimed. That alone does not stop the old holder from writing.
+- **Proposals, not decided:** a fencing counter raised at every claim and checked by `record()` and by the database (needs a migration); a lease check for UNKNOWN rows; timeouts and lease renewal; a failing test first. A late success must be kept as evidence, not discarded; which status the row then takes is a founder decision.
+- Fencing protects LSC's record only. It does not stop an old request from reaching the carrier (E-4).
+
+### Technical Finding / Open: deadlocks around `MarkStaleVersions` (2026-11-29, no founder decision)
+Found by reading the code. **Not reproduced by any test. How often it happens is not known. Not every flow that writes the audit log has been examined. How the API handles `40P01` has not been verified.** No decision exists on changing a lock order or the audit mechanism.
+
+**Locks involved**
+
+| Lock | SQL and location |
+|---|---|
+| Audit: transaction-level advisory lock per tenant, taken by a trigger at the first audit insert, held to commit | `pg_advisory_xact_lock(hashtextextended('audit:' \|\| NEW.tenant_id::text, 0))` in `audit_events_chain()`, [0006:25](../../packages/db/migrations/0006_rename_to_directive_names.sql) |
+| Order | `SELECT … FROM orders … FOR UPDATE`, [`pg-order.repository.ts:112`](../../apps/api/src/modules/orders/infrastructure/pg-order.repository.ts) |
+| Foreign key `order_export_items.order_id` | `FOREIGN KEY (tenant_id, order_id) REFERENCES orders`, [0022:108](../../packages/db/migrations/0022_exports.sql); inserted at [`pg-export.repository.ts:153`](../../apps/api/src/modules/exports/infrastructure/pg-export.repository.ts). That the check takes `FOR KEY SHARE` on the order, which conflicts with `FOR UPDATE`, is PostgreSQL behaviour; it was not observed in `pg_locks` |
+| Batch and version | `FOR UPDATE`, [`pg-export.repository.ts:97` and `:183`](../../apps/api/src/modules/exports/infrastructure/pg-export.repository.ts) |
+
+#### DL-1 — audit lock against the foreign key on `order_id`
+| Transaction | Lock order | Location |
+|---|---|---|
+| T1 `MarkStaleVersions` | batch → version → **audit** (`approval.invalidated`) → **order** (`FOR KEY SHARE`, inserting the new snapshot items) | [`versions.ts:171–180`](../../apps/api/src/modules/exports/application/versions.ts) and `:79`; [`approval-lifecycle.ts:27`](../../apps/api/src/modules/exports/application/approval-lifecycle.ts) |
+| T2 order edit or payment on order O | **order** O (`FOR UPDATE`) → … → **audit** | [`order-service.ts:119`](../../apps/api/src/modules/orders/application/order-service.ts), [`orders/…/use-cases.ts:27`](../../apps/api/src/modules/orders/application/use-cases.ts); [`payments/…/use-cases.ts:69` and `:38`](../../apps/api/src/modules/payments/application/use-cases.ts) |
+
+- **Cycle:** T1 holds the audit lock and waits for O; T2 holds O and waits for the audit lock.
+- **Conditions:** the stale version has an approving decision (T1 writes audit before inserting items); O belongs to that livestream; T2 locks O before T1 inserts its items and writes audit after T1 did. One batch is enough.
+
+#### DL-2 — audit lock held while the next batch is awaited
+| Transaction | Lock order | Location |
+|---|---|---|
+| T1 `MarkStaleVersions` | batch B1 → version → **audit** → **batch** B2 | loop at [`versions.ts:170–181`](../../apps/api/src/modules/exports/application/versions.ts); audit at `:177` (through `approval-lifecycle.ts:27`) and `:107`; next batch at `:171` |
+| T2 for example `DecideApproval` on B2 | **batch** B2 → version → **audit** | [`approvals.ts:85–86` and `:153`](../../apps/api/src/modules/exports/application/approvals.ts) |
+
+- **Cycle:** T1 holds the audit lock and waits for B2; T2 holds B2 and waits for the audit lock.
+- **Conditions:** T1 has at least two candidate batches (for example policy activation, `all: true`) and has written audit for an earlier one. B2 is locked before its hash is compared, so it need not have changed.
+- **Other possible T2**, by the same batch → audit order: the start of a dispatch ([`submission-gate.ts:63`](../../apps/api/src/modules/exports/application/submission-gate.ts)), a regeneration, a result import, another `MarkStaleVersions`.
+
+#### Effect of `40P01` (DL-1, DL-2)
+- PostgreSQL aborts one of the two transactions; it rolls back as a whole.
+- An aborted user action has to be repeated. The API answer is not verified.
+- An aborted outbox consumer is retried by the outbox. If the retries run out, the version is not marked STALE, and the `CheckPostSubmissionChange` that follows in the same handler does not run.
+
+#### Research options (not chosen by the founder, not designed, not proven)
+| Option | Content | Limit noted |
+|---|---|---|
+| A | One transaction per batch | Does not remove DL-1 |
+| B | Write all audit records at the end of the transaction | Changes the audit mechanism |
+| C | Lock the orders concerned (`FOR KEY SHARE`, ascending `order_id`) before the first audit write | Does not remove DL-2 by itself |
+| D | Lock orders with `FOR NO KEY UPDATE` | Does not remove DL-2; R-10 and O-04 designs would need review |
+| E | Retry on `40P01` | Mitigates only |
+
+- No migration has been identified as necessary for the proposed options at this investigation stage. This has not been proven and must be reassessed during implementation design.
+- A proof of any lock order (NR-6, CNF-30) has to include the audit lock and the foreign-key locks. A test that reproduces each cycle comes before any fix.
+
+### Technical Finding / Open: CONS-1 and REC-1 (2026-11-29, no founder decision)
+Found by reading the code. These are findings, not Founder Decisions, and no fix is accepted. **Not reproduced by any test. `pg_locks` was not observed. How often the cycles happen is not known.**
+
+Marks: **[Code]** read in the source; **[Inference]** from PostgreSQL's behaviour; **[Unknown]** no evidence or not verified.
+
+**Related decisions.** The rules for locking several orders by ascending `order_id` are **R-05**, **X-2** (comment processing) and **R-08** (statement import). **O-02 is not a lock-order decision**: it makes a change of order lines bump both versions. R-05, X-2 and R-08 are not implemented, and today's code does not guarantee the order they require. The R-05 paragraph of §3.1 ("every path that writes lines locks the order first") holds line by line, not across one transaction that handles many orders **[Code]**.
+
+The identifiers CONS-1x and REC-1x below are findings; REC-1 is not the test REC-01 of the test strategy.
+
+**Implicit locks used below**
+- Audit: transaction-level advisory lock per tenant, held to commit (see DL-1). **[Code]**
+- Foreign keys: to the order from `order_items` ([0014:63](../../packages/db/migrations/0014_orders.sql)), `payment_transactions` ([0015:32](../../packages/db/migrations/0015_payments.sql)), `order_payment_summaries` ([0015:122](../../packages/db/migrations/0015_payments.sql)), `reconciliation_items` ([0018:63](../../packages/db/migrations/0018_reconciliation.sql)) and `address_validation_logs` ([0021:65](../../packages/db/migrations/0021_addresses.sql)); to the variant from `order_items` ([0014:64](../../packages/db/migrations/0014_orders.sql)); to the payment from `reconciliation_items` ([0018:64](../../packages/db/migrations/0018_reconciliation.sql)). **[Code]**. That a check takes `FOR KEY SHARE`, which conflicts with `FOR UPDATE`, and that an insert waits on an uncommitted equal unique key, are **[Inference]**.
+
+#### CONS-1 — consolidation and comment processing
+Lock order inside one transaction **[Code]**:
+
+| Step | Lock | Location |
+|---|---|---|
+| 1 | livestream `FOR UPDATE`, then every PENDING comment `FOR UPDATE` | [`processPending`](../../apps/api/src/modules/live/application/comment-processor.ts) `comment-processor.ts:109–110`; [`pendingComments`](../../apps/api/src/modules/live/infrastructure/pg-live.repository.ts) `pg-live.repository.ts:218` |
+| 2 (new customer only) | **audit** `customer.created` | `resolveCustomer`, `comment-processor.ts:79` |
+| 3 | draft order found or created, `FOR UPDATE` | [`ensureLiveDraft`](../../apps/api/src/modules/orders/application/order-service.ts) `order-service.ts:176`, called at `comment-processor.ts:90` |
+| 4 | variant row (stock `UPDATE`) | [`takeStock`](../../apps/api/src/modules/catalog/infrastructure/pg-catalog.repository.ts) `:134`, through `addItem` (`comment-processor.ts:92`) |
+| 5 | **audit** `order.item_added` | `orderLine`, `comment-processor.ts:96` |
+| next comment | steps 2–5 again, all earlier locks still held | loop at `comment-processor.ts:116` |
+| consolidation only | then `reallocate` locks the orders it changes by ascending id and writes audit; then every live order is refreshed and its address validated **without an order lock** | [`execute, reallocate`](../../apps/api/src/modules/live/application/consolidation.ts) `consolidation.ts:59–60`, `:100`, `:125`, `:64–65` |
+
+- Callers: `ConsolidateLivestream`, `ImportComments` ([`use-cases.ts:188, :216`](../../apps/api/src/modules/live/application/use-cases.ts)), `ProcessWebhookEvent` (`:260`, `:277`).
+- `processPending` locks orders in comment order. `reallocate` sorts its own set, but by then the transaction may already hold orders locked earlier, so the transaction as a whole is not ascending. **[Code]**
+
+| Finding | T1 (processing) | T2 | Conditions |
+|---|---|---|---|
+| **CONS-1a** | holds audit → waits for order B (`FOR UPDATE`) | an edit of B: holds B → waits for audit ([`finish`](../../apps/api/src/modules/orders/application/use-cases.ts) `orders/…/use-cases.ts:27`) | T1 has handled an earlier comment or otherwise written audit |
+| **CONS-1b** | holds audit → waits for variant V | holds V → waits for audit | T2 edits **any** order using V, or processes comments of another livestream |
+| **CONS-1c** | holds variant V → waits for order B | adds or changes a line of B: holds B → waits for V | no audit needed |
+| **CONS-1d** | refresh holds the summary row of order X → the address log insert waits for `KEY SHARE` on X (`consolidation.ts:64–65`; [`saveSummary`](../../apps/api/src/modules/orders/infrastructure/pg-order.repository.ts) `pg-order.repository.ts:236`; [`insertLog`](../../apps/api/src/modules/orders/application/address-validation.ts) `address-validation.ts:53`) | holds X `FOR UPDATE` → its refresh waits for the summary row (`orders/…/use-cases.ts:24`) | consolidation; the summary row exists; no audit needed |
+| **CONS-1e** | processing: holds the livestream → waits for a comment ([`intake`](../../apps/api/src/modules/live/application/comment-processor.ts) `comment-processor.ts:47`) | `ResolveReviewItem` ([`use-cases.ts:336, :341`](../../apps/api/src/modules/live/application/use-cases.ts)) or `ApplyAiReview` ([`apply-ai-review.ts:43, :45`](../../apps/api/src/modules/live/application/apply-ai-review.ts)): holds the comment → waits for the livestream | the same comment, waiting for review, is imported or delivered again while it is being resolved |
+
+The lock modes of CONS-1b to CONS-1e as conflicting are **[Inference]**; the order of statements is **[Code]**.
+
+#### REC-1 — statement import with automatic verification
+One transaction for the whole file ([`ImportBankStatement`](../../apps/api/src/modules/payments/application/reconciliation.ts), `reconciliation.ts:71–90`) **[Code]**:
+
+| Step, per line | Lock | Location |
+|---|---|---|
+| 1 | statement line inserted (unique `line_key`, [0018:69](../../packages/db/migrations/0018_reconciliation.sql)) | `reconciliation.ts:72` |
+| 2 | order read **without a lock**; a payment inserted when needed → `KEY SHARE` on the order | `match`, `:158`, `:160` |
+| 3 | `setMatch` writes `order_id` and `transaction_id` → `KEY SHARE` on order and payment | `:78` |
+| 4 (automatic match) | payment `FOR UPDATE`, no order lock before it | `applyPolicy`, `:110` |
+| 5 (automatic verification) | **audit** `payment.verified` | `:130` |
+| next line | repeated, all locks held; summaries refreshed and the run audited at the end | `:88`, `:90` |
+
+The import locks no order itself; implicit locks follow the order of the lines in the file. **[Code]** / **[Inference]**
+
+| Finding | T1 (import) | T2 | Conditions |
+|---|---|---|---|
+| **REC-1a** | holds audit → waits for `KEY SHARE` on order B | holds B `FOR UPDATE` → waits for audit | automatic match and verification on; an earlier line of the file was verified |
+| **REC-1b** | holds `KEY SHARE` on B → waits for `KEY SHARE` on A | holds A → waits for B `FOR UPDATE` (for example `reallocate`) | B comes before A in the file; automatic verification **not** needed |
+| **REC-1c** | holds audit → inserting `line_key` Y waits for import 2 | import 2 has inserted Y → waits for audit | two files share lines in a different order |
+
+- Two imports with no common line or order: no cycle was found, only waiting for the audit lock. **[Inference]**
+- Two imports choosing the same open payment: **[Unknown]**, not analysed.
+
+#### Relation to DL-1 and DL-2
+CONS-1a is the family of DL-2 (audit held in a loop while the next entity is awaited). REC-1a joins the foreign-key lock of DL-1 with the loop of DL-2. CONS-1b to CONS-1e, REC-1b and REC-1c are further cycles.
+
+#### Expected effect, still to verify
+- PostgreSQL aborts one transaction with `40P01`, which rolls back as a whole: a consolidation run, a webhook with the comment it received, or a whole statement file. **[Inference]**
+- How the API answers, how the worker handles it, and whether and how often it retries: **[Unknown]**.
+
+#### Directions to evaluate (none chosen; letters of this section only, not those of the DL options)
+| Option | Direction | Bears on | Relation to decisions and limits |
+|---|---|---|---|
+| A | Lock orders as R-05, X-2 and R-08 require, before the first audit write | CONS-1a, 1d; REC-1a, 1b | Already decided, not implemented. **Does not address CONS-1b, 1c, 1e or REC-1c** |
+| B | Lock variants beforehand in a fixed order | CONS-1c, partly 1b | A new rule; founder decision needed |
+| C | Write audit at the end of the transaction | CONS-1a, 1b; REC-1a, partly 1c | Changes the audit mechanism |
+| D | One transaction per comment or per line | most loop cycles | Gives up atomicity; R-08 and the consolidation design would need review |
+| E | `FOR NO KEY UPDATE` for order locks | CONS-1d, REC-1a, partly 1b | Not where the other side locks the order too; R-10 and O-04 would need review |
+| F | Lock the livestream before the comment in review resolution | CONS-1e | No decision found that it touches |
+| G | Retry on `40P01` | mitigation only | — |
+
+- **Following the order-lock order of X-2, R-05 and R-08 does not remove all these cycles.** The stock (variant) locks are covered by no decision; they and the other flows that use stock and audit need further investigation.
+- The mapping of options to findings is an assessment, **not proven**. CNF-24 expects no deadlock for comment processing; its listed concurrent actors may not reach every cycle above **[Unknown]**.
+- The investigation has **proposed no migration**. That none is needed is not established, here or for the options of the DL section.
 
 ## 7. Conflicts and readings
 ### X-1 … X-9: decided
@@ -980,7 +1242,13 @@ Decided on 2026-11-29 (§2). Their original wording is in the appendix.
 Every refund of the order is blocked while the cancellation is pending or UNKNOWN (§2, §3.3).
 
 ### U-5: decided
-A refund recorded before the cancel request is not verified while it is pending or UNKNOWN (§2, §3.3). No reading is waiting for the founder.
+A refund recorded before the cancel request is not verified while it is pending or UNKNOWN (§2, §3.3).
+
+### NR-1 … NR-6: decided
+The readings raised by N-1 … N-3 are answered by the decisions of §2. OD-1, OD-2 and OD-4 … OD-6 are decided (§2), except the lock modes of OD-6; the proof asked by NR-6 stays due.
+
+### MT-1: decided
+The possible conflict between V-1 and O-40 is settled by MT-1. The further possible conflict with V-1, from the other import checks, is settled by OD-7 (option A).
 
 ## 8. O-point traceability
 Statuses: *Decided; mechanism unproven* has a Founder Decision; *Open* has none. No status means tested. The full decision text is in the design section named, and every round is in the appendix.
@@ -992,8 +1260,8 @@ Statuses: *Decided; mechanism unproven* has a Founder Decision; *Open* has none.
 | O-03 | Open: proof | No snapshot and later content change in one transaction | review decisions | §3.1 | CV-16 |
 | O-04 | Decided; mechanism unproven | Order → item lock order protected in the database | round 2 | §3.1 | CV-19, CNF-21 … CNF-22 |
 | O-05 | Decided; mechanism unproven | Partial DSR; kept data explained and audited | round 2 | §3.8 | LCK-14 … LCK-16 |
-| O-06 | Open: design and proof | No silent policy fallback (founder criteria) | round 2 criteria | §3.2 | CNF-19, CNF-23 |
-| O-07 | Open: design and proof | Post-submission check covers every live carrier row (founder criteria) | round 2 criteria | §3.2 | CNF-20, ONE-25 |
+| O-06 | Decided with conditions (N-1); design incomplete, unproven | Policy head row; no silent fallback | N-1, round 2 criteria | §3.2 | CNF-19, CNF-23, CNF-26 … CNF-30 |
+| O-07 | Decided with conditions (N-2); design incomplete, unproven | Check on result rows, outbox and sweep | N-2, round 2 criteria | §3.2 | CNF-20, ONE-25, ONE-60 … ONE-63 |
 | O-08 | Open: design | Path for FAILED_RETRYABLE refused after a payment (Z-6 adds the retry gate) (W-1 narrows FAILED_RETRYABLE) | review decisions | §3.2 | ONE-13 |
 | O-09 | Open: proof per carrier | Whether a lookup ABSENT proves absence (Y-1 sets the evidence bar) (Z-1 makes E-1 … E-5 binding) | review decisions | §3.3 | ONE-51 |
 | O-10 | Decided; mechanism unproven | Permission `batches.submit_file_b` (default grant superseded by O-24) | round 2 | §3.4, §3.6 | ONE-19 … ONE-20 |
@@ -1034,13 +1302,13 @@ Statuses: *Decided; mechanism unproven* has a Founder Decision; *Open* has none.
 | O-45 | Decided; mechanism unproven | Scope: every version of the export batch | round 10 | §3.4 | ONE-36, ONE-40 … ONE-43, ONE-45 … ONE-48 |
 
 ## 9. Verification
-The 220 tests are specified in [TEST_STRATEGY §2.6](../TEST_STRATEGY.md). All are 📝 (specified, not written, not run). They must pass in CI before this ADR is accepted.
+The 240 tests are specified in [TEST_STRATEGY §2.6](../TEST_STRATEGY.md). All are 📝 (specified, not written, not run). Accepting this ADR accepts the design; it does not mean any mechanism is proven. The tests must pass in CI at the Phase 11 gate, before Phase 11 is accepted.
 
 | Group | Area | Tests |
 |---|---|---|
 | CV-01 … CV-19 | content version and triggers | 19 |
-| CNF-01 … CNF-25 | confirmation, locks, policies | 25 |
-| ONE-01 … ONE-59 | one submission per order, File B, resolution, unknown outcomes | 59 |
+| CNF-01 … CNF-30 | confirmation, locks, policies | 30 |
+| ONE-01 … ONE-74 | one submission per order, File B, resolution, unknown outcomes, post-submission check, lookup schedule | 74 |
 | LCK-01 … LCK-19 | carrier lock and DSR | 19 |
 | CHG-01 … CHG-14 | change requests | 14 |
 | RVW-01 … RVW-04 | review items | 4 |
