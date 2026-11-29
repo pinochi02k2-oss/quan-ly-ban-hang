@@ -16,7 +16,8 @@
     "queue:replay": "tsc -p tsconfig.json && node --env-file-if-exists=../../.env dist/cli/queue-replay.js",
     "openapi": "tsc -p tsconfig.json && node dist/cli/openapi.js",
     "test:mutation": "stryker run",
-    "test:load": "vitest run --config vitest.load.config.ts"
+    "test:load": "vitest run --config vitest.load.config.ts",
+    "test:concurrency": "vitest run --config vitest.concurrency.config.ts --reporter=verbose --silent=false"
   },
   "devDependencies": {
     "@lsc/db": "0.1.0",
