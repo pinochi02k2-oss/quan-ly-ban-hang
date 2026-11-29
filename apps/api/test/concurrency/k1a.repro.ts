@@ -17,6 +17,8 @@ import { createWorld } from '../support/world';
  * (unique index), so A really is inside the carrier call. The lease is expired by an admin UPDATE.
  * The test only collects and prints: the report writer classifies the run from the persisted readings
  * L1 (before B), L2 (X, while A still waits) and L3 (Y, after A ended and its pool shows no open transaction).
+ * Each of those readings records its query, parameters, connection and times; `marks` records the order of the
+ * steps as this test process saw them (not server commit times).
  */
 describe('K1a a worker whose lease expired still records its result', () => {
   let admin: pg.Pool;
@@ -62,15 +64,17 @@ describe('K1a a worker whose lease expired still records its result', () => {
     const appS = `${tag}-S`;
 
     /** Q-RESULT: the five compared fields, then the three recorded only. Values stay as read (NULL stays NULL). */
-    const result = async (): Promise<Row[]> =>
-      (
-        await admin.query(
-          `SELECT id, status, waybill, cod_accepted::text AS cod_accepted, last_error_code, exception_code, updated_at, lease_until, attempts
-             FROM carrier_batch_results WHERE tenant_id = $1 AND export_item_id = $2`,
-          [world.a.id, item.exportItemId],
-        )
-      ).rows as Row[];
-    const reading = async (link: string) => ({ link, at: new Date().toISOString(), rows: await measure(`Q-RESULT ${link}`, result) });
+    const resultSql = `SELECT id, status, waybill, cod_accepted::text AS cod_accepted, last_error_code, exception_code, updated_at, lease_until, attempts
+             FROM carrier_batch_results WHERE tenant_id = $1 AND export_item_id = $2`;
+    const resultParams = [world.a.id, item.exportItemId];
+    const result = async (): Promise<Row[]> => (await admin.query(resultSql, resultParams)).rows as Row[];
+
+    const marks: { seq: number; event: string; at: string }[] = [];
+    const mark = (event: string): string => {
+      const at = new Date().toISOString();
+      marks.push({ seq: marks.length + 1, event, at });
+      return at;
+    };
     const simOrder = () =>
       measure('Q-SIM', async () =>
         (await admin.query('SELECT count(*)::int AS n, min(waybill) AS waybill FROM carrier_sim_orders WHERE tenant_id = $1 AND shipping_account_id = $2 AND client_order_code = $3', [world.a.id, account.id, code])).rows[0] as { n: number; waybill: string | null },
@@ -91,11 +95,29 @@ describe('K1a a worker whose lease expired still records its result', () => {
     /** What was observed, printed once at the end, also when a point is not reached. */
     const seen: Record<string, unknown> = { ids: { tenant: world.a.id, exportItem: item.exportItemId, shippingAccount: account.id, clientOrderCode: code, sWaybill: draftWaybill } };
 
+    seen.marks = marks;
+
     seen.trackActivities = await trackActivitiesSources(admin);
     const baseline = await measure('Q-AUDITBASE', async () => (await admin.query<{ baseline_seq: string }>('SELECT coalesce(max(seq), 0)::bigint AS baseline_seq FROM audit_logs WHERE tenant_id = $1', [world.a.id])).rows[0]!.baseline_seq);
+    // One client of the admin pool takes every recorded reading, so that its identity can be stated (Q-CONN).
+    const reader = await admin.connect();
+    const reading = async (link: string) => {
+      const session = await measure(
+        `Q-CONN ${link}`,
+        async () => (await reader.query(`SELECT pg_backend_pid() AS pid, current_user AS "user", current_database() AS database, current_setting('application_name') AS application_name`)).rows[0] as Row,
+      );
+      const sentAt = mark(`${link} sent`);
+      const rows = await measure(`Q-RESULT ${link}`, async () => (await reader.query(resultSql, resultParams)).rows as Row[]);
+      const returnedAt = mark(`${link} returned`);
+      return { link, sql: resultSql, params: resultParams, connection: { pool: 'admin', session }, sentAt, returnedAt, rows };
+    };
     seen.B0 = { baseline, audit: await auditChain(admin, world.a.id), simOrder: await simOrder(), succeededRows: await succeededRows(), result: await reading('before S') };
+    report('K1a state-before', seen.B0 as Record<string, unknown>);
 
-    const S = await Session.open(appS);
+    const S = await Session.open(appS).catch((e: unknown) => {
+      reader.release();
+      throw e;
+    });
     let open = true;
     try {
       await S.query('INSERT INTO carrier_sim_orders (tenant_id, shipping_account_id, client_order_code, waybill, cod_amount, draft_hash, is_simulated) VALUES ($1, $2, $3, $4, 0, $5, true)', [
@@ -106,9 +128,12 @@ describe('K1a a worker whose lease expired still records its result', () => {
         randomBytes(32).toString('hex'),
       ]);
       const sPid = await S.pid();
+      mark('S holds its row');
       let aEnded = false;
+      mark('A started');
       const a = track('A', () => t1.app.get(SubmitApprovedItem).execute(actor, { approvalItemId: item.id, shippingAccountId: account.id })).then((o) => {
         aEnded = true;
+        mark('A ended');
         return o;
       });
 
@@ -120,15 +145,19 @@ describe('K1a a worker whose lease expired still records its result', () => {
       seen.P1 = { sPid, aPid, waiter: wA.waiter, activity: atP1, row: rowAtP1 };
       expect(rowAtP1).toHaveLength(1);
       expect(rowAtP1[0]!.status).toBe('REQUESTING');
+      mark('P1 observed');
 
       // P2: the one approved write, lease_until of this test row only, on this run's temporary database.
       const upd = await admin.query("UPDATE carrier_batch_results SET lease_until = clock_timestamp() - interval '1 second' WHERE id = $1 AND tenant_id = $2 AND status = 'REQUESTING'", [rowAtP1[0]!.id, world.a.id]);
       seen.P2 = { updatedRows: upd.rowCount };
       expect(upd.rowCount).toBe(1);
+      mark('P2 update returned');
       seen.leaseAfterP2 = await measure('lease after P2', async () => (await admin.query('SELECT coalesce(lease_until > clock_timestamp(), false) AS lease_active FROM carrier_batch_results WHERE tenant_id = $1 AND export_item_id = $2', [world.a.id, item.exportItemId])).rows[0] as Row);
 
       seen.L1 = await reading('L1');
+      mark('B started');
       const b = await track('B', () => t2.app.get(SubmitApprovedItem).execute(actor, { approvalItemId: item.id, shippingAccountId: account.id }));
+      mark('B ended');
       seen.B = b;
       seen.L2 = await reading('L2');
       const b1 = await auditAfter(baseline.measured ? baseline.value : '0');
@@ -137,7 +166,9 @@ describe('K1a a worker whose lease expired still records its result', () => {
       seen.simOrderAfterB = await simOrder();
 
       // K1a-P3: one reading, not retried: the same statement of A is still waiting on S.
+      mark('K1a-P3 sent');
       const atP3 = (await backendActivity(admin, appA, aPid))[0];
+      mark('K1a-P3 returned');
       const p3 = {
         aStillRunning: !aEnded,
         samePid: atP3 !== undefined && atP3.pid === aPid,
@@ -150,14 +181,19 @@ describe('K1a a worker whose lease expired still records its result', () => {
       if (!Object.values(p3).every(Boolean)) throw new NotReached('NOT REACHED: K1a-P3 is not confirmed');
 
       // P4: S's ROLLBACK returned and A's call ended. A synchronisation point, not evidence of a commit.
+      mark('S ROLLBACK issued');
       await S.rollbackAndClose();
+      mark('S ROLLBACK returned');
       open = false;
       const aDone = await a;
       seen.P4 = { A: aDone };
 
       // Q-POOL once, then L3. Whether the reading counts as L3 is judged from Q-POOL and the sources above.
+      mark('Q-POOL sent');
       seen.pool = { aPid, backends: await measure('Q-POOL', () => poolActivity(admin, appA)) };
-      seen.L3 = await reading('L3');
+      mark('Q-POOL returned');
+      const l3 = await reading('L3');
+      seen.L3 = l3;
 
       const simAfter = await simOrder();
       const succeeded = await succeededRows();
@@ -170,6 +206,7 @@ describe('K1a a worker whose lease expired still records its result', () => {
         audit,
         calls: { A: { ...simA.calls }, B: { ...simB.calls } },
       };
+      report('K1a state-after', { result: l3.rows, ...(seen.end as Record<string, unknown>) });
 
       whenMeasured(audit, (x) => expect(x.ok).toBe(true));
       whenMeasured(simAfter, (x) => expect(x.n).toBe(1));
@@ -179,6 +216,7 @@ describe('K1a a worker whose lease expired still records its result', () => {
       throw e;
     } finally {
       if (open) await S.rollbackAndClose().catch(() => undefined);
+      reader.release();
       report('K1a', seen);
     }
   }, 120_000);
