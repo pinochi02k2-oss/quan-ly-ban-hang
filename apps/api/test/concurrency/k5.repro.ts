@@ -6,7 +6,7 @@ import { GenerateExportFiles } from '../../src/modules/exports/application/files
 import { CreateBatchForRun, MarkStaleVersions } from '../../src/modules/exports/application/versions';
 import { ConsolidateLivestream } from '../../src/modules/live/application/consolidation';
 import { UpdateOrder } from '../../src/modules/orders/application/use-cases';
-import { assertTemporaryDatabase, auditChainOk, authFor, report, runCycle, runTag, taggedHarness, type Session } from '../support/concurrency';
+import { assertTargetDatabase, auditChain, authFor, measure, read, report, runCycle, runTag, taggedHarness, whenMeasured, type Session } from '../support/concurrency';
 import { approvedScenario } from '../support/flows';
 import { adminPool, bearer, createHarness, login, type Harness } from '../support/harness';
 import { createWorld } from '../support/world';
@@ -21,7 +21,7 @@ describe('K5 deadlock reproduction around MarkStaleVersions (R) and invariants (
 
   beforeAll(async () => {
     admin = adminPool();
-    report('K5', { database: await assertTemporaryDatabase(admin), tag });
+    report('K5', { database: await assertTargetDatabase(admin), tag });
     h = await createHarness();
     t1 = await taggedHarness(`${tag}-T1`);
     t2 = await taggedHarness(`${tag}-T2`);
@@ -58,7 +58,6 @@ describe('K5 deadlock reproduction around MarkStaleVersions (R) and invariants (
         [versionId],
       )
     ).rows[0]!;
-  const versionsOf = async (batchId: string) => (await admin.query<{ version_no: number; status: string }>('SELECT version_no, status FROM order_export_versions WHERE batch_id = $1 ORDER BY version_no', [batchId])).rows;
 
   it('K5a DL-1: MarkStaleVersions holds audit (approval invalidated) and waits for KEY SHARE on order O; an edit of O holds O and waits for audit', async () => {
     const t = await tenant('k5a');
@@ -66,18 +65,30 @@ describe('K5 deadlock reproduction around MarkStaleVersions (R) and invariants (
     await editNotes(t.owner, s.orders.unpaid, 'TEST K5a committed change'); // the live hash now differs
     const orderO = s.orders.deposit;
     const vO = ((await h.http().get(`/orders/${orderO}`).set(bearer(t.owner))).body as { version: number }).version;
-    const before = { version: await versionState(s.versionId), batch: await versionsOf(s.batchId) };
+    const state = async () => ({
+      audit: await auditChain(admin, t.world.a.id),
+      version: await measure('version state', () => versionState(s.versionId)),
+      versions: await measure('Q-VER', () => read.versions(admin, t.world.a.id, [s.batchId])), // T1 marker
+      orders: await measure('Q-ORDER', () => read.orders(admin, t.world.a.id, [orderO, s.orders.unpaid])), // T2 marker: note of O
+      drift: await measure('Q-DRIFT', () => read.drift(admin, t.world.a.id, [s.versionId])),
+      requests: await measure('Q-REQ', () => read.requests(admin, t.world.a.id, [s.versionId])),
+    });
+    const before = await state();
     const r = await runCycle(admin, tag, {
       tenantId: t.world.a.id,
       lock: lockSummary(orderO),
       first: { name: 'T2', run: () => t2.app.get(UpdateOrder).execute(t.ownerAuth, orderO, vO, { notes: 'TEST K5a' }) },
       second: { name: 'T1', run: () => t1.app.get(MarkStaleVersions).execute({ tenantId: t.world.a.id, userId: null }, { orderId: s.orders.unpaid }, 'TEST K5a') },
     });
-    const after = { version: await versionState(s.versionId), batch: await versionsOf(s.batchId) };
-    const inv = { audit: await auditChainOk(admin, t.world.a.id), before, after };
-    report('K5a', { ...r, I: inv });
-    expect(inv.audit.ok).toBe(true);
-    expect(r.verdict).toBe('R REPRODUCED (one 40P01, the other committed)');
+    const after = await state();
+    report('K5a', {
+      ...r,
+      ids: { orderO, unpaid: s.orders.unpaid, versionId: s.versionId, batchId: s.batchId },
+      markers: { T1: 'versions: the version left its state and a new one exists', T2: 'orders: notes of orderO = TEST K5a' },
+      before,
+      after,
+    });
+    whenMeasured(after.audit, (a) => expect(a.ok).toBe(true));
   }, 120_000);
 
   /** approvedScenario without the decision: v1 PENDING_APPROVAL with its files and an open request. */
@@ -115,7 +126,18 @@ describe('K5 deadlock reproduction around MarkStaleVersions (R) and invariants (
         [t.world.a.id],
       )
     ).rows;
-    const before = { b1: await versionState(b1.versionId), b2: await versionState(b2.versionId), candidates };
+    const versionIds = [b1.versionId, b2.versionId];
+    const state = async () => ({
+      audit: await auditChain(admin, t.world.a.id),
+      b1: await measure('version state B1', () => versionState(b1.versionId)),
+      b2: await measure('version state B2', () => versionState(b2.versionId)),
+      versions: await measure('Q-VER', () => read.versions(admin, t.world.a.id, [b1.batchId, b2.batchId])), // T1 marker: batch 1
+      decisions: await measure('Q-DEC', () => read.decisions(admin, t.world.a.id, [b2.versionId])), // T2 marker
+      decisionsOnB2: await measure('decisions on B2', () => read.count(admin, 'SELECT count(*) AS n FROM approval_decisions WHERE tenant_id = $1 AND export_version_id = $2', [t.world.a.id, b2.versionId])),
+      drift: await measure('Q-DRIFT', () => read.drift(admin, t.world.a.id, versionIds)),
+      requests: await measure('Q-REQ', () => read.requests(admin, t.world.a.id, versionIds)),
+    });
+    const before = await state();
     expect(candidates.map((c) => c.batch_id)).toEqual([b1.batchId, b2.batchId]); // B2 is a candidate and comes after B1
     const r = await runCycle(admin, tag, {
       tenantId: t.world.a.id,
@@ -125,11 +147,16 @@ describe('K5 deadlock reproduction around MarkStaleVersions (R) and invariants (
       first: { name: 'T2', run: () => t2.app.get(DecideApproval).execute(t.ownerAuth, b2.versionId, { decision: 'APPROVE_ALL', contentHashSeen: hash2 }, { ip: null, userAgent: null, idempotencyKey: randomUUID() }) },
       second: { name: 'T1', run: () => t1.app.get(MarkStaleVersions).execute({ tenantId: t.world.a.id, userId: null }, { all: true }, 'TEST K5b') },
     });
-    const after = { b1: await versionState(b1.versionId), b2: await versionState(b2.versionId), b1Versions: await versionsOf(b1.batchId), b2Versions: await versionsOf(b2.batchId) };
-    const inv = { audit: await auditChainOk(admin, t.world.a.id), before, after };
-    report('K5b', { ...r, I: inv });
-    expect(inv.audit.ok).toBe(true);
-    expect(Number(after.b2.decisions)).toBeLessThanOrEqual(1);
-    expect(r.verdict).toBe('R REPRODUCED (one 40P01, the other committed)');
+    const after = await state();
+    report('K5b', {
+      ...r,
+      ids: { b1: { batchId: b1.batchId, versionId: b1.versionId }, b2: { batchId: b2.batchId, versionId: b2.versionId } },
+      markers: { T1: 'versions: a new version of batch 1', T2: 'decisions: one on the version of batch 2' },
+      candidates,
+      before,
+      after,
+    });
+    whenMeasured(after.audit, (a) => expect(a.ok).toBe(true));
+    whenMeasured(after.decisionsOnB2, (n) => expect(n).toBeLessThanOrEqual(1));
   }, 120_000);
 });

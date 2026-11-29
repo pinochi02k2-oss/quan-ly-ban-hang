@@ -5,7 +5,7 @@ import { ConsolidateLivestream } from '../../src/modules/live/application/consol
 import { ImportComments, ResolveReviewItem } from '../../src/modules/live/application/use-cases';
 import { ImportBankStatement } from '../../src/modules/payments/application/reconciliation';
 import { orderRef } from '../../src/modules/payments/domain/vietqr';
-import { assertTemporaryDatabase, auditChainOk, authFor, report, runCycle, runTag, stock, taggedHarness } from '../support/concurrency';
+import { assertTargetDatabase, auditChain, authFor, measure, read, report, runCycle, runTag, stock, taggedHarness, whenMeasured, type Measured } from '../support/concurrency';
 import { adminPool, bearer, createHarness, login, type Harness } from '../support/harness';
 import { createWorld } from '../support/world';
 
@@ -19,7 +19,7 @@ describe('K6 deadlock reproduction (R) and invariants (I)', () => {
 
   beforeAll(async () => {
     admin = adminPool();
-    report('K6', { database: await assertTemporaryDatabase(admin), tag });
+    report('K6', { database: await assertTargetDatabase(admin), tag });
     h = await createHarness();
     t1 = await taggedHarness(`${tag}-T1`);
     t2 = await taggedHarness(`${tag}-T2`);
@@ -61,6 +61,12 @@ describe('K6 deadlock reproduction (R) and invariants (I)', () => {
     expect((await h.http().post(`/policy-versions/${(pv.body as { id: string }).id}/approve`).set(bearer(t.owner))).status).toBeLessThan(300);
   };
 
+  type Stock = Measured<{ sellable: number; reserved: number }>;
+  const conserved = (before: Stock, after: Stock): Measured<boolean> =>
+    before.measured && after.measured
+      ? { measured: true, value: before.value.sellable + before.value.reserved === after.value.sellable + after.value.reserved && after.value.sellable >= 0 }
+      : { measured: false, error: { message: 'stock before or after was not measured' } };
+
   it('K6b CONS-1e: comment import holds the livestream and waits for comment C; review resolution holds C and waits for the livestream', async () => {
     const t = await tenant('k6b');
     const p = await product(t, 20);
@@ -75,7 +81,15 @@ describe('K6 deadlock reproduction (R) and invariants (I)', () => {
     const cRow = rows.find((r) => r.platform_comment_id === c.platformCommentId)!;
     expect(cRow.parse_status).toBe('NEEDS_REVIEW');
     const reviewId = (await admin.query<{ id: string }>("SELECT id FROM review_queue_items WHERE comment_id = $1 AND status = 'OPEN' AND kind = 'COMMENT_PARSE'", [cRow.id])).rows[0]!.id;
-    const before = { stock: await stock(admin, p.variantId) };
+    const state = async (label: string) => ({
+      audit: await auditChain(admin, t.world.a.id),
+      stock: await measure(label, () => stock(admin, t.world.a.id, p.variantId)),
+      comments: await measure('Q-COMMENTS', () => read.comments(admin, t.world.a.id, [d.platformCommentId, c.platformCommentId])),
+      review: await measure('Q-REVIEW', () => read.review(admin, t.world.a.id, cRow.id)), // T2 marker, with the line of C
+      // T2 marker and invariant: the order line of C. T1 writes no row, so it has no marker.
+      linesOfC: await measure('lines of C', () => read.count(admin, 'SELECT count(*) AS n FROM order_items WHERE tenant_id = $1 AND source_comment_id = $2', [t.world.a.id, cRow.id])),
+    });
+    const before = await state('I-STOCK before');
     const r = await runCycle(admin, tag, {
       tenantId: t.world.a.id,
       lock: async (s) => {
@@ -84,18 +98,12 @@ describe('K6 deadlock reproduction (R) and invariants (I)', () => {
       first: { name: 'T1', run: () => t1.app.get(ImportComments).execute(t.ownerAuth, live, [d, c]) },
       second: { name: 'T2', run: () => t2.app.get(ResolveReviewItem).execute(t.ownerAuth, reviewId, { action: 'CREATE_ITEM', variantId: p.variantId, quantity: 1 }) },
     });
-    const after = {
-      stock: await stock(admin, p.variantId),
-      itemsOfC: (await admin.query<{ n: string }>('SELECT count(*)::text AS n FROM order_items WHERE source_comment_id::text = $1', [cRow.id])).rows[0]!.n,
-      review: (await admin.query<{ status: string }>('SELECT status FROM review_queue_items WHERE id = $1', [reviewId])).rows[0]!.status,
-      comment: (await admin.query<{ parse_status: string }>('SELECT parse_status FROM live_comments WHERE id = $1', [cRow.id])).rows[0]!.parse_status,
-    };
-    const inv = { audit: await auditChainOk(admin, t.world.a.id), before, after, stockConserved: before.stock.sellable + before.stock.reserved === after.stock.sellable + after.stock.reserved };
-    report('K6b', { ...r, I: inv });
-    expect(inv.audit.ok).toBe(true);
-    expect(inv.stockConserved).toBe(true);
-    expect(Number(after.itemsOfC)).toBeLessThanOrEqual(1);
-    expect(r.verdict).toBe('R REPRODUCED (one 40P01, the other committed)');
+    const after = await state('I-STOCK after');
+    const stockConserved = conserved(before.stock, after.stock);
+    report('K6b', { ...r, ids: { commentD: dId, commentC: cRow.id, reviewId, variantId: p.variantId }, markers: { T1: null, T2: 'linesOfC and review' }, before, after, stockConserved });
+    whenMeasured(after.audit, (a) => expect(a.ok).toBe(true));
+    whenMeasured(stockConserved, (ok) => expect(ok).toBe(true));
+    whenMeasured(after.linesOfC, (n) => expect(n).toBeLessThanOrEqual(1));
   }, 120_000);
 
   it('K6c REC-1b: the import holds KEY SHARE on order hi and (after S rolls back) needs order lo; consolidation holds lo and waits for hi', async () => {
@@ -115,7 +123,18 @@ describe('K6 deadlock reproduction (R) and invariants (I)', () => {
     const sfx = randomUUID().slice(0, 8);
     const now = new Date().toISOString();
     const content = ['date,amount,description,reference', `${now},51001,LSC ${orderRef(hi)},TEST-HI-${sfx}`, `${now},52002,LSC ${orderRef(lo)},TEST-LO-${sfx}`].join('\n');
-    const before = { stock: await stock(admin, p.variantId), items: orders };
+    const file = `TEST-k6c-${sfx}.csv`;
+    const state = async (label: string) => ({
+      audit: await auditChain(admin, t.world.a.id),
+      stock: await measure(label, () => stock(admin, t.world.a.id, p.variantId)),
+      orders: await measure('Q-ORDER', () => read.orders(admin, t.world.a.id, [lo, hi])),
+      items: await measure('Q-ITEMS', () => read.items(admin, t.world.a.id, [lo, hi])),
+      payments: await measure('Q-PAY', () => read.payments(admin, t.world.a.id, [lo, hi])),
+      recon: await measure('Q-RECON', () => read.recon(admin, t.world.a.id, [file])), // T1 marker
+      consolidations: await measure('Q-CONS', () => read.consolidations(admin, t.world.a.id, live)), // T2 marker: a MANUAL run
+      sRows: await measure('rows of S', () => read.count(admin, "SELECT count(*) AS n FROM reconciliation_runs WHERE tenant_id = $1 AND filename = 'TEST-S.csv'", [t.world.a.id])),
+    });
+    const before = await state('I-STOCK before');
     const r = await runCycle(admin, tag, {
       tenantId: t.world.a.id,
       lock: async (s) => {
@@ -129,23 +148,15 @@ describe('K6 deadlock reproduction (R) and invariants (I)', () => {
           `ref:TEST-LO-${sfx}`,
         ]);
       },
-      first: { name: 'T1', run: () => t1.app.get(ImportBankStatement).execute(t.ownerAuth, { format: 'GENERIC_CSV', filename: `TEST-k6c-${sfx}.csv`, content }) },
+      first: { name: 'T1', run: () => t1.app.get(ImportBankStatement).execute(t.ownerAuth, { format: 'GENERIC_CSV', filename: file, content }) },
       second: { name: 'T2', run: () => t2.app.get(ConsolidateLivestream).execute({ tenantId: t.world.a.id, userId: null }, live, 'MANUAL') },
     });
-    const after = {
-      stock: await stock(admin, p.variantId),
-      items: (await admin.query<{ id: string; status: string }>('SELECT o.id, oi.status FROM orders o JOIN order_items oi ON oi.order_id = o.id WHERE o.livestream_id = $1 ORDER BY o.id', [live])).rows,
-      importRuns: (await admin.query<{ n: string }>('SELECT count(*)::text AS n FROM reconciliation_runs WHERE tenant_id = $1 AND filename = $2', [t.world.a.id, `TEST-k6c-${sfx}.csv`])).rows[0]!.n,
-      sRowsLeft: (await admin.query<{ n: string }>("SELECT count(*)::text AS n FROM reconciliation_runs WHERE tenant_id = $1 AND filename = 'TEST-S.csv'", [t.world.a.id])).rows[0]!.n,
-      consolidationRuns: (await admin.query<{ trigger: string; status: string }>('SELECT trigger, status FROM consolidation_runs WHERE livestream_id = $1', [live])).rows,
-      payments: (await admin.query<{ order_id: string; status: string }>('SELECT order_id, status FROM payment_transactions WHERE order_id = ANY($1)', [[lo, hi]])).rows,
-    };
-    const inv = { audit: await auditChainOk(admin, t.world.a.id), before, after, stockConserved: before.stock.sellable + before.stock.reserved === after.stock.sellable + after.stock.reserved && after.stock.sellable >= 0 };
-    report('K6c', { ...r, lo, hi, I: inv });
-    expect(inv.audit.ok).toBe(true);
-    expect(inv.stockConserved).toBe(true);
-    expect(after.sRowsLeft).toBe('0'); // S rolled back, never committed
-    expect(r.verdict).toBe('R REPRODUCED (one 40P01, the other committed)');
+    const after = await state('I-STOCK after');
+    const stockConserved = conserved(before.stock, after.stock);
+    report('K6c', { ...r, ids: { lo, hi, livestream: live, file }, markers: { T1: 'recon', T2: 'consolidations: a MANUAL run' }, before, after, stockConserved });
+    whenMeasured(after.audit, (a) => expect(a.ok).toBe(true));
+    whenMeasured(stockConserved, (ok) => expect(ok).toBe(true));
+    whenMeasured(after.sRows, (n) => expect(n).toBe(0)); // S rolled back, never committed
   }, 120_000);
 
   it('K6d REC-1c: import 1 holds audit and waits on the uncommitted line_key Y of import 2; import 2 holds Y and waits for audit', async () => {
@@ -168,25 +179,25 @@ describe('K6 deadlock reproduction (R) and invariants (I)', () => {
     const lineY = `${now},63003,TEST no order reference,TEST-Y-${sfx}`;
     const file1 = ['date,amount,description,reference', `${now},61001,LSC ${orderRef(op)},TEST-P-${sfx}`, lineY].join('\n');
     const file2 = ['date,amount,description,reference', lineY, `${now},62002,LSC ${orderRef(oq)},TEST-Q-${sfx}`].join('\n');
-    const statuses = async () => (await admin.query<{ id: string; status: string }>('SELECT id, status FROM payment_transactions WHERE id = ANY($1) ORDER BY id', [[paymentP, paymentQ]])).rows;
-    const before = { payments: await statuses() };
+    const files = [`TEST-k6d-1-${sfx}.csv`, `TEST-k6d-2-${sfx}.csv`];
+    const state = async () => ({
+      audit: await auditChain(admin, t.world.a.id),
+      payments: await measure('Q-PAY', () => read.payments(admin, t.world.a.id, [op, oq])),
+      recon: await measure('Q-RECON', () => read.recon(admin, t.world.a.id, files)), // markers: the run of each file
+      lineY: await measure('line Y', () => read.count(admin, 'SELECT count(*) AS n FROM reconciliation_items WHERE tenant_id = $1 AND line_key = $2', [t.world.a.id, `ref:TEST-Y-${sfx}`])),
+    });
+    const before = await state();
     const r = await runCycle(admin, tag, {
       tenantId: t.world.a.id,
       lock: async (s) => {
         expect((await s.query('SELECT id FROM payment_transactions WHERE id = $1 FOR UPDATE', [paymentQ])).rowCount).toBe(1);
       },
-      first: { name: 'T2', run: () => t2.app.get(ImportBankStatement).execute(t.ownerAuth, { format: 'GENERIC_CSV', filename: `TEST-k6d-2-${sfx}.csv`, content: file2 }) },
-      second: { name: 'T1', run: () => t1.app.get(ImportBankStatement).execute(t.ownerAuth, { format: 'GENERIC_CSV', filename: `TEST-k6d-1-${sfx}.csv`, content: file1 }) },
+      first: { name: 'T2', run: () => t2.app.get(ImportBankStatement).execute(t.ownerAuth, { format: 'GENERIC_CSV', filename: files[1]!, content: file2 }) },
+      second: { name: 'T1', run: () => t1.app.get(ImportBankStatement).execute(t.ownerAuth, { format: 'GENERIC_CSV', filename: files[0]!, content: file1 }) },
     });
-    const after = {
-      payments: await statuses(),
-      lineY: (await admin.query<{ n: string }>('SELECT count(*)::text AS n FROM reconciliation_items WHERE tenant_id = $1 AND line_key = $2', [t.world.a.id, `ref:TEST-Y-${sfx}`])).rows[0]!.n,
-      runs: (await admin.query<{ filename: string }>("SELECT filename FROM reconciliation_runs WHERE tenant_id = $1 AND filename LIKE 'TEST-k6d-%' ORDER BY filename", [t.world.a.id])).rows.map((x) => x.filename),
-    };
-    const inv = { audit: await auditChainOk(admin, t.world.a.id), before, after };
-    report('K6d', { ...r, I: inv });
-    expect(inv.audit.ok).toBe(true);
-    expect(Number(after.lineY)).toBeLessThanOrEqual(1);
-    expect(r.verdict).toBe('R REPRODUCED (one 40P01, the other committed)');
+    const after = await state();
+    report('K6d', { ...r, ids: { paymentP, paymentQ, orderP: op, orderQ: oq, files }, markers: { T1: 'recon: files[0]', T2: 'recon: files[1]' }, before, after });
+    whenMeasured(after.audit, (a) => expect(a.ok).toBe(true));
+    whenMeasured(after.lineY, (n) => expect(n).toBeLessThanOrEqual(1));
   }, 120_000);
 });

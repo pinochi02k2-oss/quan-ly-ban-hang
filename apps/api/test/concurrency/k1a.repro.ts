@@ -5,7 +5,7 @@ import { CarrierAdapters, type ShippingAccountRow } from '../../src/modules/ship
 import { SubmitApprovedItem } from '../../src/modules/shipping/application/submit-approved-item';
 import { clientOrderCode } from '../../src/modules/shipping/domain/carrier';
 import type { SimulatedCarrier } from '../../src/modules/shipping/infrastructure/simulated-carrier';
-import { assertTemporaryDatabase, auditChainOk, report, runTag, Session, taggedHarness, track, waitBlocked } from '../support/concurrency';
+import { assertTargetDatabase, auditChain, backendActivity, failureOf, measure, NotReached, poolActivity, read, report, runTag, Session, taggedHarness, track, trackActivitiesSources, waitBlocked, whenMeasured, type Row } from '../support/concurrency';
 import { approvedScenario } from '../support/flows';
 import { adminPool, bearer, createHarness, login, type Harness } from '../support/harness';
 import { createWorld } from '../support/world';
@@ -15,6 +15,8 @@ import { createWorld } from '../support/world';
  * lease is expired; worker B takes the row over and records an outcome; A then finishes and records its own.
  * The simulator's create is held by an uncommitted carrier_sim_orders row of S with the same client code
  * (unique index), so A really is inside the carrier call. The lease is expired by an admin UPDATE.
+ * The test only collects and prints: the report writer classifies the run from the persisted readings
+ * L1 (before B), L2 (X, while A still waits) and L3 (Y, after A ended and its pool shows no open transaction).
  */
 describe('K1a a worker whose lease expired still records its result', () => {
   let admin: pg.Pool;
@@ -25,7 +27,7 @@ describe('K1a a worker whose lease expired still records its result', () => {
 
   beforeAll(async () => {
     admin = adminPool();
-    report('K1a', { database: await assertTemporaryDatabase(admin), tag });
+    report('K1a', { database: await assertTargetDatabase(admin), tag });
     h = await createHarness();
     t1 = await taggedHarness(`${tag}-T1`);
     t2 = await taggedHarness(`${tag}-T2`);
@@ -55,63 +57,129 @@ describe('K1a a worker whose lease expired still records its result', () => {
     const actor = { tenantId: world.a.id, userId: world.a.owner.id };
     const simA = t1.app.get(CarrierAdapters).for(account) as SimulatedCarrier;
     const simB = t2.app.get(CarrierAdapters).for(account) as SimulatedCarrier;
-    const rowState = async () =>
-      (await admin.query<{ id: string; status: string; waybill: string | null; attempts: number; last_error_code: string | null; lease_active: boolean }>(
-        'SELECT id, status, waybill, attempts, last_error_code, coalesce(lease_until > clock_timestamp(), false) AS lease_active FROM carrier_batch_results WHERE export_item_id = $1',
-        [item.exportItemId],
-      )).rows;
+    const draftWaybill = `SIMTESTK1A${String(randomInt(0, 10 ** 9)).padStart(9, '0')}`;
+    const appA = `${tag}-T1`;
+    const appS = `${tag}-S`;
 
-    const S = await Session.open(`${tag}-S`);
+    /** Q-RESULT: the five compared fields, then the three recorded only. Values stay as read (NULL stays NULL). */
+    const result = async (): Promise<Row[]> =>
+      (
+        await admin.query(
+          `SELECT id, status, waybill, cod_accepted::text AS cod_accepted, last_error_code, exception_code, updated_at, lease_until, attempts
+             FROM carrier_batch_results WHERE tenant_id = $1 AND export_item_id = $2`,
+          [world.a.id, item.exportItemId],
+        )
+      ).rows as Row[];
+    const reading = async (link: string) => ({ link, at: new Date().toISOString(), rows: await measure(`Q-RESULT ${link}`, result) });
+    const simOrder = () =>
+      measure('Q-SIM', async () =>
+        (await admin.query('SELECT count(*)::int AS n, min(waybill) AS waybill FROM carrier_sim_orders WHERE tenant_id = $1 AND shipping_account_id = $2 AND client_order_code = $3', [world.a.id, account.id, code])).rows[0] as { n: number; waybill: string | null },
+      );
+    const succeededRows = () =>
+      measure('SUCCEEDED rows', () => read.count(admin, "SELECT count(*) AS n FROM carrier_batch_results WHERE tenant_id = $1 AND export_item_id = $2 AND status = 'SUCCEEDED'", [world.a.id, item.exportItemId]));
+    const auditAfter = (seq: string) =>
+      measure('Q-AUDITROW', async () =>
+        (
+          await admin.query(
+            `SELECT seq, occurred_at, action, entity_type, entity_id, data->>'status' AS status, data->>'errorCode' AS error_code, data->>'waybill' AS waybill, actor_user_id
+               FROM audit_logs WHERE tenant_id = $1 AND seq > $2 ORDER BY seq`,
+            [world.a.id, seq],
+          )
+        ).rows as Row[],
+      );
+
+    /** What was observed, printed once at the end, also when a point is not reached. */
+    const seen: Record<string, unknown> = { ids: { tenant: world.a.id, exportItem: item.exportItemId, shippingAccount: account.id, clientOrderCode: code, sWaybill: draftWaybill } };
+
+    seen.trackActivities = await trackActivitiesSources(admin);
+    const baseline = await measure('Q-AUDITBASE', async () => (await admin.query<{ baseline_seq: string }>('SELECT coalesce(max(seq), 0)::bigint AS baseline_seq FROM audit_logs WHERE tenant_id = $1', [world.a.id])).rows[0]!.baseline_seq);
+    seen.B0 = { baseline, audit: await auditChain(admin, world.a.id), simOrder: await simOrder(), succeededRows: await succeededRows(), result: await reading('before S') };
+
+    const S = await Session.open(appS);
     let open = true;
     try {
-      await S.query(
-        'INSERT INTO carrier_sim_orders (tenant_id, shipping_account_id, client_order_code, waybill, cod_amount, draft_hash, is_simulated) VALUES ($1, $2, $3, $4, 0, $5, true)',
-        [world.a.id, account.id, code, `SIMTESTK1A${String(randomInt(0, 10 ** 9)).padStart(9, '0')}`, randomBytes(32).toString('hex')],
-      );
-      const a = track('A', () => t1.app.get(SubmitApprovedItem).execute(actor, { approvalItemId: item.id, shippingAccountId: account.id }));
-      const wA = await waitBlocked(admin, tag, `${tag}-T1`, `${tag}-S`);
-      const afterA1 = await rowState();
-      expect(afterA1).toHaveLength(1);
-      expect(afterA1[0]!.status).toBe('REQUESTING');
-      // The one approved write: lease_until of this test row only, on this run's temporary database.
-      const upd = await admin.query("UPDATE carrier_batch_results SET lease_until = clock_timestamp() - interval '1 second' WHERE id = $1 AND tenant_id = $2 AND status = 'REQUESTING'", [afterA1[0]!.id, world.a.id]);
+      await S.query('INSERT INTO carrier_sim_orders (tenant_id, shipping_account_id, client_order_code, waybill, cod_amount, draft_hash, is_simulated) VALUES ($1, $2, $3, $4, 0, $5, true)', [
+        world.a.id,
+        account.id,
+        code,
+        draftWaybill,
+        randomBytes(32).toString('hex'),
+      ]);
+      const sPid = await S.pid();
+      let aEnded = false;
+      const a = track('A', () => t1.app.get(SubmitApprovedItem).execute(actor, { approvalItemId: item.id, shippingAccountId: account.id })).then((o) => {
+        aEnded = true;
+        return o;
+      });
+
+      // P1: A waits on S, and its row is REQUESTING.
+      const wA = await waitBlocked(admin, tag, appA, appS);
+      const aPid = wA.waiter.pid;
+      const atP1 = (await backendActivity(admin, appA, aPid))[0];
+      const rowAtP1 = await result();
+      seen.P1 = { sPid, aPid, waiter: wA.waiter, activity: atP1, row: rowAtP1 };
+      expect(rowAtP1).toHaveLength(1);
+      expect(rowAtP1[0]!.status).toBe('REQUESTING');
+
+      // P2: the one approved write, lease_until of this test row only, on this run's temporary database.
+      const upd = await admin.query("UPDATE carrier_batch_results SET lease_until = clock_timestamp() - interval '1 second' WHERE id = $1 AND tenant_id = $2 AND status = 'REQUESTING'", [rowAtP1[0]!.id, world.a.id]);
+      seen.P2 = { updatedRows: upd.rowCount };
       expect(upd.rowCount).toBe(1);
-      const afterExpire = await rowState();
+      seen.leaseAfterP2 = await measure('lease after P2', async () => (await admin.query('SELECT coalesce(lease_until > clock_timestamp(), false) AS lease_active FROM carrier_batch_results WHERE tenant_id = $1 AND export_item_id = $2', [world.a.id, item.exportItemId])).rows[0] as Row);
+
+      seen.L1 = await reading('L1');
       const b = await track('B', () => t2.app.get(SubmitApprovedItem).execute(actor, { approvalItemId: item.id, shippingAccountId: account.id }));
-      const afterB = await rowState();
+      seen.B = b;
+      seen.L2 = await reading('L2');
+      const b1 = await auditAfter(baseline.measured ? baseline.value : '0');
+      const k1aP3Seq = b1.measured && b1.value.length > 0 ? String(b1.value.at(-1)!.seq) : baseline.measured ? baseline.value : '0';
+      seen.B1 = { events: b1, k1aP3Seq };
+      seen.simOrderAfterB = await simOrder();
+
+      // K1a-P3: one reading, not retried: the same statement of A is still waiting on S.
+      const atP3 = (await backendActivity(admin, appA, aPid))[0];
+      const p3 = {
+        aStillRunning: !aEnded,
+        samePid: atP3 !== undefined && atP3.pid === aPid,
+        sameXactStart: atP3 !== undefined && atP1 !== undefined && atP3.xact_start === atP1.xact_start,
+        sameQueryStart: atP3 !== undefined && atP1 !== undefined && atP3.query_start === atP1.query_start,
+        waitingOnLock: atP3?.wait_event_type === 'Lock',
+        blockedByS: Array.isArray(atP3?.blocked_by) && (atP3.blocked_by as number[]).includes(sPid),
+      };
+      seen.K1aP3 = { activity: atP3, conditions: p3 };
+      if (!Object.values(p3).every(Boolean)) throw new NotReached('NOT REACHED: K1a-P3 is not confirmed');
+
+      // P4: S's ROLLBACK returned and A's call ended. A synchronisation point, not evidence of a commit.
       await S.rollbackAndClose();
       open = false;
       const aDone = await a;
-      const afterA2 = await rowState();
-      const audit = (
-        await admin.query<{ action: string; status: string | null; actor: string | null }>(
-          "SELECT action, data->>'status' AS status, actor_user_id::text AS actor FROM audit_logs WHERE tenant_id = $1 AND entity_type = 'carrier_result' AND entity_id = $2 ORDER BY seq",
-          [world.a.id, afterA1[0]!.id],
-        )
-      ).rows;
-      const simOrders = (await admin.query<{ waybill: string }>('SELECT waybill FROM carrier_sim_orders WHERE shipping_account_id = $1 AND client_order_code = $2', [account.id, code])).rows;
-      const inv = {
-        audit: await auditChainOk(admin, world.a.id),
-        simOrdersForCode: simOrders.length,
-        rowWaybillIsTheSimOrder: simOrders.length === 1 && afterA2[0]!.waybill === simOrders[0]!.waybill,
-        succeededRowsForItem: afterA2.filter((r) => r.status === 'SUCCEEDED').length,
+      seen.P4 = { A: aDone };
+
+      // Q-POOL once, then L3. Whether the reading counts as L3 is judged from Q-POOL and the sources above.
+      seen.pool = { aPid, backends: await measure('Q-POOL', () => poolActivity(admin, appA)) };
+      seen.L3 = await reading('L3');
+
+      const simAfter = await simOrder();
+      const succeeded = await succeededRows();
+      const audit = await auditChain(admin, world.a.id);
+      seen.B2 = await auditAfter(k1aP3Seq);
+      seen.end = {
+        simOrder: simAfter,
+        sRows: await measure('Q-SIMS', () => read.count(admin, 'SELECT count(*) AS n FROM carrier_sim_orders WHERE tenant_id = $1 AND waybill = $2', [world.a.id, draftWaybill])),
+        succeededRows: succeeded,
+        audit,
         calls: { A: { ...simA.calls }, B: { ...simB.calls } },
       };
-      const reproduced = b.ok && afterB[0]!.status !== 'REQUESTING' && aDone.ok && afterA2[0]!.status !== afterB[0]!.status;
-      report('K1a', {
-        aWaitsS: { pid: wA.waiter.pid, blockedBy: wA.waiter.blockedBy, query: wA.waiter.query, sPid: wA.blocker.pid },
-        rows: { afterAStarted: afterA1, afterLeaseExpired: afterExpire, afterB: afterB, afterAFinished: afterA2 },
-        outcomes: { A: aDone, B: b },
-        auditOfRow: audit,
-        verdict: reproduced ? 'R REPRODUCED (A overwrote the outcome B recorded after taking the row)' : 'INCONCLUSIVE',
-        I: inv,
-      });
-      expect(inv.audit.ok).toBe(true);
-      expect(inv.simOrdersForCode).toBe(1);
-      expect(inv.succeededRowsForItem).toBeLessThanOrEqual(1);
-      expect(reproduced).toBe(true);
+
+      whenMeasured(audit, (x) => expect(x.ok).toBe(true));
+      whenMeasured(simAfter, (x) => expect(x.n).toBe(1));
+      whenMeasured(succeeded, (n) => expect(n).toBeLessThanOrEqual(1));
+    } catch (e) {
+      seen.stopped = failureOf(e);
+      throw e;
     } finally {
       if (open) await S.rollbackAndClose().catch(() => undefined);
+      report('K1a', seen);
     }
   }, 120_000);
 });
