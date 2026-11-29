@@ -81,9 +81,11 @@ describe('K6 deadlock reproduction (R) and invariants (I)', () => {
     const cRow = rows.find((r) => r.platform_comment_id === c.platformCommentId)!;
     expect(cRow.parse_status).toBe('NEEDS_REVIEW');
     const reviewId = (await admin.query<{ id: string }>("SELECT id FROM review_queue_items WHERE comment_id = $1 AND status = 'OPEN' AND kind = 'COMMENT_PARSE'", [cRow.id])).rows[0]!.id;
+    const orderIds = (await admin.query<{ id: string }>('SELECT id FROM orders WHERE tenant_id = $1 AND livestream_id = $2 ORDER BY id', [t.world.a.id, live])).rows.map((o) => o.id);
     const state = async (label: string) => ({
       audit: await auditChain(admin, t.world.a.id),
       stock: await measure(label, () => stock(admin, t.world.a.id, p.variantId)),
+      items: await measure('Q-ITEMS', () => read.items(admin, t.world.a.id, orderIds)), // the orders of the live
       comments: await measure('Q-COMMENTS', () => read.comments(admin, t.world.a.id, [d.platformCommentId, c.platformCommentId])),
       review: await measure('Q-REVIEW', () => read.review(admin, t.world.a.id, cRow.id)), // T2 marker, with the line of C
       // T2 marker and invariant: the order line of C. T1 writes no row, so it has no marker.
@@ -100,7 +102,7 @@ describe('K6 deadlock reproduction (R) and invariants (I)', () => {
     });
     const after = await state('I-STOCK after');
     const stockConserved = conserved(before.stock, after.stock);
-    report('K6b', { ...r, ids: { commentD: dId, commentC: cRow.id, reviewId, variantId: p.variantId }, markers: { T1: null, T2: 'linesOfC and review' }, before, after, stockConserved });
+    report('K6b', { ...r, ids: { commentD: dId, commentC: cRow.id, reviewId, variantId: p.variantId, orders: orderIds }, markers: { T1: null, T2: 'linesOfC and review' }, before, after, stockConserved });
     whenMeasured(after.audit, (a) => expect(a.ok).toBe(true));
     whenMeasured(stockConserved, (ok) => expect(ok).toBe(true));
     whenMeasured(after.linesOfC, (n) => expect(n).toBeLessThanOrEqual(1));

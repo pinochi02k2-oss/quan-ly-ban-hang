@@ -94,6 +94,7 @@ describe('K4 deadlock reproduction (R) and invariants (I)', () => {
     const a1 = `TEST-a1-${randomUUID().slice(0, 6)}`;
     const a2 = `TEST-a2-${randomUUID().slice(0, 6)}`;
     await importNow(live, [comment(a1, 'K41'), comment(a2, 'K41')]);
+    const orderA = await draftOf(live, a1);
     const orderB = await draftOf(live, a2);
     const vB = await version(orderB);
     const batch = [comment(a1, 'K41'), comment(a2, 'K41')];
@@ -102,8 +103,8 @@ describe('K4 deadlock reproduction (R) and invariants (I)', () => {
       stock: await stockOf(label, x.variantId),
       comments: await comments(batch), // T1 marker
       itemsPerNewComment: await itemsPerComment(batch),
-      items: await items([orderB]),
-      orderB: await orders([orderB]), // T2 marker: its note
+      items: await items([orderA, orderB]),
+      orders: await orders([orderA, orderB]), // T2 marker: the note of B
     });
     const before = await state('I-STOCK before');
     const r = await runCycle(admin, tag, {
@@ -114,7 +115,7 @@ describe('K4 deadlock reproduction (R) and invariants (I)', () => {
     });
     const after = await state('I-STOCK after');
     const stockConserved = conserved(before.stock, after.stock);
-    record('K4a', r, { ids: { orderB, comments: batch.map((c) => c.platformCommentId) }, markers: { T1: 'comments', T2: 'orderB.notes = TEST K4a' }, before, after, stockConserved });
+    record('K4a', r, { ids: { orderA, orderB, comments: batch.map((c) => c.platformCommentId) }, markers: { T1: 'comments', T2: 'orders: notes of orderB = TEST K4a' }, before, after, stockConserved });
     whenMeasured(after.audit, (a) => expect(a.ok).toBe(true));
     whenMeasured(stockConserved, (ok) => expect(ok).toBe(true));
     atMostOneLine(after.itemsPerNewComment);
@@ -151,11 +152,13 @@ describe('K4 deadlock reproduction (R) and invariants (I)', () => {
       otherComments = other;
       secondTx = () => t2.app.get(ImportComments).execute(ownerAuth, live2, other);
     }
+    const drafts = [await draftOf(live, a1), await draftOf(live, a2)];
     const state = async (label: string) => ({
       audit: await audit(),
       stock: await stockOf(label, v.variantId),
       comments: await comments(batch), // T1 marker
       itemsPerNewComment: await itemsPerComment(batch),
+      draftItems: await items(drafts),
       items: await items([lockOrder]), // T2 marker of K4b1: a line of V on order C
       order: await orders([lockOrder]),
       otherComments: variantB2 ? await comments(otherComments) : null, // T2 marker of K4b2
@@ -170,7 +173,7 @@ describe('K4 deadlock reproduction (R) and invariants (I)', () => {
     const after = await state('I-STOCK after');
     const stockConserved = conserved(before.stock, after.stock);
     record(scenario, r, {
-      ids: { lockOrder, variantV: v.variantId, comments: batch.map((c) => c.platformCommentId), otherComments: otherComments.map((c) => c.platformCommentId) },
+      ids: { lockOrder, drafts, variantV: v.variantId, comments: batch.map((c) => c.platformCommentId), otherComments: otherComments.map((c) => c.platformCommentId) },
       markers: { T1: 'comments', T2: variantB2 ? 'otherComments' : 'items: a line of variantV' },
       before,
       after,
