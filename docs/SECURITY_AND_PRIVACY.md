@@ -49,7 +49,7 @@ TLS 1.2+ everywhere. HSTS on the web app. Secure cookies (httpOnly, Secure, Same
 ### 3.4 Application security
 - **Input:** Zod at every boundary. Output encoding is React's default. CSP with nonces.
 - **Uploads:** MIME sniffing, size limits, extension allow-list, malware-scan hook.
-- **Secrets:** a secret manager in staging/production; `.env` only locally, with generated values (git-ignored). CI secret scanning (gitleaks) and a pre-commit hook.
+- **Secrets:** a secret manager in staging/production; `.env` only locally, with generated values (git-ignored). CI secret scanning (gitleaks). Target: a pre-commit hook (not set up). One exception: `.gitleaks.toml` allowlists a `generic-api-key` false positive (a test-generated `randomUUID()` idempotency key in the Phase 11 K5 log, commit `ebbdca4`); commit, path and match must all hold. It is attached to the rule because 8.24.3 ignores `condition` on the global `[allowlist]`.
 - **Dependencies:** `npm audit` gate (high severity), Renovate, SBOM (software bill of materials) generation in CI.
 - **Logging:** structured logs with PII redaction (phone, address, email, tokens). The redaction itself is tested.
 

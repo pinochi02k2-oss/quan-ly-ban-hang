@@ -24,7 +24,7 @@ Phase 5 was **accepted by the founder on 2026-11-27** ([PHASE_5_REPORT.md](docs/
 
 ## Where tests run
 - **GitHub Actions CI** (ubuntu, Node 24, PostgreSQL 16, Redis 7) is the authoritative test runner. It runs:
-  - gitleaks, npm audit, type-aware lint, dependency-cruiser, typecheck;
+  - gitleaks (8.24.3, the default of the pinned `gitleaks-action`; repository config `.gitleaks.toml`), npm audit, type-aware lint, dependency-cruiser, typecheck;
   - OpenAPI and web-types drift checks;
   - vitest (api + web);
   - web build;
@@ -59,18 +59,24 @@ The three 2026-11-30 rows above ran the **first revision** of `0039` and of `fun
 | 2026-11-30 | local (Windows 11, Node v24.22.3, temporary databases), PostgreSQL **19.0** (`embedded-postgres` 19.0.0-beta.20) and **16.16** (`@embedded-postgres/windows-x64` 16.16.0-beta.19 from `.local/pg16/`, via `LSC_EMBEDDED_PG_BIN_DIR`) | `ebbdca4` + uncommitted changes | `function-privileges.test.ts` alone, same on both: without `0039` ❌ **3 passed, 11 failed** (expected); with `0039` ✅ **14/14** |
 | 2026-11-30 | same, PostgreSQL 19.0 | same | `npm run ci`: api ❌ **402 passed, 2 failed, 6 skipped** (the two `outbox.test.ts` tests); web ✅ 6/6; the steps before the tests passed. `db:verify-migrations` ✅ 39/39 |
 | 2026-11-30 | same, PostgreSQL 16.16 | same | `npm run ci` ✅ **all steps**: lint, arch (0 violations), typecheck, `openapi:check`, api **404 passed, 0 failed, 6 skipped**, web 6/6. `db:verify-migrations` ✅ 39/39 |
+| 2026-11-30 | local (Windows 11, temporary databases; Node v24.22.3 read on the machine afterwards, not recorded in the run logs), PostgreSQL 19.0 and 16.16 (**INFERRED** from the embedded package and the environment setting; the run logs do not print the version) | `3e2c3c4` + uncommitted changes (later `40e5a1d`, `7d55bfc`) | `npm run test -w @lsc/api` (16.16 selected with `LSC_EMBEDDED_PG_BIN_DIR`): api ✅ 405 passed, 0 failed, 6 skipped: twice on 19.0, once on 16.16. Skip reason **INFERRED**, not verified: `TEST_REDIS_URL` not set |
+| 2026-11-30 | CI #118 | `7d55bfc` | ❌ verify failed at Secret scan: `generic-api-key`, `k5.log` line 64, commit `ebbdca4`; no test ran |
+| 2026-11-30 | CI #119 (ubuntu, Node 24, PostgreSQL 16, Redis 7) | `197f266` | ✅ 4/4 jobs: verify (api 411/411, web 6/6), e2e, load (5/5), mutation. Secret scan covered 1 commit only |
 
-### Migration `0039` applied to the long-lived dev database (2026-11-30, founder-approved; no tests or CI run)
+### Migration `0039` applied to the long-lived dev database (2026-11-30, founder-approved; no tests or CI run as part of this operation)
+"No tests or CI run" describes only the application to the long-lived dev database. CI #119 later applied `0039` in its `e2e` job, to that job's own database.
+
 - **Target:** `lsc_dev`, PostgreSQL 19.0, port 54329, cluster `.local/pgdata`. Before: 38 migrations, `0039` never applied (neither revision), `pg_default_acl` empty.
 - **Backup (retained, git-ignored, contains dev data, taken before `0039`):** cold physical copy of the whole cluster, `.local/backups/pgdata-pre-0039-20261130-160605`, with `.manifest.tsv` beside it. 1855 files matched the original by size and SHA-256 (manifest SHA-256 `ff3c00f522b357df74cc97d0decfcb972f80156a741d8298c93fe34a3287489d`); a copy of the backup started, held 38 migrations and had all 93 tables read. No `pg_dump` is available on the machine.
 - **Apply:** `npm run db:migrate`, exit 0, only `0039` (SHA-256 `321bd600e54fb17517bcb5a9504c5aaf4a630c4eca6b2735a42249b603ceb116`, as in `a23f055`). The runner also re-ran `ALTER ROLE lsc_app` (approved): attributes unchanged, login with the existing credentials verified before and after.
 - **Read-only catalog check afterwards, all passed:** 39 migrations; functions executable by PUBLIC 30 → **0**; by `lsc_app` 45 → **19** (exactly the allowlist, each granted directly); only the 30 listed functions changed; table and column grants, policies, triggers, roles, memberships and `pg_default_acl` unchanged. The server was stopped cleanly. The application was not run against this database.
 
 ## Known technical debt / open risks
-- `outbox.test.ts` is intermittent in a full local run (2026-11-30): "two concurrent relays…" and "failing events are retried…" fail together in some runs; the file passes alone. Cause not investigated.
-- Migration `0039` (function EXECUTE privileges): run locally on PostgreSQL 19.0 and 16.16; not run in GitHub CI. The 6 skipped tests were not run.
+- `outbox.test.ts` was intermittent, most likely because it shared the run's database while `outbox_claim()` takes any tenant's events. Since `40e5a1d` it uses its own database (confirmed from the source and test setup; the CI log does not show it). No failure in 3 local full runs; in CI #119 its 3 tests ran and passed. The cause is a hypothesis from source inspection, not the result of an instrumented reproduction.
+- Migration `0039`: run locally on PostgreSQL 19.0 and 16.16. In CI #119 the `Migrate` step of the `e2e` job logged it as applied (PostgreSQL 16 per `ci.yml`); the `verify` job log prints no migration line. `db:verify-migrations` is not part of CI.
 - New functions are still executable by PUBLIC by default; each migration must revoke it (`function-privileges.test.ts` detects an omission). Changing the global default is not approved.
 - A persistent database that applied the first revision of `0039` would not re-apply the file and could retain the global default revoke. The long-lived dev database never applied that revision; it applied the corrected revision on 2026-11-30. Other persistent databases have not been checked.
+- Secret scanning: on a push, the pinned action scans only that push: `--log-opts=-1` (the latest commit) when it has one commit, as in CI #119, and `--no-merges --first-parent <first>^..<last>` when it has several, as in CI #118 (9 commits). `ebbdca4` was outside CI #119's scan, so the `.gitleaks.toml` exception has not been exercised in GitHub Actions. Verified locally with Gitleaks 8.24.3 (131 commits at `7d55bfc`). CI does not set `GITLEAKS_VERSION`. A pull-request scan may cover only the first 30 commits (read from the action source and the GitHub API default; not tested).
 - OpenTelemetry export not verified (no collector yet).
 - Web session refresh not implemented (re-login after 15 min).
 - Web UI is Vietnamese only.

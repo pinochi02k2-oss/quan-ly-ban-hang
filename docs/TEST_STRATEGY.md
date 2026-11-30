@@ -32,8 +32,9 @@ APR-01 … APR-10 📝 [P7/P8]. Carrier calls are counted by a spy adapter that 
 | XT-01 | Generated cross-tenant suite over every route (resource → 404, no leaks, no B-state change) | ✅ 2026-11-27 |
 | XT-02 | Negative control: an injected RLS bypass and an undeclared route are detected | ✅ 2026-11-27 |
 | RLS-01..10 | Role attributes, table classification, zero rows without context, WITH CHECK, secret columns, composite FKs, transaction-local context | ✅ 2026-11-27 |
-| RLS-11 | Function privileges (`function-privileges.test.ts`): schema `public` holds exactly the inventoried function signatures; PUBLIC executes none; `lsc_app` executes exactly the listed ones by direct grant, nothing through membership or ownership, no grant option; negative control: a function created without a REVOKE is detected | ✅ local 2026-11-30 (PostgreSQL 19.0 and 16.16); CI not run |
-| RLS-12 | `lsc_app` cannot meter usage or read a plan limit for another tenant, by calling `usage_record` / `plan_limit` or by attaching a `SECURITY DEFINER` trigger function to a temporary table; each refusal is "permission denied for function" on that function | ✅ local 2026-11-30 (PostgreSQL 19.0 and 16.16); CI not run |
+| RLS-11 | Function privileges (`function-privileges.test.ts`): schema `public` holds exactly the inventoried function signatures; PUBLIC executes none; `lsc_app` executes exactly the listed ones by direct grant, nothing through membership or ownership, no grant option; negative control: a function created without a REVOKE is detected | ✅ local 2026-11-30 (PostgreSQL 19.0 and 16.16); CI #119 2026-11-30: the log shows `function-privileges.test.ts` passing with 14 tests; the mapping to RLS-11 is from the source, not printed in the log |
+| RLS-12 | `lsc_app` cannot meter usage or read a plan limit for another tenant, by calling `usage_record` / `plan_limit` or by attaching a `SECURITY DEFINER` trigger function to a temporary table; each refusal is "permission denied for function" on that function | ✅ local 2026-11-30 (PostgreSQL 19.0 and 16.16); CI #119 2026-11-30: the log shows `function-privileges.test.ts` passing with 14 tests; the mapping to RLS-12 is from the source, not printed in the log |
+| RLS-13 | Schema `public`: `lsc_app` has USAGE and not CREATE; PUBLIC has no CREATE | ✅ local 2026-11-30 (PostgreSQL 19.0 and 16.16); CI #119 2026-11-30: the log shows `rls.test.ts` passing with 12 tests; the mapping of RLS-13 to its `schema public:` test is from the source, not printed in the log |
 | OPS-01 | Operator without an assignment → 404 for that shop | ✅ CI #4 2026-11-27 |
 | OPS-02 | Revoked authorization → refused on the next request | ✅ CI #4 2026-11-27 |
 | OPS-03 | Expired authorization → refused | ✅ CI #4 2026-11-27 |
@@ -52,7 +53,7 @@ Also executed in Phase 5 (all ✅ CI #4): OPS-09 (assignment rules), OPS-10 (ope
 | ID | Test | Status |
 |---|---|---|
 | AUD-01..07 | Chain, gap-free under concurrency, forged fields ignored, append-only (app and superuser), tamper (edit, delete) detection | ✅ 2026-11-27 |
-| OBX-01..03 | Rollback discards; exactly-once with concurrent relays in the right tenant context; retry → dead letter | ✅ 2026-11-27 |
+| OBX-01..03 | Rollback discards; exactly-once with concurrent relays in the right tenant context; retry → dead letter | ✅ 2026-11-27; CI #119 2026-11-30: the log shows `outbox.test.ts` passing with 3 tests (mapping to OBX-01..03 from the source). Own database since 2026-11-30: confirmed from the source and test setup, not shown by the log |
 | ANC-01 (10.7) | Audit head anchored once per change; write-once store (same anchor = no-op, another hash refused, read-only files); per shop; verify endpoint reports the anchors | P10 (10.7) |
 | ANC-02 (10.7) | A consistent rewrite (edit + every later hash recomputed by a superuser) passes `audit_verify_chain` but fails against the anchor | P10 (10.7) |
 | ANC-03 (10.7) | A cut tail passes the recomputation, but the anchored event is missing | P10 (10.7) |
