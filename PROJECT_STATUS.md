@@ -60,11 +60,17 @@ The three 2026-11-30 rows above ran the **first revision** of `0039` and of `fun
 | 2026-11-30 | same, PostgreSQL 19.0 | same | `npm run ci`: api ❌ **402 passed, 2 failed, 6 skipped** (the two `outbox.test.ts` tests); web ✅ 6/6; the steps before the tests passed. `db:verify-migrations` ✅ 39/39 |
 | 2026-11-30 | same, PostgreSQL 16.16 | same | `npm run ci` ✅ **all steps**: lint, arch (0 violations), typecheck, `openapi:check`, api **404 passed, 0 failed, 6 skipped**, web 6/6. `db:verify-migrations` ✅ 39/39 |
 
+### Migration `0039` applied to the long-lived dev database (2026-11-30, founder-approved; no tests or CI run)
+- **Target:** `lsc_dev`, PostgreSQL 19.0, port 54329, cluster `.local/pgdata`. Before: 38 migrations, `0039` never applied (neither revision), `pg_default_acl` empty.
+- **Backup (retained, git-ignored, contains dev data, taken before `0039`):** cold physical copy of the whole cluster, `.local/backups/pgdata-pre-0039-20261130-160605`, with `.manifest.tsv` beside it. 1855 files matched the original by size and SHA-256 (manifest SHA-256 `ff3c00f522b357df74cc97d0decfcb972f80156a741d8298c93fe34a3287489d`); a copy of the backup started, held 38 migrations and had all 93 tables read. No `pg_dump` is available on the machine.
+- **Apply:** `npm run db:migrate`, exit 0, only `0039` (SHA-256 `321bd600e54fb17517bcb5a9504c5aaf4a630c4eca6b2735a42249b603ceb116`, as in `a23f055`). The runner also re-ran `ALTER ROLE lsc_app` (approved): attributes unchanged, login with the existing credentials verified before and after.
+- **Read-only catalog check afterwards, all passed:** 39 migrations; functions executable by PUBLIC 30 → **0**; by `lsc_app` 45 → **19** (exactly the allowlist, each granted directly); only the 30 listed functions changed; table and column grants, policies, triggers, roles, memberships and `pg_default_acl` unchanged. The server was stopped cleanly. The application was not run against this database.
+
 ## Known technical debt / open risks
 - `outbox.test.ts` is intermittent in a full local run (2026-11-30): "two concurrent relays…" and "failing events are retried…" fail together in some runs; the file passes alone. Cause not investigated.
 - Migration `0039` (function EXECUTE privileges): run locally on PostgreSQL 19.0 and 16.16; not run in GitHub CI. The 6 skipped tests were not run.
 - New functions are still executable by PUBLIC by default; each migration must revoke it (`function-privileges.test.ts` detects an omission). Changing the global default is not approved.
-- A persistent database that applied the first revision of `0039` would not re-apply the file and would keep the global default revoke. Not checked.
+- A persistent database that applied the first revision of `0039` would not re-apply the file and could retain the global default revoke. The long-lived dev database never applied that revision; it applied the corrected revision on 2026-11-30. Other persistent databases have not been checked.
 - OpenTelemetry export not verified (no collector yet).
 - Web session refresh not implemented (re-login after 15 min).
 - Web UI is Vietnamese only.
