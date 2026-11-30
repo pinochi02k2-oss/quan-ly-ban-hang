@@ -1,0 +1,1 @@
+k6b2 exit=0 |  Tests 1 passed (1) | log sha256 0fb3bbcab3c16d85276ac75026c161bb01f0d0d12c5689765bf92264411fb3b9

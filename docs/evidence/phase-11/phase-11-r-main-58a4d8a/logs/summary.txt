@@ -1,0 +1,4 @@
+k1a exit=0 |  Tests 1 passed (1) | log sha256 e1b9062fe698133daf33607bef104b502beb9f07ad5e47cb8ad42076dd95ce56
+k4 exit=0 |  Tests 5 passed (5) | log sha256 bfd9edc3729ae54a7aef9125d5a0c72be43b5ab9614d846270abbb6708e16d23
+k5 exit=0 |  Tests 2 passed (2) | log sha256 6ea1950cf1b1d199948c6fe6b0a1a310fd9df3d8cb2cb4e5fff28dead475a180
+k6 exit=0 |  Tests 3 passed (3) | log sha256 5b69ab9ad76e050942b19da37d0497ca7ccc40c1ab142ca7a28749b939d7b64f
