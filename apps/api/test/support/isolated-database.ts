@@ -1,7 +1,8 @@
 import { randomBytes } from 'node:crypto';
 import pg from 'pg';
 import { inject } from 'vitest';
-import { loadAdminUnits, migrate } from '@lsc/db';
+import { loadAdminUnits } from '@lsc/db';
+import { migrateWithRunLock } from './migrate-with-lock';
 
 export interface IsolatedDatabase {
   adminUrl: string;
@@ -40,7 +41,7 @@ export async function createIsolatedDatabase(label: string): Promise<IsolatedDat
 
   await onSharedDatabase(`CREATE DATABASE ${name}`);
   try {
-    await migrate(adminUrl, { appPassword: decodeURIComponent(new URL(appUrl).password) });
+    await migrateWithRunLock(adminUrl, { appPassword: decodeURIComponent(new URL(appUrl).password) });
     await loadAdminUnits(adminUrl);
   } catch (err) {
     await drop().catch(() => {}); // the setup error is the one to report

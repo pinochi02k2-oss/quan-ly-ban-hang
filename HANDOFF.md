@@ -1,0 +1,45 @@
+# HANDOFF — LSC (2026-11-30)
+
+Multi-tenant livestream commerce platform for Vietnamese sellers. Not deployed; every external integration is a simulator. Details: `PROJECT_STATUS.md`, rules: `CLAUDE.md`.
+
+## Tech stack
+- Node ≥ 24, TypeScript strict, npm workspaces: `apps/api`, `apps/web`, `packages/db`
+- API: NestJS 12, Zod, `pg`, BullMQ/Redis, pino, OpenTelemetry
+- Database: PostgreSQL with RLS; CI uses 16, local embedded default is 19.0
+- Web: Next.js 16, React 19 (Vietnamese UI)
+- Tests/CI: Vitest 5, Playwright, Stryker, GitHub Actions, gitleaks
+
+## Done (Phases 5–10 Part A accepted)
+- Tenancy, RBAC, 2FA, hash-chained audit, outbox
+- Catalog, customers, orders, stock, payment ledger, reconciliation, VietQR
+- Livestream comments, parser, review queue
+- Excel export, approval gate, shipping (simulator only), COD remittance
+- AI proposals, messaging, risk, follow-ups, dashboard, plans
+- Envelope encryption, data privacy, load/recovery/restore tests
+
+## Recently fixed
+Committed (CI #119 green at `197f266`):
+- `0039`: PUBLIC could execute database functions
+- Flaky outbox tests: own database
+- Gitleaks false positive: narrow allowlist
+
+`16ba255` (docs) is committed, **not pushed**.
+
+**Uncommitted:**
+- `0040`: temporary tables or types could bypass database guards (approval, COD, redaction, audit hash, RLS session functions). Fixed with `public.`, `search_path` and a qualified cast
+- `temp-shadowing.test.ts`, `support/migrate-with-lock.ts`, `isolated-database.ts`, `TEST_STRATEGY.md`, `PROJECT_STATUS.md`
+- On PostgreSQL 16.16: API 470 passed, 6 skipped (Redis), web 6/6; lint, arch, typecheck, `openapi:check` pass. CI, PostgreSQL 19 and `db:verify-migrations` not run.
+
+Note: the shadowing test fails on non-16 servers; set `LSC_EMBEDDED_PG_BIN_DIR` locally. Leave `apps/web/next-env.d.ts` unstaged.
+
+## Next (each needs founder approval)
+1. Independent review of the current `0040`; commit, push, check CI
+2. Apply migration `0040` to the dev database (pending separate Founder approval).
+3. Decide remaining hardening: `REVOKE TEMPORARY`, app queries on pooled connections, `platform_*` functions, a catalog guard for `search_path`, empty `deployment_environment`, default function privileges
+4. Phase 11 (ADR-016 still Proposed)
+5. Phase 10 Part B: hosting, pen test, staging, counsel
+6. Phase 8.7: real carrier sandbox
+7. Merge phase branches into `main`
+
+## Commands
+`npm install` · `npm run db:local` · `npm run db:migrate` · `npm run db:seed` · `npm run dev` · `npm run ci`
