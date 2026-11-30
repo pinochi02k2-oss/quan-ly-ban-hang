@@ -1,6 +1,6 @@
 # Project Status
 
-_Last updated: 2026-11-29_
+_Last updated: 2026-11-30_
 
 ## Current gate
 **Directive Phase 6 — Core commerce: accepted by the founder on 2026-11-27** ([PHASE_6_REPORT.md](docs/phase-6/PHASE_6_REPORT.md)), with the reported deviations and ORD-02 moved to the Phase 7 gate. Branch `phase-6/core-commerce` (from `phase-5/foundation`); neither is merged into `main` yet (founder to merge via a GitHub pull request).
@@ -48,8 +48,23 @@ Phase 5 was **accepted by the founder on 2026-11-27** ([PHASE_5_REPORT.md](docs/
 | 2026-11-27 | CI #5 / #6 | `12fd597` / `e0ff871` | ❌ e2e (test-harness bugs, see report §2); verify ✅ |
 | 2026-11-27 | CI #7 | `8ad1126` | ✅ **all gates**: 96 api + 2 web unit tests, web build, **E2E 3/3** (Chromium) |
 | 2026-11-29 | local (Windows 11, Node v24.22.3, vitest 5.1.2, embedded PostgreSQL from `embedded-postgres` 19.0.0-beta.20, temporary database) | `653e367` + uncommitted changes (QR-02 raised from 1,000 to 10,000 runs) | ✅ **11/11 (1 file: `reconciliation.test.ts` only)**, QR-02 10,000 runs. No other test, typecheck, lint or CI was run. Command, from `apps/api`: `node ../../node_modules/vitest/vitest.mjs run test/reconciliation.test.ts --reporter=verbose` |
+| 2026-11-30 | local (Windows 11, Node v24.22.3, embedded PostgreSQL from `embedded-postgres` 19.0.0-beta.20, temporary databases) | `ebbdca4` + uncommitted changes | Function privileges (RLS-11/12). `function-privileges.test.ts` without migration `0039`: ❌ **0/12** (expected: PUBLIC executed 30 functions; usage was forged for another tenant through a temporary table). With `0039`: ✅ **12/12** |
+| 2026-11-30 | same | same | With `0039`. `npm run ci`: lint, arch (0 violations), typecheck, `openapi:check` OK; api ❌ **400 passed, 2 failed, 6 skipped** (`outbox.test.ts`, see open risks); web ✅ 6/6. `db:verify-migrations` ✅ 39/39. api vitest rerun twice: ❌ 400/2/6, then ✅ **402 passed, 0 failed, 6 skipped** |
+| 2026-11-30 | same | same | api vitest without the new test file: with `0039` ❌ 388/2/6 (1 run); without `0039` ✅ 390/0/6, ❌ 388/2/6, ✅ 390/0/6. The two outbox failures happen without this change |
+
+The three 2026-11-30 rows above ran the **first revision** of `0039` and of `function-privileges.test.ts` (global default-privilege revoke, `REVOKE ... ON ALL FUNCTIONS`, 12 tests). Both files were revised later the same day (30 listed signatures, no default-privilege change). Results of the revised versions:
+
+| Date | Where | Commit | Result |
+|---|---|---|---|
+| 2026-11-30 | local (Windows 11, Node v24.22.3, temporary databases), PostgreSQL **19.0** (`embedded-postgres` 19.0.0-beta.20) and **16.16** (`@embedded-postgres/windows-x64` 16.16.0-beta.19 from `.local/pg16/`, via `LSC_EMBEDDED_PG_BIN_DIR`) | `ebbdca4` + uncommitted changes | `function-privileges.test.ts` alone, same on both: without `0039` ❌ **3 passed, 11 failed** (expected); with `0039` ✅ **14/14** |
+| 2026-11-30 | same, PostgreSQL 19.0 | same | `npm run ci`: api ❌ **402 passed, 2 failed, 6 skipped** (the two `outbox.test.ts` tests); web ✅ 6/6; the steps before the tests passed. `db:verify-migrations` ✅ 39/39 |
+| 2026-11-30 | same, PostgreSQL 16.16 | same | `npm run ci` ✅ **all steps**: lint, arch (0 violations), typecheck, `openapi:check`, api **404 passed, 0 failed, 6 skipped**, web 6/6. `db:verify-migrations` ✅ 39/39 |
 
 ## Known technical debt / open risks
+- `outbox.test.ts` is intermittent in a full local run (2026-11-30): "two concurrent relays…" and "failing events are retried…" fail together in some runs; the file passes alone. Cause not investigated.
+- Migration `0039` (function EXECUTE privileges): run locally on PostgreSQL 19.0 and 16.16; not run in GitHub CI. The 6 skipped tests were not run.
+- New functions are still executable by PUBLIC by default; each migration must revoke it (`function-privileges.test.ts` detects an omission). Changing the global default is not approved.
+- A persistent database that applied the first revision of `0039` would not re-apply the file and would keep the global default revoke. Not checked.
 - OpenTelemetry export not verified (no collector yet).
 - Web session refresh not implemented (re-login after 15 min).
 - Web UI is Vietnamese only.

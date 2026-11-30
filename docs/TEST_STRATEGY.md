@@ -32,6 +32,8 @@ APR-01 … APR-10 📝 [P7/P8]. Carrier calls are counted by a spy adapter that 
 | XT-01 | Generated cross-tenant suite over every route (resource → 404, no leaks, no B-state change) | ✅ 2026-11-27 |
 | XT-02 | Negative control: an injected RLS bypass and an undeclared route are detected | ✅ 2026-11-27 |
 | RLS-01..10 | Role attributes, table classification, zero rows without context, WITH CHECK, secret columns, composite FKs, transaction-local context | ✅ 2026-11-27 |
+| RLS-11 | Function privileges (`function-privileges.test.ts`): schema `public` holds exactly the inventoried function signatures; PUBLIC executes none; `lsc_app` executes exactly the listed ones by direct grant, nothing through membership or ownership, no grant option; negative control: a function created without a REVOKE is detected | ✅ local 2026-11-30 (PostgreSQL 19.0 and 16.16); CI not run |
+| RLS-12 | `lsc_app` cannot meter usage or read a plan limit for another tenant, by calling `usage_record` / `plan_limit` or by attaching a `SECURITY DEFINER` trigger function to a temporary table; each refusal is "permission denied for function" on that function | ✅ local 2026-11-30 (PostgreSQL 19.0 and 16.16); CI not run |
 | OPS-01 | Operator without an assignment → 404 for that shop | ✅ CI #4 2026-11-27 |
 | OPS-02 | Revoked authorization → refused on the next request | ✅ CI #4 2026-11-27 |
 | OPS-03 | Expired authorization → refused | ✅ CI #4 2026-11-27 |

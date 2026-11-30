@@ -30,7 +30,8 @@ Version 1.0 · 2026-11-27 · Directive §4, §15 · **Not legal advice: professi
 ### 3.2 Tenant isolation
 - RLS on every tenant table. The runtime role `lsc_app` is NOSUPERUSER and NOBYPASSRLS and owns nothing.
 - The context is transaction-local and comes only from the signed token or the validated operator selection.
-- CI suites: generated cross-tenant (with negative control), RLS classification, operator scoping (OPS-*).
+- Function EXECUTE (`0039`): PUBLIC executes no function in `public`. `lsc_app` executes only the functions listed in `apps/api/test/function-privileges.test.ts`, each granted directly; it is a member of no role and owns no function. `0039` does not change default privileges, so every migration that creates a function must revoke EXECUTE from PUBLIC and grant `lsc_app` only what it calls (including a function called by a `SECURITY INVOKER` trigger). `SECURITY DEFINER` trigger functions are never granted. Some granted `SECURITY DEFINER` functions are cross-tenant on purpose: the `outbox_*` functions, `auth_find_user_by_email`, `auth_find_membership`, `auth_rotate_refresh_token`, `webhook_resolve_social_account`, and `auth_operator_access`, which takes user and tenant ids from the caller (ADR-005). The `IN SCHEMA` default-privilege revoke in `0005` has no effect.
+- CI suites: generated cross-tenant (with negative control), RLS classification, function privileges (RLS-11/12), operator scoping (OPS-*).
 
 ### 3.3 Data protection
 | Data | At rest | Access |
