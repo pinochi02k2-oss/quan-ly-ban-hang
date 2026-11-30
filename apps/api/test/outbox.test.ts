@@ -1,20 +1,21 @@
-import type pg from 'pg';
+import pg from 'pg';
 import { z } from 'zod';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { PgOutbox } from '../src/modules/outbox/infrastructure/pg-outbox';
 import { InlineDispatcher, OutboxRelay, type OutboxHandler } from '../src/modules/outbox/infrastructure/outbox-relay';
 import { Db } from '../src/shared/infrastructure/db/db';
 import { queryOne } from '../src/shared/infrastructure/db/sql';
-import { adminPool, testConfig } from './support/harness';
+import { testConfig } from './support/harness';
+import { createIsolatedDatabase, type IsolatedDatabase } from './support/isolated-database';
 import { createWorld, type World } from './support/world';
 
+// outbox_claim() takes events of any tenant and topic, so this file has a database no other file writes to.
 describe('transactional outbox', () => {
+  let isolated: IsolatedDatabase | undefined;
   let admin: pg.Pool;
   let db: Db;
   let world: World;
   const outbox = new PgOutbox();
-  // Other test files enqueue this topic; acknowledge it so their rows don't interfere.
-  const passthrough: Record<string, OutboxHandler> = { 'membership.roles_changed': () => Promise.resolve() };
 
   const statusOf = async (ids: string[]) =>
     (await admin.query<{ id: string; status: string; attempts: number }>('SELECT id, status, attempts FROM outbox_events WHERE id = ANY($1)', [ids])).rows;
@@ -23,13 +24,21 @@ describe('transactional outbox', () => {
   };
 
   beforeAll(async () => {
-    admin = adminPool();
-    db = new Db(testConfig());
+    isolated = await createIsolatedDatabase('outbox');
+    admin = new pg.Pool({ connectionString: isolated.adminUrl, max: 4 });
+    db = new Db({ ...testConfig(), DATABASE_URL: isolated.appUrl });
     world = await createWorld(admin, 'obx');
   });
   afterAll(async () => {
-    await db?.onModuleDestroy();
-    await admin?.end();
+    try {
+      await db?.onModuleDestroy();
+    } finally {
+      try {
+        await admin?.end();
+      } finally {
+        await isolated?.drop();
+      }
+    }
   });
 
   it('an outbox row is discarded when the domain transaction rolls back', async () => {
@@ -56,7 +65,7 @@ describe('transactional outbox', () => {
       if (ctx?.t !== event.tenantId) throw new Error('wrong tenant context');
       seen.push(event.id);
     };
-    const mk = () => new OutboxRelay(db, new InlineDispatcher(db, { ...passthrough, 'test.deliver': handler }), { batchSize: 4 });
+    const mk = () => new OutboxRelay(db, new InlineDispatcher(db, { 'test.deliver': handler }), { batchSize: 4 });
     await Promise.all([drain(mk()), drain(mk())]);
 
     const ours = seen.filter((id) => ids.includes(id));
@@ -69,7 +78,7 @@ describe('transactional outbox', () => {
     const id = await db.inTenant({ tenantId: world.a.id }, (tx) => outbox.enqueue(tx, world.a.id, 'test.fail', {}));
     const relay = new OutboxRelay(
       db,
-      new InlineDispatcher(db, { ...passthrough, 'test.fail': () => Promise.reject(new Error('carrier down')) }, { maxAttempts: 2, backoffSeconds: 0 }),
+      new InlineDispatcher(db, { 'test.fail': () => Promise.reject(new Error('carrier down')) }, { maxAttempts: 2, backoffSeconds: 0 }),
     );
     await relay.runOnce();
     expect(await statusOf([id])).toEqual([{ id, status: 'pending', attempts: 1 }]);
