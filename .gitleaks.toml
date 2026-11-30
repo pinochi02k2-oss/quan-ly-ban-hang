@@ -1,0 +1,20 @@
+[extend]
+useDefault = true
+
+# Gitleaks 8.24.3 ignores `condition` on the global [allowlist], so the exception is attached to one rule.
+[[rules]]
+id = "generic-api-key"
+
+[[rules.allowlists]]
+description = "Allow only the synthetic randomUUID idempotencyKey in the accepted K5 evidence commit"
+condition = "AND"
+commits = [
+  "ebbdca47c22362ca6064129fbef06c0d08bbe7f7"
+]
+paths = [
+  '''^docs/evidence/phase-11/phase-11-r-main-58a4d8a/logs/k5\.log$'''
+]
+regexTarget = "match"
+regexes = [
+  '''^idempotencyKey"\s*:\s*"[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}"$'''
+]
