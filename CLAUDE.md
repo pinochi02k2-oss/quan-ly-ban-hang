@@ -13,6 +13,10 @@ LSC: a multi-tenant livestream commerce operating platform (SaaS + Central Manag
 - Never make silent architectural changes. A change needs an ADR in `docs/ARCHITECTURE_DECISION_RECORDS/`.
 - Never deploy, connect real customer/payment/social/carrier accounts, or commit or push without explicit permission.
 
+## Handoff file
+- Each time a major feature is completed or an important bug is fixed, proactively ask the founder whether to update `HANDOFF.md`. Ask in Vietnamese.
+- Do not create or edit `HANDOFF.md` until the founder says yes.
+
 ## Commands
 ```sh
 npm install

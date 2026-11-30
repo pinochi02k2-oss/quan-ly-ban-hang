@@ -66,6 +66,20 @@ describe('database row-level security', () => {
     expect(owned.rowCount).toBe(0);
   });
 
+  it('schema public: the runtime role may use it but not create in it, and PUBLIC may not create in it', async () => {
+    const runtime = await admin.query(
+      "SELECT has_schema_privilege('lsc_app', 'public', 'USAGE') AS usage, has_schema_privilege('lsc_app', 'public', 'CREATE') AS \"create\"",
+    );
+    expect(runtime.rows[0]).toEqual({ usage: true, create: false });
+    // PUBLIC is not a role: its entry in the schema ACL has grantee 0. A NULL ACL means the built-in default.
+    const everyone = await admin.query(
+      `SELECT EXISTS (SELECT 1 FROM aclexplode(coalesce(n.nspacl, acldefault('n', n.nspowner))) a
+                       WHERE a.grantee = 0 AND a.privilege_type = 'CREATE') AS "create"
+         FROM pg_namespace n WHERE n.nspname = 'public'`,
+    );
+    expect(everyone.rows).toEqual([{ create: false }]);
+  });
+
   it('every non-global table is tenant-scoped with RLS enabled and an lsc_app policy', async () => {
     expect(tenantTables.length).toBeGreaterThanOrEqual(7);
     for (const t of tenantTables) {
