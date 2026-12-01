@@ -1,0 +1,181 @@
+# Docker runner probe (ADR-018 D9.1, Proposed). It answers one question: can a real runner host the disposable
+# PostgreSQL server that the planned harness needs? It changes nothing in ci.yml, checks out no code, uses no
+# secret, uploads nothing and reaches no persistent database. Read the job log for the result.
+name: docker-probe
+
+on:
+  push:
+    branches: ['phase-*/**']
+    # Runs only when this file changes, not on later pushes.
+    paths: ['.github/workflows/docker-probe.yml']
+
+permissions: {}
+
+jobs:
+  probe:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    defaults:
+      run:
+        shell: bash
+    env:
+      # Pinned by digest. A pull failure fails the probe; there is no fallback to a floating tag.
+      IMAGE: postgres:16.16-alpine@sha256:f2f98726820d0342055351c6e9d36e705f5bfffb3dd53ff556325114b08afb6d
+    steps:
+      - name: Record runner facts (names only, never values; does not fail the probe)
+        run: |
+          echo "runner image: ${ImageOS:-unknown} ${ImageVersion:-unknown}"
+          echo "PG* and DOCKER_* variable names set by the runner:"
+          compgen -e | grep -E '^(PG|DOCKER_)' || echo "(none)"
+          echo "docker context: $(docker context show || echo unknown)"
+          echo "NONCE=$(openssl rand -hex 8)" >> "$GITHUB_ENV"
+
+      - name: Probe the disposable PostgreSQL server
+        run: |
+          set -euo pipefail
+          fail() { echo "FAIL: $*"; exit 1; }
+          pass() { echo "PASS: $*"; }
+          [ -n "${NONCE:-}" ] || fail "no run nonce"
+
+          name="lsc-probe-$NONCE"
+          label="lsc.probe=$NONCE"
+          cleanup() { docker rm -f "$name" >/dev/null 2>&1 || true; }
+          trap cleanup EXIT
+
+          echo "--- 1. Docker daemon"
+          docker version
+          pass "1 client and server answer"
+
+          echo "--- 2. Pull by digest"
+          docker pull "$IMAGE"
+          digests="$(docker image inspect "$IMAGE" --format '{{json .RepoDigests}}')"
+          echo "RepoDigests: $digests"
+          grep -qF "${IMAGE##*@}" <<<"$digests" || fail "2 the pulled image does not carry the pinned digest"
+          pass "2 pinned digest"
+
+          echo "--- 3. Image configuration"
+          pgdata="$(docker image inspect "$IMAGE" --format '{{range .Config.Env}}{{println .}}{{end}}' | sed -n 's/^PGDATA=//p')"
+          echo "PGDATA: $pgdata"
+          # Assigned before echo: a failing command inside echo "$(...)" would go unnoticed.
+          declared_volumes="$(docker image inspect "$IMAGE" --format '{{json .Config.Volumes}}')"
+          echo "declared volumes: $declared_volumes"
+          [ -n "$pgdata" ] || fail "3 the image declares no PGDATA"
+          pass "3 PGDATA known"
+
+          volumes_before="$(docker volume ls -q | sort)"
+          # Kept for the last step, which compares again even when this one fails.
+          printf '%s\n' "$volumes_before" > "$RUNNER_TEMP/lsc-volumes-before"
+
+          echo "--- 4. Create the container"
+          POSTGRES_PASSWORD="$(openssl rand -hex 24)"
+          echo "::add-mask::$POSTGRES_PASSWORD"
+          export POSTGRES_PASSWORD
+          # -e NAME without a value passes the variable through, so the password is not on the command line.
+          cid="$(docker run -d --rm --name "$name" --label "$label" --tmpfs "$pgdata:rw" \
+            -p 127.0.0.1::5432 -e POSTGRES_PASSWORD "$IMAGE")"
+          [ "$(docker inspect -f '{{.Id}}' "$name")" = "$cid" ] || fail "4 id differs from the create output"
+          [ "$(docker inspect -f '{{index .Config.Labels "lsc.probe"}}' "$cid")" = "$NONCE" ] || fail "4 label nonce differs"
+          host_ip="$(docker inspect -f '{{(index (index .NetworkSettings.Ports "5432/tcp") 0).HostIp}}' "$cid")"
+          port="$(docker inspect -f '{{(index (index .NetworkSettings.Ports "5432/tcp") 0).HostPort}}' "$cid")"
+          [ "$host_ip" = "127.0.0.1" ] || fail "4 port bound to $host_ip"
+          pass "4 container id, label and loopback-only port"
+
+          echo "--- 5. tmpfs, no volume or bind mount"
+          tmpfs_config="$(docker inspect -f '{{json .HostConfig.Tmpfs}}' "$cid")"
+          echo "HostConfig.Tmpfs: $tmpfs_config"
+          mounts="$(docker inspect -f '{{json .Mounts}}' "$cid")"
+          echo "Mounts: $mounts"
+          [ "$(docker inspect -f '{{len .Mounts}}' "$cid")" = "0" ] || fail "5 the container has a volume or bind mount"
+          docker exec "$cid" awk -v p="$pgdata" '$2 == p && $3 == "tmpfs" { found = 1 } END { exit !found }' /proc/mounts \
+            || fail "5 PGDATA is not a tmpfs inside the container"
+          # Assigned first: set -e does not see a failing command inside [ ], and two empty lists would match.
+          volumes_now="$(docker volume ls -q | sort)"
+          [ "$volumes_now" = "$volumes_before" ] || fail "5 a volume was created"
+          pass "5 tmpfs at PGDATA only"
+
+          echo "--- 6. Server identity"
+          # TCP, because the image's temporary start-up server listens on the socket only.
+          ready=0
+          for _ in $(seq 1 60); do
+            if docker exec "$cid" pg_isready -q -h 127.0.0.1 -U postgres; then ready=1; break; fi
+            sleep 1
+          done
+          if [ "$ready" != "1" ]; then docker logs "$cid" || true; fail "6 the server did not become ready"; fi
+          q() { docker exec "$cid" psql -U postgres -d "$1" -v ON_ERROR_STOP=1 -Atc "$2"; }
+          version="$(q postgres 'SHOW server_version_num')"
+          data_directory="$(q postgres 'SHOW data_directory')"
+          system_identifier="$(q postgres 'SELECT system_identifier FROM pg_control_system()')"
+          echo "server_version_num=$version data_directory=$data_directory system_identifier=$system_identifier"
+          [ "$version" = "160016" ] || fail "6 not PostgreSQL 16.16"
+          [ "$data_directory" = "$pgdata" ] || fail "6 data_directory is not PGDATA"
+          [ -n "$system_identifier" ] || fail "6 no system identifier"
+          pass "6 version, data directory and system identifier"
+
+          echo "--- 7. Password login over TCP from the host network"
+          # A second throwaway container, so nothing on the runner itself is relied on.
+          seen="$(PGPASSWORD="$POSTGRES_PASSWORD" docker run --rm --label "$label" --network host --tmpfs "$pgdata:rw" \
+            -e PGPASSWORD "$IMAGE" psql -h 127.0.0.1 -p "$port" -U postgres -d postgres -v ON_ERROR_STOP=1 \
+            -Atc 'SELECT system_identifier FROM pg_control_system()')"
+          [ "$seen" = "$system_identifier" ] || fail "7 reached another server"
+          # Negative control: without it, a server that trusts every connection would also pass.
+          if refused="$(PGPASSWORD="wrong-$NONCE" docker run --rm --label "$label" --network host --tmpfs "$pgdata:rw" \
+            -e PGPASSWORD "$IMAGE" psql -w -h 127.0.0.1 -p "$port" -U postgres -d postgres -Atc 'SELECT 1' 2>&1)"; then
+            fail "7 a wrong password was accepted"
+          fi
+          echo "$refused"
+          grep -qF 'password authentication failed' <<<"$refused" || fail "7 the wrong password failed for another reason"
+          pass "7 TCP login reaches the same server and a wrong password is refused"
+
+          echo "--- 8. pg_dump and pg_restore inside the container"
+          q postgres 'CREATE DATABASE probe_src'
+          q postgres 'CREATE DATABASE probe_dst'
+          q probe_src 'CREATE TABLE probe (n int); INSERT INTO probe VALUES (1), (2), (3)'
+          docker exec "$cid" sh -c 'set -o pipefail; pg_dump -U postgres -Fc probe_src | pg_restore -U postgres -d probe_dst --exit-on-error'
+          [ "$(q probe_dst 'SELECT sum(n) FROM probe')" = "6" ] || fail "8 restored rows differ"
+          pass "8 dump and restore"
+
+          echo "--- 9. Cleanup"
+          docker rm -f "$cid" >/dev/null
+          left="$(docker ps -aq --filter "label=$label")"
+          [ -z "$left" ] || fail "9 a container of this run remains"
+          volumes_now="$(docker volume ls -q | sort)"
+          [ "$volumes_now" = "$volumes_before" ] || fail "9 a volume of this run remains"
+          pass "9 nothing left behind"
+
+      - name: Confirm no container or new volume of this run remains
+        if: always()
+        run: |
+          set -euo pipefail
+          # Fails closed: whatever cannot be confirmed fails the step. A failure of the container check only
+          # sets the status, so the volume check below is still attempted.
+          status=0
+          if [ -z "${NONCE:-}" ]; then
+            echo "FAIL: no run nonce"
+            status=1
+          elif ! left="$(docker ps -aq --filter "label=lsc.probe=$NONCE")"; then
+            echo "FAIL: docker ps failed, containers not confirmed"
+            status=1
+          elif [ -n "$left" ]; then
+            echo "FAIL: containers remain: $left"
+            docker rm -f $left || true
+            status=1
+          else
+            echo "PASS: no container remains"
+          fi
+          before_file="$RUNNER_TEMP/lsc-volumes-before"
+          if [ ! -f "$before_file" ]; then
+            echo "FAIL: no volume baseline"
+            status=1
+          elif ! volumes_before="$(cat "$before_file")"; then
+            echo "FAIL: the volume baseline cannot be read"
+            status=1
+          elif ! volumes_now="$(docker volume ls -q | sort)"; then
+            echo "FAIL: docker volume ls failed, volumes not confirmed"
+            status=1
+          elif [ "$volumes_now" = "$volumes_before" ]; then
+            echo "PASS: same volumes as before"
+          else
+            echo "FAIL: the volume list changed"
+            status=1
+          fi
+          exit "$status"
