@@ -1,0 +1,201 @@
+# ADR-018 — Held migrations, application role provisioning and disposable test databases
+
+**Status:** Proposed · 2026-12-01. Design record of the Phase 10 design freeze review. Not accepted by the founder. **Nothing in this ADR is implemented**, and it does not approve Phase 1 implementation, Phase 11, or the application of migration `0040` to any persistent database.
+
+## How to read this record
+| Part | Meaning |
+|---|---|
+| Decision | Design inputs the founder fixed in the P2 design directives. They are recorded here; the ADR as a whole is still Proposed |
+| Proposals | Engineering proposals the founder has **not** decided |
+| Open questions | Matters that need a further founder decision |
+| Consequences | Effects, findings G1–G7, technical limits and remaining risks |
+| Verification | What was read, what is **not verified**, and what must be tested later |
+
+## Context
+- `migrate()` applies every pending migration. Each file has its own transaction, there is no lock, and role handling runs before any check.
+- Migration `0040_function_relation_qualification.sql` (SHA-256 `018630dd0a9a6159ff86647fdb9542c1e6cb5cda8a87b8a61e085eef5672dd98`) is **held**: not approved for any persistent database. It is the last of 40 files. Independent human review is deferred, neither completed nor waived. H1 remains HIGH / Open.
+- `db:migrate:status` reports pending files; it does not stop an unwanted apply.
+- Tests can use an external server through `TEST_DATABASE_ADMIN_URL`. CI uses `postgres:16-alpine` service containers; the local embedded default is PostgreSQL 19.0.
+- The runner creates `lsc_app` without `NOINHERIT`.
+
+## Decision
+
+### D1. Migration guard
+1. A held-migration registry is enforced inside `migrate()`.
+2. By default, a pending held migration makes the run fail closed **before any write**.
+3. A held migration is never skipped, and every later migration is blocked while it is held. Tests and development therefore run at schema 0039, except the end-to-end run of D8.2, which applies `0040` to its own disposable database.
+4. `--stop-before-held` applies only the files before the held one. It is chosen explicitly and is never a fallback. The harness may pass it in code, only for a disposable database that the harness created. It must print:
+   > Only migrations before the held migration were applied. The held migration was neither applied nor approved. This does not certify that the database is safe to run the application.
+5. Approval is never derived from `.env`, an environment variable, `CI`, `NODE_ENV` or an interactive prompt. Raw SQL or a test harness must not be used to make an exception for the real `0040`.
+6. The runner hashes the exact bytes it executes, read once. It rejects a BOM, invalid UTF-8, duplicate sequence numbers, unknown or missing files, history anomalies and hash mismatches.
+7. A target fingerprint (host, port, system identifier, database OID, database name) identifies the target and detects a stale authorization. It is not authentication and not evidence of founder approval.
+8. The guard is **not** a security boundary against a person who uses `psql`, a restore or edited code.
+
+### D2. Transaction and connection semantics
+1. One transaction per run, in this intended order: `BEGIN` → `SET LOCAL search_path` → `pg_try_advisory_xact_lock` → reject a standby → read-only checks → read and hash the files once → plan → writes if the plan is valid → lock check → `COMMIT`.
+2. The advisory lock only coordinates runners that use the same mechanism. Losing the connection or the lock stops the run.
+3. Only direct PostgreSQL connections are supported. No pooler or proxy; no claim that a backend PID check detects every pooler.
+4. A connection lost before `COMMIT` is sent means not committed. A connection lost after `COMMIT` is sent and before the reply is `OUTCOME_UNKNOWN`: no retry; the operator checks with `db:migrate:status`.
+
+### D3. Application role
+1. Provisioning moves to `db:provision-role`. `migrate()` only checks the policy; it does not create, alter or repair roles. Provisioning is serialized across databases through the maintenance database `postgres`.
+2. `lsc_app` is `NOINHERIT` and a member of no role. The founder's wording for the reverse direction is: no **runtime** role may be a member of `lsc_app` (see O2).
+3. An existing role with `INHERIT` or an unexpected membership is rejected. Attributes are changed only with an explicit `--repair-attributes`. Memberships are never removed automatically, and other roles are not altered.
+4. The only membership exception is the grant PostgreSQL 16 makes to the provisioner when it creates the role: `ADMIN TRUE`, `SET FALSE`, `INHERIT FALSE`, for the right provisioner, with an audit record. If its origin cannot be shown, provisioning is refused. This grant carries strong administrative power and belongs in the threat model.
+5. `COMMENT ON ROLE` is lookup metadata only. It is not audit evidence.
+
+### D4. Audit protocol for the membership exception
+**Not implemented and not tested.**
+1. Write an intent record to the audit store before the transaction.
+2. In one transaction, create the role, read the membership and check `ADMIN TRUE`, `SET FALSE`, `INHERIT FALSE`.
+3. Write a pre-commit record to the audit store; if that write fails, roll back.
+4. `COMMIT`.
+5. Write a committed record.
+6. A connection lost around `COMMIT` gives `OUTCOME_UNKNOWN`; no retry.
+7. Provisioning and `migrate()` accept the membership only if the audit store is reachable, holds a matching record, and the current catalog matches completely.
+8. A missing or wrong record fails closed.
+9. Until a real immutable audit store exists, a persistent database that has the exception membership is rejected.
+10. No additional role, privilege or `SECURITY DEFINER` function.
+
+### D5. PostgreSQL for tests, and the disposable harness
+1. Tests use PostgreSQL 16 only. No fallback to 19, no beta packages, no PGDG apt packages, no system-wide installation. The PostgreSQL 19 server of `lsc_dev` is not touched.
+2. Windows: the official EDB PostgreSQL 16.16 x64 zip, SHA-256 verified against an official source, extracted under `.local/pg16/`. For local API and database tests at schema 0039 only. The existing npm beta package there must not be used. This decision does not yet permit the download.
+3. Linux CI: Docker only, with the image pinned by digest.
+4. The harness creates and destroys the server itself; a server counts as disposable only when the same process created it and destroys it. `TEST_DATABASE_ADMIN_URL` is refused before any connection. With the Docker provider, the harness accepts only a container it created in that run. If a validation fails, or Docker or the image digest is not available to that provider, there is no fallback to an external server or service container.
+5. **Docker provider only** (the Windows server of D5.2 is not a container): before use, the harness checks the container id returned by its own create command, a per-run label nonce, the system identifier, `PGDATA`, `data_directory` and the tmpfs mount, with no unintended volume or bind mount.
+6. `db:verify-migrations` uses a disposable PostgreSQL 16.16, stops before `0040`, never uses 19 or a persistent database, and logs the server version and the last applied migration. It verifies schema 0039, not `0040`.
+
+### D6. CLI test exception and environment allowlist
+1. `DATABASE_ADMIN_URL` may be passed only to individually listed CLI tests.
+2. The URL is built by the harness, never taken from the user's environment. A helper verifies the server identity before it spawns.
+3. The child receives an allowlisted environment, and the variable only when the case needs it. `DATABASE_URL`, `TEST_DATABASE_ADMIN_URL`, `TEST_*`, `PG*` and `NODE_OPTIONS` are not passed. The exception does not extend to any other process.
+
+### D7. Shadowing evidence at source level
+1. `temp-shadowing.test.ts` becomes a source-level test of `0040` and pins its SHA-256.
+2. Exactly ten functions have `SET search_path`, with relations qualified as required:
+   - eight rewritten: `forbid_simulated_in_production`, `payment_transactions_refund_cap`, `carrier_batch_results_guard`, `approval_decisions_guard`, `service_authorizations_check_scopes`, `followup_attempts_only_while_active`, `audit_events_chain`, `audit_verify_chain`;
+   - two altered: `audit_event_hash`, `redaction_once`.
+3. `app_current_tenant` and `app_current_user` deliberately have no `SET search_path`; their casts are qualified (`::pg_catalog.uuid`).
+4. This replaces 65 runtime tests and is **not** equivalent to them. No fixture copy of `0040` and no bypass for a test or verify entry point.
+
+### D8. Backup tests and end-to-end tests
+1. `backup.load` receives the container identity from the harness (Vitest `provide`/`inject`), not from the environment. `PG_TOOLS_CONTAINER` is removed. The nonce and system identifier are checked before every `docker exec` that can write.
+2. `scripts/e2e-disposable.ts` is the only importer of `real-hold.ts` and the only permitted way to apply the real `0040`: only on a new container the script created in that run, and only with `--apply-held <name> --sha256 <hex>`. Both must match the held file exactly. Without it the script fails; it does not switch to stop-before. No test, verify entry point or other script may import `real-hold.ts`. The script cannot authenticate the founder or tell CI from a manual run.
+3. Playwright end-to-end tests run only on CI (Linux, Docker). There is no local Windows launcher.
+4. The handshake file is create-new-only, and a missing or invalid handshake fails before the web server starts. The database marker is checked before `main.js` or `worker.js` is loaded and before any database write, including by the global setup and the specs. Child environments are allowlisted and do not receive `DATABASE_*`, `PG*`, `TEST_*` or `NODE_OPTIONS`.
+5. A repository-wide source test checks for unauthorized paths that could authorize a held migration, including any import of `real-hold.ts` other than the one in D8.2.
+
+### D9. CI probe, conversion and gates
+1. A Docker probe job runs on a real runner **first**. It leaves the existing jobs unchanged, reads logs only, reaches no persistent database, and its push needs founder approval.
+2. Only after the probe passes are the Docker provider, `backup.load`, the end-to-end script, the Playwright isolation and the conversion of `verify`, `load` and `e2e` done, together, in an approved commit group. The sub-steps 1a–1c of the design discussion (1a: shadowing test, held registry, role provisioning; 1b: PostgreSQL 16 and the harness; 1c: runner and status) are not pushed on their own before `ci.yml` is converted, because the current CI could fail. The probe of D9.1 is its own earlier push.
+3. The CI YAML holds no database URL for those jobs, and a source test keeps `DATABASE_*` from returning to it. Each job installs, builds and creates its own disposable database; nothing is shared between jobs.
+4. Phase 1 includes at least: the migration guard and the transaction design with its implementation; the role policy; `db:migrate:status`; `--stop-before-held`; the source-level shadowing test; the PostgreSQL 16 test environment; the Docker provider; `backup.load`; `scripts/e2e-disposable.ts`, which the CI end-to-end job uses to apply `0040`, only with the pinned name and SHA-256; the minimum Playwright isolation; the conversion of `verify`, `load` and `e2e`; and the gate of D9.5. Nothing needed to make Phase 1 CI safe moves to Phase 2.
+5. Gate: the **whole API suite passes at schema 0039 on harness PostgreSQL 16**, with the number of tests run, passed, failed and skipped reported.
+6. Every push needs separate founder approval.
+
+## Proposals, not decided by the founder
+
+### Environment and harness
+- Image `postgres:16.16-alpine@sha256:f2f98726820d0342055351c6e9d36e705f5bfffb3dd53ff556325114b08afb6d` (read from the Docker Hub API; not pulled).
+- Subfolder `.local/pg16/edb-16.16-2/` and a hash manifest of the executables.
+- For the Windows provider, which has no container: check that manifest and `server_version_num = 160016` on every start.
+- Refuse `PG*`, `DOCKER_HOST`, `DOCKER_CONTEXT` and a non-default Docker context.
+- The CLI test list: `migrate-status.test.ts`, `migrate-cli.test.ts` (new), `provision-role-cli.test.ts` (new), with the helper `test/support/cli.ts`.
+- Also pin the bodies from `0002` and `0037` used by the two altered functions.
+- A separate probe workflow file; `backup.load` skips with a stated reason on Windows only and never skips on CI.
+
+### Role and audit protocol
+- Forbid **any** member of `lsc_app` other than the exception (strict reading of D3.2). Check both directions.
+- Serialize password reset through the same lock as provisioning.
+- A superuser provisioner gets no automatic grant: expect zero membership rows and no exception record.
+- Treat every target as persistent unless the harness proves that it just created it. A simulated audit store is accepted only on such a target.
+- Phase 1 only **rejects** the exception; the full protocol and reconciliation come with a real store in Phase 2.
+- Set `createrole_self_grant` to empty inside the transaction, and still count all rows. Set `synchronous_commit` on. Use no savepoint or PL/pgSQL exception block in that transaction.
+- **Minimum record:** record type (`intent`, `pre_commit`, `committed`, `reconciliation`), operation id, environment and system identifiers, hash of the previous record, time and writer identity assigned by the store, tool commit. The pre-commit record adds the full transaction id (`xid8`), the role OIDs and every related membership row (`oid`, `roleid`, `member`, `grantor`, the three options, `xmin`). No password, password hash or secret.
+- **Acceptance:** exactly one row for `roleid = lsc_app`, bootstrap superuser as grantor, no row with `lsc_app` as member or grantor, provisioner not a superuser, OIDs and `xmin` equal to the record (`xmin` = recorded `xid8` cast to `xid`), a pre-commit record **plus** a committed or reconciled record, and no contradicting record.
+- **Reconciliation:** an explicit run that only appends. An exact catalog match with `committed` (or an unavailable status) may be attested; no role and `aborted` is not committed; a mismatch is a conflict that needs a person; anything else stays unknown.
+
+### Delivery
+- Pure logic (registry, planning, policy evaluation) and the source-level test can be built first; they need a test configuration without the database global setup (G3).
+- Order: probe → verified PostgreSQL artifact → harness → runner and role → migration verification → API suite at 0039 → backup and end-to-end → CI conversion → pre-push gates → push → read the job logs → documents.
+- Phase 2 holds hardening that does not weaken Phase 1: applied-file checksums, lock and statement timeouts, automatic backup and post-checks, a CI identity, runtime shadowing tests after a decision on `0040`, and a review of libraries that load `.env` files.
+
+## Open questions
+| # | Question |
+|---|---|
+| O1 | ADR-017: an earlier directive asked to rewrite it (still Proposed); later directives keep it unchanged. D3.1 would change its decisions 1, 2 and 4 if accepted. Update it, supersede it, or leave it? |
+| O2 | D3.2: only runtime roles, or every role? Confirm the strict reading and the other items under "Role and audit protocol" |
+| O3 | May `main.ts` and `worker.ts` accept a configuration object, or may a wrapper set `process.env` in its own process before loading them? |
+| O4 | The founder decided the target fingerprint of D1.7 earlier, and that decision is not withdrawn. Does it still apply after the authorization design changed, and if so, where is it recorded (G7)? |
+| O5 | Who provides and holds write access to a real audit store, apart from the provisioner? Tied to the hosting decision |
+| O6 | When and how may the role on `lsc_dev` be repaired? Needs its own approval and a backup |
+| O7 | Approval of Phase 1 implementation, and separately of the probe push, the artifact download, test runs, commits and pushes |
+
+## Alternatives
+- **A guard in the CLI only.** Rejected: other callers of `migrate()` would bypass it (founder chose enforcement inside `migrate()`).
+- **Skip the held file and apply later ones.** Rejected by D1.3.
+- **Treat a loopback address and a clean server as proof that it is disposable.** Rejected by the founder.
+- **Keep the runtime shadowing tests with a copy of `0040`.** Rejected by D7.4.
+- **Use `COMMENT ON ROLE` as the audit record.** Rejected by D3.5: the provisioner can change or delete it.
+
+## Consequences
+
+### Behaviour
+- `db:migrate` refuses while `0040` is pending, including on `lsc_dev` and on a new local database.
+- A new database needs `db:provision-role`, then `db:migrate --stop-before-held`.
+- Windows database tests need the verified artifact; without it they fail.
+- Evidence is lower in places: `0040` blocking shadowing and upgrades with data are no longer tested at runtime; `db:verify-migrations` no longer covers PostgreSQL 19 or applies `0040`. The end-to-end job shows only that `0040` applies to a new database.
+
+### Findings G1–G7
+| # | Finding (source at `40505a8`) |
+|---|---|
+| G1 | MIG-08 starts its own embedded server (`app-role-password.test.ts`). On Linux `embedded.ts` uses the npm 19.0.0-beta.20 binaries, so by source this test runs on PostgreSQL 19 in CI, contrary to D5.1 |
+| G2 | The concurrency suite (`vitest.concurrency.config.ts`, `test/support/concurrency.ts`) shares the global setup. Earlier file maps missed it; changing the harness affects the Phase 11 evidence tooling |
+| G3 | `vitest.config.ts` applies the database global setup to every test, so a test cannot run without a database under that configuration |
+| G4 | `backup.load.ts` uses `describe.skipIf(!container)`: CI could pass without running the backup test |
+| G5 | The role is created without `NOINHERIT`, so `lsc_dev` is likely `INHERIT` (inferred; not checked). The new policy would then refuse `db:migrate` there |
+| G6 | `load-admin-units` reads `DATABASE_ADMIN_URL` and is not a listed CLI exception; the end-to-end script must call the function in process |
+| G7 | The target fingerprint (D1.7) was decided in an earlier revision and is absent from the later consolidated design |
+
+### Technical limits and remaining risks
+- **TOCTOU:** a manual `GRANT` can happen between the check and `COMMIT`; an advisory lock does not stop it.
+- **Transient grants (inferred, not tested):** the provisioner holds `ADMIN`, so it could grant itself `SET`, use `lsc_app` and revoke, leaving the current catalog as before; a catalog check would not see it. It could also change the role's password and log in.
+- **Audit store:** none exists that is immutable (the ADR-015 anchor store is simulated). Immutability prevents rewriting, not a false first record. A truncated or lost store needs an independent chain head; losing it makes every database with the exception rejected.
+- **Trust:** if the provisioner, the audit writer and the operator are one person, the protocol only guards against mistakes. A superuser or the hosting provider can forge the catalog.
+- **Hosting:** a non-superuser administrator would create the exception membership, so such a persistent database cannot be accepted until a real store exists.
+- **Clone and restore (inferred, not tested):** a physical clone or point-in-time restore is expected to keep the system identifier and `xmin`, so it could not be told apart. Dump/restore and `pg_upgrade` are expected to invalidate records. No re-attestation path is designed.
+- **Failover (inferred, not tested):** an asynchronous replica can lose a commit that was recorded as committed.
+- **Existing roles:** the protocol covers creation only; a role that already has the membership has no adoption path.
+- **Outside the guard:** `psql`, restores, old checkouts, edited code or CI files, and whoever controls the Docker daemon.
+- **Manual commands** such as `db:seed`, `keys`, `audit:anchor` and `db:reset-app-password` still write to whatever `.env` points at.
+- **Pre-push evidence:** end-to-end and backup tests need Docker, so their first proof comes after a push, which may fail.
+
+## Verification
+
+### Done
+- Source and CI configuration were read at `40505a8`. `docs.test.ts` passed 4/4 on the version of this record with SHA-256 `d26a7ade7014f8191fa2206546de53c45de4c486f5b9590d94c43d7f543c42b0`. This test checks only the ADR index, relative links, documented configuration keys and `npm run` commands; it does not confirm the architecture described here. No build, Docker, database or migration run belongs to this ADR.
+- Read from the PostgreSQL 16 documentation or `REL_16_STABLE` source, **not run** (the branch may be newer than 16.16):
+  - a (role, member) pair can have several rows with different grantors;
+  - a re-grant by the same grantor updates the row in place (same `oid`, new row version);
+  - a superuser's `GRANT` records the bootstrap superuser as grantor, so the grantor does not prove an automatic grant;
+  - a superuser creator gets no automatic grant;
+  - `createrole_self_grant` can be set by any session; when a non-superuser with `CREATEROLE` creates a role while it is non-empty, it adds a **second** membership row;
+  - `xid8` carries the epoch and `xid` wraps; freezing keeps `xmin`; `pg_xact_status` can return NULL.
+
+### Not verified
+- The API suite at schema 0039; all 40 files in one transaction; lock capacity.
+- The EDB zip, the content of its checksum file, and whether the binaries run on the development machine.
+- Docker on the CI runner, tmpfs over the image's data volume, digest pull, cleanup.
+- Whether the runner or the development machine already sets `PG*` variables.
+- Reading `pg_auth_members`, its `xmin` and `pg_control_system()` as a non-superuser.
+- That a membership row's `xmin` equals the creating transaction, and whether subtransaction ids appear there.
+- That identifiers are not reused after a server crash.
+- The two `COMMIT` outcomes, the lock through `postgres`, the Playwright wrapper, and `.env*` loading by Next.js.
+- The actual attributes and memberships of `lsc_app` on `lsc_dev`.
+- The limits marked "inferred": transient grants, physical clone, point-in-time restore, dump/restore and `pg_upgrade`.
+
+### To be done later, each only with approval
+- Guard: no write when a held file is pending; negative controls that fail on the current code; one-transaction run; both `COMMIT` outcomes.
+- Role: superuser and non-superuser provisioners; `createrole_self_grant`; `xmin` and `oid` after re-grant, revoke and freeze; an identical manual grant is rejected; a transient grant is shown to be undetected.
+- Audit: process killed at each step; store unreachable, timed out after writing, altered, deleted or truncated; clone, restore and upgrade.
+- Harness and CI: the probe; refusal of external URLs; identity checks; the API suite gate.
