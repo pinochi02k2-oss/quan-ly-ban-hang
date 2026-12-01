@@ -23,7 +23,7 @@ Committed (CI #119 green at `197f266`):
 - Flaky outbox tests: own database
 - Gitleaks false positive: narrow allowlist
 
-`16ba255` (docs), `58c70c9`, `e087aea` (docs), `580a810` (docs) and `366ef1f` are pushed. CI #121 green at `366ef1f` (2026-12-01): 4/4 jobs — verify (API 487/487, Web 6/6, secret scan: no leaks), e2e (pass), load (5/5), mutation (pass).
+`16ba255` (docs), `58c70c9`, `e087aea` (docs), `580a810` (docs), `366ef1f`, `ea4885f` (docs), `eefd1ee` (docs), `e2181c7` and `d0a9849` (docs) are pushed. CI #124 green at `d0a9849` (2026-12-01): 4/4 jobs — verify (API 493/493, Web 6/6, secret scan: no leaks), e2e (pass), load (5/5), mutation (pass).
 
 **In `58c70c9`:**
 - `0040`: temporary tables or types could bypass database guards (approval, COD, redaction, audit hash, RLS session functions). Fixed with `public.`, `search_path` and a qualified cast
@@ -50,9 +50,9 @@ Committed (CI #119 green at `197f266`):
 - Tests MIG-01..11 (6 failed before the fixes) pass locally. CI #121: API 487/487; individual MIG-08 execution on Linux not verified from job logs (logs not opened).
 - `db:verify-migrations` passes on 16.16 and 19.0 (empty database only; no upgrade or shadowing test on 19)
 
-**Uncommitted on `eefd1ee`, CI not run:** `db:migrate:status` (phase not assigned)
+**In `e2181c7`:** `db:migrate:status` (phase not assigned)
 - Read-only: prints the target (host, port, database, user, server version) and the pending migrations; applies nothing
-- MIG-12..17 pass locally (PostgreSQL 16.16); `npm run ci`: API 487 passed, 6 skipped, web 6/6. Not run against any long-lived database
+- MIG-12..17 pass locally (PostgreSQL 16.16). CI #124: API 493/493; individual execution of MIG-12..17 on Linux not verified from job logs (logs not opened). Not run against any long-lived database
 - It does not stop an unwanted apply; a guard for `db:migrate` is proposed, not approved
 
 Note: the shadowing test fails on non-16 servers; set `LSC_EMBEDDED_PG_BIN_DIR` locally. Leave `apps/web/next-env.d.ts` unstaged.
