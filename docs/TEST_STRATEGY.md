@@ -59,6 +59,13 @@ APR-01 … APR-10 📝 [P7/P8]. Carrier calls are counted by a spy adapter that 
 | MIG-26 | Rejected history: a recorded name without a file, a name recorded twice, a gap, and objects without any recorded migration | ✅ local 2026-12-01, no database |
 | MIG-34 | The plan returns the SHA-256 and the text of exactly the bytes given | ✅ local 2026-12-01, no database |
 | — | Held registry (`migration-held.test.ts`): holds exactly `0040` at its reviewed SHA-256, matching the repository file; cannot be changed at run time; imports nothing and reads no environment; the stop-before message is fixed | ✅ local 2026-12-01, no database |
+| DSP-01 | Disposable PostgreSQL, refusals before any start (`disposable-policy.test.ts`; **no provider exists yet and nothing calls these checks**): `TEST_DATABASE_ADMIN_URL`, `PG*`, `DOCKER_HOST`, `DOCKER_CONTEXT` and `LSC_EMBEDDED_PG_BIN_DIR` are refused, also when empty and in any case; the message holds names, never values | ✅ local 2026-12-01, no database |
+| DSP-02 | A platform other than Windows is refused | ✅ local 2026-12-01, no database |
+| DSP-03 | The manifest SHA-256 of the whole PostgreSQL 16.16 tree is pinned; a manifest with another hash, also one that matches a changed tree, or no manifest is refused | ✅ local 2026-12-01, no database |
+| DSP-04 | A missing, extra or changed file anywhere in the tree, or no tree, is refused | ✅ local 2026-12-01, no database |
+| DSP-05 | A junction (a directory symlink outside Windows) inside the tree, as the tree or above it (parent and further up) is refused. File symlinks and other reparse points are not tested | ✅ local 2026-12-01, no database |
+| DSP-06 | A pinned but malformed manifest is refused: paths leaving the tree, duplicates, paths differing only in case, wrong order, wrong line form | ✅ local 2026-12-01, no database |
+| DSP-07 | Environment and platform are refused before the manifest is read. A source scan finds only the imports `node:crypto`, `node:fs/promises`, `node:path` (single-quoted form) and no `process.` or `import.meta`; that the module starts nothing and connects to nothing was read from the source, not proven by a test | ✅ local 2026-12-01, no database |
 | OPS-01 | Operator without an assignment → 404 for that shop | ✅ CI #4 2026-11-27 |
 | OPS-02 | Revoked authorization → refused on the next request | ✅ CI #4 2026-11-27 |
 | OPS-03 | Expired authorization → refused | ✅ CI #4 2026-11-27 |
@@ -103,6 +110,10 @@ Also executed in Phase 5 (all ✅ CI #4): OPS-09 (assignment rules), OPS-10 (ope
 - **No protection yet:** `migrate()` does not use the planner, so `db:migrate` still applies `0040`. MIG-21, MIG-22 and MIG-27..33 of the P2 design (not kept in the repository) are not written.
 - **Lower evidence than SHD-01 / SHD-02, not equivalent:** nothing here runs `0040`. Not checked any more: that PostgreSQL accepts it, any shadowing scenario before or after it, the reused connection, the plan under RLS, and owner, ACL, `proconfig` and trigger bindings in the catalog (only that the `0040` text holds no other statement). Bodies and headers are compared as source text, and the relation check knows only relations created or renamed by earlier migrations.
 - Not run: any database test, the default Vitest configuration, the full suite, CI.
+
+**Disposable-target checks (ADR-018, Proposed; step S2a of its Phase 1), 2026-12-01.** Local, Windows 11, Node 24.22.3, no PostgreSQL process, working tree on `7d51215`, uncommitted. The new tests against a stub that refuses nothing: **36 failed**; with the checks (and one test for the pinned hash added after): the no-database configuration **94/94** (4 files). A review then found that a junction above the tree was followed: the new test **failed 1** (94 passed) before the fix, **95/95** after. On the development machine `preflight()` accepted the real tree (20416 files) in about 2 s twice, with a warm file cache; a cold cache was not measured.
+- The full manifest is not in git: `.local/pg16/edb-16.16-2/MANIFEST-FULL.sha256`. It was compared once with the bytes of every entry of the verified ZIP (20416 of each, none missing, extra or different), by a script outside the repository.
+- Not covered: files changed after the check, libraries Windows loads from elsewhere, empty directories, reparse points other than junctions (not tested), and the earlier `MANIFEST.sha256` (executables and libraries only), which is not used.
 
 ### 2.4 Audit, outbox, queues
 | ID | Test | Status |
