@@ -1,0 +1,13 @@
+import { defineConfig } from 'vitest/config';
+
+/**
+ * Tests that need no database (ADR-018 G3). No global setup, so no PostgreSQL is started or reached. Only the
+ * files listed here run; a new one is added on purpose, after checking that it opens no connection.
+ */
+export default defineConfig({
+  envDir: false,
+  test: {
+    include: ['test/migration-held.test.ts', 'test/migration-plan.test.ts', 'test/temp-shadowing.test.ts'],
+    pool: 'forks',
+  },
+});

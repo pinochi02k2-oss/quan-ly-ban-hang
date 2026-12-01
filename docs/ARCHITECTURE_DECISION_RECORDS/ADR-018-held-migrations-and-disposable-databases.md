@@ -1,11 +1,11 @@
 # ADR-018 — Held migrations, application role provisioning and disposable test databases
 
-**Status:** Proposed · 2026-12-01. Design record of the Phase 10 design freeze review. Not accepted by the founder. **Nothing in this ADR is implemented except the Docker probe of D9.1**, and it does not approve Phase 1 implementation, Phase 11, or the application of migration `0040` to any persistent database.
+**Status:** Proposed · 2026-12-01. Design record of the Phase 10 design freeze review. Not accepted by the founder. The Docker probe of D9.1 is implemented and committed. The held-migration registry, the migration planner and the source-level tests of step S1 of Phase 1 are implemented. **The planner is not integrated into `migrate()`: no runtime guard is active, and `db:migrate` is not protected by the planner.** Nothing else in this ADR is implemented, Phase 1 is not complete and its acceptance criteria are not met. This record does not approve Phase 1 implementation, Phase 11, or the application of migration `0040` to any persistent database.
 
 ## How to read this record
 | Part | Meaning |
 |---|---|
-| Decision | Design inputs the founder fixed in the P2 design directives and in the reviews of the open questions and of the Phase 1 plan on 2026-12-01. They are recorded here; the ADR as a whole is still Proposed |
+| Decision | Design inputs the founder fixed in the P2 design directives and in the reviews of the open questions and of the Phase 1 plan, and after its first step, on 2026-12-01. They are recorded here; the ADR as a whole is still Proposed |
 | Proposals | Engineering proposals the founder has **not** decided |
 | Open questions | Matters that need a further founder decision |
 | Consequences | Effects, findings G1–G7, technical limits and remaining risks |
@@ -23,12 +23,12 @@
 ### D1. Migration guard
 1. A held-migration registry is enforced inside `migrate()`.
 2. By default, a pending held migration makes the run fail closed **before any write**.
-3. A held migration is never skipped, and every later migration is blocked while it is held. Tests and development therefore run at schema 0039, except the end-to-end run of D8.2, which applies `0040` to its own disposable database.
+3. A held migration is never skipped, and every later migration is blocked while it is held. Tests and development therefore run at schema 0039, except the end-to-end run of D8.2, which applies `0040` to its own disposable database. A database that records a migration which is still held is rejected, whether or not anything is pending. The only exception is the authorized disposable run of D8.2 (2026-12-01).
 4. `--stop-before-held` applies only the files before the held one. It is chosen explicitly and is never a fallback. The harness may pass it in code, only for a disposable database that the harness created. It must print:
    > Only migrations before the held migration were applied. The held migration was neither applied nor approved. This does not certify that the database is safe to run the application.
 5. Approval is never derived from `.env`, an environment variable, `CI`, `NODE_ENV` or an interactive prompt. Raw SQL or a test harness must not be used to make an exception for the real `0040`.
-6. The runner hashes the exact bytes it executes, read once. It rejects a BOM, invalid UTF-8, duplicate sequence numbers, unknown or missing files, history anomalies and hash mismatches.
-7. A target fingerprint (host, port, system identifier, database OID, database name) identifies the target, so that targets can be recognized and compared in the runner and end-to-end logs (2026-12-01), and it detects a stale authorization. Detecting one is not authorizing: the fingerprint authorizes nothing, does not prove that a database is disposable, and is not authentication or evidence of founder approval.
+6. The runner hashes the exact bytes it executes, read once. It rejects a BOM, invalid UTF-8, duplicate sequence numbers, unknown or missing files, history anomalies and hash mismatches. Sequence numbers start at 0001 and have no gap (2026-12-01).
+7. A target fingerprint (host, port, system identifier, database OID, database name) identifies the target, so that targets can be recognized and compared in the runner and end-to-end logs (2026-12-01), and so that a stale authorization can be detected. In Phase 1 it is only printed in the logs and a person compares it; no code checks it, and `--apply-held` takes only the name and the SHA-256 of D8.2 (2026-12-01). Detecting a stale authorization is not authorizing: the fingerprint authorizes nothing, does not prove that a database is disposable, and is not authentication or evidence of founder approval.
 8. The guard is **not** a security boundary against a person who uses `psql`, a restore or edited code.
 
 ### D2. Transaction and connection semantics
