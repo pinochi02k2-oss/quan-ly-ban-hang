@@ -36,7 +36,7 @@ Committed (CI #119 green at `197f266`):
 
 **In `366ef1f`:** migration runner fixes
 - F1: the runner sets `search_path = public, pg_temp`; a schema ahead of `public` made it start over from `0001`
-- F2: `db:migrate` no longer rewrites the `lsc_app` password; use `db:reset-app-password`. Operational change, no ADR yet
+- F2: `db:migrate` no longer rewrites the `lsc_app` password; use `db:reset-app-password`. Operational change: ADR-017 (Proposed), awaiting founder acceptance
 - F13: the stale-name check of `db:verify-migrations` now works
 - Tests MIG-01..11 (6 failed before the fixes) pass locally. CI #121: API 487/487; individual MIG-08 execution on Linux not verified from job logs (logs not opened).
 - `db:verify-migrations` passes on 16.16 and 19.0 (empty database only; no upgrade or shadowing test on 19)
@@ -44,7 +44,7 @@ Committed (CI #119 green at `197f266`):
 Note: the shadowing test fails on non-16 servers; set `LSC_EMBEDDED_PG_BIN_DIR` locally. Leave `apps/web/next-env.d.ts` unstaged.
 
 ## Next (each needs founder approval)
-1. Decide on an ADR for F2
+1. Accept or change ADR-017 (Proposed)
 2. Human review of `0040`
 3. Apply migration `0040` to the dev database (pending separate Founder approval). `lsc_dev` is PostgreSQL 19; check the runner's target, `search_path` and schemas first, and take a backup
 4. Decide remaining hardening: `REVOKE TEMPORARY`, app queries on pooled connections (H1), `platform_*` functions, a catalog guard for `search_path`, empty `deployment_environment`, default function privileges

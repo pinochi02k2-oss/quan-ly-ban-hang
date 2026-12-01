@@ -20,5 +20,6 @@ An ADR records one significant decision: its context, the decision itself, the a
 | [015](ADR-015-audit-head-anchoring.md) | Audit head anchoring in a write-once store (simulated; disabled in production until hosting); verify compares chain and anchors | Accepted | 2026-11-28 |
 | [013](ADR-013-locked-followup-calls-and-db-metering.md) | Follow-up carrier calls under lock; usage metered and limits enforced by the database | Accepted | 2026-11-28 |
 | [016](ADR-016-order-confirmation-post-submission-lock.md) | Order confirmed on approval (aggregate version bumped; snapshot on a separate content version); no direct edit after carrier submission, change requests instead; one live submission per order; SoD on payment and reconciliation rejection | Proposed | 2026-11-28 |
+| [017](ADR-017-app-role-password.md) | The migration runner no longer rewrites the application role's password; rotation is a separate command | Proposed | 2026-12-01 |
 
 Template: Context → Decision → Alternatives → Consequences → Verification.
