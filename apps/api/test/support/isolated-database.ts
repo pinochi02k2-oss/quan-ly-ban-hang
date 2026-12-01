@@ -16,8 +16,8 @@ export interface IsolatedDatabase {
  * database-wide state (e.g. outbox_claim() takes any tenant's events). Built like the shared one in
  * global-setup.ts.
  *
- * Roles are cluster-wide and migrate() sets the lsc_app password, so it must be given the password of this
- * run: any other value would break the connections of every other test file.
+ * Roles are cluster-wide. migrate() leaves the password of an existing lsc_app as global-setup.ts set it, and
+ * restates the role's attributes, which is why callers still go through the run lock.
  */
 export async function createIsolatedDatabase(label: string): Promise<IsolatedDatabase> {
   const name = `lsc_test_${label}_${randomBytes(6).toString('hex')}`;

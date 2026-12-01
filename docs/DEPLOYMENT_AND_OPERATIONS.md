@@ -168,5 +168,7 @@ This needs explicit founder authorization. **None of this is done**, and all of 
 - **Setup:** see README.md.
   - Database: `npm run db:local` (Docker-free PostgreSQL) or `docker compose up -d`.
   - Other commands: `npm run db:migrate`, `db:seed`, `dev`, `worker`, `ci`.
+  - **Application role password:** `db:migrate` sets the `lsc_app` password only when it creates the role. To change it, set `APP_DB_PASSWORD` and run `npm run db:reset-app-password` (applies no migration), then update `DATABASE_URL` to match and restart the API and the worker. Roles are shared by every database of a PostgreSQL cluster.
+  - **Migration name resolution:** the runner sets `search_path = public, pg_temp` for its session. A migration file run by hand (for example with `psql`) does not get this.
 - **Path length:** the session folder path is longer than Windows' 260-character limit, so `packages/db/src/embedded.ts` copies the PostgreSQL binaries to a short temp path. Moving the repository to a short path removes this.
 - **Tests:** local vitest is blocked by Windows Application Control on this machine, so the tests run in CI.

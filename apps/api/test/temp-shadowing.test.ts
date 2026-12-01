@@ -25,7 +25,7 @@
  * and a later one that redefines one of the eight functions makes SHD-02 fail.
  *
  * The part before 0040 is applied by this file, because migrate() cannot stop at a number. It does not create
- * or alter lsc_app. migrate() does (ALTER ROLE with this run's password), and outbox.test.ts migrates its own
+ * or alter lsc_app. migrate() does (ALTER ROLE; the password stays as global-setup.ts set it), and outbox.test.ts migrates its own
  * database too, so both go through migrateWithRunLock(), which lets one migrate() run at a time.
  *
  * Every attempt runs on a new lsc_app session and is rolled back; the temp table exists before the first call of

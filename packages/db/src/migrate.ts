@@ -8,7 +8,12 @@ export const APP_ROLE = 'lsc_app';
 
 const MIGRATIONS_DIR = path.join(path.dirname(fileURLToPath(import.meta.url)), '..', 'migrations');
 
-export async function ensureAppRole(client: pg.Client, appPassword: string): Promise<void> {
+/**
+ * Creates lsc_app with the password, or restates its restrictions. An existing password is changed only with
+ * resetPassword: the API and the worker log in with their own copy (DATABASE_URL), so rewriting it on every
+ * migration could lock them out.
+ */
+export async function ensureAppRole(client: pg.Client, appPassword: string, resetPassword = false): Promise<void> {
   if (!appPassword || appPassword.length < 12) {
     throw new Error('APP_DB_PASSWORD must be at least 12 characters');
   }
@@ -17,13 +22,17 @@ export async function ensureAppRole(client: pg.Client, appPassword: string): Pro
   const attrs = 'LOGIN NOSUPERUSER NOBYPASSRLS NOCREATEDB NOCREATEROLE NOREPLICATION';
   if (exists.rowCount === 0) {
     await client.query(`CREATE ROLE ${APP_ROLE} ${attrs} PASSWORD ${pw}`);
-  } else {
+  } else if (resetPassword) {
     await client.query(`ALTER ROLE ${APP_ROLE} ${attrs} PASSWORD ${pw}`);
+  } else {
+    await client.query(`ALTER ROLE ${APP_ROLE} ${attrs}`);
   }
 }
 
 export interface MigrateOptions {
   appPassword: string;
+  /** Also change the password of an existing lsc_app. Default: leave it. */
+  resetAppPassword?: boolean;
   log?: (message: string) => void;
 }
 
@@ -33,7 +42,10 @@ export async function migrate(adminUrl: string, opts: MigrateOptions): Promise<s
   await client.connect();
   const applied: string[] = [];
   try {
-    await ensureAppRole(client, opts.appPassword);
+    // Unqualified names in the runner and in every migration mean public, whatever the connection, the role or
+    // the server would say. Otherwise a schema ahead of public gets its own empty schema_migrations.
+    await client.query('SET search_path = public, pg_temp');
+    await ensureAppRole(client, opts.appPassword, opts.resetAppPassword);
     await client.query(
       'CREATE TABLE IF NOT EXISTS schema_migrations (name text PRIMARY KEY, applied_at timestamptz NOT NULL DEFAULT now())',
     );

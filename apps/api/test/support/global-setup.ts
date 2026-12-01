@@ -47,7 +47,8 @@ export default async function setup(project: TestProject) {
   await admin.end();
 
   const adminUrl = withDatabase(serverUrl, dbName);
-  await migrate(adminUrl, { appPassword });
+  // A reused server (TEST_DATABASE_ADMIN_URL) keeps lsc_app from an earlier run: give it this run's password.
+  await migrate(adminUrl, { appPassword, resetAppPassword: true });
   await loadAdminUnits(adminUrl); // the bundled post-2025 dataset (ADDR tests)
   const appUrl = new URL(adminUrl);
   appUrl.username = 'lsc_app';
