@@ -6,7 +6,7 @@ import pg from 'pg';
 /** Least-privilege runtime role. NOSUPERUSER, NOBYPASSRLS, not the owner of any table. */
 export const APP_ROLE = 'lsc_app';
 
-const MIGRATIONS_DIR = path.join(path.dirname(fileURLToPath(import.meta.url)), '..', 'migrations');
+export const MIGRATIONS_DIR = path.join(path.dirname(fileURLToPath(import.meta.url)), '..', 'migrations');
 
 /**
  * Creates lsc_app with the password, or restates its restrictions. An existing password is changed only with

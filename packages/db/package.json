@@ -9,6 +9,7 @@
   },
   "scripts": {
     "migrate": "node --env-file-if-exists=../../.env src/cli/migrate.ts",
+    "migrate-status": "node --env-file-if-exists=../../.env src/cli/migrate-status.ts",
     "local-postgres": "node --env-file-if-exists=../../.env src/cli/local-postgres.ts",
     "typecheck": "tsc -p tsconfig.json",
     "verify-migrations": "node src/cli/verify-migrations.ts",

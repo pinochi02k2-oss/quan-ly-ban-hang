@@ -17,6 +17,7 @@
     "ci": "npm run lint && npm run arch && npm run typecheck && npm run openapi:check && npm run test",
     "db:local": "npm run local-postgres -w @lsc/db",
     "db:migrate": "npm run migrate -w @lsc/db",
+    "db:migrate:status": "npm run migrate-status -w @lsc/db",
     "db:reset-app-password": "npm run reset-app-password -w @lsc/db",
     "db:seed": "npm run seed -w @lsc/api",
     "dev": "npm run dev -w @lsc/api",

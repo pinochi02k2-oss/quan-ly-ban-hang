@@ -43,6 +43,7 @@ APR-01 … APR-10 📝 [P7/P8]. Carrier calls are counted by a spy adapter that 
 | MIG-04..07 | `ensureAppRole`, statements recorded by a stand-in client: a missing role is created with the password; an existing role keeps it and gets its restrictions again; the reset sets it; a password under 12 characters is refused before any statement | ✅ local 2026-12-01 (PostgreSQL 16.16) |
 | MIG-08 | On a server of its own: a second `migrate()` with another password leaves the old one working and restores `NOBYPASSRLS`; `resetAppPassword` changes it | ✅ local 2026-12-01 (PostgreSQL 16.16) |
 | MIG-09..11 | `db:verify-migrations` stale-name check: each old table name is reported; longer names containing one are not; the migrated schema has none | ✅ local 2026-12-01 (PostgreSQL 16.16) |
+| MIG-12..17 | `db:migrate:status`: an empty database, a migrated one and one a file behind are reported without anything being created or applied; a schema ahead of `public` and a `search_path` in the URL do not change what is read; a recorded name with no file is reported; the command prints neither the connection string nor a password | ✅ local 2026-12-01 (PostgreSQL 16.16) |
 | OPS-01 | Operator without an assignment → 404 for that shop | ✅ CI #4 2026-11-27 |
 | OPS-02 | Revoked authorization → refused on the next request | ✅ CI #4 2026-11-27 |
 | OPS-03 | Expired authorization → refused | ✅ CI #4 2026-11-27 |
@@ -79,6 +80,8 @@ Also executed in Phase 5 (all ✅ CI #4): OPS-09 (assignment rules), OPS-10 (ope
 - The other 18 functions were judged not affected through `lsc_app` from the source only; not tested. CI, PostgreSQL 19.0, `db:verify-migrations` and the concurrency tests were not run.
 
 **Migration runner and role password (MIG-01..11), 2026-12-01.** Local, Windows 11, throwaway servers only, working tree on `580a810`, uncommitted. PostgreSQL **16.16**: the new tests before the fixes **6 failed, 5 passed** (11; MIG-01..03 failed with `Migration 0002_audit_outbox_functions.sql failed`, MIG-05, MIG-08, MIG-09); after the fixes **11/11**; `npm run ci` passed once (API **481 passed, 6 skipped** for lack of Redis; web 6/6). `db:verify-migrations` passed on 16.16 and on 19.0 (40 migrations on an empty database; no upgrade path and no shadowing test on 19.0). Not run: CI, e2e, load, mutation, concurrency tests; MIG-08 has not run on Linux. `reset-app-password.ts` was exercised once by a script outside the repository, not by a repository test.
+
+**Migration status command (MIG-12..17), 2026-12-01.** Local, Windows 11, throwaway servers only, PostgreSQL **16.16**, working tree on `eefd1ee`, uncommitted. The new tests before the implementation: **6 failed** (the function and the command did not exist); after: **6/6**. `npm run ci` passed once (API **487 passed, 6 skipped** for lack of Redis; web 6/6). Not run: CI, e2e, load, mutation, concurrency tests, PostgreSQL 19.0; the command has not been run against any long-lived database.
 
 ### 2.4 Audit, outbox, queues
 | ID | Test | Status |
