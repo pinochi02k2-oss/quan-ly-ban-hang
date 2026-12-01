@@ -5,7 +5,7 @@
 ## How to read this record
 | Part | Meaning |
 |---|---|
-| Decision | Design inputs the founder fixed in the P2 design directives. They are recorded here; the ADR as a whole is still Proposed |
+| Decision | Design inputs the founder fixed in the P2 design directives and in the review of the open questions on 2026-12-01. They are recorded here; the ADR as a whole is still Proposed |
 | Proposals | Engineering proposals the founder has **not** decided |
 | Open questions | Matters that need a further founder decision |
 | Consequences | Effects, findings G1–G7, technical limits and remaining risks |
@@ -39,13 +39,15 @@
 
 ### D3. Application role
 1. Provisioning moves to `db:provision-role`. `migrate()` only checks the policy; it does not create, alter or repair roles. Provisioning is serialized across databases through the maintenance database `postgres`.
-2. `lsc_app` is `NOINHERIT` and a member of no role. The founder's wording for the reverse direction is: no **runtime** role may be a member of `lsc_app` (see O2).
+2. `lsc_app` is `NOINHERIT` and a member of no role. No role at all may be a member of `lsc_app`, except as D3.4 allows (2026-12-01; this widens the earlier wording, no **runtime** role). Both directions are checked. A check on `pg_auth_members` does not constrain a superuser, which needs no membership to act as another role.
 3. An existing role with `INHERIT` or an unexpected membership is rejected. Attributes are changed only with an explicit `--repair-attributes`. Memberships are never removed automatically, and other roles are not altered.
 4. The only membership exception is the grant PostgreSQL 16 makes to the provisioner when it creates the role: `ADMIN TRUE`, `SET FALSE`, `INHERIT FALSE`, for the right provisioner, with an audit record. If its origin cannot be shown, provisioning is refused. This grant carries strong administrative power and belongs in the threat model.
 5. `COMMENT ON ROLE` is lookup metadata only. It is not audit evidence.
+6. With a superuser provisioner there is no automatic grant: zero membership rows are expected, there is no exception and no audit record is needed (2026-12-01).
+7. Every database target is treated as persistent unless the harness proves that it just created it (2026-12-01). "Harness" means the provider of D5 that creates disposable servers, including when `scripts/e2e-disposable.ts` or `db:verify-migrations` calls it (2026-12-01).
 
 ### D4. Audit protocol for the membership exception
-**Not implemented and not tested.**
+**Not implemented and not tested.** Phase 1 only **rejects** the exception membership. The full protocol and reconciliation, including accepting the exception, belong to Phase 2 together with a real immutable store (2026-12-01). The ten points below are unchanged.
 1. Write an intent record to the audit store before the transaction.
 2. In one transaction, create the role, read the membership and check `ADMIN TRUE`, `SET FALSE`, `INHERIT FALSE`.
 3. Write a pre-commit record to the audit store; if that write fails, roll back.
@@ -105,11 +107,8 @@
 - A separate probe workflow file; `backup.load` skips with a stated reason on Windows only and never skips on CI.
 
 ### Role and audit protocol
-- Forbid **any** member of `lsc_app` other than the exception (strict reading of D3.2). Check both directions.
 - Serialize password reset through the same lock as provisioning.
-- A superuser provisioner gets no automatic grant: expect zero membership rows and no exception record.
-- Treat every target as persistent unless the harness proves that it just created it. A simulated audit store is accepted only on such a target.
-- Phase 1 only **rejects** the exception; the full protocol and reconciliation come with a real store in Phase 2.
+- In Phase 2, a simulated audit store would be accepted only on a target that the harness just created (D3.7).
 - Set `createrole_self_grant` to empty inside the transaction, and still count all rows. Set `synchronous_commit` on. Use no savepoint or PL/pgSQL exception block in that transaction.
 - **Minimum record:** record type (`intent`, `pre_commit`, `committed`, `reconciliation`), operation id, environment and system identifiers, hash of the previous record, time and writer identity assigned by the store, tool commit. The pre-commit record adds the full transaction id (`xid8`), the role OIDs and every related membership row (`oid`, `roleid`, `member`, `grantor`, the three options, `xmin`). No password, password hash or secret.
 - **Acceptance:** exactly one row for `roleid = lsc_app`, bootstrap superuser as grantor, no row with `lsc_app` as member or grantor, provisioner not a superuser, OIDs and `xmin` equal to the record (`xmin` = recorded `xid8` cast to `xid`), a pre-commit record **plus** a committed or reconciled record, and no contradicting record.
@@ -118,18 +117,19 @@
 ### Delivery
 - Pure logic (registry, planning, policy evaluation) and the source-level test can be built first; they need a test configuration without the database global setup (G3).
 - Order: probe → verified PostgreSQL artifact → harness → runner and role → migration verification → API suite at 0039 → backup and end-to-end → CI conversion → pre-push gates → push → read the job logs → documents.
-- Phase 2 holds hardening that does not weaken Phase 1: applied-file checksums, lock and statement timeouts, automatic backup and post-checks, a CI identity, runtime shadowing tests after a decision on `0040`, and a review of libraries that load `.env` files.
+- Phase 2 holds hardening that does not weaken Phase 1: applied-file checksums, lock and statement timeouts, automatic backup and post-checks, a CI identity, runtime shadowing tests after a decision on `0040`, and a review of libraries that load `.env` files. The audit protocol and reconciliation are also in Phase 2, by the decision recorded in D4.
 
 ## Open questions
 | # | Question |
 |---|---|
 | O1 | ADR-017: an earlier directive asked to rewrite it (still Proposed); later directives keep it unchanged. D3.1 would change its decisions 1, 2 and 4 if accepted. Update it, supersede it, or leave it? |
-| O2 | D3.2: only runtime roles, or every role? Confirm the strict reading and the other items under "Role and audit protocol" |
+| O2 | **Resolved 2026-12-01:** no role may be a member of `lsc_app` except as D3.4 allows (D3.2). The items still listed under "Role and audit protocol" remain undecided proposals |
 | O3 | May `main.ts` and `worker.ts` accept a configuration object, or may a wrapper set `process.env` in its own process before loading them? |
 | O4 | The founder decided the target fingerprint of D1.7 earlier, and that decision is not withdrawn. Does it still apply after the authorization design changed, and if so, where is it recorded (G7)? |
 | O5 | Who provides and holds write access to a real audit store, apart from the provisioner? Tied to the hosting decision |
 | O6 | When and how may the role on `lsc_dev` be repaired? Needs its own approval and a backup |
 | O7 | Approval of Phase 1 implementation, and separately of the probe push, the artifact download, test runs, commits and pushes |
+| O8 | Must ADR-018 be accepted before Phase 1 implementation starts? |
 
 ## Alternatives
 - **A guard in the CLI only.** Rejected: other callers of `migrate()` would bypass it (founder chose enforcement inside `migrate()`).
@@ -162,7 +162,7 @@
 - **Transient grants (inferred, not tested):** the provisioner holds `ADMIN`, so it could grant itself `SET`, use `lsc_app` and revoke, leaving the current catalog as before; a catalog check would not see it. It could also change the role's password and log in.
 - **Audit store:** none exists that is immutable (the ADR-015 anchor store is simulated). Immutability prevents rewriting, not a false first record. A truncated or lost store needs an independent chain head; losing it makes every database with the exception rejected.
 - **Trust:** if the provisioner, the audit writer and the operator are one person, the protocol only guards against mistakes. A superuser or the hosting provider can forge the catalog.
-- **Hosting:** a non-superuser administrator would create the exception membership, so such a persistent database cannot be accepted until a real store exists.
+- **Hosting:** a non-superuser administrator would create the exception membership, so such a persistent database cannot be accepted until Phase 2 implements acceptance with a real store. Until then, provisioning and `migrate()` reject it (D4).
 - **Clone and restore (inferred, not tested):** a physical clone or point-in-time restore is expected to keep the system identifier and `xmin`, so it could not be told apart. Dump/restore and `pg_upgrade` are expected to invalidate records. No re-attestation path is designed.
 - **Failover (inferred, not tested):** an asynchronous replica can lose a commit that was recorded as committed.
 - **Existing roles:** the protocol covers creation only; a role that already has the membership has no adoption path.
