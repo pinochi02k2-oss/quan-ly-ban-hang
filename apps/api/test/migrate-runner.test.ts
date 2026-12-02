@@ -8,6 +8,7 @@ import { readdir } from 'node:fs/promises';
 import { join } from 'node:path';
 import pg from 'pg';
 import { afterAll, describe, expect, inject, it } from 'vitest';
+import { HELD_MIGRATIONS } from '../../../packages/db/src/held';
 import { migrateWithRunLock } from './support/migrate-with-lock';
 
 const MIGRATIONS = join(__dirname, '../../../packages/db/migrations');
@@ -33,11 +34,15 @@ async function emptyDatabase(label: string): Promise<string> {
   return url.toString();
 }
 
-const files = async () => (await readdir(MIGRATIONS)).filter((f) => f.endsWith('.sql')).sort();
+/** The migrations a run applies: every file before the held one (ADR-018 D1; a held migration is never applied). */
+const files = async () =>
+  (await readdir(MIGRATIONS))
+    .filter((f) => f.endsWith('.sql') && !HELD_MIGRATIONS.some((held) => held.name === f))
+    .sort();
 
 /** The outcome as a value, so a failing migrate() is compared and not thrown past the assertions. */
 const run = (adminUrl: string) =>
-  migrateWithRunLock(adminUrl, { appPassword: decodeURIComponent(new URL(inject('appUrl')).password) }).then(
+  migrateWithRunLock(adminUrl, { appPassword: decodeURIComponent(new URL(inject('appUrl')).password), stopBeforeHeld: true }).then(
     (applied) => ({ applied }),
     (err: Error) => ({ error: err.message }),
   );

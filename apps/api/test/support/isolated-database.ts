@@ -41,7 +41,8 @@ export async function createIsolatedDatabase(label: string): Promise<IsolatedDat
 
   await onSharedDatabase(`CREATE DATABASE ${name}`);
   try {
-    await migrateWithRunLock(adminUrl, { appPassword: decodeURIComponent(new URL(appUrl).password) });
+    // stopBeforeHeld: up to the migration before the held one, like the shared database (ADR-018 D1).
+    await migrateWithRunLock(adminUrl, { appPassword: decodeURIComponent(new URL(appUrl).password), stopBeforeHeld: true });
     await loadAdminUnits(adminUrl);
   } catch (err) {
     await drop().catch(() => {}); // the setup error is the one to report

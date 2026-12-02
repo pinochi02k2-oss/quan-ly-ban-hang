@@ -11,6 +11,7 @@ export default defineConfig({
       'test/disposable-identity.test.ts',
       'test/disposable-policy.test.ts',
       'test/held-barrier-child.test.ts',
+      'test/leftovers.test.ts',
       'test/migrate-cli-args.test.ts',
       'test/migration-held.test.ts',
       'test/migration-hygiene.test.ts',

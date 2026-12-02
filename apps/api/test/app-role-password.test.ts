@@ -1,18 +1,12 @@
 /**
- * MIG-04..08: migrate() sets the lsc_app password only when it creates the role; changing it afterwards is a
- * separate, explicit act. MIG-04..07 record the statements through a stand-in client. MIG-08 uses its own
- * PostgreSQL server: roles are cluster-wide, so changing the password on the run's server would break the
- * connections of other test files.
+ * MIG-04..07: migrate() sets the lsc_app password only when it creates the role; changing it afterwards is a
+ * separate, explicit act. These record the statements through a stand-in client. MIG-08, which needs a PostgreSQL
+ * server of its own (roles are cluster-wide, so changing the password on the run's server would break the
+ * connections of other test files), is in app-role-password.harness.ts, on a disposable 16.16 server (S2c).
  */
-import { randomBytes } from 'node:crypto';
-import { mkdtemp, rm } from 'node:fs/promises';
-import os from 'node:os';
-import path from 'node:path';
 import pg from 'pg';
-import { afterAll, beforeAll, describe, expect, it } from 'vitest';
-import { ensureAppRole, migrate, startEmbeddedPostgres, type EmbeddedPostgresHandle } from '@lsc/db';
-
-const password = () => `test-role-${randomBytes(12).toString('hex')}`;
+import { describe, expect, it } from 'vitest';
+import { ensureAppRole } from '@lsc/db';
 
 function standIn(roleExists: boolean) {
   const statements: string[] = [];
@@ -58,65 +52,5 @@ describe('app role password', () => {
     const { client, statements } = standIn(true);
     await expect(ensureAppRole(client, 'short')).rejects.toThrow(/at least 12 characters/);
     expect(statements).toEqual([]);
-  });
-
-  describe('against a server of its own', () => {
-    let dataDir: string;
-    let server: EmbeddedPostgresHandle | undefined;
-    let adminUrl: string;
-
-    beforeAll(async () => {
-      dataDir = await mkdtemp(path.join(os.tmpdir(), 'lsc-pg-role-'));
-      server = await startEmbeddedPostgres({ dataDir });
-      await server.createDatabase('role');
-      adminUrl = server.adminUrl('role');
-    }, 120_000);
-
-    afterAll(async () => {
-      await server?.stop();
-      await rm(dataDir, { recursive: true, force: true });
-    });
-
-    /** 'ok', or the SQLSTATE of the refused login. */
-    async function login(secret: string): Promise<string> {
-      const url = new URL(adminUrl);
-      url.username = 'lsc_app';
-      url.password = secret;
-      const client = new pg.Client({ connectionString: url.toString() });
-      try {
-        await client.connect();
-      } catch (err) {
-        return (err as { code?: string }).code ?? (err as Error).message;
-      }
-      await client.end();
-      return 'ok';
-    }
-
-    async function asAdmin<T extends pg.QueryResultRow>(sql: string) {
-      const client = new pg.Client({ connectionString: adminUrl });
-      await client.connect();
-      try {
-        return (await client.query<T>(sql)).rows;
-      } finally {
-        await client.end();
-      }
-    }
-
-    it('MIG-08 migrate() leaves an existing password alone unless the reset is asked for', async () => {
-      const first = password();
-      const second = password();
-      await migrate(adminUrl, { appPassword: first });
-      expect(await login(first)).toBe('ok');
-
-      await asAdmin('ALTER ROLE lsc_app BYPASSRLS');
-      expect(await migrate(adminUrl, { appPassword: second })).toEqual([]);
-      expect(await login(first), 'the first password after a second migrate()').toBe('ok');
-      expect(await login(second), 'the second password after a second migrate()').toBe('28P01');
-      expect(await asAdmin<{ rolbypassrls: boolean }>("SELECT rolbypassrls FROM pg_roles WHERE rolname = 'lsc_app'")).toEqual([{ rolbypassrls: false }]);
-
-      await migrate(adminUrl, { appPassword: second, resetAppPassword: true });
-      expect(await login(second)).toBe('ok');
-      expect(await login(first)).toBe('28P01');
-    }, 180_000);
   });
 });
