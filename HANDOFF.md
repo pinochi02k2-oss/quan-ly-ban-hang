@@ -1,4 +1,4 @@
-# HANDOFF — LSC (2026-11-30)
+# HANDOFF — LSC (2026-12-03)
 
 Multi-tenant livestream commerce platform for Vietnamese sellers. Not deployed; every external integration is a simulator. Details: `PROJECT_STATUS.md`, rules: `CLAUDE.md`.
 
@@ -53,7 +53,30 @@ Committed (CI #119 green at `197f266`):
 **In `e2181c7`:** `db:migrate:status` (phase not assigned)
 - Read-only: prints the target (host, port, database, user, server version) and the pending migrations; applies nothing
 - MIG-12..17 pass locally (PostgreSQL 16.16). CI #124: API 493/493; individual execution of MIG-12..17 on Linux not verified from job logs (logs not opened). Not run against any long-lived database
-- It does not stop an unwanted apply; a guard for `db:migrate` is proposed, not approved
+- At `e2181c7` it did not stop an unwanted apply. **Superseded:** since `55ec9b9` (below) `db:migrate` refuses while `0040` is pending, and the status output has more fields
+
+## ADR-018 Phase 1 (ADR-018 is **Proposed**; not accepted): held migrations and disposable databases
+Local branch `phase-10/readiness`, five commits ahead of origin, **none pushed** (founder decision: NO PUSH; ADR §D9.2). No CI has run on them.
+- `7ce7393` (docs): Phase 1 plan decisions and the Docker probe recorded in ADR-018
+- `7d51215` S1: registry of held migrations (`0040`, pinned SHA-256 `018630dd…`) and a pure planner that never lists a held migration
+- `234b015` S2a: refusal checks for a disposable PostgreSQL (environment, platform, manifest of the whole PostgreSQL tree)
+- `1432675` S2b: Windows-only provider of a disposable PostgreSQL 16.16 server (`packages/db/src/disposable.ts`), exercised by its own harness only
+- `55ec9b9` S3 (S3a + S3b + S3c), 2026-12-03:
+  - `migrate()` runs in **one transaction**: search path, a per-database advisory lock, standby and replication-role refusals, server fingerprint, history-table check, planner, then writes, lock check, `COMMIT`. A connection lost after `COMMIT` was sent is `OUTCOME_UNKNOWN`, never retried
+  - `db:migrate:status` shares those reads in one read-only transaction and reports the held files, the session and what a run would do with and without the option
+  - `db:migrate` accepts only `--stop-before-held`; nothing in the environment turns it on. Exit codes: 0 ok (a stop before the held file included), 1 error, 2 usage, 3 refused, 4 outcome unknown. After a stop it says the database is **not** up to date
+  - Test-only execution barrier (`apps/api/test/support/held-barrier.ts`, and a preload for child processes): every test that reaches a server asserts it never sent the SQL of `0040`. A negative control shows it stops the name of `0040` in a child
+  - Evidence (local, Windows, PostgreSQL 16.16 disposable): `migrate-status.harness` 17/17, `migrate-cli.harness` 8/8, no-database configuration 172/172, `docs.test` 4/4. `migrate-run.harness` and `migrate-guard.harness` (76/76) last ran before the S3b/S3c test changes; the runner has not changed since
+
+**Operational change:** `db:migrate` now **refuses** while `0040` is pending. A database is brought to `0039` with `db:migrate --stop-before-held`, which is **not** approval of `0040`. The npm wrapper, its `--env-file-if-exists` and the forwarding of `-- --stop-before-held` on Windows were **not run**; the tests start `node` on the CLI file. CI, `db:local` and `db:seed` still call `db:migrate` without the flag and are refused by design (S8, S10).
+
+**Not done / not verified:**
+- The default API suite does not run until S2c (it needs the global setup of the disposable provider). MIG-13 and MIG-14 (`migrate-status.test.ts`) were rewritten and have not run since
+- ADR-018's own text is **stale**: its Status line still says the planner is not integrated and no runtime guard is active; D5.7, the S2/S3 decisions, the PID-reuse acceptance and the order change are not recorded in it (S10). `PROJECT_STATUS.md`, `README.md` and `DEPLOYMENT_AND_OPERATIONS.md` also still describe the old `db:migrate` (S10)
+- `ensureAppRole` still runs inside `migrate()` (S4: role policy and provisioning). Exit code 4 and a migration that fails halfway were not produced through the CLI. No real standby or pooler was used
+- Review nits left open: the flag is named twice in the refusal output (N1), status prints "nothing was applied" in a prediction (N2), a test depends on the wording of the library message (N3)
+
+Remaining steps, each needing founder approval: S2c (global setup, isolated databases, MIG-08, concurrency tests moved to the harness; leftover `CLEANUP_FAILED` servers), S4, S5 (`verify-migrations`), S6 gate, S7 (backup, e2e-disposable, real hold), S8 (CI), S9 (side-branch push), S10 (documents).
 
 Note: the shadowing test fails on non-16 servers; set `LSC_EMBEDDED_PG_BIN_DIR` locally. Leave `apps/web/next-env.d.ts` unstaged.
 
@@ -66,8 +89,9 @@ Note: the shadowing test fails on non-16 servers; set `LSC_EMBEDDED_PG_BIN_DIR` 
 6. Phase 10 Part B: hosting, pen test, staging, counsel
 7. Phase 8.7: real carrier sandbox
 8. Merge phase branches into `main`
+9. ADR-018 Phase 1, next steps: S2c, then S4–S10 (see above); accept or change ADR-018 (Proposed); decide about pushing the five local commits (not approved)
 
 ## Commands
 `npm install` · `npm run db:local` · `npm run db:migrate:status` · `npm run db:migrate` · `npm run db:seed` · `npm run dev` · `npm run ci`
 
-**Warning:** `db:migrate` applies every pending migration without asking. By the recorded state of `lsc_dev`, it would apply `0040`, which is **not approved**. Do not run it there without founder approval.
+**Warning:** since `55ec9b9`, `db:migrate` **refuses** while `0040` is pending: it applies nothing, whatever the database. `--stop-before-held` applies only the files before `0040`; it is not approval of `0040`. This protection is in the code, not a security boundary against `psql`, a restore or edited code, and `0040` is still **not approved** for any persistent database. Do not run `db:migrate` on `lsc_dev` (PostgreSQL 19) without founder approval: the runner's changes are untested there.
