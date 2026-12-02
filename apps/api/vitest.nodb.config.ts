@@ -7,7 +7,16 @@ import { defineConfig } from 'vitest/config';
 export default defineConfig({
   envDir: false,
   test: {
-    include: ['test/disposable-identity.test.ts', 'test/disposable-policy.test.ts', 'test/migration-held.test.ts', 'test/migration-plan.test.ts', 'test/temp-shadowing.test.ts'],
+    include: [
+      'test/disposable-identity.test.ts',
+      'test/disposable-policy.test.ts',
+      'test/held-barrier-child.test.ts',
+      'test/migrate-cli-args.test.ts',
+      'test/migration-held.test.ts',
+      'test/migration-hygiene.test.ts',
+      'test/migration-plan.test.ts',
+      'test/temp-shadowing.test.ts',
+    ],
     pool: 'forks',
   },
 });

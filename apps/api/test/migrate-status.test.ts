@@ -1,18 +1,19 @@
 /**
- * MIG-12..17: db:migrate:status reports where a migration run would go and what it would apply, and changes
- * nothing. Every case runs on its own empty database on the run's server.
+ * MIG-12..16: db:migrate:status reports where a migration run would go and what it would apply, and changes
+ * nothing. Every case runs on its own empty database on the run's server. MIG-17, the command itself, moved to
+ * migrate-cli.harness.ts (S3c), where it runs behind the execution barrier.
  */
-import { spawnSync } from 'node:child_process';
 import { randomBytes } from 'node:crypto';
 import { readdir, readFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import pg from 'pg';
 import { afterAll, describe, expect, inject, it } from 'vitest';
 import { migrationStatus } from '@lsc/db';
+import { HELD_MIGRATIONS } from '../../../packages/db/src/held';
+import { planRepositoryMigrations } from '../../../packages/db/src/plan';
 import { migrateWithRunLock } from './support/migrate-with-lock';
 
 const MIGRATIONS = join(__dirname, '../../../packages/db/migrations');
-const CLI = join(__dirname, '../../../packages/db/src/cli/migrate-status.ts');
 const created: string[] = [];
 
 async function onDatabase<T>(url: string, work: (client: pg.Client) => Promise<T>): Promise<T> {
@@ -36,7 +37,22 @@ async function emptyDatabase(label: string): Promise<{ url: string; name: string
 }
 
 const files = async () => (await readdir(MIGRATIONS)).filter((f) => f.endsWith('.sql')).sort();
-const migrateFully = (url: string) => migrateWithRunLock(url, { appPassword: decodeURIComponent(new URL(inject('appUrl')).password) });
+/** Every migration that comes before a held one: migrate() with stopBeforeHeld, so a held migration is never applied. */
+const migrateBeforeHeld = (url: string) =>
+  migrateWithRunLock(url, { appPassword: decodeURIComponent(new URL(inject('appUrl')).password), stopBeforeHeld: true });
+
+/**
+ * The names and SQL of the migrations a run with stopBeforeHeld would apply on an empty database, from the planner,
+ * which never lists a held one: the way for a test to apply migrations by hand without being able to reach 0040.
+ */
+const plannedBeforeHeld = async () => {
+  const names = await files();
+  const read = await Promise.all(names.map(async (name) => ({ name, bytes: await readFile(join(MIGRATIONS, name)) })));
+  const plan = planRepositoryMigrations(read, { applied: [], databaseHasObjects: false }, { stopBeforeHeld: true });
+  if (plan.status !== 'stopped_before_held') throw new Error(`unexpected plan ${plan.status}`);
+  return plan.apply;
+};
+const heldNames = HELD_MIGRATIONS.map((h) => h.name);
 
 /** Relations, functions and types of schema public, and the rows recorded as applied. */
 const footprint = (url: string) =>
@@ -50,15 +66,6 @@ const footprint = (url: string) =>
     const rows = table.rows[0]?.yes ? await c.query('SELECT name, applied_at FROM public.schema_migrations ORDER BY name') : { rows: [] };
     return { objects: objects.rows[0]?.n, applied: rows.rows };
   });
-
-/** The command as an operator runs it, minus npm and the .env file. */
-const runCli = (adminUrl: string | undefined) => {
-  const env = { ...process.env };
-  delete env.DATABASE_ADMIN_URL;
-  if (adminUrl !== undefined) env.DATABASE_ADMIN_URL = adminUrl;
-  const result = spawnSync(process.execPath, [CLI], { env, encoding: 'utf8' });
-  return { code: result.status, output: `${result.stdout}${result.stderr}` };
-};
 
 describe('migration status (db:migrate:status)', () => {
   afterAll(async () => {
@@ -77,16 +84,16 @@ describe('migration status (db:migrate:status)', () => {
     expect(await footprint(url)).toEqual(before);
   });
 
-  it('MIG-13 a migrated database: nothing is pending, and the target is the one connected to', async () => {
+  it('MIG-13 a database migrated up to the held file: only the held file is pending, and the target is the one connected to', async () => {
     const { url, name } = await emptyDatabase('full');
-    await migrateFully(url);
+    await migrateBeforeHeld(url);
     const server = await onDatabase(url, (c) => c.query<{ u: string; v: string }>("SELECT current_user AS u, current_setting('server_version') AS v"));
 
     const status = await migrationStatus(url);
 
-    expect(status.applied).toEqual(await files());
-    expect(status.pending).toEqual([]);
-    expect(status.target).toEqual({
+    expect(status.applied).toEqual((await files()).filter((f) => !heldNames.includes(f)));
+    expect(status.pending).toEqual(heldNames);
+    expect(status.target).toMatchObject({
       host: new URL(url).hostname,
       port: Number(new URL(url).port || 5432),
       database: name,
@@ -95,16 +102,17 @@ describe('migration status (db:migrate:status)', () => {
     });
   }, 120_000);
 
-  it('MIG-14 a database one file behind: only that file is pending, and it stays unapplied', async () => {
+  it('MIG-14 a database one file behind the held one: that file and the held file are pending, and stay unapplied', async () => {
     const { url } = await emptyDatabase('behind');
-    const all = await files();
-    // All but the newest file, applied the way migrate() records them; lsc_app already exists for this run.
+    const planned = await plannedBeforeHeld(); // never contains a held migration, whatever files are added later
+    const behind = planned.slice(0, -1);
+    // All but the last of them, applied by hand the way migrate() records them; lsc_app already exists for this run.
     await onDatabase(url, async (c) => {
       await c.query('CREATE TABLE schema_migrations (name text PRIMARY KEY, applied_at timestamptz NOT NULL DEFAULT now())');
-      for (const file of all.slice(0, -1)) {
+      for (const migration of behind) {
         await c.query('BEGIN');
-        await c.query(await readFile(join(MIGRATIONS, file), 'utf8'));
-        await c.query('INSERT INTO schema_migrations (name) VALUES ($1)', [file]);
+        await c.query(migration.sql);
+        await c.query('INSERT INTO schema_migrations (name) VALUES ($1)', [migration.name]);
         await c.query('COMMIT');
       }
     });
@@ -112,8 +120,8 @@ describe('migration status (db:migrate:status)', () => {
 
     const status = await migrationStatus(url);
 
-    expect(status.pending).toEqual(all.slice(-1));
-    expect(status.applied).toEqual(all.slice(0, -1));
+    expect(status.pending).toEqual([planned.at(-1)!.name, ...heldNames]);
+    expect(status.applied).toEqual(behind.map((m) => m.name));
     expect(await footprint(url)).toEqual(before);
   }, 120_000);
 
@@ -147,30 +155,4 @@ describe('migration status (db:migrate:status)', () => {
     expect(status.applied).toEqual(['9999_not_in_the_repository.sql']);
   });
 
-  it('MIG-17 the command prints the target and the pending files, never the connection string or a password', async () => {
-    const { url, name } = await emptyDatabase('cli');
-    const secret = new URL(url).password;
-
-    const ok = runCli(url);
-    expect(ok.code, ok.output).toBe(0);
-    expect(ok.output).toContain(`database: ${name}`);
-    expect(ok.output).toContain(`pending: ${(await files()).length}`);
-    expect(ok.output).toContain('0001_foundation.sql');
-    expect(ok.output).not.toContain('postgres://');
-    expect(ok.output).not.toContain(`:${secret}@`);
-
-    const marker = `marker-${randomBytes(8).toString('hex')}`;
-    const wrong = new URL(url);
-    wrong.password = marker;
-    for (const bad of [wrong.toString(), `postgres://someone:${marker}@[not-a-host`]) {
-      const failed = runCli(bad);
-      expect(failed.code, failed.output).toBe(1);
-      expect(failed.output).toContain('migration status failed');
-      expect(failed.output).not.toContain(marker);
-    }
-
-    const unset = runCli(undefined);
-    expect(unset.code).toBe(1);
-    expect(unset.output).toContain('DATABASE_ADMIN_URL must be set');
-  });
 });
