@@ -56,7 +56,7 @@ Committed (CI #119 green at `197f266`):
 - At `e2181c7` it did not stop an unwanted apply. **Superseded:** since `55ec9b9` (below) `db:migrate` refuses while `0040` is pending, and the status output has more fields
 
 ## ADR-018 Phase 1 (ADR-018 is **Proposed**; not accepted): held migrations and disposable databases
-Local branch `phase-10/readiness`, five commits ahead of origin, **none pushed** (founder decision: NO PUSH; ADR §D9.2). No CI has run on them.
+Local branch `phase-10/readiness`, seven commits ahead of origin, **none pushed** (founder decision: NO PUSH; ADR §D9.2). No CI has run on them, and the CI jobs that start a database would fail on them (S8).
 - `7ce7393` (docs): Phase 1 plan decisions and the Docker probe recorded in ADR-018
 - `7d51215` S1: registry of held migrations (`0040`, pinned SHA-256 `018630dd…`) and a pure planner that never lists a held migration
 - `234b015` S2a: refusal checks for a disposable PostgreSQL (environment, platform, manifest of the whole PostgreSQL tree)
@@ -68,15 +68,22 @@ Local branch `phase-10/readiness`, five commits ahead of origin, **none pushed**
   - Test-only execution barrier (`apps/api/test/support/held-barrier.ts`, and a preload for child processes): every test that reaches a server asserts it never sent the SQL of `0040`. A negative control shows it stops the name of `0040` in a child
   - Evidence (local, Windows, PostgreSQL 16.16 disposable): `migrate-status.harness` 17/17, `migrate-cli.harness` 8/8, no-database configuration 172/172, `docs.test` 4/4. `migrate-run.harness` and `migrate-guard.harness` (76/76) last ran before the S3b/S3c test changes; the runner has not changed since
 
+- `8c609f5` (docs): this file, for S3
+- `ebe8297` S2c, 2026-12-03:
+  - The global setup of the default API configuration starts the disposable provider (S2b) instead of the embedded PostgreSQL 19 or `TEST_DATABASE_ADMIN_URL`, migrates the shared database with `stopBeforeHeld`, and prints the server version number, system identifier, port, data directory and the migration history before the setup, after it and after the run. `isolated-database` and MIG-01..03 use `stopBeforeHeld`; MIG-08 moved to `app-role-password.harness.ts`
+  - The execution barrier is also installed in every worker (`held-barrier-setup.ts`) and in the setup process. `support/leftovers.ts` reports, read only, what an earlier disposable server left behind (it removes, signals and connects to nothing)
+  - **The whole API suite ran once** (local, Windows, PostgreSQL 16.16 disposable, 0040 barred): **596 passed, 0 failed, 6 skipped**. The 6 skipped need Redis (QUE-01..05, RATE-04) and are **not** passed. History of the shared database: none before the setup, 39 files after it and after the run, `0040` not recorded. MIG-13 and MIG-14 ran again for the first time since they were rewritten, and passed. It is not the gate of S6, and no Phase 11 reproduction or load test was run. No test was found that depends on `0040`
+
 **Operational change:** `db:migrate` now **refuses** while `0040` is pending. A database is brought to `0039` with `db:migrate --stop-before-held`, which is **not** approval of `0040`. The npm wrapper, its `--env-file-if-exists` and the forwarding of `-- --stop-before-held` on Windows were **not run**; the tests start `node` on the CLI file. CI, `db:local` and `db:seed` still call `db:migrate` without the flag and are refused by design (S8, S10).
 
 **Not done / not verified:**
-- The default API suite does not run until S2c (it needs the global setup of the disposable provider). MIG-13 and MIG-14 (`migrate-status.test.ts`) were rewritten and have not run since
+- The default API suite runs only on Windows, through the provider (S2c). Linux and CI cannot start it until S8, and the CI jobs that start a database stay red until then. Queues and the Redis rate limiter have no evidence from the S2c run (Redis was not available). The Phase 11 concurrency and load configurations share the global setup and were not run; BKP-01 calls `pg_dump` through Docker, which this machine does not have
+- The `CLEANUP_FAILED` path of the teardown was not made to happen; the leftovers report tells a PostgreSQL process from another only on Windows. Review nits of S2c left open: N1 (a confusing message if the barrier cannot be installed), N3 (a line printed on every run), N4 (`tasklist` found by name), N5 (an old comment in the concurrency configuration)
 - ADR-018's own text is **stale**: its Status line still says the planner is not integrated and no runtime guard is active; D5.7, the S2/S3 decisions, the PID-reuse acceptance and the order change are not recorded in it (S10). `PROJECT_STATUS.md`, `README.md` and `DEPLOYMENT_AND_OPERATIONS.md` also still describe the old `db:migrate` (S10)
 - `ensureAppRole` still runs inside `migrate()` (S4: role policy and provisioning). Exit code 4 and a migration that fails halfway were not produced through the CLI. No real standby or pooler was used
 - Review nits left open: the flag is named twice in the refusal output (N1), status prints "nothing was applied" in a prediction (N2), a test depends on the wording of the library message (N3)
 
-Remaining steps, each needing founder approval: S2c (global setup, isolated databases, MIG-08, concurrency tests moved to the harness; leftover `CLEANUP_FAILED` servers), S4, S5 (`verify-migrations`), S6 gate, S7 (backup, e2e-disposable, real hold), S8 (CI), S9 (side-branch push), S10 (documents).
+Remaining steps, each needing founder approval: S4, S5 (`verify-migrations`), S6 gate, S7 (backup, e2e-disposable, real hold), S8 (CI), S9 (side-branch push), S10 (documents).
 
 Note: the shadowing test fails on non-16 servers; set `LSC_EMBEDDED_PG_BIN_DIR` locally. Leave `apps/web/next-env.d.ts` unstaged.
 
@@ -89,7 +96,7 @@ Note: the shadowing test fails on non-16 servers; set `LSC_EMBEDDED_PG_BIN_DIR` 
 6. Phase 10 Part B: hosting, pen test, staging, counsel
 7. Phase 8.7: real carrier sandbox
 8. Merge phase branches into `main`
-9. ADR-018 Phase 1, next steps: S2c, then S4–S10 (see above); accept or change ADR-018 (Proposed); decide about pushing the five local commits (not approved)
+9. ADR-018 Phase 1, next steps: S4–S10 (see above); accept or change ADR-018 (Proposed); decide about pushing the seven local commits (not approved)
 
 ## Commands
 `npm install` · `npm run db:local` · `npm run db:migrate:status` · `npm run db:migrate` · `npm run db:seed` · `npm run dev` · `npm run ci`
