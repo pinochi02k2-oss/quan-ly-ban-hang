@@ -1,7 +1,7 @@
 import { randomBytes } from 'node:crypto';
 import pg from 'pg';
 import type { TestProject } from 'vitest/node';
-import { loadAdminUnits, migrate } from '@lsc/db';
+import { loadAdminUnits, migrate, provisionRole } from '@lsc/db';
 import { startDisposablePostgres, type DisposableServer } from '../../../../packages/db/src/disposable';
 import { HELD_MIGRATIONS } from '../../../../packages/db/src/held';
 import { installHeldBarrier } from './held-barrier';
@@ -66,8 +66,11 @@ export default async function setup(project: TestProject) {
     const adminUrl = server.adminUrl(dbName);
     sharedAdminUrl = adminUrl;
     console.info(`migration history before the setup (${dbName}): ${await historyLine(adminUrl)}`);
+    // The role is cluster-wide and created here, by the provisioning of ADR-018 D3, before any migration: migrate()
+    // only checks it. The server is new, so the role does not exist yet and the password is asked for.
+    console.info(`provisioning lsc_app: ${await provisionRole(adminUrl, { getPassword: () => appPassword })}`);
     // stopBeforeHeld: the run stops before 0040 and says so. That is not approval of 0040.
-    await migrate(adminUrl, { appPassword, resetAppPassword: true, stopBeforeHeld: true });
+    await migrate(adminUrl, { stopBeforeHeld: true });
     console.info(`migration history after the setup: ${await historyLine(adminUrl)}`);
     await loadAdminUnits(adminUrl); // the bundled post-2025 dataset (ADDR tests)
     const appUrl = new URL(adminUrl);

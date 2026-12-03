@@ -8,6 +8,7 @@ import { runInNewContext } from 'node:vm';
 import { describe, expect, it } from 'vitest';
 import {
   boundedName,
+  cannotAssess,
   evaluateRolePolicy,
   POLICY_ROLE,
   ROLE_ATTRIBUTE_POLICY,
@@ -542,5 +543,171 @@ describe('the function itself', () => {
     for (const forbidden of [/^\s*import\s/m, /\brequire\s*\(/, /\bimport\s*\(/, /\bprocess\b/, /\bpg\b/, /\bfetch\s*\(/, /\bDate\b/, /Math\.random/, /\bconsole\b/, /\bfs\b/, /\bawait\b/, /\basync\b/]) {
       expect(code, String(forbidden)).not.toMatch(forbidden);
     }
+  });
+});
+
+describe('data that cannot be assessed, and the words of every problem (R4)', () => {
+  const said = (input: unknown) => evaluateRolePolicy(input).problems.map((problem) => problem.detail);
+  const cannot = (issue: string) => `the role cannot be assessed: ${issue}`;
+  const withRows = (...rows: unknown[]) => ({ role: GOOD, memberships: rows });
+
+  it('RP-41 a row that is not a plain object is said so, whatever it is (text, number, null, function, an array with no prototype)', () => {
+    for (const value of ['text', 5, null, () => 1, Object.setPrototypeOf([], null), []]) {
+      const result = evaluateRolePolicy(withRows(value));
+      expect(result.status).toBe('unassessable');
+      expect(said(withRows(value)), typeof value).toContain(cannot('memberships[0]: not a plain object'));
+    }
+  });
+
+  it('RP-42 a name that is empty, an option that is not a boolean, and a grantor that is empty each say which field is wrong; null where null is allowed is not wrong', () => {
+    expect(said(withRows(row({ role: '' })))).toContain(cannot('memberships[0].role: not a non-empty string'));
+    expect(said(withRows(row({ member: '' })))).toContain(cannot('memberships[0].member: not a non-empty string'));
+    expect(said(withRows(row({ grantor: '' })))).toContain(cannot('memberships[0].grantor: not a non-empty string or null'));
+    expect(said(withRows(row({ grantor: 7 as unknown as string })))).toContain(cannot('memberships[0].grantor: not a non-empty string or null'));
+    expect(said(withRows(row({ adminOption: 'yes' as unknown as boolean })))).toContain(cannot('memberships[0].adminOption: not a boolean or null'));
+    expect(said(withRows(row({ setOption: 1 as unknown as boolean })))).toContain(cannot('memberships[0].setOption: not a boolean or null'));
+    const unknownOptions = evaluateRolePolicy(withRows(row({ grantor: null, adminOption: null, inheritOption: null, setOption: null })));
+    expect(unknownOptions.status).toBe('violations');
+    expect(unknownOptions.problems[0]!.detail).toBe(
+      'lsc_app is a member of "pg_read_all_data", granted by unknown (admin unknown, inherit unknown, set unknown); Phase 1 accepts no membership',
+    );
+  });
+
+  it('RP-43 a getter is not run: on a row, on a field of the role, and on a position of the array', () => {
+    const onRow = { ...row() };
+    Object.defineProperty(onRow, 'role', { get: () => 'x', enumerable: true });
+    expect(said(withRows(onRow))).toContain(cannot('memberships[0].role: an accessor, not a value'));
+    const onRole = { ...GOOD };
+    Object.defineProperty(onRole, 'canLogin', { get: () => true, enumerable: true });
+    expect(said({ role: onRole, memberships: [] })).toContain(cannot('role.canLogin: an accessor, not a value'));
+    const onPosition: unknown[] = [];
+    Object.defineProperty(onPosition, '0', { get: () => row(), enumerable: true });
+    expect(said({ role: GOOD, memberships: onPosition })).toContain(cannot('memberships[0]: an accessor, not a value'));
+    const onInput = {};
+    Object.defineProperty(onInput, 'memberships', { get: () => [], enumerable: true });
+    Object.defineProperty(onInput, 'role', { value: GOOD, enumerable: true });
+    expect(said(onInput)).toContain(cannot('memberships: an accessor, not a value'));
+  });
+
+  it('RP-44 what is wrong with the role itself, with the input, and with the two together, is said in its own words', () => {
+    expect(said('x')).toEqual([cannot('the catalog data is not a plain object')]);
+    expect(said({ memberships: [] })).toEqual([cannot('role: not given (null means that the role was looked for and not found)')]);
+    expect(said({ role: 5, memberships: [] })).toEqual([cannot('role: not a plain object or null')]);
+    expect(said({ role: { ...GOOD, name: '' }, memberships: [] })).toEqual([cannot('role.name: not a non-empty string')]);
+    expect(said({ role: { ...GOOD, name: 'other' }, memberships: [] })).toEqual([cannot('role.name: "other" is not "lsc_app"')]);
+    expect(said({ role: { ...GOOD, inherit: undefined }, memberships: [] })).toEqual([cannot('role.inherit: not a boolean')]);
+    expect(said({ role: GOOD })).toEqual([cannot('memberships: not an array (an empty array means that there is none)')]);
+    expect(said({ role: GOOD, memberships: 'x' })).toEqual([cannot('memberships: not an array (an empty array means that there is none)')]);
+    expect(said({ role: null, memberships: [row({ member: 'lsc_app' })] })).toEqual([cannot('role: null, but memberships of it were given')]);
+    expect(said(withRows(row({ role: 'a', member: 'b' })))).toEqual([cannot('memberships[0]: involves neither side the role "lsc_app" ("a" and "b")')]);
+    expect(said(withRows(row({ role: 'lsc_app', member: 'lsc_app' })))).toEqual([cannot('memberships[0]: the role is both the granted role and the member')]);
+    // a hole in the array is counted, and nothing else is read from such an array
+    expect(said({ role: GOOD, memberships: new Array(3) })).toEqual([cannot('memberships: 3 position(s) are missing (a hole in the array)')]);
+  });
+
+  it('RP-45 an input with exactly 20 things wrong lists them all, and one with more says how many are not shown, and counts them all', () => {
+    const bad = (n: number) => evaluateRolePolicy(withRows(...Array.from({ length: n }, () => row({ role: '' }))));
+    const twenty = bad(20);
+    expect(twenty.problems).toHaveLength(20);
+    expect(twenty.summary).toEqual({ problems: 20, memberOf: 0, hasMembers: 0, omitted: 0 });
+    const twentyFive = bad(25);
+    expect(twentyFive.problems).toHaveLength(21);
+    expect(twentyFive.problems.at(-1)!.detail).toBe(cannot('5 more issue(s) not shown'));
+    expect(twentyFive.summary).toEqual({ problems: 25, memberOf: 0, hasMembers: 0, omitted: 5 });
+  });
+
+  it('RP-46 the words of every problem of a role: each attribute, each direction of a membership, the shape of the automatic grant, and what is not listed', () => {
+    const detail = (over: Partial<RoleAttributes>) => evaluateRolePolicy(facts({ ...GOOD, ...over })).problems.map((p) => [p.code, p.detail]);
+    expect(detail({ canLogin: false })).toEqual([['ATTRIBUTE_WRONG', 'lsc_app is NOLOGIN (policy: LOGIN)']]);
+    expect(detail({ isSuperuser: true })).toEqual([['ATTRIBUTE_WRONG', 'lsc_app is SUPERUSER (policy: NOSUPERUSER)']]);
+    expect(detail({ bypassRls: true })).toEqual([['ATTRIBUTE_WRONG', 'lsc_app is BYPASSRLS (policy: NOBYPASSRLS)']]);
+    expect(detail({ inherit: true })).toEqual([['INHERIT', 'lsc_app is INHERIT (policy: NOINHERIT)']]);
+
+    expect(evaluateRolePolicy(facts(GOOD, [row()])).problems[0]!.detail).toBe(
+      'lsc_app is a member of "pg_read_all_data", granted by "postgres" (admin false, inherit false, set false); Phase 1 accepts no membership',
+    );
+    expect(evaluateRolePolicy(facts(GOOD, [row({ role: 'lsc_app', member: 'someone' })])).problems[0]!.detail).toBe(
+      'lsc_app has the member "someone" (of "lsc_app"), granted by "postgres" (admin false, inherit false, set false); Phase 1 accepts no membership',
+    );
+    expect(evaluateRolePolicy(facts(GOOD, [row({ adminOption: true, inheritOption: false, setOption: false })])).problems[0]!.detail).toBe(
+      'lsc_app is a member of "pg_read_all_data", granted by "postgres" (admin true, inherit false, set false); it has the shape of the grant that PostgreSQL 16 makes to a non-superuser creator, and Phase 1 rejects it',
+    );
+    // the grantor is bounded like every name, and kept whole where it fits
+    expect(boundedName('x'.repeat(64))).toBe('x'.repeat(64));
+    expect(boundedName('x'.repeat(65))).toBe(`${'x'.repeat(64)}…`);
+
+    const many = (n: number, make: (i: number) => MembershipRow) => evaluateRolePolicy(facts(GOOD, Array.from({ length: n }, (_, i) => make(i))));
+    const of60 = many(60, (i) => row({ role: `role_${String(i).padStart(2, '0')}` }));
+    expect(of60.problems).toHaveLength(51);
+    expect(of60.problems.at(-1)!.detail).toBe('10 more membership(s) of lsc_app in other roles not listed (60 in all)');
+    expect(of60.summary).toEqual({ problems: 60, memberOf: 60, hasMembers: 0, omitted: 10 });
+    const has55 = many(55, (i) => row({ role: 'lsc_app', member: `member_${String(i).padStart(2, '0')}` }));
+    expect(has55.problems.at(-1)!.detail).toBe('5 more membership(s) of other roles in lsc_app not listed (55 in all)');
+    expect(has55.summary).toEqual({ problems: 55, memberOf: 0, hasMembers: 55, omitted: 5 });
+  });
+});
+
+describe('what is said when the input is not what it should be, one thing at a time (R4, second round)', () => {
+  const said = (input: unknown) => evaluateRolePolicy(input).problems.map((problem) => problem.detail);
+  const cannot = (issue: string) => `the role cannot be assessed: ${issue}`;
+
+  it('RP-47 an input that is nothing, a primitive or a function is "not a plain object", and a read that throws is said so', () => {
+    for (const input of [undefined, null, 5, () => 1, Symbol('x')]) expect(said(input), typeof input).toEqual([cannot('the catalog data is not a plain object')]);
+    const hostile = new Proxy({}, { getPrototypeOf: () => { throw new Error('hostile'); } });
+    expect(evaluateRolePolicy(hostile).problems).toEqual([{ code: 'CATALOG_INCOMPLETE', detail: cannot('the data could not be read (reading a property threw)') }]);
+    expect(evaluateRolePolicy(hostile).summary).toEqual({ problems: 1, memberOf: 0, hasMembers: 0, omitted: 0 });
+  });
+
+  it('RP-48 a field that is not a string is wrong in the same way as one that is empty: the member of a row, and the name of the role', () => {
+    expect(said({ role: GOOD, memberships: [row({ member: 5 as unknown as string })] })).toEqual([cannot('memberships[0].member: not a non-empty string')]);
+    expect(said({ role: { ...GOOD, name: 5 }, memberships: [] })).toEqual([cannot('role.name: not a non-empty string')]);
+    // and a row that is wrong says only that: nothing is built from it, so it is not also found to involve neither side
+    expect(said({ role: GOOD, memberships: [row({ role: '', member: 'x' })] })).toEqual([cannot('memberships[0].role: not a non-empty string')]);
+  });
+
+  it('RP-49 an accessor is reported once, with the name of the place it is at, and nothing else is said about that place', () => {
+    const onRole = {};
+    Object.defineProperty(onRole, 'role', { get: () => GOOD, enumerable: true });
+    Object.defineProperty(onRole, 'memberships', { value: [], enumerable: true });
+    expect(said(onRole)).toEqual([cannot('role: an accessor, not a value')]);
+    const onName = { ...GOOD };
+    Object.defineProperty(onName, 'name', { get: () => 'lsc_app', enumerable: true });
+    // an accessor is read as nothing, so the field is also found not to be a name: two lines, each about the one place
+    expect(said({ role: onName, memberships: [] })).toEqual([cannot('role.name: an accessor, not a value'), cannot('role.name: not a non-empty string')]);
+    const onMemberships = { role: GOOD };
+    Object.defineProperty(onMemberships, 'memberships', { get: () => [], enumerable: true });
+    expect(said(onMemberships)).toEqual([cannot('memberships: an accessor, not a value')]);
+  });
+
+  it('RP-50 what is wrong with the role and with the memberships is both said; and a null role with rows is said only when nothing else is wrong', () => {
+    expect(said({ role: 5, memberships: 'x' })).toEqual([cannot('role: not a plain object or null'), cannot('memberships: not an array (an empty array means that there is none)')]);
+    expect(said({ role: null, memberships: [row(), 'x'] })).toEqual([cannot('memberships[1]: not a plain object')]);
+  });
+
+  it('RP-51 a position that an array says is there and does not give (a Proxy), and a key that only looks like an index, are holes', () => {
+    const ghost = new Proxy([row()], { getOwnPropertyDescriptor: (target, key) => (key === '0' ? undefined : Reflect.getOwnPropertyDescriptor(target, key)) });
+    expect(said({ role: GOOD, memberships: ghost })).toEqual([cannot('memberships[0]: missing (a hole in the array)')]);
+    const lookalike: unknown[] = new Array<unknown>(1);
+    (lookalike as unknown as Record<string, unknown>)['0 '] = row();
+    expect(said({ role: GOOD, memberships: lookalike })).toEqual([cannot('memberships: 1 position(s) are missing (a hole in the array)')]);
+  });
+
+  it('RP-52 rows that are the same but for the grantor come out in one order, whatever the order they came in, a missing grantor first', () => {
+    const named = row({ grantor: 'A' });
+    const none = row({ grantor: null });
+    const forward = evaluateRolePolicy(facts(GOOD, [none, named])).problems.map((p) => p.membership?.grantor);
+    const backward = evaluateRolePolicy(facts(GOOD, [named, none])).problems.map((p) => p.membership?.grantor);
+    expect(forward).toEqual([null, 'A']);
+    expect(backward).toEqual(forward);
+  });
+
+  it('RP-53 the extra lines carry their own codes, and a result that cannot be read has its exact counts', () => {
+    const extra = evaluateRolePolicy({ role: GOOD, memberships: Array.from({ length: 25 }, () => row({ role: '' })) });
+    expect(extra.problems.at(-1)).toEqual({ code: 'CATALOG_INCOMPLETE', detail: cannot('5 more issue(s) not shown') });
+    const of60 = evaluateRolePolicy(facts(GOOD, Array.from({ length: 60 }, (_, i) => row({ role: `role_${String(i).padStart(2, '0')}` }))));
+    expect(of60.problems.at(-1)!.code).toBe('MEMBER_OF');
+    const has55 = evaluateRolePolicy(facts(GOOD, Array.from({ length: 55 }, (_, i) => row({ role: 'lsc_app', member: `member_${String(i).padStart(2, '0')}` }))));
+    expect(has55.problems.at(-1)!.code).toBe('HAS_MEMBERS');
+    expect(cannotAssess('why').summary).toEqual({ problems: 1, memberOf: 0, hasMembers: 0, omitted: 0 });
   });
 });

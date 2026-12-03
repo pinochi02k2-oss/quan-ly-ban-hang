@@ -18,9 +18,8 @@ async function main(): Promise<number> {
   }
 
   const adminUrl = process.env.DATABASE_ADMIN_URL;
-  const appPassword = process.env.APP_DB_PASSWORD;
-  if (!adminUrl || !appPassword) {
-    console.error('DATABASE_ADMIN_URL and APP_DB_PASSWORD must be set (see .env.example).');
+  if (!adminUrl) {
+    console.error('DATABASE_ADMIN_URL must be set (see .env.example).');
     return EXIT.ERROR;
   }
 
@@ -32,7 +31,7 @@ async function main(): Promise<number> {
   };
 
   try {
-    const applied = await migrate(adminUrl, { appPassword, stopBeforeHeld: args.stopBeforeHeld, log });
+    const applied = await migrate(adminUrl, { stopBeforeHeld: args.stopBeforeHeld, log });
     if (stopped) {
       console.log(`${applied.length} migration(s) applied, before the held migration.`);
       console.log(`The database is NOT up to date: a held migration is pending (${STOP_FLAG} was given).`);

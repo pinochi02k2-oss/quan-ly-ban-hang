@@ -4,8 +4,9 @@
  * the barrier had to stop it. Nothing is applied to anything but a server this file starts. Run only with
  * vitest.harness.config.ts.
  *
- * Two servers: "refusals" never gets a successful run, so the cluster-wide role lsc_app must never exist there;
- * "success" is where migrations are applied.
+ * Two servers: "refusals" never gets a successful run, so no database there is ever migrated; "success" is where
+ * migrations are applied. Both are provisioned with lsc_app by the real provisioning before any test (ADR-018 D3,
+ * S4.3): migrate() only checks the role and never writes one, which is what these tests hold it to.
  */
 import { readdirSync } from 'node:fs';
 import path from 'node:path';
@@ -16,13 +17,15 @@ import { STOP_BEFORE_HELD_MESSAGE } from '../../../packages/db/src/held';
 import { migrate } from '../../../packages/db/src/migrate';
 import { startCommitProxy, type CommitProxy, type ProxyMode } from './support/commit-proxy';
 import { HELD_NAME, installHeldBarrier, type HeldBarrier } from './support/held-barrier';
+import { COMPLIANT_ROLE, provisionTestRole, roleSnapshot } from './support/provision';
 import { stopAll } from './support/stop-all';
 
 const MIGRATIONS = path.join(__dirname, '../../../packages/db/migrations');
 const BEFORE_HELD = readdirSync(MIGRATIONS)
   .filter((f) => f.endsWith('.sql') && f !== HELD_NAME)
   .sort();
-const APP_PASSWORD = 'run-app-password-123';
+/** The passwords the provisioning was given on each server: they must not appear in anything a run says. */
+const provisionedPasswords: string[] = [];
 
 let barrier: HeldBarrier;
 let refusals: DisposableServer;
@@ -61,35 +64,37 @@ const withOptions = (url: string, change: (u: URL) => void) => {
   return u.toString();
 };
 
-/** What a run may not change on a refusal: the schema, the history, the cluster-wide role, and a flag on that role. */
+/** What a run may not change on a refusal: the schema, the history, and the cluster-wide role (its attributes and memberships). */
 async function snapshot(url: string) {
-  const [row] = await rowsOf<{ history: boolean; relations: number; routines: number; app_role: boolean; bypass: boolean | null }>(
+  const [row] = await rowsOf<{ history: boolean; relations: number; routines: number }>(
     url,
     `SELECT pg_catalog.to_regclass('public.schema_migrations') IS NOT NULL AS history,
             (SELECT count(*)::int FROM pg_catalog.pg_class WHERE relnamespace = 'public'::pg_catalog.regnamespace AND relkind IN ('r','p','v','m','S','f','c')) AS relations,
-            (SELECT count(*)::int FROM pg_catalog.pg_proc WHERE pronamespace = 'public'::pg_catalog.regnamespace) AS routines,
-            EXISTS (SELECT 1 FROM pg_catalog.pg_roles WHERE rolname = 'lsc_app') AS app_role,
-            (SELECT rolbypassrls FROM pg_catalog.pg_roles WHERE rolname = 'lsc_app') AS bypass`,
+            (SELECT count(*)::int FROM pg_catalog.pg_proc WHERE pronamespace = 'public'::pg_catalog.regnamespace) AS routines`,
   );
-  return row!;
+  return { ...row!, role: await roleSnapshot(url) };
 }
 
 const historyOf = (url: string) =>
   rowsOf<{ name: string; at: string; xmin: string }>(url, 'SELECT name, applied_at::text AS at, xmin::text AS xmin FROM public.schema_migrations ORDER BY name');
 
-/** Gives the cluster-wide role a flag that only a run which gets as far as ensureAppRole() would reset. */
-async function sentinelRole(url: string) {
-  await sql(
-    url,
-    `DO $$ BEGIN
-       IF EXISTS (SELECT 1 FROM pg_catalog.pg_roles WHERE rolname = 'lsc_app') THEN ALTER ROLE lsc_app BYPASSRLS;
-       ELSE CREATE ROLE lsc_app LOGIN BYPASSRLS; END IF;
-     END $$`,
-  );
+/**
+ * Changes the cluster-wide role, runs `work`, and puts the role back as the policy has it. The server is the one of
+ * this file's own, so no other file sees the change; a test of this file runs alone on it. The restoring is checked.
+ */
+async function withRole<T>(url: string, change: string, work: () => Promise<T>, cleanup = ''): Promise<T> {
+  await sql(url, change);
+  try {
+    return await work();
+  } finally {
+    if (cleanup) await sql(url, cleanup);
+    await sql(url, 'ALTER ROLE lsc_app LOGIN NOSUPERUSER NOBYPASSRLS NOCREATEDB NOCREATEROLE NOREPLICATION NOINHERIT');
+    expect(await roleSnapshot(url), 'the role was put back as the policy has it').toEqual(COMPLIANT_ROLE);
+  }
 }
 
 async function refusedWith(url: string, options: Partial<Parameters<typeof migrate>[1]> = {}) {
-  const error = await migrate(url, { appPassword: APP_PASSWORD, ...options }).then(
+  const error = await migrate(url, { ...options }).then(
     () => undefined,
     (err: unknown) => err as Error & { code?: string; problems?: { code: string }[] },
   );
@@ -98,7 +103,7 @@ async function refusedWith(url: string, options: Partial<Parameters<typeof migra
 }
 
 async function noWrites(url: string) {
-  expect(await snapshot(url)).toEqual({ history: false, relations: 0, routines: 0, app_role: false, bypass: null });
+  expect(await snapshot(url)).toEqual({ history: false, relations: 0, routines: 0, role: COMPLIANT_ROLE });
 }
 
 // ---- the test hooks: installed outside the migration, removed in finally, and shown to be gone
@@ -141,7 +146,7 @@ function migrated() {
     const url = await database(success, 'migrated');
     const log: string[] = [];
     const started = Date.now();
-    const applied = await migrate(url, { appPassword: APP_PASSWORD, stopBeforeHeld: true, log: (m) => log.push(m) });
+    const applied = await migrate(url, { stopBeforeHeld: true, log: (m) => log.push(m) });
     return { url, applied, log, ms: Date.now() - started };
   })();
   return migratedOnce;
@@ -158,6 +163,8 @@ beforeAll(async () => {
   barrier = installHeldBarrier();
   refusals = await startDisposablePostgres();
   success = await startDisposablePostgres();
+  // Each server is new and has no lsc_app: the real provisioning makes it, as it will on any server (ADR-018 D3).
+  for (const server of [refusals, success]) provisionedPasswords.push((await provisionTestRole(server)).password);
 }, 300_000);
 
 beforeEach(() => {
@@ -177,9 +184,10 @@ afterEach(({ task }) => {
 afterAll(async () => {
   let checkFailed: unknown;
   try {
-    if (refusals) {
-      const url = await database(refusals, 'final');
-      expect((await snapshot(url)).app_role, 'the refusals server must never have got lsc_app').toBe(false);
+    // No run changed a role on either server: lsc_app is as the provisioning made it, with no membership.
+    for (const server of [refusals, success]) {
+      if (!server) continue;
+      expect(await roleSnapshot(await database(server, 'final')), 'lsc_app at the end of the file').toEqual(COMPLIANT_ROLE);
     }
   } catch (err) {
     checkFailed = err;
@@ -257,23 +265,22 @@ describe('--stop-before-held', () => {
     // 0040 sets search_path on this function and 0039 leaves it unset.
     const [fn] = await rowsOf<{ proconfig: string[] | null }>(url, `SELECT proconfig FROM pg_catalog.pg_proc WHERE proname = 'forbid_simulated_in_production'`);
     expect(fn!.proconfig).toBeNull();
-    const [role] = await rowsOf<{ rolbypassrls: boolean; rolcanlogin: boolean }>(url, `SELECT rolbypassrls, rolcanlogin FROM pg_catalog.pg_roles WHERE rolname = 'lsc_app'`);
-    expect(role).toEqual({ rolbypassrls: false, rolcanlogin: true });
+    expect(await roleSnapshot(url)).toEqual(COMPLIANT_ROLE);
 
-    const again = await migrate(url, { appPassword: APP_PASSWORD, stopBeforeHeld: true });
+    const again = await migrate(url, { stopBeforeHeld: true });
     expect(again).toEqual([]);
     expect(await historyOf(url)).toEqual(history);
     expect(barrier.seen('commit') && barrier.seen('history')).toBe(true);
   }, 300_000);
 
-  it('RUN-03 a failure in the middle commits nothing: not the migrations before it, not the history, not the role', async () => {
+  it('RUN-03 a failure in the middle commits nothing: not the migrations before it, not the history; the role is not touched either', async () => {
     const url = await database(refusals, 'midway');
     await installHook(url, 'block-0002');
     try {
       const error = await refusedWith(url, { stopBeforeHeld: true }).catch((e: unknown) => e as Error);
       expect(error.message).toMatch(/Migration 0002_audit_outbox_functions\.sql failed/);
       expect(error.message).toContain('test hook');
-      await noWrites(url); // 0001 and the part of 0002 before the blocked CREATE TRIGGER are gone, and so is lsc_app
+      await noWrites(url); // 0001 and the part of 0002 before the blocked CREATE TRIGGER are gone; lsc_app is as it was
     } finally {
       await removeHook(url);
     }
@@ -281,9 +288,8 @@ describe('--stop-before-held', () => {
 });
 
 describe('the migration lock', () => {
-  it('RUN-04 a session that holds the lock makes the run refuse at once, with no write; after it lets go, a run goes through', async () => {
+  it('RUN-04 a session that holds the lock makes the run refuse at once, with no write; after it lets go, a run goes through (and writes no role)', async () => {
     const url = await database(success, 'lock');
-    await sentinelRole(url);
     const holder = new pg.Client({ connectionString: url });
     await holder.connect();
     try {
@@ -292,26 +298,19 @@ describe('the migration lock', () => {
       const error = await refusedWith(url, { stopBeforeHeld: true });
       expect(error).toMatchObject({ code: 'LOCKED' });
       expect(Date.now() - started, 'refused at once, not after waiting').toBeLessThan(5_000);
-      const [after] = await rowsOf<{ history: boolean; relations: number; bypass: boolean }>(
-        url,
-        `SELECT pg_catalog.to_regclass('public.schema_migrations') IS NOT NULL AS history,
-                (SELECT count(*)::int FROM pg_catalog.pg_class WHERE relnamespace = 'public'::pg_catalog.regnamespace AND relkind IN ('r','p','v','m','S','f','c')) AS relations,
-                (SELECT rolbypassrls FROM pg_catalog.pg_roles WHERE rolname = 'lsc_app') AS bypass`,
-      );
-      expect(after).toEqual({ history: false, relations: 0, bypass: true }); // the role flag was not touched
+      expect(await snapshot(url)).toEqual({ history: false, relations: 0, routines: 0, role: COMPLIANT_ROLE }); // nothing written, the role untouched
     } finally {
       await holder.query('SELECT pg_advisory_unlock(1280525056, 1)');
       await holder.end();
     }
-    expect(await migrate(url, { appPassword: APP_PASSWORD, stopBeforeHeld: true })).toHaveLength(39);
-    expect((await snapshot(url)).bypass).toBe(false); // ensureAppRole() ran, and only on the run that was accepted
+    expect(await migrate(url, { stopBeforeHeld: true })).toHaveLength(39);
+    expect((await snapshot(url)).role).toEqual(COMPLIANT_ROLE); // a run writes no role, accepted or not
   }, 300_000);
 });
 
 describe('a database that records the held migration', () => {
   it('RUN-05 is refused with and without --stop-before-held, before any write, although nothing is pending', async () => {
     const url = await copyOf((await migrated()).url);
-    await sql(url, 'ALTER ROLE lsc_app BYPASSRLS'); // the sentinel
     const client = new pg.Client({ connectionString: url });
     await client.connect();
     try {
@@ -322,7 +321,7 @@ describe('a database that records the held migration', () => {
     }
     const before = { rows: await historyOf(url), snapshot: await snapshot(url) };
     expect(before.rows.at(-1)!.name).toBe(HELD_NAME);
-    expect(before.snapshot.bypass).toBe(true);
+    expect(before.snapshot.role).toEqual(COMPLIANT_ROLE);
 
     for (const options of [{}, { stopBeforeHeld: true }]) {
       const error = await refusedWith(url, options);
@@ -387,7 +386,7 @@ describe('losing the connection around COMMIT', () => {
     const password = decodeURIComponent(new URL(runnerUrl).password);
     for (const text of [error.message, JSON.stringify(proxy.events)]) {
       expect(text).not.toContain(password);
-      expect(text).not.toContain(APP_PASSWORD);
+      for (const provisioned of provisionedPasswords) expect(text).not.toContain(provisioned);
       expect(text).not.toMatch(/postgres:\/\//);
     }
   }
@@ -456,7 +455,7 @@ describe('losing the connection around COMMIT', () => {
           threw.push({ on: kind, commitsReceived: proxy.counts.commitsReceived, commitAnswered: proxy.counts.commitAnswered });
           throw new Error('the logger failed');
         };
-        const applied = await migrate(runnerUrl, { appPassword: APP_PASSWORD, stopBeforeHeld: true, log });
+        const applied = await migrate(runnerUrl, { stopBeforeHeld: true, log });
         expect(applied).toEqual(BEFORE_HELD);
         expect(threw.length).toBeGreaterThanOrEqual(1);
         expect(threw[0]).toEqual({ on: failOn, commitsReceived: 1, commitAnswered: 1 });
@@ -498,10 +497,9 @@ describe('a database that is at 0039, as a developer\'s is', () => {
 
   it('RUN-09A without stopBeforeHeld: HELD_PENDING, nothing sent that writes, nothing changed', async () => {
     const url = await copyOf((await migrated()).url);
-    await sql(url, 'ALTER ROLE lsc_app BYPASSRLS'); // the sentinel: only ensureAppRole() would reset it
     const before = await stateOf(url);
     expect(before.history.map((row) => row.name)).toEqual(BEFORE_HELD);
-    expect(before.snapshot.bypass).toBe(true);
+    expect(before.snapshot.role).toEqual(COMPLIANT_ROLE);
 
     const app = 'lsc_run09a';
     const recorded = recordRunner(app);
@@ -513,7 +511,7 @@ describe('a database that is at 0039, as a developer\'s is', () => {
     }
     expect(error).toMatchObject({ code: 'HELD_PENDING' });
     expect(error.message).toContain(HELD_NAME);
-    expect(await stateOf(url)).toEqual(before); // the 39 rows with their transaction ids, the relations, the role and its flag
+    expect(await stateOf(url)).toEqual(before); // the 39 rows with their transaction ids, the relations, the role
     const verbs = recorded.calls.map((call) => call.verb);
     expect(verbs.filter((verb) => WRITES.test(verb))).toEqual([]);
     expect(verbs.at(0)).toBe('BEGIN');
@@ -522,18 +520,17 @@ describe('a database that is at 0039, as a developer\'s is', () => {
     console.info(`RUN-09A runner sent: ${verbs.join(', ')}`);
   }, 300_000);
 
-  it('RUN-09B with stopBeforeHeld: nothing to apply, nothing in the history changes, and what else the run does is as known', async () => {
+  it('RUN-09B with stopBeforeHeld: nothing to apply, nothing in the history changes, and no role is written', async () => {
     const url = await copyOf((await migrated()).url);
-    await sql(url, 'ALTER ROLE lsc_app BYPASSRLS');
     const before = await stateOf(url);
-    expect(before.snapshot.bypass).toBe(true);
+    expect(before.snapshot.role).toEqual(COMPLIANT_ROLE);
 
     const app = 'lsc_run09b';
     const log: string[] = [];
     const recorded = recordRunner(app);
     let applied: string[];
     try {
-      applied = await migrate(withOptions(url, (u) => u.searchParams.set('application_name', app)), { appPassword: APP_PASSWORD, stopBeforeHeld: true, log: (m) => log.push(m) });
+      applied = await migrate(withOptions(url, (u) => u.searchParams.set('application_name', app)), { stopBeforeHeld: true, log: (m) => log.push(m) });
     } finally {
       recorded.stop();
     }
@@ -544,11 +541,11 @@ describe('a database that is at 0039, as a developer\'s is', () => {
     const after = await stateOf(url);
     expect(after.history).toEqual(before.history); // same 39 rows, same transaction ids: none written, none changed
     expect(after.history.some((row) => row.name === HELD_NAME)).toBe(false);
-    expect(after.snapshot).toEqual({ ...before.snapshot, bypass: false }); // the one known side effect, kept until S4
+    expect(after.snapshot).toEqual(before.snapshot); // the role too: the side effect that this test used to record is gone (S4.2B)
 
     const verbs = recorded.calls.map((call) => call.verb);
     expect(verbs.filter((verb) => verb === 'INSERT')).toEqual([]);
-    expect(verbs.filter((verb) => verb === 'ALTER ROLE')).toHaveLength(1); // ensureAppRole(), after the plan was accepted
+    expect(verbs.filter((verb) => verb === 'ALTER ROLE' || verb === 'CREATE ROLE')).toEqual([]); // no role is written, by a run that was accepted either
     expect(verbs.filter((verb) => verb === 'CREATE TABLE')).toHaveLength(1); // CREATE TABLE IF NOT EXISTS: it exists, so nothing is created
     expect(verbs.filter((verb) => verb === 'COMMIT')).toHaveLength(1);
     expect(Math.max(...recorded.calls.map((call) => call.length))).toBeLessThan(3_000);
@@ -561,7 +558,7 @@ describe('the migration search path', () => {
     const url = await database(success, 'path');
     await sql(url, 'CREATE SCHEMA evil');
     const runnerUrl = (await prepare(url)) ?? url;
-    expect(await migrate(runnerUrl, { appPassword: APP_PASSWORD, stopBeforeHeld: true })).toEqual(BEFORE_HELD);
+    expect(await migrate(runnerUrl, { stopBeforeHeld: true })).toEqual(BEFORE_HELD);
     const [placed] = await rowsOf<{ evil: number; public: number }>(
       url,
       `SELECT (SELECT count(*)::int FROM pg_catalog.pg_class WHERE relnamespace = 'evil'::pg_catalog.regnamespace) AS evil,
@@ -592,7 +589,7 @@ describe('the migration search path', () => {
     const url = await database(success, 'temp');
     await installHook(url, 'temp-shadow');
     try {
-      expect(await migrate(url, { appPassword: APP_PASSWORD, stopBeforeHeld: true })).toEqual(BEFORE_HELD);
+      expect(await migrate(url, { stopBeforeHeld: true })).toEqual(BEFORE_HELD);
       const [log] = await rowsOf<{ n: number }>(url, 'SELECT count(*)::int AS n FROM test_hooks.log');
       expect(log!.n, 'the temporary table must have existed during the run').toBe(1);
       // Whatever the shadow did not change: the tables, and the triggers with the tables they are on, are those of a run without it.
@@ -621,7 +618,7 @@ describe('what the database must look like before a run', () => {
     expect(error).toMatchObject({ code });
     if (problem) expect(error.problems!.map((p) => p.code)).toContain(problem);
     expect(await snapshot(url)).toEqual(before);
-    expect(before.app_role).toBe(false);
+    expect(before.role).toEqual(COMPLIANT_ROLE);
   };
 
   it.each([
@@ -645,20 +642,20 @@ describe('what the database must look like before a run', () => {
     const url = await database(success, 'other');
     await sql(url, 'CREATE SCHEMA elsewhere');
     await sql(url, 'CREATE TABLE elsewhere.leftover (a int)');
-    expect(await migrate(url, { appPassword: APP_PASSWORD, stopBeforeHeld: true })).toEqual(BEFORE_HELD);
+    expect(await migrate(url, { stopBeforeHeld: true })).toEqual(BEFORE_HELD);
   }, 300_000);
 
   it('RUN-07 what an extension installed in public is not counted', async () => {
     const url = await database(success, 'extension');
     await sql(url, 'CREATE EXTENSION citext');
     expect((await rowsOf<{ n: number }>(url, `SELECT count(*)::int AS n FROM pg_catalog.pg_proc WHERE pronamespace = 'public'::pg_catalog.regnamespace`))[0]!.n).toBeGreaterThan(0);
-    expect(await migrate(url, { appPassword: APP_PASSWORD, stopBeforeHeld: true })).toEqual(BEFORE_HELD);
+    expect(await migrate(url, { stopBeforeHeld: true })).toEqual(BEFORE_HELD);
   }, 300_000);
 
   it('RUN-07 an empty history table that is the runner\'s own is not an object', async () => {
     const url = await database(success, 'emptyhistory');
     await sql(url, 'CREATE TABLE public.schema_migrations (name text PRIMARY KEY, applied_at timestamptz NOT NULL DEFAULT now())');
-    expect(await migrate(url, { appPassword: APP_PASSWORD, stopBeforeHeld: true })).toEqual(BEFORE_HELD);
+    expect(await migrate(url, { stopBeforeHeld: true })).toEqual(BEFORE_HELD);
   }, 300_000);
 
   it.each([
@@ -680,7 +677,7 @@ describe('what the database must look like before a run', () => {
     const error = await refusedWith(url, { stopBeforeHeld: true });
     expect(error).toMatchObject({ code: 'REJECTED' });
     expect(error.problems!.map((p) => p.code)).toContain('UNKNOWN_APPLIED');
-    expect((await snapshot(url)).app_role).toBe(false);
+    expect((await snapshot(url)).role).toEqual(COMPLIANT_ROLE);
   });
 });
 
@@ -699,4 +696,150 @@ describe('the replication role of the session', () => {
     expect(error).toMatchObject({ code: 'REPLICATION_ROLE' });
     await noWrites(url);
   });
+});
+
+describe('the role policy (ADR-018 D3, S4.2B)', () => {
+  /** The barrier is installed; the run began its transaction and took its lock, and got no further: no history row, no COMMIT. */
+  const refusedBeforeThePlanner = () => {
+    expect(barrier.seen('begin') && barrier.seen('lock'), 'the runner opened its transaction and took its lock').toBe(true);
+    expect(barrier.seen('history') || barrier.seen('commit'), 'nothing was written or committed').toBe(false);
+  };
+
+  const BAD: [string, string, string, string][] = [
+    ['INHERIT', 'ALTER ROLE lsc_app INHERIT', '', 'INHERIT'],
+    ['BYPASSRLS', 'ALTER ROLE lsc_app BYPASSRLS', '', 'ATTRIBUTE_WRONG'],
+    ['NOLOGIN', 'ALTER ROLE lsc_app NOLOGIN', '', 'ATTRIBUTE_WRONG'],
+    ['CREATEROLE', 'ALTER ROLE lsc_app CREATEROLE', '', 'ATTRIBUTE_WRONG'],
+    ['a membership of lsc_app in another role', 'CREATE ROLE lsctest_group NOLOGIN; GRANT lsctest_group TO lsc_app', 'DROP ROLE lsctest_group', 'MEMBER_OF'],
+    ['a member of lsc_app', 'CREATE ROLE lsctest_member NOLOGIN; GRANT lsc_app TO lsctest_member', 'DROP ROLE lsctest_member', 'HAS_MEMBERS'],
+  ];
+
+  it.each(BAD)('RUN-10 %s: refused as ROLE_POLICY before the plan, with and without --stop-before-held; nothing is written and the role is not repaired', async (_label, change, cleanup, code) => {
+    const url = await database(refusals, 'rolepolicy');
+    await withRole(
+      url,
+      change,
+      async () => {
+        const before = await snapshot(url);
+        expect(before.role).not.toEqual(COMPLIANT_ROLE);
+        // The database is empty and 0040 is pending: without the policy, the answer would be HELD_PENDING.
+        for (const options of [{}, { stopBeforeHeld: true }]) {
+          barrier.resetMarks();
+          const error = await refusedWith(url, options);
+          expect(error).toMatchObject({ code: 'ROLE_POLICY' });
+          expect(error.problems!.map((p) => p.code)).toContain(code);
+          expect(error.message).toContain('does not meet the role policy');
+          for (const provisioned of provisionedPasswords) expect(error.message).not.toContain(provisioned);
+          expect(await snapshot(url), 'the run changed nothing, the role included').toEqual(before);
+          refusedBeforeThePlanner();
+        }
+      },
+      cleanup,
+    );
+  });
+
+  it('RUN-10 a missing role: refused as ROLE_POLICY (ROLE_MISSING) before any migration reaches the grants that need it, and no role is made', async () => {
+    const url = await database(refusals, 'norole');
+    const { provisionRole } = await import('../../../packages/db/src/provision');
+    await sql(url, 'DROP ROLE lsc_app');
+    try {
+      expect(await roleSnapshot(url)).toBeNull();
+      const error = await refusedWith(url, { stopBeforeHeld: true });
+      expect(error).toMatchObject({ code: 'ROLE_POLICY' });
+      expect(error.problems!.map((p) => p.code)).toEqual(['ROLE_MISSING']);
+      expect(await snapshot(url)).toEqual({ history: false, relations: 0, routines: 0, role: null });
+      refusedBeforeThePlanner();
+    } finally {
+      // The real provisioning makes it again (a new password: the file only needs a role that meets the policy).
+      await provisionRole(url, { getPassword: () => `again-${Math.random().toString(16).slice(2)}${Math.random().toString(16).slice(2)}` });
+      expect(await roleSnapshot(url)).toEqual(COMPLIANT_ROLE);
+    }
+  });
+
+  it('RUN-10 the policy is checked before the planner: a database that records the held migration and a bad role gives ROLE_POLICY, not REJECTED', async () => {
+    const url = await copyOf((await migrated()).url);
+    const client = new pg.Client({ connectionString: url });
+    await client.connect();
+    try {
+      await barrier.originalQuery.call(client, 'INSERT INTO public.schema_migrations (name) VALUES ($1)', [HELD_NAME]);
+    } finally {
+      await client.end();
+    }
+    await withRole(url, 'ALTER ROLE lsc_app INHERIT', async () => {
+      barrier.resetMarks();
+      expect(await refusedWith(url, { stopBeforeHeld: true })).toMatchObject({ code: 'ROLE_POLICY' });
+      refusedBeforeThePlanner();
+    });
+    // With the role as the policy has it, the same database is refused for the held migration, as before.
+    expect(await refusedWith(url, { stopBeforeHeld: true })).toMatchObject({ code: 'REJECTED' });
+  }, 300_000);
+
+  it('RUN-10b the policy is checked before the history is read: a history table that is not the table of the runner and a bad role give ROLE_POLICY, not SCHEMA_STATE', async () => {
+    const url = await database(refusals, 'rolethenhistory');
+    await sql(url, 'CREATE VIEW public.schema_migrations AS SELECT 1::text AS name, now() AS applied_at');
+    // With the role as the policy has it, the history is what is refused: the view is not the table of the runner.
+    expect(await refusedWith(url, { stopBeforeHeld: true })).toMatchObject({ code: 'SCHEMA_STATE' });
+    await withRole(url, 'ALTER ROLE lsc_app INHERIT', async () => {
+      barrier.resetMarks();
+      expect(await refusedWith(url, { stopBeforeHeld: true })).toMatchObject({ code: 'ROLE_POLICY' });
+      refusedBeforeThePlanner();
+    });
+  });
+
+  it('RUN-12 a run whose session no longer holds the migration lock when it is about to COMMIT is refused as LOCKED and commits nothing', async () => {
+    const url = await database(refusals, 'lostlock');
+    const app = 'lsc_run12';
+    const target = pg.Client.prototype as unknown as { query: (this: unknown, ...args: unknown[]) => unknown };
+    const prior = target.query;
+    let answered = 0;
+    // The statement that asks pg_locks whether this very backend holds the lock is answered "no" by the test, and nothing else is changed:
+    // the lock itself was taken as always (the barrier saw it), so this is the answer of a session that lost it.
+    target.query = function (this: unknown, ...args: unknown[]) {
+      const params = (this as { connectionParameters?: { application_name?: string } }).connectionParameters;
+      const first = args[0];
+      const text = typeof first === 'string' ? first : ((first as { text?: string } | undefined)?.text ?? '');
+      if (params?.application_name === app && text.includes('pg_catalog.pg_locks') && text.includes('l.pid = pg_catalog.pg_backend_pid()')) {
+        answered += 1;
+        return prior.call(this, 'SELECT false AS held');
+      }
+      return prior.apply(this, args);
+    };
+    let error: (Error & { code?: string }) | undefined;
+    try {
+      error = await refusedWith(withOptions(url, (u) => u.searchParams.set('application_name', app)), { stopBeforeHeld: true });
+    } finally {
+      target.query = prior;
+    }
+    expect(answered, 'the check before COMMIT was asked').toBe(1);
+    expect(error).toMatchObject({ code: 'LOCKED' });
+    expect(error!.message).toContain('this session no longer holds the migration lock; nothing was committed');
+    expect(barrier.seen('lock') && barrier.seen('history'), 'the run went through every migration before the check').toBe(true);
+    expect(barrier.seen('commit'), 'no COMMIT was sent').toBe(false);
+    await noWrites(url);
+  }, 300_000);
+
+  it('RUN-11 a run that is accepted writes no role: ALTER ROLE and CREATE ROLE are never sent, and the role is as the provisioning left it', async () => {
+    const url = await database(success, 'norolewrite');
+    const app = `lsc_run11_${counter}`;
+    const target = pg.Client.prototype as unknown as { query: (this: unknown, ...args: unknown[]) => unknown };
+    const prior = target.query;
+    const sent: string[] = [];
+    target.query = function (this: unknown, ...args: unknown[]) {
+      const params = (this as { connectionParameters?: { application_name?: string } }).connectionParameters;
+      if (params?.application_name === app) {
+        const first = args[0];
+        sent.push(typeof first === 'string' ? first : ((first as { text?: string } | undefined)?.text ?? ''));
+      }
+      return prior.apply(this, args);
+    };
+    try {
+      expect(await migrate(withOptions(url, (u) => u.searchParams.set('application_name', app)), { stopBeforeHeld: true })).toEqual(BEFORE_HELD);
+    } finally {
+      target.query = prior;
+    }
+    expect(sent.length).toBeGreaterThan(40);
+    expect(sent.filter((text) => /\b(ALTER|CREATE|DROP)\s+ROLE\b/i.test(text.slice(0, 40)))).toEqual([]);
+    expect(await roleSnapshot(url)).toEqual(COMPLIANT_ROLE);
+    expect(barrier.seen('history') && barrier.seen('commit')).toBe(true); // the valid run went to the planner: the barrier saw its traffic
+  }, 300_000);
 });

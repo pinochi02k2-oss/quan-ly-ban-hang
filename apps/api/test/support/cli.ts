@@ -111,6 +111,6 @@ export async function silentListener(): Promise<{ port: number; connections: () 
   };
 }
 
-/** One of the commands of packages/db: 'migrate' or 'migrate-status'. */
-export const runCli = (command: 'migrate' | 'migrate-status', args: string[], env: Record<string, string | undefined>) =>
+/** One of the commands of packages/db: 'migrate', 'migrate-status', 'provision-role' or 'reset-app-password'. */
+export const runCli = (command: 'migrate' | 'migrate-status' | 'provision-role' | 'reset-app-password', args: string[], env: Record<string, string | undefined>) =>
   runWithBarrier([path.join(CLI_DIR, `${command}.ts`), ...args], env);

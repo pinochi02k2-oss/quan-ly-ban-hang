@@ -16,8 +16,8 @@ export interface IsolatedDatabase {
  * database-wide state (e.g. outbox_claim() takes any tenant's events). Built like the shared one in
  * global-setup.ts.
  *
- * Roles are cluster-wide. migrate() leaves the password of an existing lsc_app as global-setup.ts set it, and
- * restates the role's attributes, which is why callers still go through the run lock.
+ * Roles are cluster-wide. global-setup.ts provisioned lsc_app once (provision.ts); migrate() only checks that it meets
+ * the role policy and writes no role. Callers still go through the run lock, kept as it was.
  */
 export async function createIsolatedDatabase(label: string): Promise<IsolatedDatabase> {
   const name = `lsc_test_${label}_${randomBytes(6).toString('hex')}`;
@@ -42,7 +42,7 @@ export async function createIsolatedDatabase(label: string): Promise<IsolatedDat
   await onSharedDatabase(`CREATE DATABASE ${name}`);
   try {
     // stopBeforeHeld: up to the migration before the held one, like the shared database (ADR-018 D1).
-    await migrateWithRunLock(adminUrl, { appPassword: decodeURIComponent(new URL(appUrl).password), stopBeforeHeld: true });
+    await migrateWithRunLock(adminUrl, { stopBeforeHeld: true });
     await loadAdminUnits(adminUrl);
   } catch (err) {
     await drop().catch(() => {}); // the setup error is the one to report

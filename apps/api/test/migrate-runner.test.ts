@@ -42,7 +42,7 @@ const files = async () =>
 
 /** The outcome as a value, so a failing migrate() is compared and not thrown past the assertions. */
 const run = (adminUrl: string) =>
-  migrateWithRunLock(adminUrl, { appPassword: decodeURIComponent(new URL(inject('appUrl')).password), stopBeforeHeld: true }).then(
+  migrateWithRunLock(adminUrl, { stopBeforeHeld: true }).then(
     (applied) => ({ applied }),
     (err: Error) => ({ error: err.message }),
   );

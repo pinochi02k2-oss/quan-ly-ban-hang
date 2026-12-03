@@ -13,6 +13,9 @@ import {
   type Inspection,
 } from './migrate-inspect.ts';
 import type { MigrationPlan } from './plan.ts';
+import { inspectRoleCatalog } from './role-catalog.ts';
+import type { RolePolicyResult } from './role-policy.ts';
+import { RolePolicyRefused } from './role-refusal.ts';
 
 /** What a migration run would do, for one option. The same judgement as migrate(), without writing. */
 export type Outcome =
@@ -31,6 +34,16 @@ export interface MigrationStatus {
     systemIdentifier: string | null;
     databaseOid: string | null;
   };
+  /**
+   * The application role against the policy of ADR-018 D3, read whether or not another refusal came first. Never null:
+   * a catalog that cannot be read is `unassessable`, not an empty list and not `compliant`. Bounded text; see role-policy.ts.
+   */
+  role: RolePolicyResult;
+  /**
+   * Whether `applied` was read. False when the history could not be read (for instance after an error of the server):
+   * `applied` is then empty and `pending` is every file, and neither is a fact. Everything derived from them is unknown.
+   */
+  appliedKnown: boolean;
   /** Names recorded in public.schema_migrations. */
   applied: string[];
   /** Files with no record: not "what a run would apply" (see outcomes), which a held file can stop. */
@@ -61,6 +74,12 @@ async function attempt<T>(client: pg.Client, work: () => Promise<T>): Promise<T 
     await client.query('RELEASE SAVEPOINT attempt');
     return undefined;
   }
+}
+
+/** The SQLSTATE of an error, if it has one, and nothing else of it. */
+function sqlstateOf(error: unknown): string {
+  const code = typeof error === 'object' && error !== null ? (error as { code?: unknown }).code : undefined;
+  return typeof code === 'string' && /^[0-9A-Z]{5}$/.test(code) ? `SQLSTATE ${code}` : 'no SQLSTATE';
 }
 
 const refusedOutcome = (refusal: MigrationRefused): Outcome => ({
@@ -99,12 +118,36 @@ export async function migrationStatus(adminUrl: string): Promise<MigrationStatus
       inspection = await inspectTarget(client, 'observe');
       await client.query('RELEASE SAVEPOINT inspect');
     } catch (err) {
-      if (!(err instanceof MigrationRefused)) throw err;
-      refusal = err;
-      await client.query('ROLLBACK TO SAVEPOINT inspect');
-      await client.query('RELEASE SAVEPOINT inspect');
-      await client.query(SEARCH_PATH); // the rollback undid it
+      if (err instanceof MigrationRefused) {
+        refusal = err;
+        await client.query('ROLLBACK TO SAVEPOINT inspect');
+        await client.query('RELEASE SAVEPOINT inspect');
+        await client.query(SEARCH_PATH); // the rollback undid it
+      } else if (err instanceof pg.DatabaseError && sqlstateOf(err) !== 'no SQLSTATE') {
+        // An error of the server that nothing turned into a refusal. If the transaction can be taken back to the savepoint,
+        // it is usable again and the rest of the status can be read, the role included; if it cannot, this is not a state
+        // to report on, and the original error ends the command, with the error of the recovery attached as its cause.
+        try {
+          await client.query('ROLLBACK TO SAVEPOINT inspect');
+          await client.query('RELEASE SAVEPOINT inspect');
+          await client.query(SEARCH_PATH); // the rollback undid it
+        } catch (recovery) {
+          if (err.cause === undefined) err.cause = recovery;
+          throw err;
+        }
+        // Only the SQLSTATE of the error: its text can hold data.
+        refusal = new MigrationRefused('INSPECTION_FAILED', `the inspection could not be completed (${sqlstateOf(err)}); the transaction was recovered, and the role was read on its own`);
+      } else {
+        // Anything else (an error of the program, of the file system, of the connection) is not a state of the database to
+        // report: it ends the command, with its own message.
+        throw err;
+      }
     }
+
+    // The role has a result of its own. It is read after the inspection was rolled back to its savepoint (so the
+    // transaction is usable again) unless the inspection already has it. The reader never throws: a transaction that
+    // cannot be read in is `unassessable`.
+    const role: RolePolicyResult = inspection?.role ?? (refusal instanceof RolePolicyRefused ? refusal.role : await inspectRoleCatalog(client));
 
     const session = await attempt(client, async () => {
       const { rows } = await client.query<{ in_recovery: boolean | null; replication_role: string | null }>(
@@ -115,13 +158,14 @@ export async function migrationStatus(adminUrl: string): Promise<MigrationStatus
     const lockHeld = await attempt(client, () => lockHeldByAnother(client));
 
     const files = inspection?.files ?? (await readMigrationFiles());
-    const applied =
+    const read =
       inspection?.applied.slice() ??
       (await attempt(client, async () => {
         const table = await client.query<{ yes: boolean }>("SELECT pg_catalog.to_regclass('public.schema_migrations') IS NOT NULL AS yes");
         return table.rows[0]?.yes ? (await client.query<{ name: string }>('SELECT name FROM public.schema_migrations ORDER BY name')).rows.map((r) => r.name) : [];
-      })) ??
-      [];
+      }));
+    const appliedKnown = read !== undefined;
+    const applied = read ?? [];
     const fingerprint: Fingerprint | undefined = inspection?.fingerprint ?? (await attempt(client, () => readFingerprint(client)));
 
     const names = files.map((f) => f.name).sort();
@@ -136,6 +180,8 @@ export async function migrationStatus(adminUrl: string): Promise<MigrationStatus
         systemIdentifier: fingerprint?.systemIdentifier ?? null,
         databaseOid: fingerprint?.databaseOid ?? null,
       },
+      role,
+      appliedKnown,
       applied,
       pending: names.filter((name) => !applied.includes(name)),
       unknown: applied.filter((name) => !names.includes(name)),

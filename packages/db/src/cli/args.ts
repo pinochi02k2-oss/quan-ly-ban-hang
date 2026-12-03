@@ -51,6 +51,34 @@ export function parseStatusArgs(argv: readonly string[]): void {
   if (argv.length > 0) throw new UsageError('unknown argument at position 1');
 }
 
+export const REPAIR_FLAG = '--repair-attributes';
+
+export interface ProvisionArgs {
+  readonly repairAttributes: boolean;
+}
+
+/**
+ * Only `--repair-attributes`, once. Nothing else is accepted, and nothing outside the command line turns it on (ADR-018
+ * D3.3). The value of an unknown argument is never printed (see parseMigrateArgs).
+ */
+export function parseProvisionArgs(argv: readonly string[]): ProvisionArgs {
+  let repairAttributes = false;
+  for (const [index, arg] of argv.entries()) {
+    if (arg !== REPAIR_FLAG) throw new UsageError(`unknown argument at position ${index + 1}`);
+    if (repairAttributes) throw new UsageError(`${REPAIR_FLAG} given twice`);
+    repairAttributes = true;
+  }
+  return { repairAttributes };
+}
+
+/** The password reset takes no argument. The value is never printed. */
+export function parseResetArgs(argv: readonly string[]): void {
+  if (argv.length > 0) throw new UsageError('unknown argument at position 1');
+}
+
+export const PROVISION_USAGE = `usage: db:provision-role [${REPAIR_FLAG}]`;
+export const RESET_USAGE = 'usage: db:reset-app-password';
+
 export const MIGRATE_USAGE = `usage: db:migrate [${STOP_FLAG}]`;
 export const STATUS_USAGE = 'usage: db:migrate:status';
 
@@ -65,12 +93,12 @@ export function exitCodeOf(err: unknown): number {
  * The line a failure prints: the message only. An error object, or its cause, can carry the connection string and
  * with it the password, so neither is ever printed.
  */
-export function failureLine(err: unknown): string {
+export function failureLine(err: unknown, subject = 'migration'): string {
   const message = flagWording(err instanceof Error ? err.message : 'unknown error');
-  if (err instanceof MigrationRefused) return `migration refused: ${message}`;
-  if (err instanceof OutcomeUnknown) return `migration outcome unknown: ${message}`;
-  if (err instanceof MigrationFailed) return `migration failed: ${message}`;
-  return `migration run failed: ${message}`;
+  if (err instanceof MigrationRefused) return `${subject} refused: ${message}`;
+  if (err instanceof OutcomeUnknown) return `${subject} outcome unknown: ${message}`;
+  if (err instanceof MigrationFailed) return `${subject} failed: ${message}`;
+  return `${subject} run failed: ${message}`;
 }
 
 /**
@@ -91,6 +119,13 @@ export function flagWording(text: string): string {
 export function hintFor(err: unknown): string | undefined {
   if (err instanceof MigrationRefused && err.code === 'HELD_PENDING') {
     return `To apply only the migrations before the held one, run again with ${STOP_FLAG}. The held migration is not applied either way.`;
+  }
+  if (err instanceof MigrationRefused && err.code === 'ROLE_POLICY') {
+    const codes = err.problems.map((problem) => problem.code);
+    if (codes.length === 1 && codes[0] === 'ROLE_MISSING') return 'To create the role, run db:provision-role with a superuser DATABASE_ADMIN_URL and APP_DB_PASSWORD.';
+    if (codes.length > 0 && codes.every((code) => code === 'ATTRIBUTE_WRONG' || code === 'INHERIT')) {
+      return `To restate the attributes of the role, run db:provision-role ${REPAIR_FLAG}. The password is not changed.`;
+    }
   }
   return undefined;
 }

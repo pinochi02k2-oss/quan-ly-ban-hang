@@ -15,6 +15,9 @@ import {
   sessionRefusal,
 } from './migrate-guard.ts';
 import { planRepositoryMigrations, type MigrationFile, type MigrationPlan } from './plan.ts';
+import { inspectRoleCatalog } from './role-catalog.ts';
+import type { RolePolicyResult } from './role-policy.ts';
+import { RolePolicyRefused } from './role-refusal.ts';
 
 export const MIGRATIONS_DIR = path.join(path.dirname(fileURLToPath(import.meta.url)), '..', 'migrations');
 
@@ -34,6 +37,8 @@ export interface Fingerprint {
 
 export interface Inspection {
   readonly fingerprint: Fingerprint;
+  /** The role as read for the policy; always `compliant` here, because anything else is a refusal. */
+  readonly role: RolePolicyResult;
   /** Names recorded in the history table, in name order. */
   readonly applied: readonly string[];
   readonly databaseHasObjects: boolean;
@@ -169,7 +174,7 @@ export async function lockHeldByAnother(client: Client): Promise<boolean> {
 
 /**
  * The reads and refusals that come before any plan, in this order: name resolution, the lock, standby and
- * replication role, the identity of the server, the history table, the objects of the schema, the files. Throws
+ * replication role, the identity of the server, the role policy, the history table, the objects of the schema, the files. Throws
  * MigrationRefused at the first that fails. The caller has opened the transaction.
  */
 export async function inspectTarget(client: Client, lock: LockMode, log?: (message: string) => void): Promise<Inspection> {
@@ -194,12 +199,17 @@ export async function inspectTarget(client: Client, lock: LockMode, log?: (messa
   const fingerprint = await readFingerprint(client);
   log?.(`target ${client.host}:${client.port} database ${fingerprint.database} (oid ${fingerprint.databaseOid}) system identifier ${fingerprint.systemIdentifier}`);
 
+  // The role policy (ADR-018 D3, S4.2B): after the identity of the server is known and logged, before the history, the
+  // files and the planner. Only a role that meets the policy goes on; nothing here creates or repairs a role.
+  const role = await inspectRoleCatalog(client);
+  if (role.status !== 'compliant') throw new RolePolicyRefused(role, 'the role ');
+
   const historyOid = await readHistoryTable(client);
   const applied = historyOid
     ? (await client.query<{ name: string }>('SELECT name FROM public.schema_migrations ORDER BY name')).rows.map((r) => r.name)
     : [];
   const databaseHasObjects = await schemaHasObjects(client, historyOid);
-  return { fingerprint, applied, databaseHasObjects, files: await readMigrationFiles() };
+  return { fingerprint, role, applied, databaseHasObjects, files: await readMigrationFiles() };
 }
 
 /** The plan of the planner of S1 for what was read. */

@@ -11,8 +11,15 @@ import {
   flagWording,
   failureLine,
   hintFor,
+  MIGRATE_USAGE,
   parseMigrateArgs,
+  parseProvisionArgs,
+  parseResetArgs,
   parseStatusArgs,
+  PROVISION_USAGE,
+  REPAIR_FLAG,
+  RESET_USAGE,
+  STATUS_USAGE,
   STOP_FLAG,
   UsageError,
 } from '../../../packages/db/src/cli/args';
@@ -145,10 +152,13 @@ describe('the commands before they reach a database', () => {
         ['migrate', ['--apply-held']],
         ['migrate', ['--stop-before-held', '--stop-before-held']],
         ['migrate-status', ['--stop-before-held']],
+        ['provision-role', ['--apply-held']],
+        ['provision-role', ['--repair-attributes', '--repair-attributes']],
+        ['reset-app-password', ['--repair-attributes']],
       ] as const) {
         const run = await runCli(command, [...args], { DATABASE_ADMIN_URL: url, APP_DB_PASSWORD: 'test-password-1' });
         expect(run.code, `${command} ${args.join(' ')}: ${run.output}`).toBe(2);
-        expect(run.output).toContain('usage: db:migrate');
+        expect(run.output).toContain('usage: db:');
         expect(run.output).not.toContain(marker);
         expect(run.report, 'the barrier report').toMatchObject({ installed: true, armed: true, observed: 0, tripped: [] });
       }
@@ -160,7 +170,7 @@ describe('the commands before they reach a database', () => {
     }
   }, 60_000);
 
-  it('CLI-A3 a connection string given as an argument is not printed: usage error 2, no connection, in either command', async () => {
+  it('CLI-A3 a connection string given as an argument is not printed: usage error 2, no connection, in any of the commands', async () => {
     const listener = await silentListener();
     try {
       const marker = 'marker-b83e40';
@@ -169,6 +179,8 @@ describe('the commands before they reach a database', () => {
         ['migrate', [`postgres://admin:${marker}@127.0.0.1:${listener.port}/db`]],
         ['migrate', ['--stop-before-held', `postgres://admin:${marker}@127.0.0.1:${listener.port}/db`]],
         ['migrate-status', [`postgres://admin:${marker}@127.0.0.1:${listener.port}/db`]],
+        ['provision-role', [`postgres://admin:${marker}@127.0.0.1:${listener.port}/db`]],
+        ['reset-app-password', [`postgres://admin:${marker}@127.0.0.1:${listener.port}/db`]],
       ] as const) {
         const run = await runCli(command, [...args], env);
         expect(run.code, `${command}: ${run.stderr.replaceAll(marker, '<marker>')}`).toBe(2);
@@ -184,17 +196,20 @@ describe('the commands before they reach a database', () => {
     }
   }, 60_000);
 
-  it('CLI-A2 a missing setting ends with 1 and says which, without a connection', async () => {
+  it('CLI-A2 a missing DATABASE_ADMIN_URL ends with 1 and says so, without a connection, in every command', async () => {
     const listener = await silentListener();
     try {
-      const url = `postgres://admin:secret@127.0.0.1:${listener.port}/db`;
+      // db:migrate no longer needs APP_DB_PASSWORD (ADR-018 D3, S4.2B): only the URL is missing here.
       const noUrl = await runCli('migrate', [], { DATABASE_ADMIN_URL: undefined, APP_DB_PASSWORD: 'test-password-1' });
-      expect([noUrl.code, noUrl.output]).toEqual([1, expect.stringContaining('DATABASE_ADMIN_URL and APP_DB_PASSWORD must be set')]);
-      const noPassword = await runCli('migrate', ['--stop-before-held'], { DATABASE_ADMIN_URL: url, APP_DB_PASSWORD: undefined });
-      expect([noPassword.code, noPassword.output]).toEqual([1, expect.stringContaining('DATABASE_ADMIN_URL and APP_DB_PASSWORD must be set')]);
+      expect([noUrl.code, noUrl.output]).toEqual([1, expect.stringContaining('DATABASE_ADMIN_URL must be set')]);
+      expect(noUrl.output).not.toContain('APP_DB_PASSWORD');
+      const noPassword = await runCli('provision-role', [], { DATABASE_ADMIN_URL: undefined, APP_DB_PASSWORD: 'test-password-1' });
+      expect([noPassword.code, noPassword.output]).toEqual([1, expect.stringContaining('DATABASE_ADMIN_URL must be set')]);
+      const noUrlReset = await runCli('reset-app-password', [], { DATABASE_ADMIN_URL: undefined, APP_DB_PASSWORD: 'test-password-1' });
+      expect([noUrlReset.code, noUrlReset.output]).toEqual([1, expect.stringContaining('DATABASE_ADMIN_URL must be set')]);
       const noUrlStatus = await runCli('migrate-status', [], { DATABASE_ADMIN_URL: undefined });
       expect([noUrlStatus.code, noUrlStatus.output]).toEqual([1, expect.stringContaining('DATABASE_ADMIN_URL must be set')]);
-      for (const run of [noUrl, noPassword, noUrlStatus]) {
+      for (const run of [noUrl, noPassword, noUrlReset, noUrlStatus]) {
         expect(run.output).not.toContain('secret');
         expect(run.report, 'the barrier report').toMatchObject({ installed: true, armed: true, observed: 0, tripped: [] });
       }
@@ -204,4 +219,82 @@ describe('the commands before they reach a database', () => {
       await listener.stop();
     }
   }, 60_000);
+});
+
+describe('the provisioning commands (ADR-018 D3, S4.3)', () => {
+  const messageOf = (run: () => unknown) => {
+    try {
+      run();
+    } catch (err) {
+      return (err as Error).message;
+    }
+    return undefined;
+  };
+
+  it('ARG-06 db:provision-role takes only --repair-attributes, once, and never prints the value of another argument', () => {
+    const marker = 'marker-5a1c90';
+    const url = `postgres://admin:${marker}@127.0.0.1:5432/db`;
+    expect(parseProvisionArgs([])).toEqual({ repairAttributes: false });
+    expect(parseProvisionArgs([REPAIR_FLAG])).toEqual({ repairAttributes: true });
+    expect(messageOf(() => parseProvisionArgs([REPAIR_FLAG, REPAIR_FLAG]))).toBe(`${REPAIR_FLAG} given twice`);
+    expect(messageOf(() => parseProvisionArgs([url]))).toBe('unknown argument at position 1');
+    expect(messageOf(() => parseProvisionArgs([REPAIR_FLAG, url]))).toBe('unknown argument at position 2');
+    expect(messageOf(() => parseProvisionArgs(['--stop-before-held']))).toBe('unknown argument at position 1');
+    // And nothing outside the command line turns the option on: the function reads no environment.
+    expect(parseProvisionArgs([])).toEqual({ repairAttributes: false });
+  });
+
+  it('ARG-07 db:reset-app-password takes no argument, and does not print one', () => {
+    expect(() => parseResetArgs([])).not.toThrow();
+    expect(messageOf(() => parseResetArgs([REPAIR_FLAG]))).toBe('unknown argument at position 1');
+    expect(messageOf(() => parseResetArgs(['postgres://u:marker-0c@h/db']))).not.toContain('marker-0c');
+  });
+
+  it('EXIT-04 a ROLE_POLICY refusal is exit 3, like every refusal, and names its subject in the line it prints', () => {
+    for (const code of ['ROLE_POLICY', 'NOT_SUPERUSER', 'SCRAM_SETTING'] as const) expect(exitCodeOf(new MigrationRefused(code, 'x'))).toBe(EXIT.REFUSED);
+    expect(failureLine(new MigrationRefused('ROLE_POLICY', 'the role'), 'provisioning')).toBe('provisioning refused: ROLE_POLICY: the role');
+    expect(failureLine(new MigrationFailed('x'), 'password reset')).toBe('password reset failed: x');
+    expect(failureLine(new MigrationRefused('HELD_PENDING', 'x'))).toBe('migration refused: HELD_PENDING: x'); // the default is unchanged
+  });
+
+  it('EXIT-05 the hint of a ROLE_POLICY refusal names the repair only where it is one: a missing role, or wrong attributes alone; never for a membership', () => {
+    const refused = (...codes: string[]) => new MigrationRefused('ROLE_POLICY', 'x', codes.map((code) => ({ code, detail: 'd' })));
+    expect(hintFor(refused('ROLE_MISSING'))).toContain('db:provision-role');
+    expect(hintFor(refused('ROLE_MISSING'))).not.toContain(REPAIR_FLAG);
+    expect(hintFor(refused('INHERIT'))).toContain(`db:provision-role ${REPAIR_FLAG}`);
+    expect(hintFor(refused('ATTRIBUTE_WRONG', 'INHERIT'))).toContain(REPAIR_FLAG);
+    for (const codes of [['MEMBER_OF'], ['HAS_MEMBERS'], ['INHERIT', 'MEMBER_OF'], ['CATALOG_INCOMPLETE'], ['ROLE_MISSING', 'INHERIT'], []]) {
+      expect(hintFor(refused(...codes)), codes.join(',')).toBeUndefined();
+    }
+  });
+});
+
+describe('the words of the failure line, the usage and the hint (R4)', () => {
+  it('EXIT-06 the line of each kind of failure, and of what is not an error at all', () => {
+    expect(failureLine(new OutcomeUnknown('the connection ended'))).toBe(`migration outcome unknown: ${new OutcomeUnknown('the connection ended').message}`);
+    expect(failureLine(new MigrationFailed('boom'))).toBe('migration failed: boom');
+    expect(failureLine(new Error('boom'))).toBe('migration run failed: boom');
+    expect(failureLine('not an error')).toBe('migration run failed: unknown error');
+    expect(failureLine(new MigrationRefused('LOCKED', 'x'), 'provisioning')).toBe('provisioning refused: LOCKED: x');
+    expect(failureLine(new OutcomeUnknown('x'), 'provisioning')).toMatch(/^provisioning outcome unknown: /);
+    expect(failureLine(new Error('x'), 'password reset')).toBe('password reset run failed: x');
+  });
+
+  it('EXIT-07 the usage lines, and the name of an error of usage, are exactly these', () => {
+    expect(MIGRATE_USAGE).toBe('usage: db:migrate [--stop-before-held]');
+    expect(STATUS_USAGE).toBe('usage: db:migrate:status');
+    expect(PROVISION_USAGE).toBe('usage: db:provision-role [--repair-attributes]');
+    expect(RESET_USAGE).toBe('usage: db:reset-app-password');
+    expect(new UsageError('x').name).toBe('UsageError');
+    expect(() => parseMigrateArgs([STOP_FLAG, STOP_FLAG])).toThrow('--stop-before-held given twice');
+  });
+
+  it('EXIT-08 a hint is for a ROLE_POLICY refusal and no other, whatever problems the other one carries', () => {
+    const carrying = (code: 'HELD_PENDING' | 'REJECTED' | 'LOCKED' | 'FINGERPRINT') => new MigrationRefused(code, 'x', [{ code: 'ROLE_MISSING', detail: 'd' }]);
+    expect(hintFor(carrying('REJECTED'))).toBeUndefined();
+    expect(hintFor(carrying('LOCKED'))).toBeUndefined();
+    expect(hintFor(carrying('FINGERPRINT'))).toBeUndefined();
+    expect(hintFor(new MigrationRefused('ROLE_POLICY', 'x', [{ code: 'ROLE_MISSING', detail: 'd' }]))).toContain('db:provision-role');
+    expect(hintFor(new Error('x'))).toBeUndefined();
+  });
 });

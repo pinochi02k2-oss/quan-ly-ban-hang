@@ -3,7 +3,11 @@
  * PostgreSQL 16.16 servers (ADR-018 D1, D6.4; S3c, Proposed). Every command runs as a child process with the
  * execution barrier of support/held-barrier.ts loaded in it, and every test reads the report of that barrier: it was
  * armed, it saw this run's traffic, and it stopped nothing, because the SQL of 0040 is never sent. The parent has the
- * barrier too. Run only with vitest.harness.config.ts.
+ * barrier too. The server is provisioned with lsc_app by the real provisioning before any test (ADR-018 D3, S4.3); db:migrate
+ * no longer needs APP_DB_PASSWORD. Run only with vitest.harness.config.ts.
+ *
+ * Barrier, by test: a valid run to the planner sees begin, lock, history and commit; a refusal before the planner
+ * (HELD_PENDING, REJECTED, ROLE_POLICY) sees begin and lock and neither history nor commit; status sees 'readonly'.
  */
 import { readdirSync } from 'node:fs';
 import path from 'node:path';
@@ -15,6 +19,7 @@ import { STOP_BEFORE_HELD_MESSAGE } from '../../../packages/db/src/held';
 import { migrate } from '../../../packages/db/src/migrate';
 import { runCli, type ChildRun } from './support/cli';
 import { HELD_NAME, installHeldBarrier, type HeldBarrier } from './support/held-barrier';
+import { COMPLIANT_ROLE, provisionTestRole, roleSnapshot } from './support/provision';
 import { stopAll } from './support/stop-all';
 
 const MIGRATIONS = path.join(__dirname, '../../../packages/db/migrations');
@@ -22,7 +27,6 @@ const ALL_FILES = readdirSync(MIGRATIONS)
   .filter((f) => f.endsWith('.sql'))
   .sort();
 const BEFORE_HELD = ALL_FILES.filter((f) => f !== HELD_NAME);
-const APP_PASSWORD = 'cli-app-password-123';
 
 let barrier: HeldBarrier;
 let server: DisposableServer;
@@ -48,19 +52,18 @@ const dbName = (url: string) => new URL(url).pathname.slice(1);
 
 /** Everything a refused run or a status run must leave as it found it, including the cluster-wide role. */
 async function footprint(url: string) {
-  const [row] = await rowsOf<{ history: boolean; relations: number; app_role: boolean }>(
+  const [row] = await rowsOf<{ history: boolean; relations: number }>(
     url,
     `SELECT pg_catalog.to_regclass('public.schema_migrations') IS NOT NULL AS history,
-            (SELECT count(*)::int FROM pg_catalog.pg_class WHERE relnamespace = 'public'::pg_catalog.regnamespace AND relkind IN ('r','p','v','m','S','f','c')) AS relations,
-            EXISTS (SELECT 1 FROM pg_catalog.pg_roles WHERE rolname = 'lsc_app') AS app_role`,
+            (SELECT count(*)::int FROM pg_catalog.pg_class WHERE relnamespace = 'public'::pg_catalog.regnamespace AND relkind IN ('r','p','v','m','S','f','c')) AS relations`,
   );
   const recorded = row!.history ? (await rowsOf<{ n: number }>(url, 'SELECT count(*)::int AS n FROM public.schema_migrations'))[0]!.n : null;
-  return { ...row!, recorded };
+  return { ...row!, recorded, role: await roleSnapshot(url) };
 }
 
 const recordedNames = async (url: string) => (await rowsOf<{ name: string }>(url, 'SELECT name FROM public.schema_migrations ORDER BY name')).map((r) => r.name);
 
-const env = (url: string, extra: Record<string, string | undefined> = {}) => ({ DATABASE_ADMIN_URL: url, APP_DB_PASSWORD: APP_PASSWORD, ...extra });
+const env = (url: string, extra: Record<string, string | undefined> = {}) => ({ DATABASE_ADMIN_URL: url, ...extra });
 
 /** What the barrier in the child says: armed, saw this run's traffic, stopped nothing. */
 function expectBarrier(run: ChildRun, seen: string[], notSeen: string[] = []) {
@@ -78,7 +81,7 @@ let migratedOnce: Promise<string> | undefined;
 /** A database at 0039, made in this process (with the barrier), to copy from. */
 const migrated = () => (migratedOnce ??= (async () => {
   const url = await database('migrated');
-  await migrate(url, { appPassword: APP_PASSWORD, stopBeforeHeld: true });
+  await migrate(url, { stopBeforeHeld: true });
   return url;
 })());
 
@@ -107,6 +110,7 @@ async function recordingHeld(): Promise<string> {
 beforeAll(async () => {
   barrier = installHeldBarrier();
   server = await startDisposablePostgres();
+  await provisionTestRole(server);
 }, 300_000);
 
 afterEach(() => {
@@ -122,7 +126,7 @@ describe('db:migrate', () => {
   it('CLI-01 an empty database, no flag: refused with 3, the flag is suggested, nothing is written, and status said so first', async () => {
     const url = await database('refused');
     const before = await footprint(url);
-    expect(before.app_role, 'no run has touched this cluster yet').toBe(false);
+    expect(before.role, 'lsc_app as the provisioning made it').toEqual(COMPLIANT_ROLE);
 
     const status = await runCli('migrate-status', [], env(url));
     expect(status.code, status.output).toBe(0);
@@ -242,6 +246,86 @@ describe('db:migrate:status', () => {
     const run = await runCli('migrate', ['--stop-before-held'], env(url));
     expect(run.code, run.output).toBe(3);
     expectBarrier(run, ['begin'], ['history', 'commit']);
+  }, 300_000);
+
+  it('CLI-08 status prints the role: compliant on a provisioned server, and the problems and the exact counts when it is not', async () => {
+    const url = await database('statusrole');
+    const ok = await runCli('migrate-status', [], env(url));
+    expect(ok.code, ok.output).toBe(0);
+    expect(ok.output).toContain('role lsc_app: compliant');
+    await rowsOf(url, 'ALTER ROLE lsc_app INHERIT');
+    try {
+      const bad = await runCli('migrate-status', [], env(url));
+      expect(bad.code, bad.output).toBe(0);
+      expect(bad.output).toContain('role lsc_app: violations (1 problem(s); member of 0 role(s), 0 member(s))');
+      expect(bad.output).toContain('INHERIT');
+      expect(bad.output).toContain('a run without --stop-before-held would be refused (ROLE_POLICY)');
+      expectBarrier(bad, ['readonly'], ['commit', 'history']);
+    } finally {
+      await rowsOf(url, 'ALTER ROLE lsc_app NOINHERIT');
+    }
+    expect(await roleSnapshot(url)).toEqual(COMPLIANT_ROLE);
+  }, 300_000);
+});
+
+describe('db:migrate:status when part of the inspection fails (R3)', () => {
+  it('CLI-11 a SQL error that nothing turned into a refusal: exit 0, INSPECTION_FAILED with the SQLSTATE only, the role printed, the history and what is derived from it printed as unknown, and a warning', async () => {
+    const url = await database('inspfail');
+    const probe = `lsctest_cli_probe_${++counter}`;
+    const password = `probe-${randomBytes(12).toString('hex')}`;
+    await rowsOf(url, `CREATE ROLE ${probe} LOGIN NOSUPERUSER NOCREATEDB NOCREATEROLE NOREPLICATION NOBYPASSRLS PASSWORD '${password}'`);
+    await rowsOf(url, 'CREATE TABLE public.schema_migrations (name text PRIMARY KEY, applied_at timestamptz NOT NULL DEFAULT now())');
+    const asProbe = new URL(url);
+    asProbe.username = probe;
+    asProbe.password = password;
+    const run = await runCli('migrate-status', [], env(asProbe.toString()));
+    expect(run.code, run.output).toBe(0);
+    expect(run.stdout).toContain('role lsc_app: compliant');
+    expect(run.stdout).toContain('applied: unknown (the history could not be read)');
+    expect(run.stdout).toContain('pending: unknown');
+    expect(run.stdout).toContain('held, pending: unknown');
+    expect(run.stdout).toContain('a run without --stop-before-held would be refused (INSPECTION_FAILED): the inspection could not be completed (SQLSTATE 42501)');
+    expect(run.stdout).toContain('a run with --stop-before-held would be refused (INSPECTION_FAILED)');
+    expect(run.stdout).toContain('WARNING: the inspection did not complete');
+    expect(run.stdout, 'the code is printed once').not.toContain('INSPECTION_FAILED): INSPECTION_FAILED');
+    expect(run.output, 'the text of the error of the server').not.toContain('permission denied');
+    expect(run.output).not.toContain(password);
+    expect(run.output).not.toContain('postgres://');
+    expectBarrier(run, ['readonly'], ['begin', 'lock', 'history', 'commit']);
+  }, 300_000);
+});
+
+describe('db:migrate and the role policy', () => {
+  it('CLI-09 a role that does not meet the policy: refused with 3 as ROLE_POLICY, before the held migration is looked at; the hint names the repair; nothing changes', async () => {
+    const url = await database('rolepolicy');
+    await rowsOf(url, 'ALTER ROLE lsc_app INHERIT');
+    try {
+      const before = await footprint(url);
+      for (const args of [[], ['--stop-before-held']]) {
+        const run = await runCli('migrate', args, env(url));
+        expect(run.code, `${args.join(' ')}: ${run.output}`).toBe(3);
+        expect(run.stderr).toContain('migration refused: ROLE_POLICY: the role lsc_app does not meet the role policy');
+        expect(run.stderr).toContain('db:provision-role --repair-attributes');
+        expect(run.stderr).not.toContain('HELD_PENDING');
+        expect(run.output).not.toContain('up to date');
+        expectBarrier(run, ['begin', 'lock'], ['history', 'commit']);
+      }
+      expect(await footprint(url)).toEqual(before);
+    } finally {
+      await rowsOf(url, 'ALTER ROLE lsc_app NOINHERIT');
+    }
+  }, 300_000);
+
+  it('CLI-10 db:migrate does not need APP_DB_PASSWORD, and does not print it when it is set', async () => {
+    const url = await database('nopassword');
+    const marker = `marker-${randomBytes(8).toString('hex')}`;
+    const withoutIt = await runCli('migrate', [], env(url));
+    expect(withoutIt.code, withoutIt.output).toBe(3); // HELD_PENDING, not a complaint about a missing setting
+    expect(withoutIt.output).not.toContain('APP_DB_PASSWORD');
+    const withIt = await runCli('migrate', ['--stop-before-held'], env(url, { APP_DB_PASSWORD: marker }));
+    expect(withIt.code, withIt.output).toBe(0);
+    expect(withIt.output).not.toContain(marker);
+    expect(await roleSnapshot(url)).toEqual(COMPLIANT_ROLE);
   }, 300_000);
 });
 

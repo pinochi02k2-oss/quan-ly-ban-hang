@@ -39,7 +39,7 @@ async function emptyDatabase(label: string): Promise<{ url: string; name: string
 const files = async () => (await readdir(MIGRATIONS)).filter((f) => f.endsWith('.sql')).sort();
 /** Every migration that comes before a held one: migrate() with stopBeforeHeld, so a held migration is never applied. */
 const migrateBeforeHeld = (url: string) =>
-  migrateWithRunLock(url, { appPassword: decodeURIComponent(new URL(inject('appUrl')).password), stopBeforeHeld: true });
+  migrateWithRunLock(url, { stopBeforeHeld: true });
 
 /**
  * The names and SQL of the migrations a run with stopBeforeHeld would apply on an empty database, from the planner,

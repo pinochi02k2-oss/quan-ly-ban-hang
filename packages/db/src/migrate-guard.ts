@@ -16,7 +16,15 @@ export type RefusalCode =
   | 'REPLICATION_ROLE'
   | 'SEARCH_PATH'
   | 'SCHEMA_STATE'
-  | 'FINGERPRINT';
+  | 'FINGERPRINT'
+  /** The application role is missing, or is not what the policy of role-policy.ts requires, or cannot be assessed (ADR-018 D3). */
+  | 'ROLE_POLICY'
+  /** Provisioning only: the connection is not a superuser (ADR-018 D3). */
+  | 'NOT_SUPERUSER'
+  /** Provisioning only: `scram_iterations` of the server is not one a verifier can be built for (scram.ts). */
+  | 'SCRAM_SETTING'
+  /** Status only: the inspection ended with an error that is not a refusal (a SQL error, say); the transaction was recovered and the role was still read. */
+  | 'INSPECTION_FAILED';
 
 export interface Problem {
   readonly code: string;
@@ -46,10 +54,10 @@ export class MigrationFailed extends Error {
 /** COMMIT was sent and no answer that settles it came back. Never retried here. */
 export class OutcomeUnknown extends Error {
   readonly code = 'OUTCOME_UNKNOWN';
-  constructor(detail: string) {
+  constructor(detail: string, check = 'Check the database with db:migrate:status.') {
     super(
       `OUTCOME_UNKNOWN: COMMIT was sent and no answer settled it (${detail}). Whether the batch was committed is not known. ` +
-        'Nothing was retried. Check the database with db:migrate:status.',
+        `Nothing was retried. ${check}`,
     );
     this.name = 'OutcomeUnknown';
   }

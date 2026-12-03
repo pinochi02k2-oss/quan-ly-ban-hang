@@ -16,7 +16,7 @@ const server = await startEmbeddedPostgres({ dataDir });
 try {
   await server.createDatabase('verify');
   const url = server.adminUrl('verify');
-  const applied = await migrate(url, { appPassword: 'verify-app-password-123' });
+  const applied = await migrate(url, {});
   const units = await loadAdminUnits(url);
   const again = await loadAdminUnits(url); // idempotent
   const c = new pg.Client({ connectionString: url });

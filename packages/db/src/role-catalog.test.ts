@@ -426,3 +426,83 @@ describe('the statement itself', () => {
     expect(stripped.match(/client\.query\(/g)?.length).toBe(5); // SAVEPOINT, the SELECT, ROLLBACK TO, RELEASE (twice: after a good read and after a failed one)
   });
 });
+
+describe('the statements and the words of the reader (R4)', () => {
+  const VALID = { server_version_num: '160016', role: GOOD_ROLE, memberships: [] as unknown[] };
+  const MEMBERSHIP = { role: 'pg_read_all_data', roleOid: '10', member: 'lsc_app', memberOid: '11', grantor: 'postgres', grantorOid: '12', adminOption: false, inheritOption: false, setOption: false };
+  const reasonOf = (rows: unknown) => {
+    const mapped = factsFromCatalogRows(rows);
+    return mapped.ok ? undefined : mapped.reason;
+  };
+
+  it('CT-41 the savepoint has the name lsc_role_catalog_read, in the four statements that use it', async () => {
+    expect(ROLE_CATALOG_SAVEPOINT).toBe('lsc_role_catalog_read');
+    const good = fakeClient({ select: { rows: [VALID] } });
+    await inspectRoleCatalog(good.client);
+    expect(good.calls.map((c) => c.text)).toEqual(['SAVEPOINT lsc_role_catalog_read', ROLE_CATALOG_SQL, 'RELEASE SAVEPOINT lsc_role_catalog_read']);
+    const bad = fakeClient({ select: { throws: sqlError('42501') } });
+    await inspectRoleCatalog(bad.client);
+    expect(bad.calls.map((c) => c.text)).toEqual(['SAVEPOINT lsc_role_catalog_read', ROLE_CATALOG_SQL, 'ROLLBACK TO SAVEPOINT lsc_role_catalog_read', 'RELEASE SAVEPOINT lsc_role_catalog_read']);
+  });
+
+  it('CT-42 each answer that cannot be used is refused with its own reason, and ok is exactly false', () => {
+    const cases: [unknown, string][] = [
+      ['x', 'the answer of the catalog query is not a list of rows'],
+      [undefined, 'the answer of the catalog query is not a list of rows'],
+      [[], 'the catalog query answered 0 rows, not one'],
+      [[VALID, VALID], 'the catalog query answered 2 rows, not one'],
+      [['x'], 'the row of the catalog query is not an object'],
+      [[[]], 'the row of the catalog query is not an object'],
+      [[{ ...VALID, server_version_num: undefined }], 'the server did not say its version'],
+      [[{ ...VALID, server_version_num: '160016x' }], 'the server did not say its version'],
+      [[{ ...VALID, server_version_num: 160016 }], 'the server did not say its version'],
+      [[{ ...VALID, server_version_num: '150004' }], 'the server is older than PostgreSQL 16, which does not record ADMIN, INHERIT and SET on a membership'],
+      [[{ ...VALID, role: 'x' }], 'the role of the catalog query is not an object or null'],
+      [[{ ...VALID, role: [] }], 'the role of the catalog query is not an object or null'],
+      [[{ ...VALID, memberships: 'x' }], 'the memberships of the catalog query are not a list'],
+      [[{ ...VALID, memberships: ['x'] }], 'membership 0 is not an object'],
+      [[{ ...VALID, memberships: [MEMBERSHIP, []] }], 'membership 1 is not an object'],
+      [[{ ...VALID, memberships: [{ ...MEMBERSHIP, roleOid: '0' }] }], 'membership 0 has no valid role oid, member oid or grantor oid'],
+      [[{ ...VALID, memberships: [{ ...MEMBERSHIP, memberOid: 'abc' }] }], 'membership 0 has no valid role oid, member oid or grantor oid'],
+      [[{ ...VALID, memberships: [{ ...MEMBERSHIP, grantorOid: 12 }] }], 'membership 0 has no valid role oid, member oid or grantor oid'],
+      [[{ ...VALID, memberships: [{ ...MEMBERSHIP, role: '' }] }], 'membership 0 has a role, member or grantor that was not resolved'],
+      [[{ ...VALID, memberships: [{ ...MEMBERSHIP, member: null }] }], 'membership 0 has a role, member or grantor that was not resolved'],
+      [[{ ...VALID, memberships: [{ ...MEMBERSHIP, grantor: undefined }] }], 'membership 0 has a role, member or grantor that was not resolved'],
+    ];
+    for (const [rows, reason] of cases) {
+      const mapped = factsFromCatalogRows(rows);
+      expect(mapped.ok, String(reason)).toBe(false);
+      expect(reasonOf(rows)).toBe(reason);
+    }
+    for (const key of ['adminOption', 'inheritOption', 'setOption'] as const) {
+      for (const value of [null, undefined, 'true', 1]) {
+        expect(reasonOf([{ ...VALID, memberships: [{ ...MEMBERSHIP, [key]: value }] }]), `${key} ${String(value)}`).toBe(`membership 0 has no ${key} (missing, or null) on a server of version 16 or later`);
+      }
+    }
+    const ok = factsFromCatalogRows([{ ...VALID, memberships: [MEMBERSHIP] }]);
+    expect(ok.ok).toBe(true);
+    expect(ok.ok && ok.facts.memberships).toEqual([{ role: 'pg_read_all_data', member: 'lsc_app', grantor: 'postgres', adminOption: false, inheritOption: false, setOption: false }]);
+    expect(factsFromCatalogRows([{ ...VALID, role: null }]).ok).toBe(true);
+  });
+
+  it('CT-43 only a SQLSTATE of five digits or capital letters, and all of it, is kept of an error; and what is said when the answer is nothing or cannot be read', async () => {
+    const detailOf = async (code: unknown) => {
+      const { client } = fakeClient({ select: { throws: sqlError(code as string) } });
+      return (await inspectRoleCatalog(client)).problems[0]!.detail;
+    };
+    expect(await detailOf('42501')).toBe('the role cannot be assessed: the catalog could not be read (SQLSTATE 42501)');
+    for (const code of ['ABC42501', '42501X', '4250a', '425', undefined, 42501, '']) expect(await detailOf(code), String(code)).toContain('(no SQLSTATE)');
+
+    const nothing: CatalogClient = { query: (text) => (text === ROLE_CATALOG_SQL ? (Promise.resolve(undefined) as never) : Promise.resolve({ rows: [] })) };
+    expect((await inspectRoleCatalog(nothing)).problems[0]!.detail).toBe('the role cannot be assessed: the answer of the catalog query is not a list of rows');
+
+    const hostile = new Proxy([VALID], {
+      get(target, key, receiver) {
+        if (key === 'length') throw new Error('hostile');
+        return Reflect.get(target, key, receiver) as unknown;
+      },
+    });
+    const unreadable: CatalogClient = { query: (text) => Promise.resolve(text === ROLE_CATALOG_SQL ? { rows: hostile } : { rows: [] }) };
+    expect((await inspectRoleCatalog(unreadable)).problems[0]!.detail).toBe('the role cannot be assessed: the answer of the catalog query could not be read');
+  });
+});
