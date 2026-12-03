@@ -56,7 +56,7 @@ Committed (CI #119 green at `197f266`):
 - At `e2181c7` it did not stop an unwanted apply. **Superseded:** since `55ec9b9` (below) `db:migrate` refuses while `0040` is pending, and the status output has more fields
 
 ## ADR-018 Phase 1 (ADR-018 is **Proposed**; not accepted): held migrations and disposable databases
-Local branch `phase-10/readiness`, ten commits ahead of the locally known `origin/phase-10/readiness` (`3f21465`; read from the local reference, **not fetched**, so not a fresh check of the remote), **none pushed** (founder decision: NO PUSH; ADR §D9.2). No CI has run on them, and the CI jobs that start a database would fail on them (S8).
+Local branch `phase-10/readiness`, twelve commits ahead of the locally known `origin/phase-10/readiness` (`3f21465`; read from the local reference, **not fetched**, so not a fresh check of the remote) **as of `HEAD c56869b`, before the commit that records them in this file; each later commit adds one**, **none pushed** (founder decision: NO PUSH; ADR §D9.2). No CI has run on them, and the CI jobs that start a database would fail on them (S8).
 - `7ce7393` (docs): Phase 1 plan decisions and the Docker probe recorded in ADR-018
 - `7d51215` S1: registry of held migrations (`0040`, pinned SHA-256 `018630dd…`) and a pure planner that never lists a held migration
 - `234b015` S2a: refusal checks for a disposable PostgreSQL (environment, platform, manifest of the whole PostgreSQL tree)
@@ -82,6 +82,8 @@ Local branch `phase-10/readiness`, ten commits ahead of the locally known `origi
   - `db:migrate:status` has a `role` field of its own, read also when another refusal came first. A SQL error of its inspection is recovered at a savepoint and reported as `INSPECTION_FAILED` with the SQLSTATE only; the history is then printed as `unknown`, with a warning. **The exit code stays 0 in every case: it means that the command completed, not that the database is ready to migrate.** Read the output
   - Evidence (local, Windows, PostgreSQL 16.16 disposable, `0040` barred; results of the runs made during this work, not rerun to write this file): `packages/db` 244/244, the no-database API configuration 183/183, `provision-role.harness` 23/23, `migrate-run.harness` 51/51, `migrate-status.harness` 37/37, `migrate-cli.harness` 12/12, `role-catalog.harness` 17 passed and 1 skipped (RC-11), `disposable-server.harness` 11/11, `migrate-guard.harness` 36/36, `docs.test` 4/4. The default configuration ran on single files only (`rls`, `outbox`, `migrate-runner`, `migrate-status`). **The whole API suite was not run after S4.3**
   - Mutation testing (Stryker 10.1.1, already installed; diagnostic, not a gate): `packages/db` 1,039 of 1,065 mutants killed (97.56%) and `cli/args.ts` 120 of 120. Not killed in `packages/db`: 12 equivalent (reasons in `docs/TEST_STRATEGY.md`), 2 survivors not shown to be equivalent (`provision.ts:113`, `role-catalog.ts:155`), 10 without coverage (9 in `provision.ts`, which only the provisioning harness runs, and 1 in `scram.ts`) and 2 timeouts (a timeout is not counted as killed). Of 12 manual mutations of `migrate-inspect.ts`, `status.ts` and `migrate.ts`, 11 were killed and 1 survives (M12: `SET LOCAL search_path` before each migration). **Not every mutant is killed**
+- `7a87538` (docs): this file, for S4.1 to S4.3
+- `c56869b` (docs): one sentence of `docs/TEST_STRATEGY.md`: the npm form of `db:migrate -- -- --stop-before-held` is said to be **not run**, as in this file; the two documents no longer differ
 
 **Operational change:** `db:migrate` now **refuses** while `0040` is pending. A database is brought to `0039` with `db:migrate --stop-before-held`, which is **not** approval of `0040`. The npm wrapper, its `--env-file-if-exists` and the forwarding of `-- --stop-before-held` on Windows were **not run**; the tests start `node` on the CLI file. CI, `db:local` and `db:seed` still call `db:migrate` without the flag and are refused by design (S8, S10).
 
@@ -95,7 +97,6 @@ Local branch `phase-10/readiness`, ten commits ahead of the locally known `origi
 - After S4: the log of the server was not looked at and no setting of its logging was changed (a server that logs DDL records the statement, verifier included); RC-11, the `command line` source of `scram_iterations`, a server other than 16.16, a server before 16 (fake answers only), a concurrent `GRANT` while the role is read and a hosted server were not exercised; the effect of `NOINHERIT` on a database that already exists (`lsc_dev`) was not looked at. The pg_hba proof of the SCRAM login holds for the connection of the harness only
 - After S4: the CI end-to-end job runs `db:migrate` with no provisioning step and would be refused; `db:verify-migrations` runs `migrate()` with neither a provisioned role nor `stopBeforeHeld` (S5, S8). `README.md` and `CLAUDE.md` still show `db:migrate` as the first step (R2, deferred to S10)
 - `0040` is not touched by S4: nothing in it approves, applies or tests it
-- **Discrepancy awaiting a separate Founder decision or review:** the wording about the npm form `db:migrate -- -- --stop-before-held` differs between documents. This file says that it was **not run**. The note of S4.2B and S4.3 in `docs/TEST_STRATEGY.md` says that "the same is true of `db:migrate -- -- --stop-before-held`", which the documents write without the second `--`; that statement was not checked for `db:migrate` either. `docs/TEST_STRATEGY.md` was **not** changed for this
 - Review nits left open: the flag is named twice in the refusal output (N1), status prints "nothing was applied" in a prediction (N2), a test depends on the wording of the library message (N3)
 
 Remaining steps, each needing founder approval: S5 (`verify-migrations`), S6 gate, S7 (backup, e2e-disposable, real hold), S8 (CI), S9 (side-branch push), S10 (documents and R2). S4 (S4.1, S4.2A, S4.2B, S4.3) is done and committed locally, not pushed.
@@ -111,7 +112,7 @@ Note: the shadowing test fails on non-16 servers; set `LSC_EMBEDDED_PG_BIN_DIR` 
 6. Phase 10 Part B: hosting, pen test, staging, counsel
 7. Phase 8.7: real carrier sandbox
 8. Merge phase branches into `main`
-9. ADR-018 Phase 1, next steps: S5–S10 (see above); accept or change ADR-018 (Proposed); decide about pushing the ten local commits (not approved)
+9. ADR-018 Phase 1, next steps: S5–S10 (see above); accept or change ADR-018 (Proposed); decide about pushing the local commits (twelve as of `c56869b`, more after this file is updated; not approved)
 
 ## Commands
 `npm install` · `npm run db:local` · `npm run db:provision-role` · `npm run db:reset-app-password` · `npm run db:migrate:status` · `npm run db:migrate` · `npm run db:seed` · `npm run dev` · `npm run ci`
