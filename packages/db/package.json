@@ -12,6 +12,7 @@
     "migrate-status": "node --env-file-if-exists=../../.env src/cli/migrate-status.ts",
     "local-postgres": "node --env-file-if-exists=../../.env src/cli/local-postgres.ts",
     "typecheck": "tsc -p tsconfig.json",
+    "test": "vitest run",
     "verify-migrations": "node src/cli/verify-migrations.ts",
     "reset-app-password": "node --env-file-if-exists=../../.env src/cli/reset-app-password.ts",
     "load-admin-units": "node --env-file-if-exists=../../.env src/cli/load-admin-units.ts"
