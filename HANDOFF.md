@@ -48,7 +48,7 @@ Committed (CI #119 green at `197f266`):
 - F2: `db:migrate` no longer rewrites the `lsc_app` password; use `db:reset-app-password` (since `2b1fc0e` that command changes only the password of a compliant role, and `db:migrate` creates no role either: see ADR-018 Phase 1 below). Operational change: ADR-017 (Proposed), awaiting founder acceptance
 - F13: the stale-name check of `db:verify-migrations` now works
 - Tests MIG-01..11 (6 failed before the fixes) pass locally. CI #121: API 487/487; individual MIG-08 execution on Linux not verified from job logs (logs not opened).
-- `db:verify-migrations` passes on 16.16 and 19.0 (empty database only; no upgrade or shadowing test on 19)
+- `db:verify-migrations` passes on 16.16 and 19.0 (empty database only; no upgrade or shadowing test on 19). **Superseded in S5 (`f183b38`):** the command now uses the disposable PostgreSQL 16.16 provider only, stops before `0040`, and no longer runs on 19.0 (see S5 below)
 
 **In `e2181c7`:** `db:migrate:status` (phase not assigned)
 - Read-only: prints the target (host, port, database, user, server version) and the pending migrations; applies nothing
@@ -56,7 +56,7 @@ Committed (CI #119 green at `197f266`):
 - At `e2181c7` it did not stop an unwanted apply. **Superseded:** since `55ec9b9` (below) `db:migrate` refuses while `0040` is pending, and the status output has more fields
 
 ## ADR-018 Phase 1 (ADR-018 is **Proposed**; not accepted): held migrations and disposable databases
-Local branch `phase-10/readiness`, twelve commits ahead of the locally known `origin/phase-10/readiness` (`3f21465`; read from the local reference, **not fetched**, so not a fresh check of the remote) **as of `HEAD c56869b`, before the commit that records them in this file; each later commit adds one**, **none pushed** (founder decision: NO PUSH; ADR §D9.2). No CI has run on them, and the CI jobs that start a database would fail on them (S8).
+Local branch `phase-10/readiness`, fifteen commits ahead of the locally known `origin/phase-10/readiness` (`3f21465`; read from the local reference, **not fetched**, so not a fresh check of the remote) **as of `HEAD e15d649`, before the commit that records them in this file; each later commit adds one**, **none pushed** (founder decision: NO PUSH; ADR §D9.2). No CI has run on them, and the CI jobs that start a database would fail on them (S8).
 - `7ce7393` (docs): Phase 1 plan decisions and the Docker probe recorded in ADR-018
 - `7d51215` S1: registry of held migrations (`0040`, pinned SHA-256 `018630dd…`) and a pure planner that never lists a held migration
 - `234b015` S2a: refusal checks for a disposable PostgreSQL (environment, platform, manifest of the whole PostgreSQL tree)
@@ -84,6 +84,11 @@ Local branch `phase-10/readiness`, twelve commits ahead of the locally known `or
   - Mutation testing (Stryker 10.1.1, already installed; diagnostic, not a gate): `packages/db` 1,039 of 1,065 mutants killed (97.56%) and `cli/args.ts` 120 of 120. Not killed in `packages/db`: 12 equivalent (reasons in `docs/TEST_STRATEGY.md`), 2 survivors not shown to be equivalent (`provision.ts:113`, `role-catalog.ts:155`), 10 without coverage (9 in `provision.ts`, which only the provisioning harness runs, and 1 in `scram.ts`) and 2 timeouts (a timeout is not counted as killed). Of 12 manual mutations of `migrate-inspect.ts`, `status.ts` and `migrate.ts`, 11 were killed and 1 survives (M12: `SET LOCAL search_path` before each migration). **Not every mutant is killed**
 - `7a87538` (docs): this file, for S4.1 to S4.3
 - `c56869b` (docs): one sentence of `docs/TEST_STRATEGY.md`: the npm form of `db:migrate -- -- --stop-before-held` is said to be **not run**, as in this file; the two documents no longer differ
+- `1122929` (docs): this file, for `7a87538` and `c56869b`, and the count of local commits
+- `f183b38` S5, 2026-12-03: `db:verify-migrations` no longer uses the embedded PostgreSQL package. It starts the disposable provider (PostgreSQL 16.16 only; Windows only; no fallback), creates `lsc_test_verify_<hex>`, provisions `lsc_app` with `provisionRole` (the result must be `created`), runs `migrate()` with `stopBeforeHeld`, and fails unless the last recorded migration is `0039_function_execute_privileges` and no held migration is recorded. It also checks `server_version_num` 160016 on its own connection. `OK:` is printed only after the database client and the server have both been stopped; a recorded client error, a failed cleanup (`CLEANUP_FAILED`) or any failed check exits with 1. The held migration is neither applied nor approved, and the run does not verify it
+  - Evidence (local, Windows, PostgreSQL 16.16 disposable): **one real run, exit code 0**: role `created`, 39 migrations, last `0039_function_execute_privileges.sql`, `0040` "not applied", the 8 system roles, admin units 34 provinces / 3,321 wards (second load a no-op), no stale function; afterwards no `lsc-disposable-*` directory remained and nothing listened on the port of the run. **A first real run failed** (exit code 1: the version was read from a wrong column name, so it stopped before provisioning); typecheck and ESLint had passed on that code, the fix was made, typecheck and ESLint were run again (exit 0) and the run above followed. `packages/db` 244/244 was run once, before the fix, and does not run this script
+  - **Not run / not verified:** the failure paths of the script (a client error while idle, `CLEANUP_FAILED`, a failed connection); no automated test of the script (decision D4 of S5); PostgreSQL 19 and an upgrade from existing data; CI (a Linux job needs the Docker provider, not written); **the whole API suite after S4.3 and S5**
+- `e15d649` (docs): `docs/TEST_STRATEGY.md`: S5 removed from the commands that fail by design, a note on S5 (the passing run, the failed first run, what is not covered), and the S4.2B/S4.3 note says it is now committed as `2b1fc0e`
 
 **Operational change:** `db:migrate` now **refuses** while `0040` is pending. A database is brought to `0039` with `db:migrate --stop-before-held`, which is **not** approval of `0040`. The npm wrapper, its `--env-file-if-exists` and the forwarding of `-- --stop-before-held` on Windows were **not run**; the tests start `node` on the CLI file. CI, `db:local` and `db:seed` still call `db:migrate` without the flag and are refused by design (S8, S10).
 
@@ -95,11 +100,11 @@ Local branch `phase-10/readiness`, twelve commits ahead of the locally known `or
 - ADR-018's own text is **stale**: its Status line still says the planner is not integrated and no runtime guard is active; D5.7, the S2/S3 decisions, the PID-reuse acceptance and the order change are not recorded in it (S10). `PROJECT_STATUS.md`, `README.md` and `CLAUDE.md` also still describe the old `db:migrate`; `DEPLOYMENT_AND_OPERATIONS.md` §11 and `.env.example` were updated in `2b1fc0e`, and ADR-017 is not yet in line with it (S10; R2 deferred)
 - Exit code 4 and a migration that fails halfway were not produced through the CLI. No real standby or pooler was used
 - After S4: the log of the server was not looked at and no setting of its logging was changed (a server that logs DDL records the statement, verifier included); RC-11, the `command line` source of `scram_iterations`, a server other than 16.16, a server before 16 (fake answers only), a concurrent `GRANT` while the role is read and a hosted server were not exercised; the effect of `NOINHERIT` on a database that already exists (`lsc_dev`) was not looked at. The pg_hba proof of the SCRAM login holds for the connection of the harness only
-- After S4: the CI end-to-end job runs `db:migrate` with no provisioning step and would be refused; `db:verify-migrations` runs `migrate()` with neither a provisioned role nor `stopBeforeHeld` (S5, S8). `README.md` and `CLAUDE.md` still show `db:migrate` as the first step (R2, deferred to S10)
+- After S4: the CI end-to-end job runs `db:migrate` with no provisioning step and would be refused (S8). (`db:verify-migrations` was in this list until S5, `f183b38`.) `README.md` and `CLAUDE.md` still show `db:migrate` as the first step (R2, deferred to S10)
 - `0040` is not touched by S4: nothing in it approves, applies or tests it
 - Review nits left open: the flag is named twice in the refusal output (N1), status prints "nothing was applied" in a prediction (N2), a test depends on the wording of the library message (N3)
 
-Remaining steps, each needing founder approval: S5 (`verify-migrations`), S6 gate, S7 (backup, e2e-disposable, real hold), S8 (CI), S9 (side-branch push), S10 (documents and R2). S4 (S4.1, S4.2A, S4.2B, S4.3) is done and committed locally, not pushed.
+Remaining steps, each needing founder approval: S6 gate, S7 (backup, e2e-disposable, real hold), S8 (CI), S9 (side-branch push), S10 (documents and R2). S4 (S4.1, S4.2A, S4.2B, S4.3) and S5 (`verify-migrations`) are done and committed locally, not pushed.
 
 Note: the shadowing test fails on non-16 servers; set `LSC_EMBEDDED_PG_BIN_DIR` locally. Leave `apps/web/next-env.d.ts` unstaged.
 
@@ -112,9 +117,9 @@ Note: the shadowing test fails on non-16 servers; set `LSC_EMBEDDED_PG_BIN_DIR` 
 6. Phase 10 Part B: hosting, pen test, staging, counsel
 7. Phase 8.7: real carrier sandbox
 8. Merge phase branches into `main`
-9. ADR-018 Phase 1, next steps: S5–S10 (see above); accept or change ADR-018 (Proposed); decide about pushing the local commits (twelve as of `c56869b`, more after this file is updated; not approved)
+9. ADR-018 Phase 1, next steps: S6–S10 (see above); accept or change ADR-018 (Proposed); decide about pushing the local commits (fifteen as of `e15d649`, more after this file is updated; not approved)
 
 ## Commands
-`npm install` · `npm run db:local` · `npm run db:provision-role` · `npm run db:reset-app-password` · `npm run db:migrate:status` · `npm run db:migrate` · `npm run db:seed` · `npm run dev` · `npm run ci`
+`npm install` · `npm run db:local` · `npm run db:provision-role` · `npm run db:reset-app-password` · `npm run db:migrate:status` · `npm run db:migrate` · `npm run db:verify-migrations` (Windows only, disposable PostgreSQL 16.16) · `npm run db:seed` · `npm run dev` · `npm run ci`
 
 **Warning:** since `55ec9b9`, `db:migrate` **refuses** while `0040` is pending: it applies nothing, whatever the database. `--stop-before-held` applies only the files before `0040`; it is not approval of `0040`. This protection is in the code, not a security boundary against `psql`, a restore or edited code, and `0040` is still **not approved** for any persistent database. Do not run `db:migrate` on `lsc_dev` (PostgreSQL 19) without founder approval: the runner's changes are untested there. Since `2b1fc0e` a new database also needs `npm run db:provision-role` first: without a compliant `lsc_app`, `db:migrate` refuses. `db:migrate:status` exits 0 also when part of its inspection failed: read its output, not its exit code.
