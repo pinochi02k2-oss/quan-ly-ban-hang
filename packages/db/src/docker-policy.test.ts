@@ -24,7 +24,7 @@ import {
   type ContainerInspect,
   type ObservedDockerServer,
 } from './docker-policy.ts';
-import { DockerServerError, removeRun, startDockerPostgresWith, type DockerCli, type DockerDeps } from './docker-provider.ts';
+import { DockerServerError, execIn, handleOf, removeRun, startDockerPostgresWith, type DockerCli, type DockerDeps } from './docker-provider.ts';
 
 const NONCE = '0123456789abcdef';
 const ID = 'a'.repeat(64);
@@ -297,7 +297,7 @@ describe('the sequence of the provider, with a stand-in docker', () => {
     const [run] = s.ran('run');
     expect(run).toEqual([
       'run', '-d', '--rm', '--name', `lsc-disposable-${NONCE}`, '--label', `${DOCKER_LABEL_KEY}=${NONCE}`,
-      '--tmpfs', `${PGDATA}:rw`, '-p', '127.0.0.1::5432', '-e', 'POSTGRES_PASSWORD', DOCKER_IMAGE,
+      '--tmpfs', `${PGDATA}:rw`, '-p', '127.0.0.1::5432', '-e', 'POSTGRES_PASSWORD', '-e', 'POSTGRES_INITDB_ARGS=--locale=C -E UTF8', DOCKER_IMAGE,
     ]);
     expect(s.calls.flat().join(' ')).not.toContain(PASSWORD);
     expect(s.envs).toEqual([{ args: run, env: { POSTGRES_PASSWORD: PASSWORD } }]);
@@ -375,5 +375,53 @@ describe('the sequence of the provider, with a stand-in docker', () => {
 
     const changed = standIn();
     await expect(removeRun(changed.docker, NONCE, ['v1', 'gone'])).rejects.toThrow('volume removed: gone');
+  });
+});
+
+describe('a command in the container of a run (S7b)', () => {
+  const SYSTEM_ID = '7000000000000000001';
+  const handle = { containerId: ID, nonce: NONCE, systemIdentifier: SYSTEM_ID };
+
+  /** The label and the system identifier that the stand-in container answers with; every other command is recorded. */
+  function container(answers: { label?: string; systemId?: string } = {}) {
+    const calls: string[][] = [];
+    const docker: DockerCli = async (args) => {
+      calls.push([...args]);
+      if (args[0] === 'inspect') return `${answers.label ?? NONCE}\n`;
+      if (args[0] === 'exec' && args.some((a) => a.includes('system_identifier'))) return `${answers.systemId ?? SYSTEM_ID}\n`;
+      if (args[0] === 'exec') return 'done\n';
+      throw new Error(`unexpected docker command: ${args.join(' ')}`);
+    };
+    return { calls, docker };
+  }
+
+  it('DKP-25 a command runs in the container only after its label and its system identifier were read back and match', async () => {
+    const c = container();
+    await expect(execIn(handle, ['pg_dump', '-U', 'postgres', 'db'], c.docker)).resolves.toBe('done\n');
+    expect(c.calls).toHaveLength(3);
+    expect(c.calls[0]).toEqual(['inspect', ID, '--format', `{{index .Config.Labels "${DOCKER_LABEL_KEY}"}}`]);
+    expect(c.calls[1]?.slice(0, 3)).toEqual(['exec', ID, 'psql']);
+    expect(c.calls[2]).toEqual(['exec', ID, 'pg_dump', '-U', 'postgres', 'db']);
+  });
+
+  it('DKP-26 a container that carries another label gets no command', async () => {
+    const c = container({ label: 'another-run' });
+    const err = await failure(execIn(handle, ['rm', '-f', '/tmp/x'], c.docker));
+    expect(err).toMatchObject({ code: 'IDENTITY_MISMATCH' });
+    expect(c.calls).toHaveLength(1);
+    expect(c.calls.flat()).not.toContain('rm');
+  });
+
+  it('DKP-27 a server with another system identifier gets no command', async () => {
+    const c = container({ systemId: '7000000000000000002' });
+    const err = await failure(execIn(handle, ['dropdb', '-U', 'postgres', 'x'], c.docker));
+    expect(err).toMatchObject({ code: 'IDENTITY_MISMATCH' });
+    expect(c.calls.flat()).not.toContain('dropdb');
+  });
+
+  it('DKP-28 the handle is plain data of the identity: the id, the nonce and the system identifier, and nothing else', () => {
+    const identity = { ...goodObserved(), systemIdentifier: SYSTEM_ID, containerId: ID, nonce: NONCE, image: DOCKER_IMAGE, hostPort: 49153 };
+    expect(handleOf(identity)).toEqual({ containerId: ID, nonce: NONCE, systemIdentifier: SYSTEM_ID });
+    expect(JSON.parse(JSON.stringify(handleOf(identity)))).toEqual(handleOf(identity));
   });
 });

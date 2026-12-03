@@ -12,6 +12,12 @@
  * disposable and listens on 127.0.0.1 only. The container is removed with `docker rm -f` (SIGKILL), which the
  * tmpfs data of a disposable server allows; there is no gentler stop.
  *
+ * The cluster is made with `initdb --locale=C -E UTF8`, as the Windows provider makes its own, so that the text of a
+ * query sorts the same on both; the server is asked for its collation and encoding and refused if they differ.
+ * execIn() is for a test process that was handed the identity of the container (vitest `provide` carries data, not
+ * the server object): before every command it checks the label and the system identifier, so that a command never
+ * runs in a container that is not the one of this run.
+ *
  * Before the container is trusted it is inspected (id, label, no mounts, loopback port, tmpfs) and the server in it
  * is identified over TCP from the host (version 16.16, data directory, system identifier read a second way inside
  * the container, a wrong password refused). A failure at any point removes what this run created and reports
@@ -56,6 +62,8 @@ export class DockerServerError extends Error {
 /** What was observed after the start. */
 export interface DockerIdentity extends ObservedDockerServer {
   readonly containerId: string;
+  /** The value of the label of this run. */
+  readonly nonce: string;
   readonly image: string;
   /** The port on 127.0.0.1 that Docker chose. */
   readonly hostPort: number;
@@ -128,6 +136,9 @@ export function defaultDockerDeps(): DockerDeps {
     pause: (ms) => new Promise((resolve) => setTimeout(resolve, ms)),
   };
 }
+
+/** The entrypoint of the image passes this to initdb. The Windows provider runs `initdb -E UTF8 --locale=C`. */
+const INITDB_ARGS = 'POSTGRES_INITDB_ARGS=--locale=C -E UTF8';
 
 const lines = (text: string) => text.split('\n').map((line) => line.trim()).filter((line) => line !== '');
 const message = (err: unknown) => (err instanceof Error ? err.message : String(err));
@@ -235,7 +246,7 @@ export async function startDockerPostgresWith(deps: DockerDeps, options: DockerS
     const out = await deps.docker(
       [
         'run', '-d', '--rm', '--name', `lsc-disposable-${nonce}`, '--label', `${DOCKER_LABEL_KEY}=${nonce}`,
-        '--tmpfs', `${pgdata}:rw`, '-p', `127.0.0.1::${CONTAINER_PORT}`, '-e', 'POSTGRES_PASSWORD', DOCKER_IMAGE,
+        '--tmpfs', `${pgdata}:rw`, '-p', `127.0.0.1::${CONTAINER_PORT}`, '-e', 'POSTGRES_PASSWORD', '-e', INITDB_ARGS, DOCKER_IMAGE,
       ],
       { POSTGRES_PASSWORD: password },
     );
@@ -269,6 +280,18 @@ export async function startDockerPostgresWith(deps: DockerDeps, options: DockerS
     const problems = dockerIdentityProblems(observed, { pgdata, systemIdentifier: insideId });
     if (problems.length > 0) throw new DockerServerError('IDENTITY_MISMATCH', problems.join('; '));
 
+    // The cluster must sort and encode like the one of the Windows provider (initdb --locale=C -E UTF8). PostgreSQL 16 has
+    // no `lc_collate` setting (the server refused it): the collation is read from the catalog, where a new database
+    // takes it from template1, which initdb made with the locale it was given.
+    const text = await withClient(url('postgres'), async (client) =>
+      (
+        await client.query<{ c: string; e: string }>(
+          `SELECT (SELECT datcollate FROM pg_catalog.pg_database WHERE datname = pg_catalog.current_database()) AS c, current_setting('server_encoding') AS e`,
+        )
+      ).rows[0]!,
+    );
+    if (text.c !== 'C' || text.e !== 'UTF8') throw new DockerServerError('IDENTITY_MISMATCH', `collation ${text.c} and server_encoding ${text.e}, not C and UTF8`);
+
     // Negative control: a server that trusts every connection would also pass the checks above.
     const refused = await withClient(`postgres://postgres:wrong-${nonce}@127.0.0.1:${hostPort}/postgres`, async () => 'accepted').catch((err: unknown) => (err as { code?: string }).code ?? message(err));
     if (refused !== '28P01') throw new DockerServerError('IDENTITY_MISMATCH', `a wrong password was not refused by password authentication (${refused})`);
@@ -279,7 +302,7 @@ export async function startDockerPostgresWith(deps: DockerDeps, options: DockerS
       if (stopped) throw new DockerServerError('STOPPED', 'this server has been stopped');
     };
     return Object.freeze({
-      identity: Object.freeze({ ...observed, containerId: id, image: DOCKER_IMAGE, hostPort }),
+      identity: Object.freeze({ ...observed, containerId: id, nonce, image: DOCKER_IMAGE, hostPort }),
       async createDatabase(name: string) {
         running();
         assertDatabaseName(name);
@@ -308,4 +331,31 @@ export async function startDockerPostgresWith(deps: DockerDeps, options: DockerS
 
 export function startDockerPostgres(options?: DockerStartOptions): Promise<DockerServer> {
   return startDockerPostgresWith(defaultDockerDeps(), options);
+}
+
+/** What a process that did not start the server needs to act on its container: plain data, so that it can be handed over. */
+export interface ContainerHandle {
+  readonly containerId: string;
+  readonly nonce: string;
+  readonly systemIdentifier: string;
+}
+
+export function handleOf(identity: DockerIdentity): ContainerHandle {
+  return { containerId: identity.containerId, nonce: identity.nonce, systemIdentifier: identity.systemIdentifier };
+}
+
+/**
+ * Runs `docker exec <container> <args>` in the container of the handle, after reading its label back (it must be the
+ * nonce of this run) and reading its system identifier (it must be the one the provider saw). Either failing is
+ * IDENTITY_MISMATCH and the command is not run. The check is made before every command, because any of them may
+ * write. Returns stdout.
+ */
+export async function execIn(handle: ContainerHandle, args: readonly string[], docker: DockerCli = defaultDockerDeps().docker): Promise<string> {
+  const label = (await docker(['inspect', handle.containerId, '--format', `{{index .Config.Labels "${DOCKER_LABEL_KEY}"}}`])).trim();
+  if (label !== handle.nonce) throw new DockerServerError('IDENTITY_MISMATCH', 'the container does not carry the nonce of this run; nothing was run in it');
+  const seen = (
+    await docker(['exec', handle.containerId, 'psql', '-U', 'postgres', '-d', 'postgres', '-v', 'ON_ERROR_STOP=1', '-Atc', 'SELECT system_identifier::text FROM pg_control_system()'])
+  ).trim();
+  if (seen !== handle.systemIdentifier) throw new DockerServerError('IDENTITY_MISMATCH', 'the system identifier of the container is not the one of this run; nothing was run in it');
+  return docker(['exec', handle.containerId, ...args]);
 }

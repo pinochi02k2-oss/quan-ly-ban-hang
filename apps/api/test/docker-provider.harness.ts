@@ -13,7 +13,7 @@ import pg from 'pg';
 import { describe, expect, it } from 'vitest';
 import { DisposableRefused } from '../../../packages/db/src/disposable-policy';
 import { DOCKER_IMAGE, DOCKER_LABEL_KEY } from '../../../packages/db/src/docker-policy';
-import { DockerServerError, defaultDockerDeps, startDockerPostgres, startDockerPostgresWith, type DockerServer } from '../../../packages/db/src/docker-provider';
+import { DockerServerError, defaultDockerDeps, execIn, handleOf, startDockerPostgres, startDockerPostgresWith, type DockerServer } from '../../../packages/db/src/docker-provider';
 
 const docker = (...args: string[]) => execFileSync('docker', args, { encoding: 'utf8', timeout: 60_000, windowsHide: true });
 const list = (...args: string[]) => docker(...args).split('\n').map((line) => line.trim()).filter((line) => line !== '').sort();
@@ -140,12 +140,51 @@ describe('a real container', () => {
       expect(list('ps', '-aq', '--no-trunc')).toContain(containerId);
       await expect(server.stop()).rejects.toMatchObject({ code: 'CLEANUP_FAILED' });
     } finally {
-      // The harness removes the container its own provider made, after reading its label back; nothing else.
-      if (containerId) {
-        const label = docker('inspect', containerId, '--format', `{{index .Config.Labels "${DOCKER_LABEL_KEY}"}}`).trim();
+      // The harness removes only the container its own provider made in this test: the one of the server it got, or,
+      // when the start failed before it got one, a container that did not exist at the snapshot and that carries the
+      // label and the name of the provider. Each is read back before it is removed; nothing else is touched.
+      const mine = containerId ? [containerId] : list('ps', '-aq', '--no-trunc').filter((id) => !before.containers.includes(id));
+      for (const id of mine) {
+        const label = docker('inspect', id, '--format', `{{index .Config.Labels "${DOCKER_LABEL_KEY}"}}`).trim();
+        const name = docker('inspect', id, '--format', '{{.Name}}').trim();
         expect(label).toMatch(/^[0-9a-f]{16}$/);
-        docker('rm', '-f', containerId);
+        expect(name).toBe(`/lsc-disposable-${label}`);
+        docker('rm', '-f', id);
       }
+    }
+    expect(snapshot()).toEqual(before);
+  }, 180_000);
+
+  it('DKH-04 the cluster sorts and encodes like the Windows provider, and a command runs in the container only through the checked handle', async () => {
+    const before = snapshot();
+    let server: DockerServer | undefined;
+    try {
+      server = await startDockerPostgres({ allowPull: false });
+      await server.createDatabase('lsc_test_dockerharness4');
+      const url = server.adminUrl('lsc_test_dockerharness4');
+
+      // initdb --locale=C -E UTF8, read from the server and from a query that depends on the collation.
+      const [settings] = await query<{ c: string; e: string }>(
+        url,
+        "SELECT (SELECT datcollate FROM pg_catalog.pg_database WHERE datname = pg_catalog.current_database()) AS c, current_setting('server_encoding') AS e",
+      );
+      expect(settings).toEqual({ c: 'C', e: 'UTF8' });
+      const [sorted] = await query<{ s: string }>(url, "SELECT string_agg(x, ',' ORDER BY x) AS s FROM (VALUES ('b'), ('B'), ('a'), ('A'), ('_'), ('1')) AS t(x)");
+      expect(sorted!.s).toBe('1,A,B,_,a,b');
+
+      // The handle is plain data, and a command run through it works in the container of this run.
+      const handle = handleOf(server.identity);
+      expect(JSON.parse(JSON.stringify(handle))).toEqual(handle);
+      expect(handle.nonce).toBe(server.identity.nonce);
+      expect((await execIn(handle, ['sh', '-c', 'echo checked > /tmp/dkh04 && cat /tmp/dkh04'])).trim()).toBe('checked');
+      expect((await execIn(handle, ['rm', '-f', '/tmp/dkh04'])).trim()).toBe('');
+
+      // Another nonce or another system identifier: nothing is run.
+      await expect(execIn({ ...handle, nonce: '0'.repeat(16) }, ['touch', '/tmp/dkh04-no'])).rejects.toMatchObject({ code: 'IDENTITY_MISMATCH' });
+      await expect(execIn({ ...handle, systemIdentifier: '1' }, ['touch', '/tmp/dkh04-no'])).rejects.toMatchObject({ code: 'IDENTITY_MISMATCH' });
+      expect(docker('exec', handle.containerId, 'sh', '-c', 'ls /tmp/dkh04-no 2>&1 || true')).toContain('No such file');
+    } finally {
+      if (server) await server.stop();
     }
     expect(snapshot()).toEqual(before);
   }, 180_000);

@@ -1,23 +1,38 @@
-import { execFileSync } from 'node:child_process';
 import { randomUUID } from 'node:crypto';
 import { appendFileSync } from 'node:fs';
 import { performance } from 'node:perf_hooks';
 import pg from 'pg';
 import { afterAll, beforeAll, describe, expect, inject, it } from 'vitest';
 import type { ShippingAccountRow } from '../../src/modules/shipping/application/ports';
+import { execIn } from '../../../../packages/db/src/docker-provider';
 import { deliver, shippedScenario } from '../support/flows';
 import { adminPool, bearer, createHarness, login, type Harness } from '../support/harness';
 import { createWorld, type World } from '../support/world';
 
 /**
  * BKP-01 restore drill (Phase 10.4, DEPLOYMENT_AND_OPERATIONS §5). A logical backup (`pg_dump -Fc`) of a
- * database holding a full shop day is restored into a new database with the server's own tools (the CI
- * PostgreSQL 16 container, so client and server versions match). The restored copy must be the same system:
+ * database holding a full shop day is restored into a new database with the server's own tools (the container
+ * of this run, so client and server versions match; its identity comes from the global setup through vitest
+ * `provide`, not from the environment, and is checked before every command: ADR-018 D8.1). The restored copy must be the same system:
  * migrations, every table's row count, every shop's audit chain, RLS, and — through the application running on
  * the restored copy — every order's money recomputed by the calculator equal to what was stored.
  * PITR / WAL archiving (RPO ≤ 5 min) belongs to the hosting and is not provable here.
  */
-const container = process.env.PG_TOOLS_CONTAINER;
+const container = inject('pgToolsContainer');
+
+// The Windows provider has no container, so there is no pg_dump of the server's own version to run: the drill is
+// skipped there, and the reason is said. On any other platform a missing container is a failure, never a skip: a
+// drill that silently does not run proves nothing (ADR-018 proposal, "never skips on CI").
+if (!container && process.platform === 'win32') {
+  console.warn('BKP-01 skipped: this run uses the Windows provider, which has no container to run pg_dump in (run it with vitest.docker.config.ts --mode load, or on CI)');
+}
+if (!container && process.platform !== 'win32') {
+  describe('BKP-01 backup and restore drill', () => {
+    it('BKP-01 needs the container of this run, and the global setup handed over none', () => {
+      throw new Error('BKP-01 cannot run: no container was provided by the global setup, and this platform has no reason to skip the restore drill');
+    });
+  });
+}
 
 describe.skipIf(!container)('BKP-01 backup and restore drill', () => {
   let admin: pg.Pool;
@@ -29,7 +44,8 @@ describe.skipIf(!container)('BKP-01 backup and restore drill', () => {
   const source = new URL(inject('adminUrl'));
   const sourceDb = source.pathname.slice(1);
   const restoredDb = `${sourceDb}_restored`;
-  const docker = (...args: string[]) => execFileSync('docker', ['exec', container!, ...args], { stdio: ['ignore', 'pipe', 'pipe'], maxBuffer: 64 * 2 ** 20 }).toString();
+  // Every command goes through the checked handle: label and system identifier are read back first.
+  const docker = (...args: string[]) => execIn(container!, args);
 
   beforeAll(async () => {
     admin = adminPool();
@@ -67,8 +83,8 @@ describe.skipIf(!container)('BKP-01 backup and restore drill', () => {
     await h?.close();
     await admin?.end();
     try {
-      docker('dropdb', '-U', 'postgres', '--if-exists', '--force', restoredDb);
-      docker('rm', '-f', '/tmp/bkp01.dump');
+      await docker('dropdb', '-U', 'postgres', '--if-exists', '--force', restoredDb);
+      await docker('rm', '-f', '/tmp/bkp01.dump');
     } catch {
       // best effort
     }
@@ -76,12 +92,12 @@ describe.skipIf(!container)('BKP-01 backup and restore drill', () => {
 
   it('BKP-01 restore: same migrations, same rows, audit chains verify, RLS holds, money recomputes to the stored values', async () => {
     const t0 = performance.now();
-    docker('pg_dump', '-U', 'postgres', '-Fc', '-f', '/tmp/bkp01.dump', sourceDb);
+    await docker('pg_dump', '-U', 'postgres', '-Fc', '-f', '/tmp/bkp01.dump', sourceDb);
     const t1 = performance.now();
-    docker('createdb', '-U', 'postgres', restoredDb);
-    docker('pg_restore', '-U', 'postgres', '--exit-on-error', '-d', restoredDb, '/tmp/bkp01.dump');
+    await docker('createdb', '-U', 'postgres', restoredDb);
+    await docker('pg_restore', '-U', 'postgres', '--exit-on-error', '-d', restoredDb, '/tmp/bkp01.dump');
     const t2 = performance.now();
-    const dumpBytes = Number(docker('stat', '-c', '%s', '/tmp/bkp01.dump').trim());
+    const dumpBytes = Number((await docker('stat', '-c', '%s', '/tmp/bkp01.dump')).trim());
 
     const restoredUrl = new URL(source.toString());
     restoredUrl.pathname = `/${restoredDb}`;
