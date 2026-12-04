@@ -15,17 +15,13 @@ concurrency:
 jobs:
   verify:
     runs-on: ubuntu-latest
-    timeout-minutes: 15
+    # 25 minutes: the run pulls the PostgreSQL image once (about 420 MB) before the suite starts (ADR-018 D9.3).
+    timeout-minutes: 25
+    # The secret scan of a pull request lists the commits of the PR through the API (CI run 133: 403 without this).
+    permissions:
+      contents: read
+      pull-requests: read
     services:
-      postgres:
-        image: postgres:16-alpine
-        env:
-          POSTGRES_PASSWORD: postgres
-        ports: ["5432:5432"]
-        options: >-
-          --health-cmd "pg_isready -U postgres"
-          --health-interval 5s
-          --health-retries 10
       redis:
         image: redis:7-alpine
         ports: ["6379:6379"]
@@ -34,8 +30,7 @@ jobs:
           --health-interval 5s
           --health-retries 10
     env:
-      # Tests create a fresh database per run on this server instead of starting embedded PostgreSQL.
-      TEST_DATABASE_ADMIN_URL: postgres://postgres:postgres@localhost:5432/postgres
+      # No database is configured here: every run starts its own disposable PostgreSQL 16.16 in Docker (ADR-018 D9.3).
       VITE_CONFIG_NATIVE_IGNORE_WARNING: "true"
       # Queue (QUE-*) and Redis rate-limit (RATE-04) tests run only when this is set.
       TEST_REDIS_URL: redis://localhost:6379
@@ -77,19 +72,7 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 20
     needs: verify
-    services:
-      postgres:
-        image: postgres:16-alpine
-        env:
-          POSTGRES_PASSWORD: postgres
-          POSTGRES_DB: lsc_e2e
-        ports: ["5432:5432"]
-        options: >-
-          --health-cmd "pg_isready -U postgres"
-          --health-interval 5s
-          --health-retries 10
     env:
-      DATABASE_ADMIN_URL: postgres://postgres:postgres@localhost:5432/lsc_e2e
       NEXT_TELEMETRY_DISABLED: "1"
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -98,47 +81,20 @@ jobs:
           node-version-file: .nvmrc
           cache: npm
       - run: npm ci
-      - name: Generate throwaway secrets for this run
-        run: |
-          APP_DB_PASSWORD="$(openssl rand -hex 24)"
-          echo "::add-mask::$APP_DB_PASSWORD"
-          JWT_SECRET="$(openssl rand -base64 48 | tr -d '\n')"
-          echo "::add-mask::$JWT_SECRET"
-          TOTP_KEY="$(openssl rand -base64 32 | tr -d '\n')"
-          echo "::add-mask::$TOTP_KEY"
-          PII_KEY="$(openssl rand -base64 32 | tr -d '\n')"
-          echo "::add-mask::$PII_KEY"
-          PII_HMAC="$(openssl rand -base64 32 | tr -d '\n')"
-          echo "::add-mask::$PII_HMAC"
-          CRED_KEY="$(openssl rand -base64 32 | tr -d '\n')"
-          echo "::add-mask::$CRED_KEY"
-          # ADR-014: the local key provider with an explicit KEK, shared by the API and the worker processes.
-          KEK="$(openssl rand -base64 32 | tr -d '\n')"
-          echo "::add-mask::$KEK"
-          {
-            echo "APP_DB_PASSWORD=$APP_DB_PASSWORD"
-            echo "DATABASE_URL=postgres://lsc_app:$APP_DB_PASSWORD@localhost:5432/lsc_e2e"
-            echo "JWT_SECRET=$JWT_SECRET"
-            echo "TOTP_ENCRYPTION_KEY=$TOTP_KEY"
-            echo "PII_ENCRYPTION_KEY=$PII_KEY"
-            echo "PII_HMAC_KEY=$PII_HMAC"
-            echo "CREDENTIAL_ENCRYPTION_KEY=$CRED_KEY"
-            echo "DATA_KEKS=e2e-1:$KEK"
-          } >> "$GITHUB_ENV"
-      - name: Migrate
-        run: npm run db:migrate
-      - name: Load the administrative dataset (address validation)
-        run: npm run db:load-admin-units
       - name: Build API and web
         run: |
           npm run build -w @lsc/api
           npm run build -w @lsc/web
       - name: Install Chromium for Playwright
+        # CI run 129 stalled here for 20 minutes (apt-get, Ubuntu mirror) and no test ran; a step that stalls now fails in 8.
+        timeout-minutes: 8
         run: npx playwright install --with-deps chromium
         working-directory: apps/web
+      # One script (ADR-018 D8): it starts a disposable PostgreSQL 16.16 in Docker, makes the secrets of the run,
+      # migrates up to the migration before the held one, writes the handshake and runs Playwright with an allowlisted
+      # environment. No database, secret or migration is configured in this workflow, and the held migration is never applied.
       - name: End-to-end tests
-        run: npx playwright test
-        working-directory: apps/web
+        run: npm run e2e:disposable
       - name: Upload Playwright report on failure
         if: failure()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
@@ -153,18 +109,7 @@ jobs:
     runs-on: ubuntu-latest
     needs: verify
     timeout-minutes: 20
-    services:
-      postgres:
-        image: postgres:16-alpine
-        env:
-          POSTGRES_PASSWORD: postgres
-        ports: ["5432:5432"]
-        options: >-
-          --health-cmd "pg_isready -U postgres"
-          --health-interval 5s
-          --health-retries 10
     env:
-      TEST_DATABASE_ADMIN_URL: postgres://postgres:postgres@localhost:5432/postgres
       VITE_CONFIG_NATIVE_IGNORE_WARNING: "true"
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -174,10 +119,9 @@ jobs:
           cache: npm
       - run: npm ci
       - name: Load, recovery and restore-drill tests (NFR-2, NFR-3, FAIL-01/02, BKP-01)
+        # The global setup starts the disposable PostgreSQL 16.16 container; BKP-01 runs pg_dump / pg_restore inside it,
+        # through the identity that the setup hands over (ADR-018 D8.1), so client and server versions match.
         run: npm run test:load -w @lsc/api
-        env:
-          # BKP-01 runs pg_dump / pg_restore inside the PostgreSQL 16 service container (matching versions).
-          PG_TOOLS_CONTAINER: ${{ job.services.postgres.id }}
       - name: Upload load results
         if: always()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2

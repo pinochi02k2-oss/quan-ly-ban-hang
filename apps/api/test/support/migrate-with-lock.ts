@@ -12,10 +12,11 @@ const MIGRATE_LOCK_KEY = '884100040001';
 /**
  * migrate() from a test file, one caller at a time across the run.
  *
- * Every migrate() runs ALTER ROLE lsc_app, and roles are cluster-wide: two files migrating their own databases
- * at the same moment can fail with "tuple concurrently updated". Advisory locks exist per database, so the lock
- * is always taken on the run's shared database, whatever database is being migrated. It is a session lock held
- * on its own connection for as long as migrate() runs.
+ * Before ADR-018 S4.3 every migrate() ran ALTER ROLE lsc_app, and roles are cluster-wide: two files migrating their
+ * own databases at the same moment could fail with "tuple concurrently updated". migrate() no longer writes a role,
+ * so that reason is gone; the lock is kept as it was (removing it is not part of S4). Advisory locks exist per
+ * database, so the lock is always taken on the run's shared database, whatever database is being migrated. It is a
+ * session lock held on its own connection for as long as migrate() runs.
  *
  * It fails closed: success is returned only if the same session can still release the lock after migrate(), which
  * a session lock allows only if it was held all along. Otherwise it throws, although migrate() may already have

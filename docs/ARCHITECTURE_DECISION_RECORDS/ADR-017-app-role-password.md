@@ -1,6 +1,6 @@
 # ADR-017 — The migration runner no longer rewrites the application role's password
 
-**Status:** Proposed · 2026-12-01. Recorded after the implementation (`366ef1f`); not accepted by the founder.
+**Status:** Proposed · 2026-12-01. Recorded after the implementation (`366ef1f`); not accepted by the founder. **Update of 2026-12-04 (S10):** the text below describes `366ef1f` and is **partly superseded** by `2b1fc0e` (ADR-018, S4.2B and S4.3, also Proposed): `migrate()` no longer creates, alters or repairs `lsc_app` and takes neither `appPassword` nor `resetAppPassword` (both are gone); the role is made by `db:provision-role` (superuser), and `migrate()` refuses a role that does not meet the policy (`ROLE_POLICY`). `db:reset-app-password` changes only the password of a compliant role. Point 4 and the MIG-08 line below, which name `resetAppPassword`, no longer match the code. The text was not rewritten and the status is unchanged.
 
 ## Context
 - The runtime connects as `lsc_app`. The API and the worker read its password from `DATABASE_URL`. The migration runner reads `APP_DB_PASSWORD`.

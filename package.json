@@ -18,6 +18,7 @@
     "db:local": "npm run local-postgres -w @lsc/db",
     "db:migrate": "npm run migrate -w @lsc/db",
     "db:migrate:status": "npm run migrate-status -w @lsc/db",
+    "db:provision-role": "npm run provision-role -w @lsc/db",
     "db:reset-app-password": "npm run reset-app-password -w @lsc/db",
     "db:seed": "npm run seed -w @lsc/api",
     "dev": "npm run dev -w @lsc/api",
@@ -30,6 +31,7 @@
     "openapi": "npm run openapi -w @lsc/api --",
     "openapi:check": "npm run openapi -w @lsc/api -- --check",
     "db:verify-migrations": "npm run verify-migrations -w @lsc/db",
+    "e2e:disposable": "npm run e2e-disposable -w @lsc/db --",
     "db:load-admin-units": "npm run load-admin-units -w @lsc/db"
   },
   "devDependencies": {
