@@ -2,6 +2,8 @@
 
 **Source and status.** Given in chat on 2026-12-04 by the founder, who said they are both the lawyer and the decision-maker, as an answer to [COUNSEL_QUESTIONS_T10_O26.md](COUNSEL_QUESTIONS_T10_O26.md). It is recorded as the founder's legal input. **The engineering agent did not check any law, article number or period quoted below; they are the founder's.** It is not yet in ADR-016, not designed and not implemented. Phase 11 implementation has not started.
 
+**Round 2 (same day):** the founder answered the eight points of section 9 below; see [COUNSEL_DECISIONS_T10_O26_ROUND2.md](COUNSEL_DECISIONS_T10_O26_ROUND2.md). Where round 2 differs from this file (the model, the moment of erasure, the 72-hour wording), round 2 applies.
+
 ## 1. Fields, action on an erasure request, and basis (as given)
 | Field | Action | State after | Basis given |
 |---|---|---|---|
