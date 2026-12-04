@@ -10,7 +10,7 @@ A reading aid, not a decision and not part of ADR-016. It sorts the open points 
 | T-10 (OPEN-8) | Retention, anonymisation and erasure policy: the periods, and the list of fields kept for reconciliation and proof of transaction |
 | O-26 (needs T-10) | For each kept field of a partial DSR: the legal basis and the review period |
 
-Counsel is a Phase 10 Part B input. Questions to send: [COUNSEL_QUESTIONS_T10_O26.md](COUNSEL_QUESTIONS_T10_O26.md). Until counsel answers, §3.8 can state only the reason and the review condition of a kept field, not a legal basis.
+**Update 2026-12-04:** the founder, who is also the lawyer, answered these in chat: [COUNSEL_ANSWERS_T10_O26.md](COUNSEL_ANSWERS_T10_O26.md). The answers are recorded, not checked by the engineering agent, not yet in ADR-016 and not designed; section 9 of that file lists eight points where they differ from the current design or are unfinished (the model of controller and processor is not chosen; export snapshots and bank-statement lines are not covered). Counsel is a Phase 10 Part B input. Questions that were asked: [COUNSEL_QUESTIONS_T10_O26.md](COUNSEL_QUESTIONS_T10_O26.md). Until counsel answers, §3.8 can state only the reason and the review condition of a kept field, not a legal basis.
 
 ## 2. The founder has to confirm or decide
 | Point | What |
