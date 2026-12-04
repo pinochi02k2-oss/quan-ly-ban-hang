@@ -31,6 +31,7 @@
     "openapi": "npm run openapi -w @lsc/api --",
     "openapi:check": "npm run openapi -w @lsc/api -- --check",
     "db:verify-migrations": "npm run verify-migrations -w @lsc/db",
+    "e2e:disposable": "npm run e2e-disposable -w @lsc/db --",
     "db:load-admin-units": "npm run load-admin-units -w @lsc/db"
   },
   "devDependencies": {

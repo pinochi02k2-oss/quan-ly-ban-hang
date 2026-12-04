@@ -14,6 +14,7 @@
     "typecheck": "tsc -p tsconfig.json",
     "test": "vitest run",
     "verify-migrations": "node src/cli/verify-migrations.ts",
+    "e2e-disposable": "node src/cli/e2e-disposable.ts",
     "provision-role": "node --env-file-if-exists=../../.env src/cli/provision-role.ts",
     "reset-app-password": "node --env-file-if-exists=../../.env src/cli/reset-app-password.ts",
     "load-admin-units": "node --env-file-if-exists=../../.env src/cli/load-admin-units.ts"

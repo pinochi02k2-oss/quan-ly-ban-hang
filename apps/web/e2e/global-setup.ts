@@ -13,16 +13,26 @@ type Provisioning = {
   addMember: (db: pg.Client, m: { tenantId: string; userId: string; roleCodes: string[] }) => Promise<string>;
 };
 
+/** The reader of the handshake and the check of the marker, compiled with the API (ADR-018 D8.4, S7c). */
+type Guard = {
+  readHandshake: (file: string | undefined) => { adminUrl: string };
+  verifyMarker: (client: pg.Client, handshake: { adminUrl: string }) => Promise<void>;
+};
+
 export default async function globalSetup() {
   // eslint-disable-next-line @typescript-eslint/no-require-imports -- reason: Playwright loads e2e files as CommonJS; this reuses the compiled API code (CJS) instead of duplicating it.
   const { createUser, provisionTenant, addMember } = require('../../api/dist/modules/tenancy/infrastructure/provisioning.js') as Provisioning;
-  const adminUrl = process.env.DATABASE_ADMIN_URL;
-  if (!adminUrl) throw new Error('DATABASE_ADMIN_URL is required for e2e');
+  // eslint-disable-next-line @typescript-eslint/no-require-imports -- reason: same; the guard reads the handshake that the end-to-end script wrote.
+  const { readHandshake, verifyMarker } = require('../../api/dist/shared/infrastructure/e2e-guard.js') as Guard;
+  // The database comes from the handshake and from nothing else: not from DATABASE_ADMIN_URL, which is not passed.
+  const handshake = readHandshake(process.env.LSC_E2E_HANDSHAKE);
   const sfx = randomBytes(3).toString('hex');
   const pw = () => `Pw-${randomBytes(9).toString('base64url')}`;
-  const client = new pg.Client({ connectionString: adminUrl });
+  const client = new pg.Client({ connectionString: handshake.adminUrl });
   await client.connect();
   try {
+    // Before the first write: this must be the database that the script made for this run.
+    await verifyMarker(client, handshake);
     const owner = { email: `e2e-owner.${sfx}@example.test`, password: pw() };
     const staff = { email: `e2e-staff.${sfx}@example.test`, password: pw() };
     const ownerId = await createUser(client, { ...owner, displayName: 'Chủ shop E2E' });

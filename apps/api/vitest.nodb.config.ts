@@ -10,6 +10,7 @@ export default defineConfig({
     include: [
       'test/disposable-identity.test.ts',
       'test/disposable-policy.test.ts',
+      'test/e2e-guard.test.ts',
       'test/held-barrier-child.test.ts',
       'test/leftovers.test.ts',
       'test/migrate-cli-args.test.ts',
