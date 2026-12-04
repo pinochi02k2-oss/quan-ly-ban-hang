@@ -80,6 +80,13 @@ describe('the workflow of the CI', () => {
     expect([limits('verify'), limits('e2e'), limits('load'), limits('mutation')]).toEqual(['25', '20', '20', '45']);
   });
 
+  it('CIH-11 lets the secret scan of a pull request read the PR, in the verify job only, and nothing else is written', () => {
+    const verify = jobBlock('verify');
+    expect(verify).toMatch(/^\s{4}permissions:\s*\n\s{6}contents: read\s*\n\s{6}pull-requests: read\s*$/m);
+    expect(CI_CODE).not.toMatch(/:\s*write\b/);
+    for (const name of ['e2e', 'load', 'mutation']) expect(jobBlock(name)).not.toMatch(/pull-requests/);
+  });
+
   it('CIH-10 gives the step that installs Chromium its own timeout, shorter than the job', () => {
     const e2e = jobBlock('e2e');
     // The steps of a job are the blocks that start with six spaces and a dash.

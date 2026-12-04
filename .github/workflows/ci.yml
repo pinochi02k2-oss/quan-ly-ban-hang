@@ -17,6 +17,10 @@ jobs:
     runs-on: ubuntu-latest
     # 25 minutes: the run pulls the PostgreSQL image once (about 420 MB) before the suite starts (ADR-018 D9.3).
     timeout-minutes: 25
+    # The secret scan of a pull request lists the commits of the PR through the API (CI run 133: 403 without this).
+    permissions:
+      contents: read
+      pull-requests: read
     services:
       redis:
         image: redis:7-alpine
