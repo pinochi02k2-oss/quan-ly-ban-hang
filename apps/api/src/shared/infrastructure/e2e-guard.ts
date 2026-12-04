@@ -156,20 +156,29 @@ export async function verifyDatabase(url: string, handshake: E2eHandshake): Prom
   }
 }
 
-/** The start of the API of the run: read, compare, check the marker, and only then load main.js. */
-async function guardedStart(): Promise<void> {
+/** What the guard may start after its check: the API (the default) or the outbox worker that a spec starts. */
+export function entryOf(argv: readonly string[]): 'main' | 'worker' {
+  if (argv.length === 0) return 'main';
+  if (argv.length === 1 && argv[0] === 'worker') return 'worker';
+  throw new E2eGuardRefused('the only argument the guard accepts is "worker"');
+}
+
+/** The start of the API or the worker of the run: read, compare, check the marker, and only then load the entry. */
+async function guardedStart(entry: 'main' | 'worker'): Promise<void> {
   const file = process.env[HANDSHAKE_ENV];
   const handshake = readHandshake(file);
   if (process.env.DATABASE_URL !== handshake.appUrl) throw new E2eGuardRefused('DATABASE_URL is not the URL of the handshake');
   await verifyDatabase(handshake.appUrl, handshake);
-  await import('../../main.js');
+  await import(entry === 'worker' ? '../../worker.js' : '../../main.js');
 }
 
 // Only when node runs this file itself. A `require` of it, by Playwright or by a test, starts nothing.
 if (typeof require !== 'undefined' && require.main === module) {
-  guardedStart().catch((err: unknown) => {
-    // The message of a refusal carries no URL or secret; anything else is shown as its text only.
-    console.error(err instanceof E2eGuardRefused ? err.message : `E2E_GUARD_FAILED: ${(err as Error).message}`);
-    process.exit(1);
-  });
+  Promise.resolve()
+    .then(() => guardedStart(entryOf(process.argv.slice(2))))
+    .catch((err: unknown) => {
+      // The message of a refusal carries no URL or secret; anything else is shown as its text only.
+      console.error(err instanceof E2eGuardRefused ? err.message : `E2E_GUARD_FAILED: ${(err as Error).message}`);
+      process.exit(1);
+    });
 }

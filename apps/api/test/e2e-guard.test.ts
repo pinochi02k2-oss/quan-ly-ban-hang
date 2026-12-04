@@ -11,6 +11,7 @@ import { loadConfig } from '../src/config';
 import {
   apiEnvironment,
   E2eGuardRefused,
+  entryOf,
   HANDSHAKE_ENV,
   markerOf,
   parseHandshake,
@@ -209,5 +210,11 @@ describe('the marker of the database', () => {
     // If the import at the top of this file had started the API, this process would have exited or listened.
     expect(typeof apiEnvironment).toBe('function');
     expect(typeof verifyMarker).toBe('function');
+  });
+
+  it('E2G-11 the guard starts the API with no argument, the worker with "worker", and refuses anything else', () => {
+    expect(entryOf([])).toBe('main');
+    expect(entryOf(['worker'])).toBe('worker');
+    for (const argv of [['main'], ['worker', 'x'], ['--help'], ['']]) expect(() => entryOf(argv)).toThrow(E2eGuardRefused);
   });
 });

@@ -52,4 +52,15 @@ describe('the environment of the end-to-end specs', () => {
     const handshake = readFileSync(path.resolve(__dirname, '../../../packages/db/src/e2e-handshake.ts'), 'utf8');
     expect(handshake).toMatch(/upper\.startsWith\('DATABASE_'\)/);
   });
+
+  it('E2C-04 no spec starts the worker or the API itself, and none passes its own environment on: the guard does, from the handshake', () => {
+    for (const file of specs) {
+      const text = read(file);
+      expect(text, file).not.toMatch(/dist\/worker\.js|dist\/main\.js/);
+      expect(text, file).not.toMatch(/\.\.\.process\.env/);
+    }
+    const approval = read('approval.spec.ts');
+    expect(approval).toMatch(/e2e-guard\.js'\), 'worker'\]/);
+    expect(approval).toMatch(/guard\.apiEnvironment\(/);
+  });
 });

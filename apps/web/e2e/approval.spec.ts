@@ -10,6 +10,12 @@ const { totp, base32Decode } = require('../../api/dist/shared/infrastructure/sec
   base32Decode: (s: string) => Buffer;
 };
 
+// eslint-disable-next-line @typescript-eslint/no-require-imports -- reason: same; the guard reads the handshake and builds the environment of the run.
+const guard = require('../../api/dist/shared/infrastructure/e2e-guard.js') as {
+  readHandshake: (file: string | undefined) => unknown;
+  apiEnvironment: (handshake: unknown, file: string, port: number, parent: NodeJS.ProcessEnv) => Record<string, string>;
+};
+
 /**
  * E2E-04/05 (7.7): livestream → consolidation → version + File A/B → approval request (all by the real
  * outbox worker) → a shop manager reviews the snapshot in the browser and approves; order staff can only look.
@@ -81,7 +87,14 @@ async function enrollInBrowser(page: Page, email: string, password: string) {
 test.beforeAll(async () => {
   test.setTimeout(120_000);
   // The outbox worker turns `livestream.ended` into consolidation, a version, files and the approval request.
-  worker = spawn(process.execPath, [path.resolve(__dirname, '../../api/dist/worker.js')], { env: { ...process.env, NODE_ENV: 'test', LOG_LEVEL: 'warn' }, stdio: 'inherit' });
+  // Through the guard, like the API (ADR-018 D8.4): it checks the marker of the database before worker.js is loaded, and
+  // the worker gets the environment of the handshake (lsc_app, the secrets), not the environment of this process.
+  const handshakeFile = env('LSC_E2E_HANDSHAKE');
+  const handshake = guard.readHandshake(handshakeFile);
+  worker = spawn(process.execPath, [path.resolve(__dirname, '../../api/dist/shared/infrastructure/e2e-guard.js'), 'worker'], {
+    env: guard.apiEnvironment(handshake, handshakeFile, 3000, process.env) as NodeJS.ProcessEnv,
+    stdio: 'inherit',
+  });
   api = await request.newContext({ baseURL: API });
   const builder = { Authorization: `Bearer ${await apiLogin(env('E2E_BUILDER_EMAIL'), env('E2E_BUILDER_PASSWORD'))}` };
   builderAuth = builder;
