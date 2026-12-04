@@ -24,7 +24,7 @@ npm run ci                 # lint + typecheck + all tests (starts a throwaway Po
 npm run db:local           # PostgreSQL without Docker (or docker compose up -d)
 npm run db:provision-role  # first: creates lsc_app (superuser DATABASE_ADMIN_URL); db:migrate refuses without it
 npm run db:migrate:status  # read-only: what a run would do
-# db:migrate refuses while the held migration 0040 is pending (ADR-018, Proposed). To reach 0039 it takes the option
+# db:migrate refuses while the held migration 0040 is pending (ADR-018, Accepted). To reach 0039 it takes the option
 # --stop-before-held; the npm form `db:migrate -- -- --stop-before-held` was not run. db:seed and db:local call
 # db:migrate without it and are refused by design until a decision on 0040. Neither option nor file applies 0040.
 npm run dev                # API :3000
