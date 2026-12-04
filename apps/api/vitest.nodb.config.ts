@@ -11,6 +11,7 @@ export default defineConfig({
       'test/ci-hygiene.test.ts',
       'test/disposable-identity.test.ts',
       'test/disposable-policy.test.ts',
+      'test/e2e-env-contract.test.ts',
       'test/e2e-guard.test.ts',
       'test/held-barrier-child.test.ts',
       'test/leftovers.test.ts',

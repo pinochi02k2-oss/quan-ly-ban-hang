@@ -24,7 +24,7 @@ export default async function globalSetup() {
   const { createUser, provisionTenant, addMember } = require('../../api/dist/modules/tenancy/infrastructure/provisioning.js') as Provisioning;
   // eslint-disable-next-line @typescript-eslint/no-require-imports -- reason: same; the guard reads the handshake that the end-to-end script wrote.
   const { readHandshake, verifyMarker } = require('../../api/dist/shared/infrastructure/e2e-guard.js') as Guard;
-  // The database comes from the handshake and from nothing else: not from DATABASE_ADMIN_URL, which is not passed.
+  // The database comes from the handshake and from nothing else: the parent passes no DATABASE_* variable.
   const handshake = readHandshake(process.env.LSC_E2E_HANDSHAKE);
   const sfx = randomBytes(3).toString('hex');
   const pw = () => `Pw-${randomBytes(9).toString('base64url')}`;
@@ -33,6 +33,9 @@ export default async function globalSetup() {
   try {
     // Before the first write: this must be the database that the script made for this run.
     await verifyMarker(client, handshake);
+    // approval.spec.ts opens its own admin connections (seeding, a read of the notifications). It gets the URL of this
+    // database only, from the handshake and only after the marker check, and not from the environment of the parent.
+    process.env.DATABASE_ADMIN_URL = handshake.adminUrl;
     const owner = { email: `e2e-owner.${sfx}@example.test`, password: pw() };
     const staff = { email: `e2e-staff.${sfx}@example.test`, password: pw() };
     const ownerId = await createUser(client, { ...owner, displayName: 'Chủ shop E2E' });
