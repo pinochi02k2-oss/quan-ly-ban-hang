@@ -1,0 +1,135 @@
+/**
+ * CIH-01..09: what the workflow of the CI and the end-to-end script may not contain (ADR-018 D9.3, D8.2; S8, founder
+ * decision of 2026-12-03). A scan of text, with no database: it reads `.github/workflows/ci.yml` and the source of the
+ * repository, and says nothing about what GitHub does with the workflow.
+ *
+ * What it does NOT show: that the workflow is valid for GitHub Actions, that a job runs, or that the held migration
+ * cannot be applied by some other path. It keeps database URLs and the old Postgres services from coming back to the
+ * workflow, and keeps the two names of the held-migration exception (`real-hold`, `--apply-held`) out of the code.
+ */
+import { readdirSync, readFileSync, statSync } from 'node:fs';
+import path from 'node:path';
+import { describe, expect, it } from 'vitest';
+
+const ROOT = path.resolve(__dirname, '../../..');
+const rel = (file: string) => path.relative(ROOT, file).split(path.sep).join('/');
+const read = (file: string) => readFileSync(path.join(ROOT, file), 'utf8');
+
+const CI = read('.github/workflows/ci.yml');
+/** The workflow without its comment lines: a comment may explain what is not there. */
+const CI_CODE = CI.split('\n').filter((line) => !line.trimStart().startsWith('#')).join('\n');
+
+/** The lines of one job: from `  name:` to the next line that opens a job. */
+function jobBlock(name: string): string {
+  const lines = CI.split('\n');
+  const start = lines.findIndex((line) => line === `  ${name}:`);
+  if (start < 0) throw new Error(`no job ${name}`);
+  const end = lines.findIndex((line, index) => index > start && /^ {2}[a-z][a-z0-9-]*:$/.test(line));
+  return lines.slice(start, end < 0 ? undefined : end).filter((line) => !line.trimStart().startsWith('#')).join('\n');
+}
+
+describe('the workflow of the CI', () => {
+  it('CIH-01 holds no database URL, no Postgres service, no migration and no seed', () => {
+    const forbidden: [string, RegExp][] = [
+      ['DATABASE_URL', /DATABASE_URL/],
+      ['DATABASE_ADMIN_URL', /DATABASE_ADMIN_URL/],
+      ['TEST_DATABASE_ADMIN_URL', /TEST_DATABASE_ADMIN_URL/],
+      ['PG_TOOLS_CONTAINER', /PG_TOOLS_CONTAINER/],
+      ['POSTGRES_PASSWORD', /POSTGRES_PASSWORD/],
+      ['POSTGRES_DB', /POSTGRES_DB/],
+      ['a Postgres image', /image:\s*postgres/],
+      ['a service called postgres', /^\s{6}postgres:\s*$/m],
+      ['a job service of postgres', /services\.postgres/],
+      ['db:migrate', /db:migrate/],
+      ['db:load-admin-units', /db:load-admin-units/],
+      ['db:seed', /db:seed/],
+      ['PGHOST and the other PG* variables', /\bPG[A-Z]+\s*:/],
+    ];
+    const found = forbidden.filter(([, pattern]) => pattern.test(CI_CODE)).map(([name]) => name);
+    expect(found).toEqual([]);
+  });
+
+  it('CIH-02 has the four jobs it had, and no other', () => {
+    // The jobs are the keys with two spaces of indentation below `jobs:`; the keys of a job are deeper.
+    const lines = CI.split('\n');
+    const afterJobs = lines.slice(lines.findIndex((line) => line === 'jobs:') + 1);
+    const jobs = afterJobs.filter((line) => /^ {2}[a-z][a-z0-9-]*:$/.test(line)).map((line) => line.trim().slice(0, -1));
+    expect(jobs).toEqual(['verify', 'e2e', 'load', 'mutation']);
+  });
+
+  it('CIH-03 runs the end-to-end tests through the script and through nothing else, and starts no service in that job or in the load job', () => {
+    const e2e = jobBlock('e2e');
+    expect(e2e.match(/npm run e2e:disposable/g)).toHaveLength(1);
+    expect(e2e).not.toMatch(/playwright test/);
+    expect(e2e).not.toMatch(/^\s{4}services:/m);
+    expect(e2e).not.toMatch(/\bGITHUB_ENV\b/);
+    expect(jobBlock('load')).not.toMatch(/^\s{4}services:/m);
+    expect(jobBlock('load')).toMatch(/npm run test:load -w @lsc\/api/);
+  });
+
+  it('CIH-04 keeps the Redis service and TEST_REDIS_URL in verify, so that the queue and rate-limit tests run', () => {
+    const verify = jobBlock('verify');
+    expect(verify).toMatch(/^\s{6}redis:\s*$/m);
+    expect(verify).toMatch(/image:\s*redis:7-alpine/);
+    expect(verify).toMatch(/TEST_REDIS_URL:\s*redis:\/\/localhost:6379/);
+    expect(verify).not.toMatch(/^\s{6}postgres:\s*$/m);
+  });
+
+  it('CIH-05 gives verify the 25 minutes that the pull of the image needs, and changes no other limit', () => {
+    const limits = (name: string) => jobBlock(name).match(/timeout-minutes:\s*(\d+)/)?.[1];
+    expect([limits('verify'), limits('e2e'), limits('load'), limits('mutation')]).toEqual(['25', '20', '20', '45']);
+  });
+});
+
+const IGNORED = new Set(['node_modules', 'dist', '.next', 'playwright-report', 'test-results', '.git', '.local', 'coverage']);
+
+/** Every file below a directory of the repository, as a path relative to the root. */
+function files(directory: string): string[] {
+  const out: string[] = [];
+  const walk = (current: string) => {
+    for (const name of readdirSync(current)) {
+      if (IGNORED.has(name)) continue;
+      const full = path.join(current, name);
+      if (statSync(full).isDirectory()) walk(full);
+      else out.push(rel(full));
+    }
+  };
+  walk(path.join(ROOT, directory));
+  return out;
+}
+
+describe('the held migration and the end-to-end script', () => {
+  const CODE_DIRECTORIES = ['packages/db/src', 'apps/api/src', 'apps/web/src', 'apps/web/e2e', '.github'];
+  const isTest = (file: string) => /\.(test|harness)\.ts$/.test(file) || file.startsWith('apps/api/test/');
+  const production = CODE_DIRECTORIES.flatMap(files).filter((file) => !isTest(file));
+  const tests = ['apps/api/test', 'packages/db/src'].flatMap(files).filter(isTest);
+  /** The tests that name the option on purpose, to show that it is refused as an unknown option, and this one. */
+  const MENTIONS_ALLOWED = new Set(['apps/api/test/migrate-cli-args.test.ts', 'apps/api/test/ci-hygiene.test.ts']);
+
+  it('CIH-06 has no file called real-hold and no code that names real-hold or --apply-held', () => {
+    const all = [...production, ...tests];
+    expect(all.filter((file) => /(^|\/)real-hold\./.test(file))).toEqual([]);
+    const naming = production.filter((file) => /real-hold|apply-held/i.test(readFileSync(path.join(ROOT, file), 'utf8')));
+    expect(naming).toEqual([]);
+  });
+
+  it('CIH-07 is named in a test only where the option is shown to be refused', () => {
+    const naming = tests.filter((file) => /real-hold|apply-held/i.test(readFileSync(path.join(ROOT, file), 'utf8')));
+    expect(naming.filter((file) => !MENTIONS_ALLOWED.has(file))).toEqual([]);
+  });
+
+  it('CIH-08 makes the end-to-end database with one call of migrate, and it stops before the held migration', () => {
+    const source = read('packages/db/src/cli/e2e-disposable.ts');
+    const code = source.split('\n').filter((line) => !line.trimStart().startsWith('//') && !line.trimStart().startsWith('*')).join('\n');
+    const calls = code.match(/\bmigrate\(/g) ?? [];
+    expect(calls).toHaveLength(1);
+    expect(code).toMatch(/await migrate\(adminUrl, \{ stopBeforeHeld: true \}\)/);
+    expect(code).not.toMatch(/stopBeforeHeld:\s*false/);
+  });
+
+  it('CIH-09 has the script of the workflow where the workflow says it is, and this test is in the configuration without a database', () => {
+    expect(JSON.parse(read('package.json')).scripts['e2e:disposable']).toBe('npm run e2e-disposable -w @lsc/db --');
+    expect(JSON.parse(read('packages/db/package.json')).scripts['e2e-disposable']).toBe('node src/cli/e2e-disposable.ts');
+    expect(read('apps/api/vitest.nodb.config.ts')).toContain("'test/ci-hygiene.test.ts'");
+  });
+});

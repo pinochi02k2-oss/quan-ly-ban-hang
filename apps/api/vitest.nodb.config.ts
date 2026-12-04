@@ -8,6 +8,7 @@ export default defineConfig({
   envDir: false,
   test: {
     include: [
+      'test/ci-hygiene.test.ts',
       'test/disposable-identity.test.ts',
       'test/disposable-policy.test.ts',
       'test/e2e-guard.test.ts',
