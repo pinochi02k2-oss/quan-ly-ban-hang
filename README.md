@@ -13,7 +13,7 @@ cp .env.example .env        # then replace the placeholder secrets (generator co
 npm run db:local            # terminal 1: PostgreSQL without Docker (or: docker compose up -d)
 npm run db:provision-role   # creates the role lsc_app (needs a superuser DATABASE_ADMIN_URL); db:migrate refuses without it
 npm run db:migrate:status   # read-only report
-# `npm run db:migrate` refuses while the held migration 0040 is pending (ADR-018, Proposed); with the option
+# `npm run db:migrate` refuses while the held migration 0040 is pending (ADR-018, Accepted); with the option
 # --stop-before-held it stops at 0039 (the npm form `-- -- --stop-before-held` was not run). `db:seed` calls
 # db:migrate and is refused for the same reason until the founder decides about 0040. 0040 is not applied by any option.
 npm run db:seed             # demo tenants; generated passwords -> .seed-credentials.local.json (git-ignored)
