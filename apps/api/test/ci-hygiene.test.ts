@@ -79,6 +79,16 @@ describe('the workflow of the CI', () => {
     const limits = (name: string) => jobBlock(name).match(/timeout-minutes:\s*(\d+)/)?.[1];
     expect([limits('verify'), limits('e2e'), limits('load'), limits('mutation')]).toEqual(['25', '20', '20', '45']);
   });
+
+  it('CIH-10 gives the step that installs Chromium its own timeout, shorter than the job', () => {
+    const e2e = jobBlock('e2e');
+    // The steps of a job are the blocks that start with six spaces and a dash.
+    const step = e2e.split(/\n {6}- /).find((part) => /Install Chromium for Playwright/.test(part));
+    expect(step).toBeDefined();
+    const own = step?.match(/timeout-minutes:\s*(\d+)/)?.[1];
+    expect(own).toBeDefined();
+    expect(Number(own)).toBeLessThan(20);
+  });
 });
 
 const IGNORED = new Set(['node_modules', 'dist', '.next', 'playwright-report', 'test-results', '.git', '.local', 'coverage']);

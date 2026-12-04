@@ -82,6 +82,8 @@ jobs:
           npm run build -w @lsc/api
           npm run build -w @lsc/web
       - name: Install Chromium for Playwright
+        # CI run 129 stalled here for 20 minutes (apt-get, Ubuntu mirror) and no test ran; a step that stalls now fails in 8.
+        timeout-minutes: 8
         run: npx playwright install --with-deps chromium
         working-directory: apps/web
       # One script (ADR-018 D8): it starts a disposable PostgreSQL 16.16 in Docker, makes the secrets of the run,
