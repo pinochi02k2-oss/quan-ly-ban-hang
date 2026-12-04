@@ -1,0 +1,365 @@
+import { Injectable } from '@nestjs/common';
+import { z } from 'zod';
+import { Money } from '../../../shared/domain/money';
+import type { AuthContext } from '../../../shared/domain/auth-context';
+import { AppError, conflict, invalid } from '../../../shared/application/errors';
+import { PiiCipher } from '../../../shared/application/pii';
+import type { Tx } from '../../../shared/application/transaction';
+import { CatalogRepository } from '../../catalog/application/ports';
+import { CustomerRepository } from '../../customers/application/ports';
+import { CustomerPii } from '../../customers/application/use-cases';
+import { PolicyReader } from '../../policies/application/policies';
+import { computeOrderFinancials, type FinancialPolicy, type FinancialSummary, type LedgerTransaction, type PaymentStatus, type ReasonCode } from '../../payments/application/order-financials';
+import { OrderRepository, type ItemRow, type ItemStatus, type OrderRow, type OrderSource, type OrderStatus, type ShipAddressSnapshot } from './ports';
+
+export interface ShipTo {
+  addressId: string;
+  recipientName: string;
+  phone: string;
+  provinceCode: string;
+  districtCode: string | null;
+  wardCode: string;
+  line: string;
+}
+
+export interface ItemView {
+  id: string;
+  variantId: string;
+  sku: string;
+  productName: string;
+  quantity: number;
+  unitPrice: Money;
+  lineDiscount: Money;
+  sourceCommentId: string | null;
+  status: ItemStatus;
+}
+
+/** The calculator's output, as the API shows it (money as decimal strings via Money.toJSON). */
+export interface FinancialView {
+  calcVersion: string;
+  merchandiseTotal: Money;
+  netVerifiedPaid: Money;
+  outstandingMerchandise: Money;
+  shippingFeeToCollect: Money;
+  finalCod: Money;
+  paymentStatus: PaymentStatus;
+  blocksSubmission: boolean;
+  reasonCodes: ReasonCode[];
+}
+
+export type OrderWarning = 'STOCK_SHORTAGE' | 'ADDRESS_MISSING' | 'NO_ITEMS';
+
+export interface OrderView {
+  id: string;
+  customerId: string;
+  livestreamId: string | null;
+  source: OrderSource;
+  sourceRef: string | null;
+  status: OrderStatus;
+  shipTo: ShipTo | null;
+  shippingFee: Money;
+  orderDiscount: Money;
+  notes: string | null;
+  exceptionCodes: string[];
+  warnings: OrderWarning[];
+  items: ItemView[];
+  financial: FinancialView;
+  version: number;
+  createdAt: Date;
+  updatedAt: Date;
+  cancelledAt: Date | null;
+  cancelReason: string | null;
+}
+
+/** List view: no personal data. */
+export type OrderSummaryView = Omit<OrderView, 'shipTo' | 'items' | 'notes'> & { itemCount: number };
+
+export interface NewItemInput {
+  variantId: string;
+  quantity: number;
+  lineDiscount: Money;
+  sourceCommentId: string | null;
+}
+
+const shipToSnapshot = z.object({
+  recipientName: z.string(),
+  phone: z.string(),
+  provinceCode: z.string(),
+  districtCode: z.string().nullable(),
+  wardCode: z.string(),
+  line: z.string(),
+});
+
+/** Order mechanics need only the tenant, so system processing (webhooks) can use them without a user. */
+export type TenantRef = Pick<AuthContext, 'tenantId'>;
+
+export const versionConflict = () => new AppError('PRECONDITION_FAILED', 'VERSION_CONFLICT', 'The resource was changed by someone else');
+
+/**
+ * Shared order mechanics used by every order use case: stock reservation, address snapshots, the
+ * financial view (always from OrderFinancialCalculator) and the edit guards.
+ */
+@Injectable()
+export class OrderService {
+  constructor(
+    private readonly orders: OrderRepository,
+    private readonly catalog: CatalogRepository,
+    private readonly customers: CustomerRepository,
+    private readonly customerPii: CustomerPii,
+    private readonly pii: PiiCipher,
+    private readonly policies: PolicyReader,
+  ) {}
+
+  assertMutable(o: OrderRow): void {
+    if (o.status === 'CANCELLED') throw conflict('ORDER_CANCELLED');
+  }
+
+  /** Locks the order, checks it can change and that the caller saw the current version. */
+  async lockForChange(tx: Tx, id: string, expectedVersion: number): Promise<OrderRow | undefined> {
+    const o = await this.orders.getOrder(tx, id, true);
+    if (!o) return undefined;
+    this.assertMutable(o);
+    if (o.version !== expectedVersion) throw versionConflict();
+    return o;
+  }
+
+  async bumpVersion(tx: Tx, o: OrderRow): Promise<void> {
+    if (!(await this.orders.updateOrder(tx, o.id, o.version, {}))) throw versionConflict();
+  }
+
+  async snapshotAddress(tx: Tx, auth: TenantRef, customerId: string, addressId: string): Promise<ShipAddressSnapshot> {
+    const a = await this.customers.getAddress(tx, addressId);
+    if (!a || a.customerId !== customerId || a.status !== 'active') throw invalid('ADDRESS_NOT_USABLE', { addressId });
+    const v = this.customerPii.address(auth.tenantId, a);
+    const snapshot: Omit<ShipTo, 'addressId'> = {
+      recipientName: v.recipientName,
+      phone: v.phone,
+      provinceCode: v.provinceCode,
+      districtCode: v.districtCode,
+      wardCode: v.wardCode,
+      line: v.line,
+    };
+    return {
+      addressId,
+      enc: this.pii.seal(auth.tenantId, 'order.ship_address', JSON.stringify(snapshot)),
+      provinceCode: v.provinceCode,
+      wardCode: v.wardCode,
+      phoneHmac: this.pii.lookupHash(auth.tenantId, 'phone', v.phone),
+    };
+  }
+
+  /**
+   * The one draft order per (customer, livestream) that comment items go into (AUTOMATION_WORKFLOWS §1).
+   * Idempotent through (source COMMENT, sourceRef live:<livestream>:<customer>). Returned locked.
+   */
+  async ensureLiveDraft(tx: Tx, auth: TenantRef & { userId: string | null }, customerId: string, livestreamId: string): Promise<OrderRow> {
+    const sourceRef = `live:${livestreamId}:${customerId}`;
+    let found = await this.orders.findBySource(tx, 'COMMENT', sourceRef);
+    if (!found) {
+      const addressId = await this.defaultAddressId(tx, customerId);
+      const shipAddress = addressId ? await this.snapshotAddress(tx, auth, customerId, addressId) : null;
+      await this.orders.insertOrder(tx, {
+        tenantId: auth.tenantId,
+        customerId,
+        livestreamId,
+        source: 'COMMENT',
+        sourceRef,
+        shipAddress,
+        shippingFee: Money.zero(),
+        orderDiscount: Money.zero(),
+        notes: null,
+        createdBy: auth.userId,
+      });
+      found = await this.orders.findBySource(tx, 'COMMENT', sourceRef);
+      if (!found) throw new Error('live draft order vanished after insert');
+    }
+    const locked = await this.orders.getOrder(tx, found.id, true);
+    if (!locked) throw new Error('live draft order vanished');
+    return locked;
+  }
+
+  async defaultAddressId(tx: Tx, customerId: string): Promise<string | undefined> {
+    return (await this.customers.addressesFor(tx, customerId)).find((a) => a.isDefault && a.status === 'active')?.id;
+  }
+
+  /**
+   * Adds an item at the variant's current price and reserves its full quantity. When the stock is
+   * short the item is WAITLISTED with no reservation (FR-PRD-2); partial reservations are not made.
+   */
+  async addItem(tx: Tx, auth: TenantRef, orderId: string, input: NewItemInput): Promise<{ id: string; status: ItemStatus }> {
+    const variant = await this.catalog.getVariant(tx, input.variantId);
+    const product = variant ? await this.catalog.getProduct(tx, variant.productId) : undefined;
+    if (!variant || !product || variant.status !== 'active' || product.status !== 'active') throw invalid('VARIANT_NOT_SELLABLE', { variantId: input.variantId });
+    if (input.lineDiscount.compare(variant.price.times(input.quantity)) > 0) throw invalid('LINE_DISCOUNT_TOO_LARGE', { variantId: input.variantId });
+    const reserved = await this.catalog.takeStock(tx, variant.id, input.quantity);
+    const status: ItemStatus = reserved ? 'ACTIVE' : 'WAITLISTED';
+    const id = await this.orders.addItem(tx, {
+      tenantId: auth.tenantId,
+      orderId,
+      variantId: variant.id,
+      sku: variant.sku,
+      productName: product.name,
+      quantity: input.quantity,
+      unitPrice: variant.price,
+      lineDiscount: input.lineDiscount,
+      sourceCommentId: input.sourceCommentId,
+      status,
+    });
+    if (reserved) await this.orders.createReservation(tx, { tenantId: auth.tenantId, variantId: variant.id, itemId: id, quantity: input.quantity });
+    return { id, status };
+  }
+
+  /** Changes an item's quantity and its reservation together. A short stock refuses the increase (409). */
+  async changeQuantity(tx: Tx, auth: TenantRef, item: ItemRow, quantity: number): Promise<ItemStatus> {
+    if (item.status === 'WAITLISTED') {
+      // A waitlisted item tries again with the new quantity.
+      const reserved = await this.catalog.takeStock(tx, item.variantId, quantity);
+      await this.orders.updateItem(tx, item.id, { quantity, status: reserved ? 'ACTIVE' : 'WAITLISTED' });
+      if (reserved) await this.orders.createReservation(tx, { tenantId: auth.tenantId, variantId: item.variantId, itemId: item.id, quantity });
+      return reserved ? 'ACTIVE' : 'WAITLISTED';
+    }
+    const r = await this.orders.activeReservation(tx, item.id);
+    if (!r) throw new Error(`active item ${item.id} has no reservation`);
+    const delta = quantity - item.quantity;
+    if (delta > 0 && !(await this.catalog.takeStock(tx, item.variantId, delta))) throw conflict('INSUFFICIENT_STOCK', { sku: item.sku, requested: delta });
+    if (delta < 0) await this.catalog.returnStock(tx, item.variantId, -delta);
+    await this.orders.setReservationQuantity(tx, r.id, quantity);
+    await this.orders.updateItem(tx, item.id, { quantity });
+    return 'ACTIVE';
+  }
+
+  /**
+   * Moves an item between ACTIVE (stock reserved) and WAITLISTED (none). Promotion takes stock with
+   * the guarded decrement and returns false when the stock is no longer there.
+   */
+  async setAllocation(tx: Tx, auth: TenantRef, item: ItemRow, want: 'ACTIVE' | 'WAITLISTED'): Promise<boolean> {
+    if (item.status === want) return true;
+    if (want === 'WAITLISTED') {
+      await this.release(tx, item);
+      await this.orders.updateItem(tx, item.id, { status: 'WAITLISTED' });
+      return true;
+    }
+    if (!(await this.catalog.takeStock(tx, item.variantId, item.quantity))) return false;
+    await this.orders.createReservation(tx, { tenantId: auth.tenantId, variantId: item.variantId, itemId: item.id, quantity: item.quantity });
+    await this.orders.updateItem(tx, item.id, { status: 'ACTIVE' });
+    return true;
+  }
+
+  /** Gives an item's reserved units back to sellable stock. */
+  async release(tx: Tx, item: ItemRow): Promise<void> {
+    const r = await this.orders.activeReservation(tx, item.id);
+    if (!r) return;
+    await this.orders.releaseReservation(tx, r.id);
+    await this.catalog.returnStock(tx, item.variantId, r.quantity);
+  }
+
+  /** The shop's active financial policy (owner-approved versions of shipping_fee and payment_rules; defaults otherwise). */
+  async financialPolicy(tx: Tx): Promise<FinancialPolicy> {
+    const shipping = (await this.policies.get(tx, 'shipping_fee')).value;
+    const rules = (await this.policies.get(tx, 'payment_rules')).value;
+    return { shipping, ...rules };
+  }
+
+  /** The one place order money is computed: active items + the full payment ledger + the policy → OrderFinancialCalculator. */
+  summarize(o: OrderRow, items: readonly ItemRow[], ledger: readonly LedgerTransaction[], policy: FinancialPolicy): FinancialSummary {
+    return computeOrderFinancials({
+      policy,
+      items: items.filter((i) => i.status === 'ACTIVE').map((i) => ({ quantity: i.quantity, unitPrice: i.unitPrice, lineDiscount: i.lineDiscount })),
+      orderDiscount: o.orderDiscount,
+      shippingFee: o.shippingFee,
+      transactions: ledger,
+    });
+  }
+
+  /** Recomputes the summary of an order and stores the projection (same transaction as the change). */
+  async refresh(tx: Tx, auth: TenantRef, orderId: string): Promise<FinancialSummary> {
+    const o = await this.orders.getOrder(tx, orderId);
+    if (!o) throw new Error(`order ${orderId} vanished during refresh`);
+    const s = this.summarize(o, await this.orders.itemsFor(tx, [orderId]), await this.orders.ledgerFor(tx, [orderId]), await this.financialPolicy(tx));
+    await this.orders.saveSummary(tx, auth.tenantId, orderId, s);
+    return s;
+  }
+
+  financialView(s: FinancialSummary): FinancialView {
+    return {
+      calcVersion: s.calcVersion,
+      merchandiseTotal: s.merchandiseTotal,
+      netVerifiedPaid: s.netVerifiedPaid,
+      outstandingMerchandise: s.outstandingMerchandise,
+      shippingFeeToCollect: s.shippingFeeToCollect,
+      finalCod: s.finalCod,
+      paymentStatus: s.paymentStatus,
+      blocksSubmission: s.blocksSubmission,
+      reasonCodes: s.reasonCodes,
+    };
+  }
+
+  warnings(o: OrderRow, items: readonly ItemRow[]): OrderWarning[] {
+    const w: OrderWarning[] = [];
+    if (items.some((i) => i.status === 'WAITLISTED')) w.push('STOCK_SHORTAGE');
+    if (!o.shipAddressEnc) w.push('ADDRESS_MISSING');
+    if (!items.some((i) => i.status === 'ACTIVE')) w.push('NO_ITEMS');
+    return w;
+  }
+
+  async view(tx: Tx, auth: TenantRef, id: string): Promise<OrderView | undefined> {
+    const o = await this.orders.getOrder(tx, id);
+    if (!o) return undefined;
+    const items = await this.orders.itemsFor(tx, [o.id]);
+    const ledger = await this.orders.ledgerFor(tx, [o.id]);
+    const shipTo: ShipTo | null =
+      o.shipAddressEnc && o.shipAddressId
+        ? { addressId: o.shipAddressId, ...shipToSnapshot.parse(JSON.parse(this.pii.open(auth.tenantId, 'order.ship_address', o.shipAddressEnc))) }
+        : null;
+    return {
+      id: o.id,
+      customerId: o.customerId,
+      livestreamId: o.livestreamId,
+      source: o.source,
+      sourceRef: o.sourceRef,
+      status: o.status,
+      shipTo,
+      shippingFee: o.shippingFee,
+      orderDiscount: o.orderDiscount,
+      notes: o.notes,
+      exceptionCodes: o.exceptionCodes,
+      warnings: this.warnings(o, items),
+      items: items.map(({ orderId: _orderId, ...i }) => i),
+      financial: this.financialView(this.summarize(o, items, ledger, await this.financialPolicy(tx))),
+      version: o.version,
+      createdAt: o.createdAt,
+      updatedAt: o.updatedAt,
+      cancelledAt: o.cancelledAt,
+      cancelReason: o.cancelReason,
+    };
+  }
+
+  async summaries(tx: Tx, rows: OrderRow[]): Promise<OrderSummaryView[]> {
+    const ids = rows.map((r) => r.id);
+    const items = await this.orders.itemsFor(tx, ids);
+    const ledger = await this.orders.ledgerFor(tx, ids);
+    const policy = await this.financialPolicy(tx);
+    return rows.map((o) => {
+      const mine = items.filter((i) => i.orderId === o.id);
+      return {
+        id: o.id,
+        customerId: o.customerId,
+        livestreamId: o.livestreamId,
+        source: o.source,
+        sourceRef: o.sourceRef,
+        status: o.status,
+        shippingFee: o.shippingFee,
+        orderDiscount: o.orderDiscount,
+        exceptionCodes: o.exceptionCodes,
+        warnings: this.warnings(o, mine),
+        itemCount: mine.filter((i) => i.status !== 'REMOVED').length,
+        financial: this.financialView(this.summarize(o, mine, ledger.filter((t) => t.orderId === o.id), policy)),
+        version: o.version,
+        createdAt: o.createdAt,
+        updatedAt: o.updatedAt,
+        cancelledAt: o.cancelledAt,
+        cancelReason: o.cancelReason,
+      };
+    });
+  }
+}

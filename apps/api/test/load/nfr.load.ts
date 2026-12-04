@@ -1,0 +1,219 @@
+import { randomUUID } from 'node:crypto';
+import { appendFileSync, writeFileSync } from 'node:fs';
+import { cpus, totalmem } from 'node:os';
+import { performance } from 'node:perf_hooks';
+import type pg from 'pg';
+import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { GenerateExportFiles } from '../../src/modules/exports/application/files';
+import { CreateBatchForRun } from '../../src/modules/exports/application/versions';
+import { signSimulatedWebhook } from '../../src/modules/integrations/infrastructure/adapters/facebook-page-sim/webhook-source';
+import { ConsolidateLivestream } from '../../src/modules/live/application/consolidation';
+import { ProcessWebhookEvent } from '../../src/modules/live/application/use-cases';
+import { CustomerRepository } from '../../src/modules/customers/application/ports';
+import { CustomerPii } from '../../src/modules/customers/application/use-cases';
+import { PiiCipher } from '../../src/shared/application/pii';
+import { TransactionRunner } from '../../src/shared/application/transaction';
+import { adminPool, bearer, createHarness, login, type Harness } from '../support/harness';
+import { createWorld, type World } from '../support/world';
+
+/**
+ * NFR-2 / NFR-3 load tests (Phase 10.2). They run in their own CI job on a shared GitHub runner, so the
+ * numbers are a regression baseline, not production capacity: the API, the "worker" and the load generator
+ * share one Node process and one PostgreSQL. The figures go to the job summary with the machine size.
+ */
+const RATE = Number(process.env.LOAD_RATE ?? 50); // comments per second (NFR-2)
+const SECONDS = Number(process.env.LOAD_SECONDS ?? 60);
+const ORDERING_SHARE = 0.75;
+const WORKERS = 4; // the worker's event-queue concurrency
+const results: Record<string, unknown> = { machine: { cpus: cpus().length, model: cpus()[0]?.model, memGb: Math.round(totalmem() / 2 ** 30) }, rate: RATE, seconds: SECONDS };
+
+const pct = (xs: number[], p: number) => {
+  const s = [...xs].sort((a, b) => a - b);
+  return s[Math.min(s.length - 1, Math.ceil((p / 100) * s.length) - 1)] ?? 0;
+};
+
+describe('load: NFR-2 comment ingestion and NFR-3 Excel files', () => {
+  let admin: pg.Pool;
+  let h: Harness;
+  let world: World;
+  let owner: string;
+  let liveId: string;
+
+  /** NFR-3 needs shippable orders: the ordering authors are known customers with a default address (one
+   *  transaction through the repository; not timed). Their comments then land in orders with an address. */
+  const seedCustomers = async (n: number) => {
+    const repo = h.app.get(CustomerRepository);
+    const pii = h.app.get(CustomerPii);
+    const cipher = h.app.get(PiiCipher);
+    const tenantId = world.a.id;
+    await h.app.get(TransactionRunner).inTenant({ tenantId }, async (t) => {
+      for (let i = 0; i < n; i++) {
+        if (i % 4 === 3) continue; // chit-chat authors stay unknown
+        const name = `Khách ${i}`;
+        const id = await repo.createCustomer(t, { tenantId, displayName: name, phone: null, note: null, createdBy: null });
+        await repo.linkIdentity(t, { tenantId, customerId: id, platform: 'FACEBOOK_PAGE', platformUserId: `psid-${i}`, displayName: name });
+        await repo.addAddress(t, {
+          tenantId,
+          customerId: id,
+          recipientName: name,
+          phone: pii.sealPhone(tenantId, 'address.phone', '0912345678'),
+          provinceCode: '01',
+          districtCode: null,
+          wardCode: '00004',
+          lineEnc: cipher.seal(tenantId, 'address.line', `${i} Hàng Bài`),
+          isDefault: true,
+        });
+      }
+    });
+  };
+
+  beforeAll(async () => {
+    admin = adminPool();
+    world = await createWorld(admin, 'load');
+    h = await createHarness();
+    owner = (await login(h, world.a.owner, world.a.slug)).accessToken;
+  });
+  afterAll(async () => {
+    const summary = `### Load test (Phase 10.2)\n\n\`\`\`json\n${JSON.stringify(results, null, 2)}\n\`\`\`\n`;
+    writeFileSync('load-results.json', JSON.stringify(results, null, 2));
+    if (process.env.GITHUB_STEP_SUMMARY) appendFileSync(process.env.GITHUB_STEP_SUMMARY, summary);
+    await h?.close();
+    await admin?.end();
+  });
+
+  it(`LOAD-01 NFR-2: ${RATE} comments/s for ${SECONDS} s through signed webhooks — p95 < 300 ms, nothing lost, processing keeps up`, async () => {
+    const secret = `load-secret-${randomUUID()}`;
+    const pageId = `page-${randomUUID().slice(0, 8)}`;
+    const acc = (
+      await h
+        .http()
+        .post('/social-accounts')
+        .set(bearer(owner))
+        .send({ platform: 'FACEBOOK_PAGE', externalId: pageId, displayName: 'Load page', simulated: true, webhookSecret: secret })
+    ).body as { id: string };
+    const platformLiveId = `live-${randomUUID().slice(0, 8)}`;
+    const product = (
+      await h
+        .http()
+        .post('/products')
+        .set(bearer(owner))
+        .send({ name: 'Áo tải', variants: [{ sku: `LD-${randomUUID().slice(0, 6)}`, price: '150000', sellableQty: 100_000 }] })
+    ).body as { id: string };
+    liveId = ((await h.http().post('/livestreams').set(bearer(owner)).send({ socialAccountId: acc.id, title: 'Load live', platformLiveId })).body as { id: string }).id;
+    await h.http().post(`/livestreams/${liveId}/items`).set(bearer(owner)).send({ liveCode: 'A12', productId: product.id });
+    await h.http().post(`/livestreams/${liveId}/start`).set(bearer(owner));
+
+    const total = RATE * SECONDS;
+    await seedCustomers(total);
+    const latencies: number[] = [];
+    const statuses: Record<string, number> = {};
+    const queue: string[] = [];
+    let ingestDone = false;
+    const processed: { at: number; outcome: string }[] = [];
+    const processor = h.app.get(ProcessWebhookEvent);
+    const worker = async () => {
+      for (;;) {
+        const id = queue.shift();
+        if (id) {
+          const outcome = await processor.execute(world.a.id, id);
+          processed.push({ at: performance.now(), outcome });
+        } else if (ingestDone) return;
+        else await new Promise((r) => setTimeout(r, 5));
+      }
+    };
+    const workers = Array.from({ length: WORKERS }, () => worker());
+
+    const send = async (i: number) => {
+      const ordering = i % 4 !== 3; // 75 % orders, 25 % chit-chat
+      const raw = JSON.stringify({
+        eventId: randomUUID(),
+        pageId,
+        sentAt: new Date().toISOString(),
+        type: 'live_comment',
+        data: {
+          liveId: platformLiveId,
+          commentId: `c-${i}-${randomUUID()}`,
+          authorId: `psid-${i}`,
+          authorName: `Khách ${i}`,
+          text: ordering ? `A12 x${1 + (i % 3)}` : 'đẹp quá shop ơi',
+          createdAt: new Date().toISOString(),
+        },
+      });
+      const t0 = performance.now();
+      const r = await h.http().post('/webhooks/facebook_page_sim').set('Content-Type', 'application/json').set('X-Sim-Signature-256', signSimulatedWebhook(raw, secret)).send(raw);
+      latencies.push(performance.now() - t0);
+      const key = `${r.status}:${(r.body as { status?: string }).status ?? r.body?.code ?? ''}`;
+      statuses[key] = (statuses[key] ?? 0) + 1;
+      if (r.status === 200 && r.body.status === 'accepted') queue.push(r.body.id as string);
+    };
+
+    // Open loop: one request every 1000/RATE ms whatever the answers do (a slow server cannot slow the load down).
+    const started = performance.now();
+    const inflight: Promise<void>[] = [];
+    for (let i = 0; i < total; i++) {
+      const due = started + (i * 1000) / RATE;
+      const wait = due - performance.now();
+      if (wait > 0) await new Promise((r) => setTimeout(r, wait));
+      inflight.push(send(i));
+    }
+    await Promise.all(inflight);
+    const ingestEnd = performance.now();
+    ingestDone = true;
+    await Promise.all(workers);
+    const drained = performance.now();
+
+    const outcomes = processed.reduce<Record<string, number>>((m, p) => ({ ...m, [p.outcome]: (m[p.outcome] ?? 0) + 1 }), {});
+    const stored = await admin.query<{ s: string; n: number }>('SELECT parse_status AS s, count(*)::int AS n FROM live_comments WHERE livestream_id = $1 GROUP BY parse_status', [
+      liveId,
+    ]);
+    const byStatus = Object.fromEntries(stored.rows.map((r) => [r.s, r.n]));
+    Object.assign(results, {
+      load01: {
+        sent: total,
+        achievedRatePerS: +(total / ((ingestEnd - started) / 1000)).toFixed(1),
+        latencyMs: { p50: +pct(latencies, 50).toFixed(1), p95: +pct(latencies, 95).toFixed(1), p99: +pct(latencies, 99).toFixed(1), max: +Math.max(...latencies).toFixed(1) },
+        statuses,
+        processedOutcomes: outcomes,
+        processingRatePerS: +(processed.length / ((drained - started) / 1000)).toFixed(1),
+        backlogDrainSeconds: +((drained - ingestEnd) / 1000).toFixed(1),
+        commentsByParseStatus: byStatus,
+      },
+    });
+
+    expect(statuses, 'every webhook accepted (no 429, no 5xx)').toEqual({ '200:accepted': total });
+    expect(pct(latencies, 95), 'p95 webhook latency').toBeLessThan(300);
+    expect(outcomes).toEqual({ processed: total });
+    expect(
+      Object.values(byStatus).reduce((a, b) => a + b, 0),
+      'zero loss: every comment stored',
+    ).toBe(total);
+    expect(byStatus.PENDING ?? 0, 'every comment processed').toBe(0);
+    expect(byStatus.ORDERED, 'every ordering comment became an order line').toBe(Math.ceil(total * ORDERING_SHARE));
+    expect((drained - ingestEnd) / 1000, 'the backlog drains within 30 s of the last comment').toBeLessThan(30);
+  });
+
+  it('LOAD-02 NFR-3: File A and File B for 2,000+ orders in < 60 s', async () => {
+    const actor = { tenantId: world.a.id, userId: null };
+    await h.http().post(`/livestreams/${liveId}/end`).set(bearer(owner));
+    const t0 = performance.now();
+    const run = await h.app.get(ConsolidateLivestream).execute(actor, liveId, 'LIVESTREAM_ENDED');
+    const { batch } = await h.app.get(CreateBatchForRun).execute(actor, { runId: run.id, livestreamId: liveId });
+    const t1 = performance.now();
+    const files = await h.app.get(GenerateExportFiles).execute(actor, batch.currentVersionId!);
+    const t2 = performance.now();
+    const orders = (await admin.query<{ n: number }>('SELECT order_count AS n FROM order_export_versions WHERE id = $1', [batch.currentVersionId])).rows[0]!.n;
+    const sizes = await admin.query<{ kind: string; bytes: number }>(
+      'SELECT f.kind, s.byte_size AS bytes FROM export_files f JOIN stored_files s ON s.tenant_id = f.tenant_id AND s.storage_key = f.storage_key WHERE f.version_id = $1',
+      [batch.currentVersionId],
+    );
+    Object.assign(results, {
+      load02: { orders, consolidateAndVersionSeconds: +((t1 - t0) / 1000).toFixed(1), filesSeconds: +((t2 - t1) / 1000).toFixed(1), files: sizes.rows, generated: files },
+    });
+    expect(orders).toBeGreaterThanOrEqual(2000);
+    expect(sizes.rows.length).toBeGreaterThanOrEqual(2); // File A and at least one File B
+    const rows = Object.fromEntries(files.files.map((f) => [f.kind, f.rowCount]));
+    expect(rows.SHOP_SUMMARY, 'File A rows').toBeGreaterThanOrEqual(2000);
+    expect(rows.CARRIER_IMPORT, 'File B rows (shippable orders)').toBeGreaterThanOrEqual(2000);
+    expect((t2 - t1) / 1000, 'File A/B generation time').toBeLessThan(60);
+  });
+});

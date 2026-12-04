@@ -1,0 +1,148 @@
+import { Injectable } from '@nestjs/common';
+import { z } from 'zod';
+import { PiiCipher } from '../../../shared/application/pii';
+import type { Tx } from '../../../shared/application/transaction';
+import { itemHash, type FrozenRow } from '../domain/snapshot';
+import { ApprovalRepository, type SubmissionFacts } from './approval-ports';
+import { ExportRepository } from './ports';
+import { SnapshotBuilder } from './snapshot-builder';
+
+const frozenRow: z.ZodType<FrozenRow> = z.object({
+  orderRef: z.string(),
+  customerName: z.string(),
+  phone: z.string(),
+  provinceCode: z.string(),
+  provinceName: z.string(),
+  districtCode: z.string(),
+  wardCode: z.string(),
+  wardName: z.string(),
+  addressLine: z.string(),
+  products: z.array(z.string()),
+  variants: z.array(z.string()),
+  quantities: z.array(z.number().int()),
+  deliveryNotes: z.string(),
+  shippingPreference: z.string(),
+});
+
+/** Version statuses during which an approved item may be submitted. */
+const SUBMITTABLE_VERSION = new Set(['APPROVED', 'PARTIALLY_APPROVED', 'SUBMITTING', 'PARTIALLY_SUBMITTED']);
+
+export type GateRefusal = 'NOT_FOUND' | 'ITEM_NOT_APPROVED' | 'DECISION_NOT_APPROVING' | 'APPROVAL_INVALIDATED' | 'VERSION_NOT_CURRENT' | 'VERSION_NOT_SUBMITTABLE';
+
+export interface OpenedSubmission extends SubmissionFacts {
+  row: FrozenRow;
+}
+
+/**
+ * The approval side of carrier submission (ORDER_APPROVAL §7): layer 1 checks that an approval item may
+ * be submitted at all, and layer 2 re-computes the order from live data and compares it with the frozen
+ * item. The exports module owns this data; the shipping module only asks.
+ */
+@Injectable()
+export class SubmissionGate {
+  constructor(
+    private readonly approvals: ApprovalRepository,
+    private readonly builder: SnapshotBuilder,
+    private readonly pii: PiiCipher,
+    private readonly exports: ExportRepository,
+  ) {}
+
+  /**
+   * Starts (or, for a retry of failed items, restarts) the submission of a whole version: the batch's
+   * current version, with an effective approving decision, moves to SUBMITTING. Locks batch then version,
+   * the same order as approval and invalidation.
+   */
+  async beginSubmission(
+    tx: Tx,
+    actor: { tenantId: string; userId: string | null },
+    versionId: string,
+    kind: 'INITIAL' | 'RETRY_FAILED',
+  ): Promise<{ ok: true; decisionId: string; isSimulated: boolean; approvedItemIds: string[] } | { ok: false; refusal: 'NOT_FOUND' | 'VERSION_NOT_CURRENT' | 'NOT_APPROVED' | 'APPROVAL_INVALIDATED' | 'VERSION_NOT_DISPATCHABLE' }> {
+    const v0 = await this.exports.getVersion(tx, versionId);
+    if (!v0) return { ok: false, refusal: 'NOT_FOUND' };
+    const batch = await this.exports.getBatch(tx, v0.batchId, true);
+    const v = await this.exports.getVersion(tx, versionId, true);
+    if (!batch || !v) return { ok: false, refusal: 'NOT_FOUND' };
+    if (batch.currentVersionId !== v.id) return { ok: false, refusal: 'VERSION_NOT_CURRENT' };
+    const d = await this.approvals.decisionForVersion(tx, v.id);
+    if (!d || d.resultingStatus === 'REJECTED') return { ok: false, refusal: 'NOT_APPROVED' };
+    if (d.effectiveState === 'INVALIDATED') return { ok: false, refusal: 'APPROVAL_INVALIDATED' };
+    const allowed = kind === 'INITIAL' ? ['APPROVED', 'PARTIALLY_APPROVED'] : ['PARTIALLY_SUBMITTED'];
+    if (!allowed.includes(v.status)) return { ok: false, refusal: 'VERSION_NOT_DISPATCHABLE' };
+    await this.exports.setStatus(tx, v.id, 'SUBMITTING');
+    await this.exports.addEvent(tx, { tenantId: actor.tenantId, versionId: v.id, fromStatus: v.status, toStatus: 'SUBMITTING', reason: kind === 'INITIAL' ? 'dispatched to the carrier' : 'retry of failed items', actorUserId: actor.userId });
+    return { ok: true, decisionId: d.id, isSimulated: v.isSimulated, approvedItemIds: await this.approvals.approvedItemIds(tx, d.id) };
+  }
+
+  /** The order's final COD computed now from live data (post-submission change detection, ORDER_APPROVAL §6). */
+  async liveFinalCod(tx: Tx, actor: { tenantId: string; userId: string | null }, orderId: string): Promise<string | undefined> {
+    return (await this.builder.buildOrder(tx, actor, orderId))?.money.finalCod;
+  }
+
+  /** For the manual result import (EXCEL §7): the version's state and its effective decision, without changing anything. */
+  async versionState(tx: Tx, versionId: string): Promise<{ status: string; isCurrent: boolean; isSimulated: boolean; decisionId: string | null; effective: boolean } | undefined> {
+    const v = await this.exports.getVersion(tx, versionId);
+    if (!v) return undefined;
+    const batch = await this.exports.getBatch(tx, v.batchId);
+    const d = await this.approvals.decisionForVersion(tx, v.id);
+    return {
+      status: v.status,
+      isCurrent: batch?.currentVersionId === v.id,
+      isSimulated: v.isSimulated,
+      decisionId: d?.id ?? null,
+      effective: d !== undefined && d.effectiveState === 'EFFECTIVE' && d.resultingStatus !== 'REJECTED',
+    };
+  }
+
+  /** Order reference → the export item and its approval outcome (null when it was never decided). */
+  async importTargets(tx: Tx, versionId: string, decisionId: string | null): Promise<Map<string, { exportItemId: string; orderId: string; finalCod: string; approvalItemId: string | null; outcome: 'APPROVED' | 'REJECTED' | null }>> {
+    const outcomes = new Map((decisionId ? await this.approvals.itemsOf(tx, decisionId) : []).map((a) => [a.exportItemId, a]));
+    const out = new Map<string, { exportItemId: string; orderId: string; finalCod: string; approvalItemId: string | null; outcome: 'APPROVED' | 'REJECTED' | null }>();
+    for (const i of await this.exports.itemsOf(tx, versionId)) {
+      const a = outcomes.get(i.id);
+      out.set(i.orderRef, { exportItemId: i.id, orderId: i.orderId, finalCod: i.finalCod, approvalItemId: a?.id ?? null, outcome: a?.outcome ?? null });
+    }
+    return out;
+  }
+
+  /** RLS-scoped: another shop's version does not exist here (no existence leak through empty lists). */
+  async versionExists(tx: Tx, versionId: string): Promise<boolean> {
+    return (await this.exports.getVersion(tx, versionId)) !== undefined;
+  }
+
+  /** Ends a submission round: SUBMITTING → SUBMITTED (every approved item has a waybill) or PARTIALLY_SUBMITTED. */
+  async finishSubmission(tx: Tx, actor: { tenantId: string; userId: string | null }, versionId: string, status: 'SUBMITTED' | 'PARTIALLY_SUBMITTED', reason: string): Promise<boolean> {
+    const v = await this.exports.getVersion(tx, versionId, true);
+    if (!v || v.status !== 'SUBMITTING') return false;
+    await this.exports.setStatus(tx, v.id, status);
+    await this.exports.addEvent(tx, { tenantId: actor.tenantId, versionId: v.id, fromStatus: 'SUBMITTING', toStatus: status, reason, actorUserId: actor.userId });
+    return true;
+  }
+
+  async load(tx: Tx, tenantId: string, approvalItemId: string): Promise<{ ok: true; facts: OpenedSubmission } | { ok: false; refusal: GateRefusal; facts?: SubmissionFacts }> {
+    const f = await this.approvals.submissionFacts(tx, approvalItemId);
+    if (!f) return { ok: false, refusal: 'NOT_FOUND' };
+    const refusal = layerOne(f);
+    if (refusal) return { ok: false, refusal, facts: f };
+    return { ok: true, facts: { ...f, row: frozenRow.parse(JSON.parse(this.pii.open(tenantId, 'export.row', f.rowEnc))) } };
+  }
+
+  /** Layer 2: does the order, computed now from live data, still equal what was approved? */
+  async stillFresh(tx: Tx, actor: { tenantId: string; userId: string | null }, f: SubmissionFacts): Promise<boolean> {
+    const live = await this.builder.buildOrder(tx, actor, f.orderId);
+    return live !== undefined && live.orderVersion === f.orderVersion && live.money.finalCod === f.finalCod && itemHash(live) === f.itemHash;
+  }
+
+  approvedItemIds(tx: Tx, decisionId: string): Promise<string[]> {
+    return this.approvals.approvedItemIds(tx, decisionId);
+  }
+}
+
+export function layerOne(f: SubmissionFacts): GateRefusal | null {
+  if (f.outcome !== 'APPROVED') return 'ITEM_NOT_APPROVED';
+  if (f.resultingStatus === 'REJECTED') return 'DECISION_NOT_APPROVING';
+  if (f.invalidated) return 'APPROVAL_INVALIDATED';
+  if (!f.isCurrent) return 'VERSION_NOT_CURRENT';
+  if (!SUBMITTABLE_VERSION.has(f.versionStatus)) return 'VERSION_NOT_SUBMITTABLE';
+  return null;
+}

@@ -1,0 +1,142 @@
+# API Specification
+
+Version 1.0 · 2026-11-27 · REST over HTTPS, JSON · OpenAPI **3.0** (what @nestjs/swagger 12 emits) is **generated from code** (ADR-007) at `docs/api/openapi.json` (from Phase 5). This document defines the conventions and the endpoint catalog.
+
+## 1. Conventions
+| Topic | Rule |
+|---|---|
+| Base path | `/api/v1`. Breaking changes → `/api/v2`, with the previous version kept ≥ 6 months |
+| Auth | `Authorization: Bearer <access token>` (15 min). Refresh via `/auth/refresh`. The web app uses httpOnly cookies through its BFF |
+| Tenant | **Implied by the token.** Operators select a shop with `X-Tenant-Id`, which is honored **only** if the operator has an active assignment (otherwise 404) |
+| Money | **Decimal strings** of whole đồng, e.g. `"600000"`, plus a `currency` field. JSON numbers are rejected for money |
+| Time | ISO 8601 UTC (`2026-11-27T03:15:00.000Z`). Platform timestamps in separate fields |
+| IDs | UUID strings. Unknown or foreign IDs → **404** (never 403, to avoid leaking existence) |
+| Pagination | Cursor-based: `?limit=50&cursor=…`, response `{ items, nextCursor }` |
+| Idempotency | `Idempotency-Key` header **required** on POSTs that create orders, payments, refunds, batches, decisions or carrier jobs. Same key + same body → same response. Same key + different body → 409 `IDEMPOTENCY_CONFLICT` |
+| Concurrency | Mutable resources return `ETag: "<version>"`. Updates require `If-Match`; a mismatch → 412 `VERSION_CONFLICT` |
+| Rate limits | 429 with `Retry-After`. The login and MFA limits are stricter |
+| Language | `Accept-Language: vi` (default) or `en` for messages; codes are language-neutral |
+
+## 2. Simulation marking
+Any resource produced through a simulator includes `"isSimulated": true`. Clients must display it.
+
+## 3. Errors (RFC 9457 problem+json)
+```json
+{ "type": "https://errors.lsc.example/STALE_VERSION", "title": "Export version has changed",
+  "status": 409, "code": "STALE_VERSION", "detail": "…", "requestId": "…", "errors": [ { "path": "items[3]", "code": "ITEM_NOT_ELIGIBLE" } ] }
+```
+Code catalog (excerpt):
+- **Access:** `UNAUTHENTICATED`, `MFA_REQUIRED`, `MFA_ENROLLMENT_REQUIRED`, `FORBIDDEN`, `NOT_FOUND`.
+- **Request:** `VALIDATION_FAILED`, `IDEMPOTENCY_CONFLICT`, `VERSION_CONFLICT`, `RATE_LIMITED`.
+- **Payments:** `DUPLICATE_PROVIDER_REF`, `SOD_VIOLATION`.
+- **Approval:** `STALE_VERSION`, `VERSION_NOT_CURRENT`, `ITEM_NOT_ELIGIBLE`, `FILES_MISSING`.
+- **Integrations:** `CARRIER_NOT_READY`, `INTEGRATION_UNAVAILABLE`.
+
+## 4. Endpoint catalog
+`P` = required permission. `IK` = Idempotency-Key required. Phase in brackets.
+
+### Auth & identity [P0 ✅ / P5]
+| Method | Path | P | Notes |
+|---|---|---|---|
+| POST | /auth/login · /auth/login/mfa · /auth/refresh | public | ✅ |
+| POST | /auth/mfa/enroll · /auth/mfa/activate · /auth/logout | self | ✅ |
+| GET | /me | self | ✅ |
+| GET/PUT | /members, /members/:id, /members/:id/roles | members.* | ✅ |
+| GET | /roles, /roles/:id | members.read | ✅ |
+| POST | /members/invitations | members.manage, IK | P5 |
+
+### Tenant & Central Ops [P5]
+| Method | Path | P |
+|---|---|---|
+| GET/POST | /service-authorizations | tenant.settings_manage (owner role for POST), IK |
+| POST | /service-authorizations/:id/revoke | owner |
+| GET | /ops/shops | operator — lists assigned, authorized shops only |
+| GET | /ops/dashboard/summary | operator analytics.read — multi-tenant summary views |
+| GET | /subscription | analytics.read — the shop's plan, limits and this month's metered usage (Vietnamese calendar month), atLimit / overLimit (9.7, FR-BIL-1); no invoicing |
+| GET | /dashboard?from&to | analytics.read — the shop dashboard (FR-ANA-1, 9.6): live, orders and payment status, COD and outstanding totals (calculator outputs, decimal strings), export versions and approvals, carrier results, shipments, open exceptions, remittances, follow-ups, AI reviews, messages, risk watch list; default the last 30 days, at most 366; audited as analytics.dashboard_read |
+| POST | /ops/assignments | platform operations admin, IK |
+
+### Social, livestreams, comments [P6]
+| Method | Path | P |
+|---|---|---|
+| GET/POST | /social-accounts (OAuth start/callback under /social-accounts/:platform/oauth/*) | integrations.manage |
+| POST | /webhooks/:provider | public + signature (no auth token) |
+| GET/POST | /livestreams · GET /livestreams/:id · POST /livestreams/:id/start · /end (409 INVALID_LIVESTREAM_TRANSITION) · POST /livestreams/:id/items (live code → product; 409 LIVE_CODE_TAKEN) | live.manage |
+| GET | /livestreams/:id/comments?status&limit | live.manage |
+| POST | /livestreams/:id/consolidate (MANUAL run; 409 LIVESTREAM_NOT_ENDED) · GET /livestreams/:id/consolidation-runs. The automatic run follows `livestream.ended` once | live.manage |
+| POST | /livestreams/:id/comments/import — `{comments:[…]}` or `{csv}` (header: comment_id, author_id, author_name, text, created_at); returns outcomes (new/duplicate/edited/edited_after_order) and ordered/review/noIntent counts | live.manage, IK |
+| GET | /review-queue?status · POST /review-queue/:id/resolve `{action: CREATE_ITEM, variantId, quantity}` or `{action: DISMISS}` (409 REVIEW_ALREADY_CLOSED) | orders.manage |
+
+### Addresses [P7, step 7.2]
+| Method | Path | P |
+|---|---|---|
+| GET | /admin-units/provinces · /admin-units/provinces/:code/wards — active dataset with version and readiness | orders.read |
+| POST | /orders/:id/validate-address `{carrierCode?}` → VALID / NEEDS_REVIEW / INVALID with reasons (logged) · GET /orders/:id/address-validation (latest) | orders.manage / orders.read |
+
+### Automation policies [P6, step 6.9]
+| Method | Path | P |
+|---|---|---|
+| GET | /policies — effective value (default until approved), active version, history per key | tenant.settings_manage |
+| POST | /policies/:key/versions `{value, reason}` (400 POLICY_VALUE_INVALID — strict schema; 409 POLICY_PROPOSAL_OPEN) | tenant.settings_manage |
+| POST | /policy-versions/:id/approve · /reject — **shop owner only** (403 SHOP_OWNER_REQUIRED); approval emits `policy.activated` | tenant.settings_manage |
+
+### Integrations and webhooks [P6, step 6.3]
+| Method | Path | P |
+|---|---|---|
+| GET/POST | /social-accounts (POST: 409 INTEGRATION_NOT_VERIFIED for a real platform below SANDBOX_VERIFIED; 409 SOCIAL_ACCOUNT_UNAVAILABLE; `webhookSecret` is write-only) · POST /social-accounts/:id/disconnect (revokes secrets) | integrations.manage |
+| POST | /webhooks/:provider — public, signed, 12,000/min per source IP (raised in 10.2: 600/min refused NFR-2 load). 200 accepted / duplicate, 202 ignored (unknown or disconnected account), 401 WEBHOOK_SIGNATURE_INVALID / WEBHOOK_STALE (±5 min), 400 MALFORMED_WEBHOOK. Bound providers: `facebook_page_sim` (simulator, never in production) | public |
+| GET/POST | /customers/:id/consents (append-only; returns current state + history) | customers.manage |
+
+### Catalog, customers, orders [P6]
+| Method | Path | P |
+|---|---|---|
+| GET/POST | /products · GET/PATCH /products/:id (If-Match) · POST /products/:id/variants · PATCH /variants/:id (If-Match) | catalog.read / catalog.manage |
+| GET/POST | /customers (list: masked phones; `?phone=` exact match in any spelling, `?q=` name) · GET /customers/:id (clear PII, audited) · PATCH /customers/:id (If-Match) | customers.manage |
+| POST | /customers/:id/identities (409 IDENTITY_ALREADY_LINKED) · POST /customers/:id/addresses · PATCH /addresses/:id (If-Match) | customers.manage |
+| GET | /customers/:id/history | orders.read |
+| GET/POST | /orders (POST: IK; 201 created, 200 = existing order for the same source + sourceRef) · GET /orders/:id · PATCH /orders/:id (If-Match) | orders.read / orders.manage |
+| POST/PATCH | POST /orders/:id/items · PATCH /order-items/:id · POST /order-items/:id/remove — If-Match = the **order** version; 409 INSUFFICIENT_STOCK, COMMENT_ALREADY_ORDERED | orders.manage |
+| POST | /orders/:id/confirm (409 ORDER_NOT_CONFIRMABLE with reasons) · /orders/:id/cancel (releases stock) — If-Match | orders.manage |
+| GET | /orders/:id/financial-summary | payments.read — the calculator output with reason codes, counted and ignored transactions |
+| POST/GET | /orders/:id/payments (POST: IK; PENDING; 409 DUPLICATE_PROVIDER_REF) | payments.record / payments.read |
+| POST | /payments/:id/verify (evidenceRef required → VERIFIED + MANUALLY_CONFIRMED; 403 SEPARATION_OF_DUTIES) · /payments/:id/reject | payments.verify |
+| POST | /payments/:id/refunds (IK; REFUND or REVERSAL; 409 PAYMENT_NOT_COUNTED, REFUND_EXCEEDS_PAYMENT) | payments.reverse |
+
+### Payments & reconciliation [P6]
+| Method | Path | P |
+|---|---|---|
+| — | Recording, verify/reject and refunds: see *Catalog, customers, orders* above (✅ 6.6). Reversals use /payments/:id/refunds with type REVERSAL; /payments/:id/dispute comes with reconciliation (6.8) | — |
+| GET | /orders/:id/vietqr?amount — EMVCo payload with `LSC <orderRef>`; default amount = outstanding merchandise; 409 PAYEE_ACCOUNT_REQUIRED / NOTHING_TO_PAY | payments.read |
+| GET/POST | /payee-accounts (POST: tenant.settings_manage) | payments.read |
+| POST | /reconciliation/statements `{format: GENERIC_CSV, filename, content}` (409 STATEMENT_ALREADY_IMPORTED; 400 STATEMENT_FORMAT_INVALID with the line) · GET /reconciliation/runs/:id · GET /reconciliation/items?status | reconciliation.manage, IK |
+| POST | /reconciliation/items/:id/confirm (VERIFIED + MATCHED; 403 SEPARATION_OF_DUTIES) | payments.verify |
+| POST | /reconciliation/items/:id/reject (an import-created payment is rejected too) | reconciliation.manage |
+
+### Export & approval [P7]
+| Method | Path | P |
+|---|---|---|
+| GET | /livestreams/:id/export-batches · /export-batches/:id (with versions) · /export-versions/:id (items with decrypted rows, events) · /export-versions/:id/freshness (stored vs live hash) | batches.read |
+| POST | /export-batches/:id/regenerate (next version from live data; the current one is SUPERSEDED) | batches.generate |
+| POST | /export-batches/:id/regenerate | batches.generate, IK |
+| GET | /export-versions/:id · /export-versions/:id/items?filter | batches.read |
+| GET | /export-versions/:id/files/:fileId/download → 302 presigned | batches.read (audited) |
+| POST | /export-versions/:id/decisions body `{ decision, approvedItemIds[], rejected[{itemId, reason}], contentHashSeen }` | batches.approve, IK |
+| GET | /export-batches/:id/approval-history | batches.read |
+| POST | /carrier-results:import (manual tracking import) | shipments.dispatch, IK |
+
+### Shipping & tracking [P8]
+| Method | Path | P |
+|---|---|---|
+| CRUD | /shipping-accounts | carriers.manage |
+| GET | /carrier-jobs/:id · /carrier-jobs/:id/results | shipments.read |
+| POST | /carrier-jobs/:id/retry-failed | shipments.dispatch, IK — failed items only |
+| GET | /shipments?status · /shipments/:id/events | shipments.read |
+
+### Automation, messaging, analytics, billing, privacy [P9–P10]
+`/policies` (versioned) · `/message-templates` · `/conversations` · `/followups` · `/notifications` · `/analytics/*` · `/subscription` · `/usage` · `/privacy/dsr-requests` · `/audit-logs` (✅ as `/audit-events`, renamed in P5) · `/audit-logs/verify` ✅.
+
+## 5. Webhook intake rules
+1. Verify the signature using the provider's documented method. Failure → 401, logged, nothing stored beyond a hash.
+2. Store the event in `webhook_events` (deduplicated on the provider event ID) → respond 200 quickly.
+3. Process asynchronously through the outbox. Handlers are idempotent.
+4. Reject events outside the provider's timestamp tolerance (replay window).

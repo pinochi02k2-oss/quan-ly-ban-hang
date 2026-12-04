@@ -1,0 +1,13 @@
+{
+  "description": "EXP-04 golden file: File B for the GENERIC_CARRIER v1 template, compared cell by cell. A template change needs a new template version and a new golden file.",
+  "sheetName": "Don hang",
+  "rows": [
+    ["Ma don hang", "Ten nguoi nhan", "So dien thoai", "Dia chi", "Phuong/Xa", "Tinh/Thanh pho", "Ten hang hoa", "So luong", "Tien thu ho (COD)", "Gia tri hang hoa", "Ghi chu"],
+    ["LS-0001", "Nguyễn Văn A", "0912345678", "5 Hàng Bài", "Phường Ba Đình", "Thành phố Hà Nội", "Áo thun AO-01 x2", 2, 0, 500000, "'=gọi trước"],
+    ["LS-0002", "Trần Thị B", "0987654321", "12 Lê Lợi", "Phường Thủ Dầu Một", "Thành phố Hồ Chí Minh", "Áo thun AO-01 x1; Quần x1", 2, 300000, 500000, null]
+  ],
+  "excluded": [
+    { "orderRef": "LS-0003", "carrierCode": "GENERIC", "reasons": ["ADDRESS_INVALID", "MISSING_customerName", "MISSING_phone", "MISSING_addressLine", "MISSING_wardName", "MISSING_provinceName"] },
+    { "orderRef": "LS-0004", "carrierCode": "GENERIC", "reasons": ["COD_ABOVE_CARRIER_MAX"] }
+  ]
+}

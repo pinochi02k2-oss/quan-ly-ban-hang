@@ -1,0 +1,69 @@
+# commit: 58a4d8a5dfefad825fa6616c0d6eab01390dccb6
+# uncommitted:  M apps/web/next-env.d.ts; M package.json;
+# diff: diff --git a/apps/web/next-env.d.ts b/apps/web/next-env.d.ts
+# diff: index ce4e94a..a419cbe 100644
+# diff: --- a/apps/web/next-env.d.ts
+# diff: +++ b/apps/web/next-env.d.ts
+# diff: @@ -1,7 +1,7 @@
+# diff:  /// <reference types="next" />
+# diff:  /// <reference types="next/image-types/global" />
+# diff: -import "./.next/types/routes.d.ts";
+# diff: -import "./.next/types/root-params.d.ts";
+# diff: +import "./.next/dev/types/routes.d.ts";
+# diff: +import "./.next/dev/types/root-params.d.ts";
+# diff:  
+# diff:  // NOTE: This file should not be edited
+# diff:  // see https://nextjs.org/docs/app/api-reference/config/typescript for more information.
+# diff: diff --git a/package.json b/package.json
+# diff: index 7d604a7..f2885f8 100644
+# diff: --- a/package.json
+# diff: +++ b/package.json
+# diff: @@ -36,5 +36,12 @@
+# diff:      "eslint": "^10.15.0",
+# diff:      "typescript": "~5.9",
+# diff:      "typescript-eslint": "^8.74.0"
+# diff: +  },
+# diff: +  "allowScripts": {
+# diff: +    "@embedded-postgres/windows-x64@19.0.0-beta.20": true,
+# diff: +    "protobufjs@7.6.6": true,
+# diff: +    "@scarf/scarf": false,
+# diff: +    "@swc/core": false,
+# diff: +    "msgpackr-extract": false
+# diff:    }
+# diff:  }
+# node: v24.22.3
+# binary: postgres (PostgreSQL) 16.16
+# package sha256: 77dd8768251d210428309a57c5619be138fbb9c8b59f8ba2358e9e13394fd94a
+# postgres.exe sha256: b2c24e922b8f9598ddae1ca1a056c5143a8c62087d94ab3dd76dc06f811e621f
+# run.sh sha256: a1ff6d96d0070677aade18aaac0e6a074236af3ad8a3105b37bc7012b3389775
+# env: LSC_EMBEDDED_PG_BIN_DIR=/c/Projects/LiveCommerce/.local/pg16/unpacked/package/native/bin, NO_COLOR=1, TEST_DATABASE_ADMIN_URL and PGOPTIONS unset
+# object b6c90d0f775e20aaa4c11b9bac2610d45c93c91c apps/api/test/concurrency
+# object 7efb804af1638b3a8a8cabde01aff904c87fcf2b apps/api/test/support
+# object 900d978c8b1c91644e1860fad241fb23ac64e783 apps/api/vitest.concurrency.config.ts
+# object c2823836565850e3452a5c28ccc21316517c89bf apps/api/src
+# object 3c2a92abfa151bcf54c089a80113dd5530c74aff packages/db
+# command: node ../../node_modules/vitest/vitest.mjs run --config vitest.concurrency.config.ts --reporter=verbose --silent=false test/concurrency/k1a.repro.ts
+# start: 2026-11-29 21:09:53 +0700
+(!) Your Vite config uses features that are unsupported by `configLoader: 'native'`, which is planned to become the default in a future major version of Vite:
+  - ESM syntax in a file loaded as CommonJS (vitest.concurrency.config.ts:1:1). Use a `.mjs` extension or set `"type": "module"` in the closest package.json
+Set `VITE_CONFIG_NATIVE_IGNORE_WARNING=true` to suppress this warning.
+
+ RUN  v5.1.2 C:/Projects/LiveCommerce/apps/api
+
+stdout | test/concurrency/k1a.repro.ts > K1a a worker whose lease expired still records its result
+[SERVER] {"database":"lsc_test_1795961393704_da5405","server":{"server_version":"16.16","server_version_num":"160016","full_version":"PostgreSQL 16.16, compiled by Visual C++ build 1944, 64-bit"}}
+
+stdout | test/concurrency/k1a.repro.ts > K1a a worker whose lease expired still records its result
+[K1a] {"database":"lsc_test_1795961393704_da5405","tag":"conc-k1a-772c28"}
+
+stdout | test/concurrency/k1a.repro.ts > K1a a worker whose lease expired still records its result > K1a TF-1: A (lease expired) records SUCCEEDED over the FAILED_RETRYABLE that B recorded after taking the row
+[K1a] {"ids":{"tenant":"d41089a8-a519-4f50-b329-890cd384f611","exportItem":"9bae50a3-af3f-47a3-982f-49834dd37c6d","shippingAccount":"16c6c201-693a-4979-b70d-e65f1d70338e","clientOrderCode":"LSC-D41089A8-9BAE50A3AF3F","sWaybill":"SIMTESTK1A259788497"},"trackActivities":{"taSettings":{"measured":true,"value":[{"setting":"on","source":"default","boot_val":"on","reset_val":"on","pending_restart":false}]},"taFiles":{"measured":true,"value":[]},"taRoleAndDatabase":{"measured":true,"value":[]},"taPrivilege":{"measured":true,"value":[{"can_set":false,"is_superuser":false}]},"pgOptionsSet":false},"B0":{"baseline":{"measured":true,"value":"35"},"audit":{"measured":true,"value":{"ok":true,"events":35,"reason":null,"firstBadSeq":null,"headHash":"f5f17b9efa32552aa7c7b9abc226be8264f013cbe468ff61f200ca9b8586fba9"}},"simOrder":{"measured":true,"value":{"n":0,"waybill":null}},"succeededRows":{"measured":true,"value":0},"result":{"link":"before S","at":"2026-11-29T14:10:00.899Z","rows":{"measured":true,"value":[]}}},"P1":{"sPid":21692,"aPid":8416,"waiter":{"pid":8416,"app":"conc-k1a-772c28-T1","state":"active","waitType":"Lock","wait":"transactionid","blockedBy":[21692],"xactStart":"2026-11-29 21:10:01.011829+07","queryStart":"2026-11-29 21:10:01.017348+07","query":"INSERT INTO carrier_sim_orders (tenant_id, shipping_account_id, client_order_code, waybill, cod_amount, draft_hash) VALUES ($1, $2, $3, $4, $5::numeric, $6)"},"activity":{"pid":8416,"application_name":"conc-k1a-772c28-T1","state":"active","wait_event_type":"Lock","wait_event":"transactionid","xact_start":"2026-11-29 21:10:01.011829+07","query_start":"2026-11-29 21:10:01.017348+07","blocked_by":[21692],"query":"INSERT INTO carrier_sim_orders (tenant_id, shipping_account_id, client_order_code, waybill, cod_amount, draft_hash) VALUES ($1, $2, $3, $4, $5::numeric, $6)"},"row":[{"id":"8d01bf8a-7cfc-44d9-86cc-4d756cb14681","status":"REQUESTING","waybill":null,"cod_accepted":null,"last_error_code":null,"exception_code":null,"updated_at":"2026-11-29T14:10:00.976Z","lease_until":"2026-11-29T14:12:00.999Z","attempts":1}]},"P2":{"updatedRows":1},"leaseAfterP2":{"measured":true,"value":{"lease_active":false}},"L1":{"link":"L1","at":"2026-11-29T14:10:01.031Z","rows":{"measured":true,"value":[{"id":"8d01bf8a-7cfc-44d9-86cc-4d756cb14681","status":"REQUESTING","waybill":null,"cod_accepted":null,"last_error_code":null,"exception_code":null,"updated_at":"2026-11-29T14:10:00.976Z","lease_until":"2026-11-29T14:10:00.031Z","attempts":1}]}},"B":{"name":"B","ok":true,"value":{"outcome":"FAILED_RETRYABLE","resultId":"8d01bf8a-7cfc-44d9-86cc-4d756cb14681","waybill":null,"codAccepted":null,"errorCode":"ABSENT_AFTER_UNKNOWN","exceptionCode":null,"alreadyDone":false},"ms":165},"L2":{"link":"L2","at":"2026-11-29T14:10:01.197Z","rows":{"measured":true,"value":[{"id":"8d01bf8a-7cfc-44d9-86cc-4d756cb14681","status":"FAILED_RETRYABLE","waybill":null,"cod_accepted":null,"last_error_code":"ABSENT_AFTER_UNKNOWN","exception_code":null,"updated_at":"2026-11-29T14:10:01.192Z","lease_until":null,"attempts":1}]}},"B1":{"events":{"measured":true,"value":[{"seq":"36","occurred_at":"2026-11-29T14:10:01.008Z","action":"shipping.submission_requested","entity_type":"carrier_result","entity_id":"8d01bf8a-7cfc-44d9-86cc-4d756cb14681","status":null,"error_code":null,"waybill":null,"actor_user_id":"dd8bee25-8366-44d1-bfbe-57dde17512ce"},{"seq":"37","occurred_at":"2026-11-29T14:10:01.194Z","action":"shipping.submission_result","entity_type":"carrier_result","entity_id":"8d01bf8a-7cfc-44d9-86cc-4d756cb14681","status":"FAILED_RETRYABLE","error_code":"ABSENT_AFTER_UNKNOWN","waybill":null,"actor_user_id":"dd8bee25-8366-44d1-bfbe-57dde17512ce"}]},"k1aP3Seq":"37"},"simOrderAfterB":{"measured":true,"value":{"n":0,"waybill":null}},"K1aP3":{"activity":{"pid":8416,"application_name":"conc-k1a-772c28-T1","state":"active","wait_event_type":"Lock","wait_event":"transactionid","xact_start":"2026-11-29 21:10:01.011829+07","query_start":"2026-11-29 21:10:01.017348+07","blocked_by":[21692],"query":"INSERT INTO carrier_sim_orders (tenant_id, shipping_account_id, client_order_code, waybill, cod_amount, draft_hash) VALUES ($1, $2, $3, $4, $5::numeric, $6)"},"conditions":{"aStillRunning":true,"samePid":true,"sameXactStart":true,"sameQueryStart":true,"waitingOnLock":true,"blockedByS":true}},"P4":{"A":{"name":"A","ok":true,"value":{"outcome":"SUCCEEDED","resultId":"8d01bf8a-7cfc-44d9-86cc-4d756cb14681","waybill":"SIMGHTK4109669639","codAccepted":"0","errorCode":null,"exceptionCode":null,"alreadyDone":false},"ms":267}},"pool":{"aPid":8416,"backends":{"measured":true,"value":[{"pid":8416,"application_name":"conc-k1a-772c28-T1","state":"idle","xact_start":null,"state_change":"2026-11-29 21:10:01.20613+07","query_start":"2026-11-29 21:10:01.205966+07"}]}},"L3":{"link":"L3","at":"2026-11-29T14:10:01.206Z","rows":{"measured":true,"value":[{"id":"8d01bf8a-7cfc-44d9-86cc-4d756cb14681","status":"SUCCEEDED","waybill":"SIMGHTK4109669639","cod_accepted":"0","last_error_code":null,"exception_code":null,"updated_at":"2026-11-29T14:10:01.200Z","lease_until":null,"attempts":1}]}},"B2":{"measured":true,"value":[{"seq":"38","occurred_at":"2026-11-29T14:10:01.204Z","action":"shipping.submission_result","entity_type":"carrier_result","entity_id":"8d01bf8a-7cfc-44d9-86cc-4d756cb14681","status":"SUCCEEDED","error_code":null,"waybill":"SIMGHTK4109669639","actor_user_id":"dd8bee25-8366-44d1-bfbe-57dde17512ce"}]},"end":{"simOrder":{"measured":true,"value":{"n":1,"waybill":"SIMGHTK4109669639"}},"sRows":{"measured":true,"value":0},"succeededRows":{"measured":true,"value":1},"audit":{"measured":true,"value":{"ok":true,"events":38,"reason":null,"firstBadSeq":null,"headHash":"9d74c9e924a32eed243c4e3b680bb3c68373efeb648775bd21bac7a210524339"}},"calls":{"A":{"create":1,"lookup":0},"B":{"create":0,"lookup":1}}}}
+
+ ✓ test/concurrency/k1a.repro.ts > K1a a worker whose lease expired still records its result > K1a TF-1: A (lease expired) records SUCCEEDED over the FAILED_RETRYABLE that B recorded after taking the row 1387ms
+
+ Test Files  1 passed (1)
+      Tests  1 passed (1)
+   Start at  21:09:53
+   Duration  7.57s (tests 56%, import 33%, transform 11%)
+
+# end: 2026-11-29 21:10:02 +0700    exit: 0

@@ -1,0 +1,187 @@
+import { Injectable } from '@nestjs/common';
+import { TransactionRunner, type Tx } from '../../../shared/application/transaction';
+import { AuditLog } from '../../audit/application/audit-log.port';
+import { SubmissionGate, type OpenedSubmission } from '../../exports/application/submission-gate';
+import { MarkStaleVersions } from '../../exports/application/versions';
+import { Outbox } from '../../outbox/application/outbox.port';
+import { clientOrderCode, type CarrierCreateResult, type CarrierLookupResult, type CarrierOrderDraft } from '../domain/carrier';
+import { CarrierAdapters, CarrierResultRepository, ShippingAccountRepository, type CarrierAdapter, type CarrierResultRow, type ResultStatus, type ShippingAccountRow } from './ports';
+
+export interface Actor {
+  tenantId: string;
+  userId: string | null;
+}
+
+export type SubmitOutcome =
+  | { outcome: 'REFUSED'; reason: string }
+  | { outcome: 'IN_PROGRESS'; resultId: string }
+  | { outcome: ResultStatus; resultId: string; waybill: string | null; codAccepted: string | null; errorCode: string | null; exceptionCode: string | null; alreadyDone: boolean };
+
+type Plan =
+  | { kind: 'done'; out: SubmitOutcome }
+  | { kind: 'call'; mode: 'CREATE'; resultId: string; draft: CarrierOrderDraft; account: ShippingAccountRow; adapter: CarrierAdapter }
+  | { kind: 'call'; mode: 'LOOKUP'; resultId: string; clientOrderCode: string; account: ShippingAccountRow; adapter: CarrierAdapter };
+
+/**
+ * Submits one approved export item to its carrier (INTEGRATION_SPECIFICATION §3; ORDER_APPROVAL §7).
+ * THE ONLY CALLER OF `CarrierAdapter.createOrder` (lint rule, layer 4).
+ *  1. In a transaction: layer 1 (approved, not invalidated, current version), layer 2 (the order recomputed
+ *     from live data equals the frozen item), then the submission record is written — the DB-4/DB-6
+ *     trigger re-checks the approval and the COD (layer 3) — and committed BEFORE the call.
+ *  2. The carrier call, outside any transaction.
+ *  3. In a transaction: the outcome. A lost or garbled answer becomes UNKNOWN and is resolved by a lookup
+ *     with our client order code, never by resending (SHP-01). Re-running a succeeded item does nothing (APR-05).
+ */
+@Injectable()
+export class SubmitApprovedItem {
+  constructor(
+    private readonly tx: TransactionRunner,
+    private readonly gate: SubmissionGate,
+    private readonly results: CarrierResultRepository,
+    private readonly accounts: ShippingAccountRepository,
+    private readonly adapters: CarrierAdapters,
+    private readonly markStale: MarkStaleVersions,
+    private readonly audit: AuditLog,
+    private readonly outbox: Outbox,
+  ) {}
+
+  async execute(actor: Actor, p: { approvalItemId: string; shippingAccountId: string }): Promise<SubmitOutcome> {
+    let stale: string | null = null;
+    const plan = await this.tx.inTenant(actor, async (t): Promise<Plan> => {
+      const g = await this.gate.load(t, actor.tenantId, p.approvalItemId);
+      const known = g.ok ? g.facts : g.facts;
+      if (!known) return { kind: 'done', out: await this.refuse(t, actor, p.approvalItemId, 'NOT_FOUND') };
+      const account = await this.accounts.get(t, p.shippingAccountId);
+      if (!account || account.status !== 'active') return { kind: 'done', out: await this.refuse(t, actor, p.approvalItemId, 'SHIPPING_ACCOUNT_UNAVAILABLE') };
+      const adapter = this.adapters.for(account);
+      if (!adapter) return { kind: 'done', out: await this.refuse(t, actor, p.approvalItemId, 'CARRIER_ADAPTER_UNAVAILABLE') };
+      if (known.isSimulated && !account.isSimulated) return { kind: 'done', out: await this.refuse(t, actor, p.approvalItemId, 'SIMULATED_DATA_TO_REAL_CARRIER') };
+
+      const existing = await this.results.forExportItem(t, known.exportItemId, true);
+      if (existing && ['SUCCEEDED', 'FAILED_FINAL', 'MANUAL_RECONCILIATION'].includes(existing.status)) return { kind: 'done', out: view(existing, true) };
+      if (existing && existing.shippingAccountId !== account.id) return { kind: 'done', out: await this.refuse(t, actor, p.approvalItemId, 'SHIPPING_ACCOUNT_MISMATCH') };
+      if (existing?.status === 'REQUESTING' && existing.leaseActive) return { kind: 'done', out: { outcome: 'IN_PROGRESS', resultId: existing.id } };
+
+      // A lost answer is looked up even if the approval was invalidated since: the order may already exist at the carrier.
+      if (existing && (existing.status === 'UNKNOWN_NEEDS_RECONCILIATION' || existing.status === 'REQUESTING')) {
+        await this.results.lease(t, existing.id);
+        return { kind: 'call', mode: 'LOOKUP', resultId: existing.id, clientOrderCode: existing.clientOrderCode, account, adapter };
+      }
+      // Layer 1: anything new needs a valid approval.
+      if (!g.ok) return { kind: 'done', out: await this.refuse(t, actor, p.approvalItemId, g.refusal) };
+      const f = g.facts;
+      const draft = toDraft(actor.tenantId, f, account);
+      // Layer 2: nothing is created at the carrier for an order that changed after approval.
+      if (!(await this.gate.stillFresh(t, actor, f))) {
+        stale = f.orderId;
+        return { kind: 'done', out: await this.refuse(t, actor, p.approvalItemId, 'STALE_ITEM') };
+      }
+      let id: string;
+      if (existing) {
+        await this.results.restart(t, existing.id);
+        id = existing.id;
+      } else {
+        id = await this.results.insertRequesting(t, {
+          tenantId: actor.tenantId,
+          approvalItemId: f.approvalItemId,
+          decisionId: f.decisionId,
+          versionId: f.versionId,
+          exportItemId: f.exportItemId,
+          orderId: f.orderId,
+          shippingAccountId: account.id,
+          carrierCode: account.carrierCode,
+          clientOrderCode: draft.clientOrderCode,
+          codSent: f.finalCod,
+          isSimulated: account.isSimulated,
+          createdBy: actor.userId,
+        });
+      }
+      const issues = adapter.validate(draft);
+      if (issues.length > 0) {
+        await this.finish(t, actor, id, { status: 'FAILED_FINAL', errorCode: `VALIDATION: ${issues.map((i) => `${i.field}:${i.code}`).join(', ')}`.slice(0, 500) });
+        const r = await this.results.get(t, id);
+        return { kind: 'done', out: view(r!, false) };
+      }
+      await this.audit.record(t, {
+        tenantId: actor.tenantId,
+        actorUserId: actor.userId,
+        action: 'shipping.submission_requested',
+        entityType: 'carrier_result',
+        entityId: id,
+        data: { approvalItemId: f.approvalItemId, exportItemId: f.exportItemId, carrier: account.carrierCode, codSent: f.finalCod, clientOrderCode: draft.clientOrderCode, attempt: (existing?.attempts ?? 0) + 1 },
+      });
+      return { kind: 'call', mode: 'CREATE', resultId: id, draft, account, adapter };
+    });
+
+    if (stale) await this.markStale.execute(actor, { orderId: stale }, 'changed after approval (detected before the carrier call)');
+    if (plan.kind === 'done') return plan.out;
+
+    const ctx = { tenantId: actor.tenantId, account: plan.account };
+    let created: CarrierCreateResult | undefined;
+    let found: CarrierLookupResult | undefined;
+    try {
+      if (plan.mode === 'CREATE') created = await plan.adapter.createOrder(ctx, plan.draft);
+      else found = plan.adapter.capabilities.lookupByClientCode ? await plan.adapter.findByClientCode(ctx, plan.clientOrderCode) : undefined;
+    } catch {
+      created = { kind: 'UNKNOWN', reason: 'NETWORK' };
+    }
+
+    return this.tx.inTenant(actor, async (t) => {
+      const r = await this.results.get(t, plan.resultId, true);
+      if (!r) throw new Error('submission record vanished');
+      const codSent = r.codSent;
+      const success = async (waybill: string, codAccepted: string) =>
+        this.finish(t, actor, r.id, { status: 'SUCCEEDED', waybill, codAccepted, errorCode: null, exceptionCode: codAccepted === codSent ? null : 'CARRIER_COD_MISMATCH' });
+      if (plan.mode === 'LOOKUP') {
+        if (!found) await this.finish(t, actor, r.id, { status: 'MANUAL_RECONCILIATION', errorCode: 'LOOKUP_NOT_SUPPORTED' });
+        else if (found.kind === 'FOUND') await success(found.ref.waybill, found.codAccepted);
+        else if (found.kind === 'ABSENT') await this.finish(t, actor, r.id, { status: 'FAILED_RETRYABLE', errorCode: 'ABSENT_AFTER_UNKNOWN' });
+        else await this.finish(t, actor, r.id, { status: 'UNKNOWN_NEEDS_RECONCILIATION', errorCode: 'LOOKUP_UNAVAILABLE' });
+      } else if (created) {
+        if (created.kind === 'SUCCEEDED') await success(created.ref.waybill, created.codAccepted);
+        // The carrier says it already has our code: never resend; find it instead.
+        else if (created.kind === 'REJECTED' && created.code === 'DUPLICATE_CLIENT_ORDER_CODE') await this.finish(t, actor, r.id, { status: 'UNKNOWN_NEEDS_RECONCILIATION', errorCode: created.code });
+        else if (created.kind === 'REJECTED') await this.finish(t, actor, r.id, { status: 'FAILED_FINAL', errorCode: created.code });
+        else if (created.kind === 'FAILED') await this.finish(t, actor, r.id, { status: created.retryable ? 'FAILED_RETRYABLE' : 'FAILED_FINAL', errorCode: created.code });
+        else await this.finish(t, actor, r.id, { status: 'UNKNOWN_NEEDS_RECONCILIATION', errorCode: created.reason });
+      }
+      const after = await this.results.get(t, r.id);
+      return view(after!, false);
+    });
+  }
+
+  private async finish(t: Tx, actor: Actor, id: string, r: { status: ResultStatus; waybill?: string; codAccepted?: string; errorCode?: string | null; exceptionCode?: string | null }): Promise<void> {
+    await this.results.record(t, id, r);
+    const row = await this.results.get(t, id);
+    if (!row) return;
+    const data = { status: r.status, waybill: r.waybill ?? null, codSent: row.codSent, codAccepted: r.codAccepted ?? null, errorCode: r.errorCode ?? null, exceptionCode: r.exceptionCode ?? null, attempts: row.attempts };
+    await this.audit.record(t, { tenantId: actor.tenantId, actorUserId: actor.userId, action: 'shipping.submission_result', entityType: 'carrier_result', entityId: id, data });
+    const payload = { resultId: id, versionId: row.versionId, exportItemId: row.exportItemId, status: r.status };
+    if (r.status === 'SUCCEEDED') await this.outbox.enqueue(t, actor.tenantId, 'carrier.item_succeeded', payload);
+    if (r.status === 'FAILED_FINAL' || r.status === 'FAILED_RETRYABLE') await this.outbox.enqueue(t, actor.tenantId, 'carrier.item_failed', payload);
+    if (r.exceptionCode === 'CARRIER_COD_MISMATCH') await this.outbox.enqueue(t, actor.tenantId, 'carrier.cod_mismatch', { ...payload, codSent: row.codSent, codAccepted: r.codAccepted ?? null });
+  }
+
+  private async refuse(t: Tx, actor: Actor, approvalItemId: string, reason: string): Promise<SubmitOutcome> {
+    await this.audit.record(t, { tenantId: actor.tenantId, actorUserId: actor.userId, action: 'shipping.submission_refused', entityType: 'approval_item', entityId: approvalItemId, data: { reason } });
+    return { outcome: 'REFUSED', reason };
+  }
+}
+
+function view(r: CarrierResultRow, alreadyDone: boolean): SubmitOutcome {
+  return { outcome: r.status, resultId: r.id, waybill: r.waybill, codAccepted: r.codAccepted, errorCode: r.lastErrorCode, exceptionCode: r.exceptionCode, alreadyDone };
+}
+
+/** The carrier draft from the frozen item only: the COD is exactly the frozen final_cod (DB-6). */
+function toDraft(tenantId: string, f: OpenedSubmission, account: ShippingAccountRow): CarrierOrderDraft {
+  const r = f.row;
+  return {
+    clientOrderCode: clientOrderCode(tenantId, f.exportItemId),
+    recipient: { name: r.customerName, phone: r.phone, addressLine: r.addressLine, wardCode: r.wardCode, wardName: r.wardName, provinceCode: r.provinceCode, provinceName: r.provinceName },
+    items: r.products.map((name, n) => ({ name: r.variants[n] ? `${name} ${r.variants[n]}` : name, quantity: r.quantities[n] ?? 0 })),
+    codAmount: f.finalCod,
+    merchandiseValue: f.merchandiseTotal,
+    note: r.deliveryNotes,
+    service: account.defaultService,
+  };
+}

@@ -1,0 +1,273 @@
+import { randomUUID } from 'node:crypto';
+import { Injectable } from '@nestjs/common';
+import type { AuthContext } from '../../../shared/domain/auth-context';
+import { invalid, notFound } from '../../../shared/application/errors';
+import { PiiCipher } from '../../../shared/application/pii';
+import { TransactionRunner, type Tx } from '../../../shared/application/transaction';
+import { AuditLog } from '../../audit/application/audit-log.port';
+import { PolicyReader } from '../../policies/application/policies';
+
+export type RetentionCategory = 'LIVE_COMMENT_TEXT' | 'WEBHOOK_PAYLOAD' | 'MESSAGE_BODY';
+
+export interface CustomerExportRows {
+  customer: { id: string; displayName: string; phoneEnc: string | null; note: string | null; status: string; erasedAt: Date | null; createdAt: Date };
+  identities: { platform: string; platformUserId: string; displayName: string | null; createdAt: Date }[];
+  addresses: {
+    id: string;
+    recipientName: string;
+    phoneEnc: string;
+    lineEnc: string;
+    provinceCode: string;
+    districtCode: string | null;
+    wardCode: string;
+    status: string;
+    isDefault: boolean;
+  }[];
+  consents: { purpose: string; channel: string; action: string; noticeVersion: string; recordedAt: Date }[];
+  orders: {
+    id: string;
+    status: string;
+    createdAt: Date;
+    shipAddressEnc: string | null;
+    finalCod: string | null;
+    paymentStatus: string | null;
+    items: { sku: string; quantity: number; unitPrice: string; status: string }[];
+  }[];
+  payments: { orderId: string; amount: string; method: string; status: string; occurredAt: Date }[];
+  comments: { rawText: string; authorName: string; receivedAt: Date; redactedAt: Date | null }[];
+  messages: { bodyEnc: string; purpose: string; status: string; createdAt: Date; redactedAt: Date | null }[];
+  riskEvents: { kind: string; reason: string | null; occurredAt: Date }[];
+}
+
+export abstract class PrivacyRepository {
+  abstract exportRows(tx: Tx, customerId: string): Promise<CustomerExportRows | undefined>;
+  /** Orders not cancelled whose shipment has not reached a final status (or that never shipped). */
+  abstract openOrders(tx: Tx, customerId: string): Promise<number>;
+  abstract shipSnapshots(tx: Tx, customerId: string): Promise<{ orderId: string; provinceCode: string; wardCode: string }[]>;
+  abstract addressIds(tx: Tx, customerId: string): Promise<string[]>;
+  abstract erase(
+    tx: Tx,
+    p: {
+      customerId: string;
+      addresses: { id: string; phoneEnc: string; phoneHmac: string; lineEnc: string }[];
+      orders: { orderId: string; shipAddressEnc: string }[];
+      messageBodyEnc: string;
+    },
+  ): Promise<Record<string, number>>;
+  abstract redactCommentsBefore(tx: Tx, cutoff: Date): Promise<number>;
+  abstract redactWebhooksBefore(tx: Tx, cutoff: Date): Promise<number>;
+  abstract redactMessagesBefore(tx: Tx, cutoff: Date, bodyEnc: string): Promise<number>;
+  abstract recordRetention(tx: Tx, r: { tenantId: string; category: RetentionCategory; cutoff: Date; affected: number; policyVersion: number | null }): Promise<void>;
+  abstract recordDsr(
+    tx: Tx,
+    r: {
+      tenantId: string;
+      customerId: string;
+      kind: 'EXPORT' | 'ERASE';
+      status: 'COMPLETED' | 'REFUSED';
+      refusalReason: string | null;
+      summary: Record<string, number>;
+      requestedBy: string;
+    },
+  ): Promise<string>;
+}
+
+const months = (now: Date, n: number) => {
+  const d = new Date(now);
+  d.setUTCMonth(d.getUTCMonth() - n);
+  return d;
+};
+const REDACTED_BODY = '[Nội dung đã xoá theo hạn lưu hoặc yêu cầu của khách]';
+
+/**
+ * Retention (SECURITY_AND_PRIVACY §5), scheduled daily per shop: raw comment text and raw webhook payloads past
+ * their period, and message bodies past theirs, are redacted once; every run is logged per category. Financial
+ * records and the audit log are out of scope for jobs.
+ */
+@Injectable()
+export class RunRetention {
+  constructor(
+    private readonly tx: TransactionRunner,
+    private readonly repo: PrivacyRepository,
+    private readonly pii: PiiCipher,
+    private readonly policies: PolicyReader,
+    private readonly audit: AuditLog,
+  ) {}
+
+  execute(actor: { tenantId: string }, now = new Date()): Promise<Record<RetentionCategory, number>> {
+    return this.tx.inTenant(actor, async (t) => {
+      const policy = await this.policies.get(t, 'retention');
+      const runs: [RetentionCategory, Date, () => Promise<number>][] = [
+        ['LIVE_COMMENT_TEXT', months(now, policy.value.liveCommentMonths), () => this.repo.redactCommentsBefore(t, months(now, policy.value.liveCommentMonths))],
+        ['WEBHOOK_PAYLOAD', months(now, policy.value.webhookPayloadMonths), () => this.repo.redactWebhooksBefore(t, months(now, policy.value.webhookPayloadMonths))],
+        [
+          'MESSAGE_BODY',
+          months(now, policy.value.messageMonths),
+          () => this.repo.redactMessagesBefore(t, months(now, policy.value.messageMonths), this.pii.seal(actor.tenantId, 'message.body', REDACTED_BODY)),
+        ],
+      ];
+      const out = {} as Record<RetentionCategory, number>;
+      for (const [category, cutoff, run] of runs) {
+        const affected = await run();
+        out[category] = affected;
+        await this.repo.recordRetention(t, { tenantId: actor.tenantId, category, cutoff, affected, policyVersion: policy.version });
+      }
+      await this.audit.record(t, {
+        tenantId: actor.tenantId,
+        actorUserId: null,
+        action: 'privacy.retention_run',
+        entityType: 'tenant',
+        entityId: actor.tenantId,
+        data: { ...out, actor: 'system:retention' },
+      });
+      return out;
+    });
+  }
+}
+
+/** DSR export: everything the shop holds about one customer, decrypted, as one JSON package. Audited. */
+@Injectable()
+export class ExportCustomerData {
+  constructor(
+    private readonly tx: TransactionRunner,
+    private readonly repo: PrivacyRepository,
+    private readonly pii: PiiCipher,
+    private readonly audit: AuditLog,
+  ) {}
+
+  execute(auth: AuthContext, customerId: string): Promise<Record<string, unknown>> {
+    return this.tx.inTenant(auth, async (t) => {
+      const r = await this.repo.exportRows(t, customerId);
+      if (!r) throw notFound();
+      const open = (field: Parameters<PiiCipher['open']>[1], v: string | null) => (v ? this.pii.open(auth.tenantId, field, v) : null);
+      const pkg = {
+        format: 'lsc-dsr-export-v1',
+        generatedAt: new Date().toISOString(),
+        customer: { ...r.customer, phone: open('customer.phone', r.customer.phoneEnc), phoneEnc: undefined },
+        identities: r.identities,
+        addresses: r.addresses.map((a) => ({
+          id: a.id,
+          recipientName: a.recipientName,
+          phone: open('address.phone', a.phoneEnc),
+          line: open('address.line', a.lineEnc),
+          provinceCode: a.provinceCode,
+          districtCode: a.districtCode,
+          wardCode: a.wardCode,
+          status: a.status,
+          isDefault: a.isDefault,
+        })),
+        consents: r.consents,
+        orders: r.orders.map((o) => ({
+          id: o.id,
+          status: o.status,
+          createdAt: o.createdAt,
+          shipTo: o.shipAddressEnc ? (JSON.parse(open('order.ship_address', o.shipAddressEnc)!) as unknown) : null,
+          finalCod: o.finalCod,
+          paymentStatus: o.paymentStatus,
+          items: o.items,
+        })),
+        payments: r.payments,
+        comments: r.comments,
+        messages: r.messages.map((m) => ({ text: open('message.body', m.bodyEnc), purpose: m.purpose, status: m.status, createdAt: m.createdAt, redactedAt: m.redactedAt })),
+        riskEvents: r.riskEvents,
+      };
+      const summary = {
+        identities: r.identities.length,
+        addresses: r.addresses.length,
+        consents: r.consents.length,
+        orders: r.orders.length,
+        payments: r.payments.length,
+        comments: r.comments.length,
+        messages: r.messages.length,
+        riskEvents: r.riskEvents.length,
+      };
+      const id = await this.repo.recordDsr(t, { tenantId: auth.tenantId, customerId, kind: 'EXPORT', status: 'COMPLETED', refusalReason: null, summary, requestedBy: auth.userId });
+      await this.audit.record(t, {
+        tenantId: auth.tenantId,
+        actorUserId: auth.userId,
+        action: 'privacy.dsr_exported',
+        entityType: 'customer',
+        entityId: customerId,
+        data: { dsrId: id, ...summary },
+      });
+      return { dsrId: id, ...pkg };
+    });
+  }
+}
+
+/**
+ * DSR erase: pseudonymises one customer (SECURITY_AND_PRIVACY §5). Refused while an order is still open — a
+ * parcel on its way needs its address; staff finish or cancel it first. Personal data is replaced by markers
+ * once and for all; orders, payments, approvals, consent records and the audit log stay with their ids.
+ */
+@Injectable()
+export class EraseCustomer {
+  constructor(
+    private readonly tx: TransactionRunner,
+    private readonly repo: PrivacyRepository,
+    private readonly pii: PiiCipher,
+    private readonly audit: AuditLog,
+  ) {}
+
+  execute(
+    auth: AuthContext,
+    customerId: string,
+    p: { confirm: boolean },
+  ): Promise<{ dsrId: string; status: 'COMPLETED' | 'REFUSED'; refusalReason: string | null; summary: Record<string, number> }> {
+    if (!p.confirm) throw invalid('CONFIRMATION_REQUIRED');
+    return this.tx.inTenant(auth, async (t) => {
+      const r = await this.repo.exportRows(t, customerId);
+      if (!r) throw notFound();
+      const refuse = async (reason: 'OPEN_ORDERS' | 'ALREADY_ERASED', summary: Record<string, number>) => {
+        const dsrId = await this.repo.recordDsr(t, {
+          tenantId: auth.tenantId,
+          customerId,
+          kind: 'ERASE',
+          status: 'REFUSED',
+          refusalReason: reason,
+          summary,
+          requestedBy: auth.userId,
+        });
+        await this.audit.record(t, {
+          tenantId: auth.tenantId,
+          actorUserId: auth.userId,
+          action: 'privacy.dsr_erase_refused',
+          entityType: 'customer',
+          entityId: customerId,
+          data: { dsrId, reason, ...summary },
+        });
+        return { dsrId, status: 'REFUSED' as const, refusalReason: reason, summary };
+      };
+      if (r.customer.erasedAt) return refuse('ALREADY_ERASED', {});
+      const open = await this.repo.openOrders(t, customerId);
+      if (open > 0) return refuse('OPEN_ORDERS', { openOrders: open });
+      const tenantId = auth.tenantId;
+      const addresses = (await this.repo.addressIds(t, customerId)).map((id) => ({
+        id,
+        phoneEnc: this.pii.seal(tenantId, 'address.phone', '0000000000'),
+        phoneHmac: this.pii.lookupHash(tenantId, 'phone', `erased:${id}:${randomUUID()}`),
+        lineEnc: this.pii.seal(tenantId, 'address.line', '[đã xoá]'),
+      }));
+      const orders = (await this.repo.shipSnapshots(t, customerId)).map((o) => ({
+        orderId: o.orderId,
+        // Province and ward stay (statistics, carrier reports); the person and the street do not.
+        shipAddressEnc: this.pii.seal(
+          tenantId,
+          'order.ship_address',
+          JSON.stringify({ recipientName: '[đã xoá]', phone: '0000000000', provinceCode: o.provinceCode, districtCode: null, wardCode: o.wardCode, line: '[đã xoá]' }),
+        ),
+      }));
+      const summary = await this.repo.erase(t, { customerId, addresses, orders, messageBodyEnc: this.pii.seal(tenantId, 'message.body', REDACTED_BODY) });
+      const dsrId = await this.repo.recordDsr(t, { tenantId, customerId, kind: 'ERASE', status: 'COMPLETED', refusalReason: null, summary, requestedBy: auth.userId });
+      await this.audit.record(t, {
+        tenantId,
+        actorUserId: auth.userId,
+        action: 'privacy.customer_erased',
+        entityType: 'customer',
+        entityId: customerId,
+        data: { dsrId, ...summary },
+      });
+      return { dsrId, status: 'COMPLETED' as const, refusalReason: null, summary };
+    });
+  }
+}

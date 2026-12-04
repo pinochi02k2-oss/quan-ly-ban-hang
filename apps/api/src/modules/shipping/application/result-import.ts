@@ -1,0 +1,162 @@
+import { createHash } from 'node:crypto';
+import { Injectable } from '@nestjs/common';
+import type { AuthContext } from '../../../shared/domain/auth-context';
+import { conflict, forbidden, invalid, notFound } from '../../../shared/application/errors';
+import { TransactionRunner } from '../../../shared/application/transaction';
+import { AuditLog } from '../../audit/application/audit-log.port';
+import { FileStore } from '../../exports/application/ports';
+import { SubmissionGate } from '../../exports/application/submission-gate';
+import { Outbox } from '../../outbox/application/outbox.port';
+import { clientOrderCode } from '../domain/carrier';
+import { parseResultCsv, ResultFileError } from '../domain/result-import';
+import { CarrierResultRepository } from './ports';
+import { ResultImportRepository, type ImportOutcome, type ResultImportRow, type ResultImportView } from './result-import-ports';
+
+/** A version may receive portal results while it is approved, or partially submitted (some items went through the API). */
+const IMPORTABLE = new Set(['APPROVED', 'PARTIALLY_APPROVED', 'PARTIALLY_SUBMITTED']);
+
+/**
+ * The manual fallback (EXCEL_EXPORT_SPECIFICATION §7, EXP-12): the result file of a carrier portal is matched
+ * by our order reference. A row becomes a SUCCEEDED submission (source MANUAL_IMPORT) only for an item that
+ * is APPROVED in the effective decision and not yet submitted; the DB-4/DB-6 trigger checks it again.
+ * Every other row is listed for review, never applied. The file and its checksum are kept; all is audited.
+ */
+@Injectable()
+export class ImportCarrierResults {
+  constructor(
+    private readonly tx: TransactionRunner,
+    private readonly gate: SubmissionGate,
+    private readonly results: CarrierResultRepository,
+    private readonly imports: ResultImportRepository,
+    private readonly files: FileStore,
+    private readonly audit: AuditLog,
+    private readonly outbox: Outbox,
+  ) {}
+
+  execute(auth: AuthContext, versionId: string, p: { carrierCode: string; filename: string; csv: string }): Promise<ResultImportView> {
+    if (!auth.permissions.has('shipments.dispatch')) throw forbidden();
+    let parsed: ReturnType<typeof parseResultCsv>;
+    try {
+      parsed = parseResultCsv(p.csv);
+    } catch (e) {
+      if (e instanceof ResultFileError) throw invalid(e.code, { missing: e.missing });
+      throw e;
+    }
+    const bytes = Buffer.from(p.csv, 'utf8');
+    const sha = createHash('sha256').update(bytes).digest('hex');
+    return this.tx.inTenant(auth, async (t) => {
+      const state = await this.gate.versionState(t, versionId);
+      if (!state) throw notFound();
+      // The same file first: the most precise answer, whatever the version became since.
+      if (await this.imports.fileSeen(t, versionId, sha)) throw conflict('FILE_ALREADY_IMPORTED');
+      if (!state.isCurrent) throw conflict('VERSION_NOT_CURRENT');
+      if (!state.effective || !state.decisionId) throw conflict('NOT_APPROVED');
+      if (!IMPORTABLE.has(state.status)) throw conflict('VERSION_NOT_IMPORTABLE', { status: state.status });
+
+      const targets = await this.gate.importTargets(t, versionId, state.decisionId);
+      const done = new Set((await this.results.listForVersion(t, versionId)).map((r) => r.exportItemId));
+      const seenRefs = new Set<string>();
+      const seenWaybills = new Set<string>();
+      const rows: Omit<ResultImportRow, 'id' | 'resultId'>[] = parsed.invalid.map((r) => ({ lineNo: r.lineNo, orderRef: r.orderRef, waybill: r.waybill, codReported: null, outcome: 'INVALID_ROW' as const, detail: r.reason, approvalItemId: null }));
+      const matches: { row: (typeof parsed.rows)[number]; target: NonNullable<ReturnType<typeof targets.get>> }[] = [];
+      for (const r of parsed.rows) {
+        const ref = r.orderRef.toUpperCase();
+        const target = targets.get(ref);
+        const outcome: ImportOutcome = !target
+          ? 'UNKNOWN_ORDER_REF'
+          : seenRefs.has(ref)
+            ? 'DUPLICATE_IN_FILE'
+            : target.outcome !== 'APPROVED'
+              ? 'NOT_APPROVED'
+              : done.has(target.exportItemId)
+                ? 'ALREADY_SUBMITTED'
+                : seenWaybills.has(r.waybill) || (await this.results.waybillInUse(t, p.carrierCode, r.waybill))
+                  ? 'WAYBILL_IN_USE'
+                  : 'MATCHED';
+        seenRefs.add(ref);
+        if (outcome === 'MATCHED' && target) {
+          seenWaybills.add(r.waybill);
+          matches.push({ row: r, target });
+        } else rows.push({ lineNo: r.lineNo, orderRef: r.orderRef, waybill: r.waybill, codReported: r.codReported, outcome, detail: null, approvalItemId: target?.approvalItemId ?? null });
+      }
+
+      // Matched rows submit the version (SUBMITTING → SUBMITTED / PARTIALLY_SUBMITTED); nothing changes otherwise.
+      const created: { resultId: string; row: (typeof matches)[number] }[] = [];
+      if (matches.length > 0) {
+        const begun = await this.gate.beginSubmission(t, { tenantId: auth.tenantId, userId: auth.userId }, versionId, state.status === 'PARTIALLY_SUBMITTED' ? 'RETRY_FAILED' : 'INITIAL');
+        if (!begun.ok) throw conflict(begun.refusal);
+        for (const m of matches) {
+          const codAccepted = m.row.codReported ?? m.target.finalCod;
+          const resultId = await this.results.insertImported(t, {
+            tenantId: auth.tenantId,
+            approvalItemId: m.target.approvalItemId!,
+            decisionId: begun.decisionId,
+            versionId,
+            exportItemId: m.target.exportItemId,
+            orderId: m.target.orderId,
+            carrierCode: p.carrierCode,
+            clientOrderCode: clientOrderCode(auth.tenantId, m.target.exportItemId),
+            codSent: m.target.finalCod,
+            waybill: m.row.waybill,
+            codAccepted,
+            exceptionCode: codAccepted === m.target.finalCod ? null : 'CARRIER_COD_MISMATCH',
+            isSimulated: state.isSimulated,
+            createdBy: auth.userId,
+          });
+          created.push({ resultId, row: m });
+        }
+        const ok = new Set((await this.results.listForVersion(t, versionId)).filter((r) => r.status === 'SUCCEEDED').map((r) => r.approvalItemId));
+        const all = begun.approvedItemIds.every((id) => ok.has(id));
+        await this.gate.finishSubmission(t, { tenantId: auth.tenantId, userId: auth.userId }, versionId, all ? 'SUBMITTED' : 'PARTIALLY_SUBMITTED', `${created.length} waybill(s) imported from ${p.carrierCode} portal results`);
+      }
+
+      const key = `t/${auth.tenantId}/carrier-results/${versionId}/${sha}.csv`;
+      await this.files.put(t, auth.tenantId, key, bytes);
+      const importId = await this.imports.insert(t, {
+        tenantId: auth.tenantId,
+        versionId,
+        carrierCode: p.carrierCode,
+        filename: p.filename,
+        fileSha256: sha,
+        storageKey: key,
+        uploadedBy: auth.userId,
+        rows: [
+          ...rows.map((r) => ({ ...r, resultId: null })),
+          ...created.map((c) => ({ lineNo: c.row.row.lineNo, orderRef: c.row.row.orderRef, waybill: c.row.row.waybill, codReported: c.row.row.codReported, outcome: 'MATCHED' as const, detail: null, approvalItemId: c.row.target.approvalItemId, resultId: c.resultId })),
+        ],
+      });
+      for (const c of created) {
+        await this.outbox.enqueue(t, auth.tenantId, 'carrier.item_succeeded', { resultId: c.resultId, versionId, exportItemId: c.row.target.exportItemId, status: 'SUCCEEDED' });
+        if ((c.row.row.codReported ?? c.row.target.finalCod) !== c.row.target.finalCod)
+          await this.outbox.enqueue(t, auth.tenantId, 'carrier.cod_mismatch', { resultId: c.resultId, versionId, codSent: c.row.target.finalCod, codAccepted: c.row.row.codReported });
+      }
+      await this.audit.record(t, {
+        tenantId: auth.tenantId,
+        actorUserId: auth.userId,
+        action: 'shipping.results_imported',
+        entityType: 'carrier_result_import',
+        entityId: importId,
+        data: { versionId, carrierCode: p.carrierCode, filename: p.filename, sha256: sha, matched: created.length, review: rows.length },
+      });
+      const view = await this.imports.get(t, importId);
+      if (!view) throw notFound();
+      return view;
+    });
+  }
+}
+
+@Injectable()
+export class ListResultImports {
+  constructor(
+    private readonly tx: TransactionRunner,
+    private readonly gate: SubmissionGate,
+    private readonly imports: ResultImportRepository,
+  ) {}
+
+  execute(auth: AuthContext, versionId: string): Promise<ResultImportView[]> {
+    return this.tx.inTenant(auth, async (t) => {
+      if (!(await this.gate.versionExists(t, versionId))) throw notFound();
+      return this.imports.ofVersion(t, versionId);
+    });
+  }
+}

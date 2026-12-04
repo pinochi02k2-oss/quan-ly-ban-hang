@@ -1,0 +1,48 @@
+import 'server-only';
+import { NextResponse, type NextRequest } from 'next/server';
+import { API_URL, COOKIE, cookieOptions } from './session';
+
+/** CSRF defence for cookie-authenticated BFF routes: same-origin only (plus SameSite=Strict cookies). */
+export function sameOrigin(req: NextRequest): boolean {
+  const origin = req.headers.get('origin');
+  return origin !== null && origin === req.nextUrl.origin;
+}
+
+export const forbiddenOrigin = () => NextResponse.json({ code: 'FORBIDDEN_ORIGIN' }, { status: 403 });
+
+export async function forward(path: string, init: { method: string; body?: unknown; token?: string; shop?: string }) {
+  const headers: Record<string, string> = { Accept: 'application/json' };
+  if (init.body !== undefined) headers['Content-Type'] = 'application/json';
+  if (init.token) headers.Authorization = `Bearer ${init.token}`;
+  if (init.shop) headers['X-Tenant-Id'] = init.shop;
+  const res = await fetch(`${API_URL}${path}`, {
+    method: init.method,
+    headers,
+    body: init.body === undefined ? undefined : JSON.stringify(init.body),
+    cache: 'no-store',
+  });
+  const text = await res.text();
+  const body: unknown = text ? JSON.parse(text) : null;
+  return { status: res.status, body };
+}
+
+interface TokenBody {
+  status?: string;
+  accessToken?: string;
+  refreshToken?: string;
+  expiresIn?: number;
+  mfaToken?: string;
+}
+
+/**
+ * Moves tokens from an API auth response into httpOnly cookies and returns only the non-secret
+ * part to the browser.
+ */
+export function sessionResponse(status: number, raw: unknown): NextResponse {
+  const body = (raw ?? {}) as TokenBody & Record<string, unknown>;
+  if (status !== 200) return NextResponse.json(body, { status });
+  const res = NextResponse.json({ status: body.status, mfaToken: body.mfaToken }, { status: 200 });
+  if (body.accessToken) res.cookies.set(COOKIE.access, body.accessToken, cookieOptions(body.expiresIn ?? 900));
+  if (body.refreshToken) res.cookies.set(COOKIE.refresh, body.refreshToken, cookieOptions(14 * 24 * 3600));
+  return res;
+}

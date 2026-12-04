@@ -1,0 +1,179 @@
+# Deployment and Operations
+
+Version 1.1 · 2026-11-28 (10.8 review) · **No production deployment without explicit founder authorization (directive §19 Phase 10, §20).** The hosting jurisdiction is still **undecided** and pending legal review (SECURITY_AND_PRIVACY §4).
+
+## 1. Environments
+| Env | Purpose | Data | Integrations |
+|---|---|---|---|
+| local | Development | Seeded fake data | Simulators only |
+| ci | Automated tests | Ephemeral DB per run | Simulators + recorded contracts |
+| staging | Pre-production, UAT, pilot rehearsal | Anonymised or synthetic | Provider **sandboxes** only |
+| production | Live tenants | Real | Only integrations at `PRODUCTION_VERIFIED`; simulators refused |
+
+## 2. Topology (cloud-portable)
+```
+CDN/WAF ─► web (Next.js, ≥2 instances) ─► api (NestJS, ≥2, autoscale) ─┬─► PostgreSQL (managed, HA, PITR, encrypted)
+                                                                       ├─► Redis (managed, persistence on)
+                                         worker (≥2, autoscale on queue depth) ┘─► Object storage (versioned, encrypted)
+Secrets: secret manager + KMS · Observability: OTel collector → logs/metrics/traces backend · Alerts → on-call
+```
+- **Hosting options:** Vietnamese cloud (Viettel IDC / VNG / FPT / CMC) or AWS/GCP Singapore. The choice follows legal advice on localisation and cross-border transfer.
+- **Infrastructure as code:** OpenTofu/Terraform modules per environment (to be written once hosting is decided).
+- **Containers:** distroless Node images, non-root, read-only filesystem, SBOM and image scan in CI.
+
+## 3. CI/CD (GitHub Actions)
+1. **PR:** lint → typecheck → tests (unit, property, integration, security) → build images → scan → OpenAPI drift check.
+2. **Merge to `main`:** deploy to staging automatically → migrations (expand phase) → smoke tests → E2E.
+3. **Production:** manual approval in a GitHub Environment by an authorized person → blue-green/rolling deploy → post-deploy smoke → contract migrations later.
+4. **Rollback:** redeploy the previous image. Migrations are backward-compatible (expand/contract), so the database rollback is "do nothing".
+
+**Current state:**
+- Steps 2–4 are not built: there is no staging environment and no deployment.
+- Step 1 runs on every push to GitHub Actions (`.github/workflows/ci.yml`), in four jobs:
+  - **verify:** secret scan, dependency audit, lint, architecture rules, typecheck, OpenAPI drift, API and web unit and integration tests, web build;
+  - **e2e:** Playwright against the built API and web;
+  - **load:** NFR-2/3, failure recovery (FAIL-01/02) and the restore drill (BKP-01);
+  - **mutation:** Stryker on the financial calculator (≥ 90 %).
+- Image build and scan arrive with the hosting.
+
+## 4. Observability
+- **Logs:** pino JSON with `requestId`, `tenantId`, `actorId`, `module`, `useCase`. PII is redacted. Retention 30 days hot, 1 year cold.
+- **Metrics:**
+  - request rate/latency/errors per route;
+  - queue depth, age and DLQ size;
+  - comment ingestion lag;
+  - export generation time;
+  - approval-to-submission time;
+  - carrier error rate per carrier;
+  - COD mismatch count (must be 0);
+  - cross-tenant guard denials.
+- **Traces:** OpenTelemetry across HTTP → use case → DB → queue → adapter.
+- **Alerts (examples):**
+  - DLQ > 0 for 10 min;
+  - carrier error rate > 10 %;
+  - COD mismatch > 0 (Sev-1);
+  - audit chain verify failure, including an anchor mismatch (Sev-1);
+  - webhook signature failures spike;
+  - backup failure.
+
+## 5. Backup and recovery
+- PITR ≥ 14 days; daily snapshots kept 35 days; object storage versioning + 30-day deletion protection.
+- Targets: **RPO ≤ 5 min, RTO ≤ 4 h** (pilot).
+- **Quarterly restore drill** (BKP-01): restore to an isolated environment → run migrations check → run `audit:verify` for all tenants → sample financial summaries recomputed and compared to the stored ones. The drill is recorded in PROJECT_STATUS.md.
+- Redis is rebuildable from the outbox (ADR-008), so it needs no backup beyond persistence.
+- **Drill procedure (automated as BKP-01 in CI since 10.4):**
+  1. `pg_dump -Fc -f drill.dump <db>` (or the provider's snapshot / PITR target);
+  2. `createdb <db>_restored` and `pg_restore --exit-on-error -d <db>_restored drill.dump` on an isolated server, with the same roles (`lsc_app`);
+  3. check the migrations, the row counts of every table, `audit_verify_chain` for every tenant, RLS (the app role sees nothing without a tenant);
+  4. start the API on the restored copy with the **same encryption keys** and recompute a sample of order summaries. Without the keys the restored PII is unreadable: the keys are backed up separately (KMS, 10.6);
+  5. record the times and the result in PROJECT_STATUS.md.
+- **Not provable before hosting:** PITR and WAL archiving (RPO ≤ 5 min), cross-region copies, and the real RTO with production data volume.
+
+## 6. Operations procedures
+| Procedure | Summary |
+|---|---|
+| Tenant provisioning | `platform_provision_tenant` (admin connection, audited) creates the tenant, its owner and the default policies. Today only `npm run db:seed` calls it: an operator CLI/API with its own authentication is not built (§10) |
+| Managed-operations onboarding | Owner grants an authorization in-app → ops admin creates assignments → verified by OPS checks |
+| Credential rotation | Per integration (credential vault); KEK yearly and data keys on demand with `npm run keys` (runbook 8); JWT secret rotation ends all sessions |
+| DLQ handling | Inspect → fix the cause → `npm run queue:replay` (audited, runbook 4) |
+| Carrier outage | Circuit open → submissions pause → shop notified → File B fallback offered |
+| Data-subject request | `POST /customers/{id}/dsr/export` or `/dsr/erase` within the legal deadline (runbook 10) |
+| Release | Weekly train; hotfix path with the same gates |
+
+## 7. Failure modes and recovery (tested, Phase 10.3)
+| Failure | Behaviour | Test |
+|---|---|---|
+| Worker or DB connection lost mid-transaction | The transaction rolls back; the outbox redelivers; effects are all-or-nothing and idempotent | FAIL-01 |
+| DB restart / failover (idle connections dropped) | The process survives; broken connections are discarded; the next requests succeed | FAIL-02 |
+| Redis unreachable | Rate limits fall back to per-instance memory; queued jobs are rebuilt from the outbox when Redis returns | FAIL-03, QUE-05 |
+| Relay crash between publish and mark | One job, handled once | QUE-01 |
+| Poison event | Dead-lettered after max attempts; audited manual replay | QUE-02 |
+| Carrier timeout / 5xx / lost answer | Looked up, never resent; retried within limits; retry-failed resubmits only failed items | SHP-01..04, APR-05/06 |
+| Client retries a request | Idempotency-Key replays the first answer | idempotency tests |
+| Concurrent webhooks on one livestream | Serialized by the livestream lock (taken before the insert) | WHK-02 |
+
+## 8. Scheduled jobs
+The handlers exist and are tested. **The schedules are not wired yet.** BullMQ job schedulers (`upsertSchedule`) are a deployment task, and one of the preconditions for production (§10).
+
+| Topic (per shop) | Proposed interval | Use case | Manual equivalent |
+|---|---|---|---|
+| `tracking.poll` | 30 min | `PollActiveShipments` | `POST /shipments/{id}/refresh` |
+| `followup.tick` | 15 min | `RunFollowUps` | — |
+| `privacy.retention` | daily, off-peak | `RunRetention` | — |
+| `audit.anchor` | hourly | `AnchorAuditHead` | `npm run audit:anchor -- [--tenant <slug>]` |
+
+## 9. Incident runbooks
+Each runbook names its signal, its first actions and its exit. Every operator action listed here is audited.
+
+1. **Suspected cross-tenant leak (Sev-1):**
+   - **Signal:** a tenant report, cross-tenant guard denials, or a failing cross-tenant test.
+   - **Actions:** take the affected endpoints out (there are no feature flags yet: deploy with the route disabled, or stop the API) → preserve logs → identify scope via the audit → fix + regression test in the cross-tenant suite.
+   - **Notify:** tenants and authorities as the law requires (counsel pack, SECURITY_AND_PRIVACY §4).
+   - **Exit:** post-mortem.
+2. **COD mismatch with a carrier (Sev-1):**
+   - **Signal:** `shipment.exception_opened`, or COD mismatch > 0.
+   - **Actions:** halt submissions for that carrier → reconcile the affected shipments (remittance import) → correct with the carrier → root cause.
+3. **Audit chain verify failure (Sev-1):**
+   - **Signal:** `npm run audit:verify` exits 2. This includes `anchor mismatch` and `anchored event missing` (ADR-015).
+   - **Actions:** treat it as tampering → revoke and rotate database superuser credentials → isolate DB access → compare against backups and the anchors → forensic review.
+   - **Rule:** never "repair" the chain; the broken chain is the evidence.
+4. **Dead-lettered event:**
+   - **Signal:** DLQ > 0 for 10 minutes.
+   - **Actions:**
+     1. read the job's last error in the `<queue>-dlq` queue and fix the cause;
+     2. replay: `npm run queue:replay -- --queue <name> --event <event-id> --actor <operator user id> --reason "<why it is safe now>"`.
+   - **Why replay is safe:** handlers are idempotent. The replay is audited (`queue.dead_letter_replayed`).
+5. **Redis outage:**
+   - **Behaviour:** the API keeps serving, and rate limits fall back to per-instance memory (FAIL-03).
+   - **Actions:** restore Redis → restart the workers → the outbox re-dispatches what was pending (QUE-05). No data is lost, because the outbox lives in PostgreSQL.
+6. **Database restart or failover:**
+   - **Behaviour:** the processes survive and drop broken connections (FAIL-02). In-flight transactions roll back, and the outbox redelivers (FAIL-01).
+   - **Actions:** check `audit:verify` and the DLQ afterwards.
+7. **Restore from backup:**
+   - **Procedure:** follow §5. Restore with the **same keys**: `DATA_KEKS` (or the KMS key), `PII_HMAC_KEY`, `TOTP_ENCRYPTION_KEY`, `CREDENTIAL_ENCRYPTION_KEY`.
+   - **Then:** run `audit:verify`. Anchors newer than the backup report `anchored event missing`. This is expected after a restore and must be written down in the incident record.
+8. **Key compromise or scheduled rotation (ADR-014):**
+   - **KEK:** put the new KEK first in `DATA_KEKS`, keeping the old one second → deploy the API and the worker → `npm run keys -- rewrap --tenant <slug>` for every shop → remove the old KEK → deploy.
+   - **One shop's data key:** `npm run keys -- rotate --tenant <slug>`, then `npm run keys -- reencrypt --tenant <slug>`. Message bodies and export snapshots stay under their old key (immutable evidence), which remains readable.
+   - **JWT secret:** rotate. Every session ends at once, and users log in again.
+9. **Leaked integration credential:** revoke it at the provider → `POST /social-accounts/{id}/disconnect` (its vault secrets are revoked) → connect the account again with the new credential → check the audit for its use. No real provider is connected yet.
+10. **Data-subject request:**
+    - **Export:** `POST /customers/{id}/dsr/export`.
+    - **Erase:** `POST /customers/{id}/dsr/erase`.
+    - Both need `customers.manage`, are recorded in `dsr_requests` and are audited. Answer within the legal deadline (to confirm with counsel).
+    - Erasure pseudonymises the customer; financial and audit records stay (SECURITY_AND_PRIVACY §5).
+
+## 10. Before the first production deployment
+This needs explicit founder authorization. **None of this is done**, and all of it is outside the repository.
+- **Hosting** (after legal advice):
+  - managed PostgreSQL with PITR;
+  - Redis;
+  - object storage;
+  - a secret manager and KMS;
+  - a real KMS key provider and a real write-once anchor store (ADR-014, ADR-015).
+- **Wiring:**
+  - the job schedules of §8;
+  - alerts §4 on a real observability backend;
+  - a tenant-provisioning CLI or operator API (§6);
+  - feature flags to switch off one route (runbook 1).
+- **Staging:** run the E2E suite and the load, chaos and restore jobs there.
+- **Sign-offs:**
+  - an external penetration test;
+  - legal sign-off (privacy notice, consent wording, retention periods, cross-border transfer).
+- **Pilot data:**
+  - a carrier sandbox certified for the first carrier (8.7);
+  - real bank statement samples.
+
+## 11. Local development
+- **Setup:** see README.md.
+  - Database: `npm run db:local` (Docker-free PostgreSQL) or `docker compose up -d`.
+  - Other commands: `npm run db:provision-role`, `db:migrate`, `db:seed`, `dev`, `worker`, `ci`.
+  - **Application role (ADR-018 D3, Proposed):** `db:migrate` no longer creates, alters or repairs `lsc_app`; it only checks the role and refuses (`ROLE_POLICY`, exit 3) before it reads the history or plans anything if the role is missing or does not meet the policy: `LOGIN NOSUPERUSER NOBYPASSRLS NOCREATEDB NOCREATEROLE NOREPLICATION NOINHERIT`, a member of no role and no role a member of it. Roles belong to the whole PostgreSQL cluster, so one provisioning serves every database of it.
+    - **Before the first `db:migrate`**, with a **superuser** `DATABASE_ADMIN_URL` and `APP_DB_PASSWORD` set, run `npm run db:provision-role`. It creates the role when it is missing; when the role already meets the policy it changes nothing and needs no password. It connects to the maintenance database `postgres` and takes a lock there, so two provisioning runs do not overlap.
+    - **A role that an older `db:migrate` created** is `INHERIT` and is refused until `npm run db:provision-role -- -- --repair-attributes` restates its attributes (the password is not touched; the second `--` is what makes npm pass the option on through the workspace script). Memberships are never removed by the tool: a role with a membership in either direction is refused even with that option, and an operator has to look at it.
+    - **Rotation:** set `APP_DB_PASSWORD` and run `npm run db:reset-app-password` (applies no migration; only the password, and only of a role that meets the policy), then update `DATABASE_URL` to match and restart the API and the worker. New connections fail between the reset and the restart; there is no overlap of two passwords.
+    - The password is sent to the server as a SCRAM-SHA-256 verifier, not as text, and is built with the `scram_iterations` of the server, which must come from its configuration (not from a setting of one session, role or database) and be at most 100,000, the limit of the `pg` client. A server that logs DDL (`log_statement`) still records the statement with the verifier; that log is outside what this tool controls. `db:migrate:status` prints the state of the role. When the server answers one of its reads with an error that the command can recover from (a missing privilege, say), it says `INSPECTION_FAILED` with the SQLSTATE, prints what it could not read (the history, the files pending, the held files) as `unknown`, adds a `WARNING` line and still exits 0: read the output, not the exit code. An error that is not an error of the server, or a transaction that cannot be recovered, ends the command with its own message.
+  - **Migration name resolution:** the runner sets `search_path = public, pg_temp` for its session. A migration file run by hand (for example with `psql`) does not get this.
+  - **Before migrating:** `npm run db:migrate:status` prints the host, port, database, user and server version it reaches, and the migrations `db:migrate` would apply. It changes nothing and needs only `DATABASE_ADMIN_URL`. `db:migrate` applies **every** pending file and does not ask: seeing a file listed as pending does not approve it, and the status command does not stop anyone from applying it. It does not check that applied files are unchanged.
+- **Path length:** the session folder path is longer than Windows' 260-character limit, so `packages/db/src/embedded.ts` copies the PostgreSQL binaries to a short temp path. Moving the repository to a short path removes this.
+- **Tests:** local vitest is blocked by Windows Application Control on this machine, so the tests run in CI.

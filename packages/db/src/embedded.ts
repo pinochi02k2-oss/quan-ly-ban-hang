@@ -43,6 +43,8 @@ export async function startEmbeddedPostgres(opts: Options): Promise<EmbeddedPost
   await mkdir(opts.dataDir, { recursive: true });
   const adminUrl = (db: string) => `postgres://postgres:${encodeURIComponent(password)}@127.0.0.1:${port}/${db}`;
 
+  if (process.platform !== 'win32' && process.env[BIN_DIR_ENV]) throw new Error(`${BIN_DIR_ENV} is supported on Windows only`);
+
   if (process.platform === 'win32') {
     const binDir = await windowsBinDir();
     return startWithPgCtl(binDir, { ...opts, port, password }, adminUrl);
@@ -61,6 +63,20 @@ export async function startEmbeddedPostgres(opts: Options): Promise<EmbeddedPost
   return { port, adminUrl, createDatabase: (name) => server.createDatabase(name), stop: () => server.stop() };
 }
 
+/**
+ * Names the `bin` directory of the PostgreSQL binaries to use instead of the installed package, so that a run
+ * can use another major version without changing the project dependency. Windows only. Never falls back.
+ */
+const BIN_DIR_ENV = 'LSC_EMBEDDED_PG_BIN_DIR';
+
+async function namedBinDir(dir: string): Promise<string> {
+  const binDir = path.resolve(dir);
+  for (const name of ['initdb.exe', 'pg_ctl.exe', 'postgres.exe']) {
+    if (!(await exists(path.join(binDir, name)))) throw new Error(`${BIN_DIR_ENV}: ${name} not found in ${binDir}`);
+  }
+  return binDir;
+}
+
 // ---------------------------------------------------------------- Windows
 
 /**
@@ -68,6 +84,8 @@ export async function startEmbeddedPostgres(opts: Options): Promise<EmbeddedPost
  * nested checkouts hit easily. In that case the binaries are copied once to a short temp path.
  */
 async function windowsBinDir(): Promise<string> {
+  const named = process.env[BIN_DIR_ENV];
+  if (named) return namedBinDir(named);
   const pkg = '@embedded-postgres/windows-x64';
   const bins = (await import(pkg)) as { initdb: string };
   const nativeDir = path.resolve(path.dirname(bins.initdb), '..');

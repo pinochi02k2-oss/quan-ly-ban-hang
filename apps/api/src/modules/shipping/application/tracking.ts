@@ -1,0 +1,256 @@
+import { Injectable } from '@nestjs/common';
+import type { AuthContext } from '../../../shared/domain/auth-context';
+import { conflict, notFound, invalid } from '../../../shared/application/errors';
+import { containsContactData } from '../../../shared/domain/contact-data';
+import { TransactionRunner } from '../../../shared/application/transaction';
+import { AuditLog } from '../../audit/application/audit-log.port';
+import { SubmissionGate } from '../../exports/application/submission-gate';
+import { Outbox } from '../../outbox/application/outbox.port';
+import { classifyEvent, TERMINAL, type EventOutcome, type ShipmentStatus } from '../domain/tracking';
+import { CarrierAdapters, CarrierResultRepository, ShippingAccountRepository, type RawTrackingEvent } from './ports';
+import { ShipmentRepository, type ShipmentEventRow, type ShipmentExceptionRow, type ShipmentRow } from './shipment-ports';
+
+interface Actor {
+  tenantId: string;
+  userId: string | null;
+}
+
+/** `carrier.item_succeeded` consumer: every successful submission becomes a shipment (CREATED). Idempotent. */
+@Injectable()
+export class CreateShipment {
+  constructor(
+    private readonly tx: TransactionRunner,
+    private readonly results: CarrierResultRepository,
+    private readonly shipments: ShipmentRepository,
+    private readonly audit: AuditLog,
+  ) {}
+
+  execute(actor: Actor, resultId: string): Promise<ShipmentRow | undefined> {
+    return this.tx.inTenant(actor, async (t) => {
+      const r = await this.results.get(t, resultId);
+      if (!r || r.status !== 'SUCCEEDED' || !r.waybill || r.codAccepted === null) return undefined;
+      const existing = await this.shipments.forResult(t, r.id);
+      if (existing) return existing;
+      const id = await this.shipments.insert(t, {
+        tenantId: actor.tenantId,
+        resultId: r.id,
+        versionId: r.versionId,
+        exportItemId: r.exportItemId,
+        orderId: r.orderId,
+        shippingAccountId: r.shippingAccountId,
+        carrierCode: r.carrierCode,
+        waybill: r.waybill,
+        codAmount: r.codAccepted,
+        isSimulated: r.isSimulated,
+      });
+      const s = id ? await this.shipments.get(t, id) : await this.shipments.forResult(t, r.id);
+      if (!s) return undefined;
+      if (id) {
+        await this.audit.record(t, { tenantId: actor.tenantId, actorUserId: actor.userId, action: 'shipment.created', entityType: 'shipment', entityId: id, data: { waybill: r.waybill, carrier: r.carrierCode, codAmount: r.codAccepted } });
+        if (r.exceptionCode === 'CARRIER_COD_MISMATCH')
+          await this.shipments.openException(t, { tenantId: actor.tenantId, shipmentId: id, kind: 'CARRIER_COD_MISMATCH', detail: { codSent: r.codSent, codAccepted: r.codAccepted }, dedupeKey: 'COD_MISMATCH' });
+      }
+      return s;
+    });
+  }
+}
+
+export interface IngestSummary {
+  received: number;
+  duplicates: number;
+  outcomes: Record<EventOutcome, number>;
+  status: ShipmentStatus;
+}
+
+/**
+ * Applies tracking events to a shipment (FR-TRK-1/2, AUTOMATION_WORKFLOWS §4): each carrier event is stored
+ * once (dedupe by carrier event id), events are applied in time order, the status moves only along an
+ * allowed edge, older events are kept as history, and anything that does not fit opens an exception.
+ */
+@Injectable()
+export class IngestTrackingEvents {
+  constructor(
+    private readonly tx: TransactionRunner,
+    private readonly shipments: ShipmentRepository,
+    private readonly adapters: CarrierAdapters,
+    private readonly accounts: ShippingAccountRepository,
+    private readonly audit: AuditLog,
+    private readonly outbox: Outbox,
+  ) {}
+
+  execute(actor: Actor, shipmentId: string, source: ShipmentEventRow['source'], raw: RawTrackingEvent[]): Promise<IngestSummary> {
+    return this.tx.inTenant(actor, async (t) => {
+      const s = await this.shipments.get(t, shipmentId, true);
+      if (!s) throw notFound();
+      const account = s.shippingAccountId ? await this.accounts.get(t, s.shippingAccountId) : undefined;
+      const adapter = account ? this.adapters.for(account) : undefined;
+      if (!adapter) throw conflict('CARRIER_ADAPTER_UNAVAILABLE');
+      const outcomes: Record<EventOutcome, number> = { APPLIED: 0, NO_CHANGE: 0, OUT_OF_ORDER: 0, INVALID_TRANSITION: 0, UNKNOWN_STATUS: 0 };
+      let current = s.status;
+      let lastAt = s.lastEventAt;
+      let duplicates = 0;
+      for (const e of [...raw].sort((a, b) => a.occurredAt.getTime() - b.occurredAt.getTime())) {
+        const normalized = await this.shipments.mapStatus(t, adapter.statusProfile, e.rawStatus);
+        const outcome = classifyEvent(current, lastAt, normalized, e.occurredAt);
+        const stored = await this.shipments.insertEvent(t, { tenantId: actor.tenantId, shipmentId: s.id, source, carrierEventId: e.carrierEventId, carrierStatusRaw: e.rawStatus, normalizedStatus: normalized, occurredAt: e.occurredAt, outcome });
+        if (!stored) {
+          duplicates++;
+          continue;
+        }
+        outcomes[outcome]++;
+        if (outcome === 'APPLIED' && normalized) {
+          await this.shipments.setStatus(t, s.id, normalized, e.occurredAt);
+          await this.audit.record(t, { tenantId: actor.tenantId, actorUserId: actor.userId, action: 'shipment.status_changed', entityType: 'shipment', entityId: s.id, data: { from: current, to: normalized, occurredAt: e.occurredAt.toISOString(), source } });
+          await this.outbox.enqueue(t, actor.tenantId, 'shipment.status_changed', { shipmentId: s.id, from: current, to: normalized });
+          current = normalized;
+          lastAt = e.occurredAt;
+        } else if (outcome === 'NO_CHANGE') {
+          await this.shipments.touch(t, s.id, e.occurredAt);
+          if (!lastAt || e.occurredAt > lastAt) lastAt = e.occurredAt;
+        } else if (outcome === 'INVALID_TRANSITION') {
+          await this.shipments.openException(t, { tenantId: actor.tenantId, shipmentId: s.id, kind: 'INVALID_TRANSITION', detail: { from: current, to: normalized, raw: e.rawStatus, occurredAt: e.occurredAt.toISOString() }, dedupeKey: `INVALID:${current}->${normalized}` });
+        } else if (outcome === 'UNKNOWN_STATUS') {
+          await this.shipments.openException(t, { tenantId: actor.tenantId, shipmentId: s.id, kind: 'UNKNOWN_CARRIER_STATUS', detail: { raw: e.rawStatus, profile: adapter.statusProfile, occurredAt: e.occurredAt.toISOString() }, dedupeKey: `UNKNOWN:${e.rawStatus}` });
+        }
+      }
+      return { received: raw.length, duplicates, outcomes, status: current };
+    });
+  }
+}
+
+/** Polls the carrier for one shipment's tracking (FR-TRK-1: webhook or polling) and ingests what it reports. */
+@Injectable()
+export class RefreshShipment {
+  constructor(
+    private readonly tx: TransactionRunner,
+    private readonly shipments: ShipmentRepository,
+    private readonly accounts: ShippingAccountRepository,
+    private readonly adapters: CarrierAdapters,
+    private readonly ingest: IngestTrackingEvents,
+  ) {}
+
+  async execute(actor: Actor, shipmentId: string): Promise<IngestSummary> {
+    const { shipment, account } = await this.tx.inTenant(actor, async (t) => {
+      const s = await this.shipments.get(t, shipmentId);
+      if (!s) throw notFound();
+      return { shipment: s, account: s.shippingAccountId ? await this.accounts.get(t, s.shippingAccountId) : undefined };
+    });
+    const adapter = account ? this.adapters.for(account) : undefined;
+    if (!account || !adapter) throw conflict('CARRIER_ADAPTER_UNAVAILABLE');
+    const r = await adapter.trackingEvents({ tenantId: actor.tenantId, account }, shipment.waybill);
+    if (r.kind === 'UNAVAILABLE') throw conflict('CARRIER_TRACKING_UNAVAILABLE');
+    return this.ingest.execute(actor, shipment.id, 'POLL', r.events);
+  }
+}
+
+/** Polls every non-terminal shipment of the shop (the scheduled tracking job; AUTOMATION_WORKFLOWS §4). */
+@Injectable()
+export class PollActiveShipments {
+  constructor(
+    private readonly tx: TransactionRunner,
+    private readonly shipments: ShipmentRepository,
+    private readonly refresh: RefreshShipment,
+  ) {}
+
+  async execute(actor: Actor, limit = 200): Promise<{ polled: number; failed: number }> {
+    const active = await this.tx.inTenant(actor, (t) => this.shipments.active(t, limit));
+    let failed = 0;
+    for (const s of active) {
+      try {
+        await this.refresh.execute(actor, s.id);
+      } catch {
+        failed++;
+      }
+    }
+    return { polled: active.length, failed };
+  }
+}
+
+/**
+ * ORDER_APPROVAL §6: an order that already shipped and then changes its money (a payment verified, a
+ * refund) is not re-approved — staff must fix it with the carrier. Opens POST_SUBMISSION_FINANCIAL_CHANGE
+ * when the live final COD differs from what the carrier collects.
+ */
+@Injectable()
+export class CheckPostSubmissionChange {
+  constructor(
+    private readonly tx: TransactionRunner,
+    private readonly shipments: ShipmentRepository,
+    private readonly gate: SubmissionGate,
+    private readonly audit: AuditLog,
+    private readonly outbox: Outbox,
+  ) {}
+
+  execute(actor: Actor, orderId: string): Promise<{ opened: number }> {
+    return this.tx.inTenant(actor, async (t) => {
+      const list = (await this.shipments.forOrder(t, orderId)).filter((s) => s.status !== 'CANCELLED' && s.status !== 'RETURNED');
+      if (list.length === 0) return { opened: 0 };
+      const live = await this.gate.liveFinalCod(t, actor, orderId);
+      let opened = 0;
+      for (const s of list) {
+        if (live === undefined || live === s.codAmount) continue;
+        const detail = { carrierCod: s.codAmount, liveFinalCod: live, shipmentStatus: s.status };
+        if (await this.shipments.openException(t, { tenantId: actor.tenantId, shipmentId: s.id, kind: 'POST_SUBMISSION_FINANCIAL_CHANGE', detail, dedupeKey: `COD:${live}` })) {
+          opened++;
+          await this.audit.record(t, { tenantId: actor.tenantId, actorUserId: actor.userId, action: 'shipment.post_submission_change', entityType: 'shipment', entityId: s.id, data: detail });
+          await this.outbox.enqueue(t, actor.tenantId, 'shipment.exception_opened', { shipmentId: s.id, kind: 'POST_SUBMISSION_FINANCIAL_CHANGE' });
+        }
+      }
+      return { opened };
+    });
+  }
+}
+
+export interface ShipmentView extends ShipmentRow {
+  events: ShipmentEventRow[];
+  exceptions: ShipmentExceptionRow[];
+}
+
+@Injectable()
+export class ReadShipments {
+  constructor(
+    private readonly tx: TransactionRunner,
+    private readonly shipments: ShipmentRepository,
+  ) {}
+
+  list(auth: AuthContext, statuses: ShipmentStatus[] | null): Promise<ShipmentRow[]> {
+    return this.tx.inTenant(auth, (t) => this.shipments.list(t, { statuses, limit: 200 }));
+  }
+
+  one(auth: AuthContext, id: string): Promise<ShipmentView> {
+    return this.tx.inTenant(auth, async (t) => {
+      const s = await this.shipments.get(t, id);
+      if (!s) throw notFound();
+      return { ...s, events: await this.shipments.events(t, id), exceptions: await this.shipments.exceptions(t, { shipmentId: id, limit: 100 }) };
+    });
+  }
+
+  exceptions(auth: AuthContext, status: 'OPEN' | 'RESOLVED' | undefined): Promise<ShipmentExceptionRow[]> {
+    return this.tx.inTenant(auth, (t) => this.shipments.exceptions(t, { status, limit: 200 }));
+  }
+}
+
+@Injectable()
+export class ResolveShipmentException {
+  constructor(
+    private readonly tx: TransactionRunner,
+    private readonly shipments: ShipmentRepository,
+    private readonly audit: AuditLog,
+  ) {}
+
+  execute(auth: AuthContext, id: string, resolution: string): Promise<ShipmentExceptionRow> {
+    if (containsContactData(resolution)) throw invalid('CONTACT_DATA_IN_NOTE');
+    return this.tx.inTenant(auth, async (t) => {
+      const x = await this.shipments.getException(t, id, true);
+      if (!x) throw notFound();
+      if (x.status !== 'OPEN') throw conflict('EXCEPTION_ALREADY_RESOLVED');
+      await this.shipments.resolveException(t, id, auth.userId, resolution);
+      await this.audit.record(t, { tenantId: auth.tenantId, actorUserId: auth.userId, action: 'shipment.exception_resolved', entityType: 'shipment_exception', entityId: id, data: { kind: x.kind, resolution } });
+      const after = await this.shipments.getException(t, id);
+      if (!after) throw notFound();
+      return after;
+    });
+  }
+}
+
+export const isTerminal = (s: ShipmentStatus): boolean => TERMINAL.includes(s);

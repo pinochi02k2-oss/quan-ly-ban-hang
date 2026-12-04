@@ -1,0 +1,1 @@
+k1a exit=0 |  Tests 1 passed (1) | log sha256 24ade8dc5b5a79acc3f657e5e49e9063ba6a7f5a743ad9ef9ad88512e3733581

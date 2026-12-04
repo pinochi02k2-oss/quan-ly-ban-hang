@@ -14,18 +14,38 @@
     "typecheck": "npm run typecheck --workspaces --if-present",
     "test": "npm run test --workspaces --if-present",
     "build": "npm run build --workspaces --if-present",
-    "ci": "npm run lint && npm run typecheck && npm run test",
+    "ci": "npm run lint && npm run arch && npm run typecheck && npm run openapi:check && npm run test",
     "db:local": "npm run local-postgres -w @lsc/db",
     "db:migrate": "npm run migrate -w @lsc/db",
+    "db:migrate:status": "npm run migrate-status -w @lsc/db",
+    "db:provision-role": "npm run provision-role -w @lsc/db",
+    "db:reset-app-password": "npm run reset-app-password -w @lsc/db",
     "db:seed": "npm run seed -w @lsc/api",
     "dev": "npm run dev -w @lsc/api",
     "worker": "npm run worker -w @lsc/api",
-    "audit:verify": "npm run audit:verify -w @lsc/api --"
+    "audit:verify": "npm run audit:verify -w @lsc/api --",
+    "audit:anchor": "npm run audit:anchor -w @lsc/api --",
+    "keys": "npm run keys -w @lsc/api --",
+    "queue:replay": "npm run queue:replay -w @lsc/api --",
+    "arch": "depcruise apps/api/src --config .dependency-cruiser.cjs",
+    "openapi": "npm run openapi -w @lsc/api --",
+    "openapi:check": "npm run openapi -w @lsc/api -- --check",
+    "db:verify-migrations": "npm run verify-migrations -w @lsc/db",
+    "e2e:disposable": "npm run e2e-disposable -w @lsc/db --",
+    "db:load-admin-units": "npm run load-admin-units -w @lsc/db"
   },
   "devDependencies": {
     "@types/node": "^24.19.4",
+    "dependency-cruiser": "^18.9.0",
     "eslint": "^10.15.0",
     "typescript": "~5.9",
     "typescript-eslint": "^8.74.0"
+  },
+  "allowScripts": {
+    "@embedded-postgres/windows-x64@19.0.0-beta.20": true,
+    "protobufjs@7.6.6": true,
+    "@scarf/scarf": false,
+    "@swc/core": false,
+    "msgpackr-extract": false
   }
 }

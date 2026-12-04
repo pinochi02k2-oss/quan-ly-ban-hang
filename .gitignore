@@ -7,3 +7,10 @@ coverage/
 !.env.example
 .seed-credentials.local.json
 *.log
+.next/
+playwright-report/
+test-results/
+*.tsbuildinfo
+reports/
+.stryker-tmp/
+apps/api/load-results.json

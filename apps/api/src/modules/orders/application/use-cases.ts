@@ -1,0 +1,301 @@
+import { Injectable } from '@nestjs/common';
+import type { Money } from '../../../shared/domain/money';
+import type { AuthContext } from '../../../shared/domain/auth-context';
+import { conflict, invalid, notFound } from '../../../shared/application/errors';
+import { TransactionRunner, type Tx } from '../../../shared/application/transaction';
+import { AuditLog } from '../../audit/application/audit-log.port';
+import { Outbox } from '../../outbox/application/outbox.port';
+import { CustomerRepository } from '../../customers/application/ports';
+import { OrderService, versionConflict, type NewItemInput, type OrderSummaryView, type OrderView } from './order-service';
+import { OrderRepository, type OrderSource, type OrderStatus } from './ports';
+
+/** Every order mutation: audit record + outbox event in the same transaction, then the fresh view. */
+async function finish(
+  tx: Tx,
+  auth: AuthContext,
+  deps: { audit: AuditLog; outbox: Outbox; service: OrderService },
+  orderId: string,
+  action: string,
+  topic: string,
+  data: Record<string, unknown>,
+): Promise<OrderView> {
+  // Computing the view also runs the financial calculator, which rejects inconsistent money
+  // (e.g. an order discount above the subtotal) and so rolls the whole change back.
+  await deps.service.refresh(tx, auth, orderId);
+  const view = await deps.service.view(tx, auth, orderId);
+  if (!view) throw notFound();
+  await deps.audit.record(tx, { tenantId: auth.tenantId, actorUserId: auth.userId, action, entityType: 'order', entityId: orderId, data });
+  await deps.outbox.enqueue(tx, auth.tenantId, topic, { orderId, version: view.version });
+  return view;
+}
+
+export interface CreateOrderInput {
+  customerId: string;
+  /** undefined → the customer's default address (if any); null → no address yet. */
+  addressId: string | null | undefined;
+  source: OrderSource;
+  sourceRef: string | null;
+  items: NewItemInput[];
+  shippingFee: Money;
+  orderDiscount: Money;
+  notes: string | null;
+}
+
+@Injectable()
+export class CreateOrder {
+  constructor(
+    private readonly tx: TransactionRunner,
+    private readonly orders: OrderRepository,
+    private readonly customers: CustomerRepository,
+    private readonly service: OrderService,
+    private readonly audit: AuditLog,
+    private readonly outbox: Outbox,
+  ) {}
+
+  /** Idempotent per (source, sourceRef): a repeat returns the existing order with `created: false`. */
+  execute(auth: AuthContext, p: CreateOrderInput): Promise<{ order: OrderView; created: boolean }> {
+    return this.tx.inTenant(auth, async (t) => {
+      const existing = p.sourceRef ? await this.orders.findBySource(t, p.source, p.sourceRef) : undefined;
+      const replay = async (id: string) => {
+        const order = await this.service.view(t, auth, id);
+        if (!order) throw notFound();
+        return { order, created: false };
+      };
+      if (existing) return replay(existing.id);
+
+      if (!(await this.customers.getCustomer(t, p.customerId))) throw invalid('UNKNOWN_CUSTOMER', { customerId: p.customerId });
+      const addressId = p.addressId === undefined ? await this.service.defaultAddressId(t, p.customerId) : p.addressId;
+      const shipAddress = addressId ? await this.service.snapshotAddress(t, auth, p.customerId, addressId) : null;
+      const id = await this.orders.insertOrder(t, {
+        tenantId: auth.tenantId,
+        customerId: p.customerId,
+        livestreamId: null,
+        source: p.source,
+        sourceRef: p.sourceRef,
+        shipAddress,
+        shippingFee: p.shippingFee,
+        orderDiscount: p.orderDiscount,
+        notes: p.notes,
+        createdBy: auth.userId,
+      });
+      if (!id) {
+        // Lost a race with a concurrent create for the same source: return the winner.
+        const winner = p.sourceRef ? await this.orders.findBySource(t, p.source, p.sourceRef) : undefined;
+        if (!winner) throw new Error('order insert skipped without a conflicting order');
+        return replay(winner.id);
+      }
+      const statuses: string[] = [];
+      for (const item of p.items) statuses.push((await this.service.addItem(t, auth, id, item)).status);
+      const order = await finish(t, auth, { audit: this.audit, outbox: this.outbox, service: this.service }, id, 'order.created', 'order.created', {
+        source: p.source,
+        sourceRef: p.sourceRef,
+        items: statuses.length,
+        waitlisted: statuses.filter((s) => s === 'WAITLISTED').length,
+        hasAddress: shipAddress !== null,
+      });
+      return { order, created: true };
+    });
+  }
+}
+
+@Injectable()
+export class ListOrders {
+  constructor(
+    private readonly tx: TransactionRunner,
+    private readonly orders: OrderRepository,
+    private readonly service: OrderService,
+  ) {}
+
+  execute(auth: AuthContext, p: { status?: OrderStatus; customerId?: string; limit: number }): Promise<OrderSummaryView[]> {
+    return this.tx.inTenant(auth, async (t) => this.service.summaries(t, await this.orders.listOrders(t, p)));
+  }
+}
+
+@Injectable()
+export class GetOrder {
+  constructor(
+    private readonly tx: TransactionRunner,
+    private readonly service: OrderService,
+  ) {}
+
+  async execute(auth: AuthContext, id: string): Promise<OrderView> {
+    const o = await this.tx.inTenant(auth, (t) => this.service.view(t, auth, id));
+    if (!o) throw notFound();
+    return o;
+  }
+}
+
+@Injectable()
+export class UpdateOrder {
+  constructor(
+    private readonly tx: TransactionRunner,
+    private readonly orders: OrderRepository,
+    private readonly service: OrderService,
+    private readonly audit: AuditLog,
+    private readonly outbox: Outbox,
+  ) {}
+
+  execute(auth: AuthContext, id: string, expectedVersion: number, patch: { addressId?: string; shippingFee?: Money; orderDiscount?: Money; notes?: string | null }): Promise<OrderView> {
+    return this.tx.inTenant(auth, async (t) => {
+      const o = await this.service.lockForChange(t, id, expectedVersion);
+      if (!o) throw notFound();
+      const shipAddress = patch.addressId ? await this.service.snapshotAddress(t, auth, o.customerId, patch.addressId) : undefined;
+      const ok = await this.orders.updateOrder(t, id, expectedVersion, { shipAddress, shippingFee: patch.shippingFee, orderDiscount: patch.orderDiscount, notes: patch.notes });
+      if (!ok) throw versionConflict();
+      return finish(t, auth, { audit: this.audit, outbox: this.outbox, service: this.service }, id, 'order.updated', 'order.changed', {
+        fields: Object.keys(patch),
+        ...(patch.shippingFee ? { shippingFee: { before: o.shippingFee.toString(), after: patch.shippingFee.toString() } } : {}),
+        ...(patch.orderDiscount ? { orderDiscount: { before: o.orderDiscount.toString(), after: patch.orderDiscount.toString() } } : {}),
+      });
+    });
+  }
+}
+
+@Injectable()
+export class AddOrderItem {
+  constructor(
+    private readonly tx: TransactionRunner,
+    private readonly service: OrderService,
+    private readonly audit: AuditLog,
+    private readonly outbox: Outbox,
+  ) {}
+
+  execute(auth: AuthContext, orderId: string, expectedVersion: number, item: NewItemInput): Promise<OrderView> {
+    return this.tx.inTenant(auth, async (t) => {
+      const o = await this.service.lockForChange(t, orderId, expectedVersion);
+      if (!o) throw notFound();
+      const added = await this.service.addItem(t, auth, orderId, item);
+      await this.service.bumpVersion(t, o);
+      return finish(t, auth, { audit: this.audit, outbox: this.outbox, service: this.service }, orderId, 'order.item_added', 'order.changed', { itemId: added.id, variantId: item.variantId, quantity: item.quantity, status: added.status });
+    });
+  }
+}
+
+@Injectable()
+export class UpdateOrderItem {
+  constructor(
+    private readonly tx: TransactionRunner,
+    private readonly orders: OrderRepository,
+    private readonly service: OrderService,
+    private readonly audit: AuditLog,
+    private readonly outbox: Outbox,
+  ) {}
+
+  /** `expectedVersion` is the version of the order the item belongs to. */
+  execute(auth: AuthContext, itemId: string, expectedVersion: number, patch: { quantity?: number; lineDiscount?: Money }): Promise<OrderView> {
+    return this.tx.inTenant(auth, async (t) => {
+      const item = await this.orders.getItem(t, itemId);
+      if (!item) throw notFound();
+      const o = await this.service.lockForChange(t, item.orderId, expectedVersion);
+      if (!o) throw notFound();
+      if (item.status === 'REMOVED') throw conflict('ITEM_REMOVED');
+      const quantity = patch.quantity ?? item.quantity;
+      const lineDiscount = patch.lineDiscount ?? item.lineDiscount;
+      if (lineDiscount.compare(item.unitPrice.times(quantity)) > 0) throw invalid('LINE_DISCOUNT_TOO_LARGE', { itemId });
+      const status = quantity === item.quantity ? item.status : await this.service.changeQuantity(t, auth, item, quantity);
+      if (patch.lineDiscount) await this.orders.updateItem(t, itemId, { lineDiscount });
+      await this.service.bumpVersion(t, o);
+      return finish(t, auth, { audit: this.audit, outbox: this.outbox, service: this.service }, o.id, 'order.item_updated', 'order.changed', {
+        itemId,
+        ...(patch.quantity !== undefined ? { quantity: { before: item.quantity, after: quantity } } : {}),
+        ...(patch.lineDiscount ? { lineDiscount: { before: item.lineDiscount.toString(), after: lineDiscount.toString() } } : {}),
+        status,
+      });
+    });
+  }
+}
+
+@Injectable()
+export class RemoveOrderItem {
+  constructor(
+    private readonly tx: TransactionRunner,
+    private readonly orders: OrderRepository,
+    private readonly service: OrderService,
+    private readonly audit: AuditLog,
+    private readonly outbox: Outbox,
+  ) {}
+
+  execute(auth: AuthContext, itemId: string, expectedVersion: number): Promise<OrderView> {
+    return this.tx.inTenant(auth, async (t) => {
+      const item = await this.orders.getItem(t, itemId);
+      if (!item) throw notFound();
+      const o = await this.service.lockForChange(t, item.orderId, expectedVersion);
+      if (!o) throw notFound();
+      if (item.status === 'REMOVED') throw conflict('ITEM_REMOVED');
+      await this.service.release(t, item);
+      await this.orders.updateItem(t, itemId, { status: 'REMOVED' });
+      await this.service.bumpVersion(t, o);
+      return finish(t, auth, { audit: this.audit, outbox: this.outbox, service: this.service }, o.id, 'order.item_removed', 'order.changed', { itemId, sku: item.sku, quantity: item.quantity });
+    });
+  }
+}
+
+@Injectable()
+export class ConfirmOrder {
+  constructor(
+    private readonly tx: TransactionRunner,
+    private readonly orders: OrderRepository,
+    private readonly service: OrderService,
+    private readonly audit: AuditLog,
+    private readonly outbox: Outbox,
+  ) {}
+
+  /** DRAFT → CONFIRMED, only with an address, at least one item, and nothing waitlisted. */
+  execute(auth: AuthContext, id: string, expectedVersion: number): Promise<OrderView> {
+    return this.tx.inTenant(auth, async (t) => {
+      const o = await this.service.lockForChange(t, id, expectedVersion);
+      if (!o) throw notFound();
+      if (o.status !== 'DRAFT') throw conflict('ORDER_NOT_DRAFT', { status: o.status });
+      const reasons = this.service.warnings(o, await this.orders.itemsFor(t, [id]));
+      if (reasons.length > 0) throw conflict('ORDER_NOT_CONFIRMABLE', { reasons });
+      if (!(await this.orders.updateOrder(t, id, expectedVersion, { status: 'CONFIRMED' }))) throw versionConflict();
+      return finish(t, auth, { audit: this.audit, outbox: this.outbox, service: this.service }, id, 'order.confirmed', 'order.confirmed', {});
+    });
+  }
+}
+
+@Injectable()
+export class CancelOrder {
+  constructor(
+    private readonly tx: TransactionRunner,
+    private readonly orders: OrderRepository,
+    private readonly service: OrderService,
+    private readonly audit: AuditLog,
+    private readonly outbox: Outbox,
+  ) {}
+
+  /** Cancels and returns every reserved unit to stock. Refused while the order holds money (FR-ORD-4). */
+  execute(auth: AuthContext, id: string, expectedVersion: number, reason: string): Promise<OrderView> {
+    return this.tx.inTenant(auth, async (t) => {
+      const o = await this.service.lockForChange(t, id, expectedVersion);
+      if (!o) throw notFound();
+      const items = await this.orders.itemsFor(t, [id]);
+      // FR-ORD-4: money received (or waiting for verification) must be refunded or rejected first.
+      const money = this.service.summarize(o, items, await this.orders.ledgerFor(t, [id]), await this.service.financialPolicy(t));
+      if (money.netVerifiedPaid.isPositive() || money.pendingAmount.isPositive() || money.paymentStatus === 'REFUND_PENDING') {
+        throw conflict('ORDER_HAS_PAYMENTS', { netVerifiedPaid: money.netVerifiedPaid.toString(), pendingAmount: money.pendingAmount.toString() });
+      }
+      for (const item of items.filter((i) => i.status === 'ACTIVE')) await this.service.release(t, item);
+      if (!(await this.orders.updateOrder(t, id, expectedVersion, { status: 'CANCELLED', cancelReason: reason }))) throw versionConflict();
+      return finish(t, auth, { audit: this.audit, outbox: this.outbox, service: this.service }, id, 'order.cancelled', 'order.cancelled', { reason, releasedItems: items.filter((i) => i.status === 'ACTIVE').length });
+    });
+  }
+}
+
+/** Outbox consumer for `policy.activated`: recompute the payment summaries of open orders under the new policy. */
+@Injectable()
+export class RefreshOrderSummaries {
+  constructor(
+    private readonly tx: TransactionRunner,
+    private readonly orders: OrderRepository,
+    private readonly service: OrderService,
+  ) {}
+
+  execute(tenantId: string): Promise<number> {
+    return this.tx.inTenant({ tenantId, userId: null }, async (t) => {
+      const ids = await this.orders.openOrderIds(t);
+      for (const id of ids) await this.service.refresh(t, { tenantId }, id);
+      return ids.length;
+    });
+  }
+}

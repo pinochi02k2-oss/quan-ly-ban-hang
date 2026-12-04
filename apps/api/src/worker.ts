@@ -1,30 +1,185 @@
 import 'reflect-metadata';
+import { startTracing } from './shared/infrastructure/observability/tracing';
+startTracing('lsc-worker');
+
+import type { INestApplicationContext } from '@nestjs/common';
 import { NestFactory } from '@nestjs/core';
+import { z } from 'zod';
+import type { Worker } from 'bullmq';
+import { Logger } from 'nestjs-pino';
 import { AppModule } from './app.module';
 import { loadConfig } from './config';
-import { Db } from './db/db.service';
-import { OutboxRelay, type OutboxHandler } from './outbox/relay';
+import { BullmqDispatcher, QUEUES, redisConnection, startEventWorker, type QueueSettings } from './modules/outbox/infrastructure/bullmq';
+import { InlineDispatcher, OutboxRelay, type OutboxHandlers } from './modules/outbox/infrastructure/outbox-relay';
+import { ProcessWebhookEvent } from './modules/live/application/use-cases';
+import { ConsolidateLivestream } from './modules/live/application/consolidation';
+import { ApplyAiReview } from './modules/live/application/apply-ai-review';
+import { RefreshOrderSummaries } from './modules/orders/application/use-cases';
+import { CreateBatchForRun, MarkStaleVersions } from './modules/exports/application/versions';
+import { GenerateExportFiles } from './modules/exports/application/files';
+import { OpenApprovalRequest } from './modules/exports/application/approvals';
+import { NotifyApprovalEvent, NotifyFollowUpHandedToStaff } from './modules/notifications/application/notifications';
+import { RecordShipmentOutcome } from './modules/risk/application/risk';
+import { RunFollowUps, StopFollowUps } from './modules/shipping/application/followup';
+import { RunRetention } from './modules/privacy/application/privacy';
+import { AnchorAuditHead } from './modules/audit/application/use-cases/audit-queries';
+import { ProcessDispatchItem } from './modules/shipping/application/dispatch';
+import { CheckPostSubmissionChange, CreateShipment, PollActiveShipments } from './modules/shipping/application/tracking';
+import { TransactionRunner } from './shared/application/transaction';
 
-/** Phase 0 handlers are no-ops; real consumers (Excel generation, carrier dispatch) arrive later. */
-const handlers: Record<string, OutboxHandler> = {
-  'membership.roles_changed': async () => {},
-};
+/** Outbox consumers. Most are still no-ops; real consumers (Excel, carrier submission, …) arrive in later phases. */
+function buildHandlers(app: INestApplicationContext): OutboxHandlers {
+  const webhookEvent = z.object({ webhookEventId: z.uuid() });
+  const livestreamEvent = z.object({ livestreamId: z.uuid() });
+  const orderEvent = z.object({ orderId: z.uuid() });
+  const runEvent = z.object({ runId: z.uuid(), livestreamId: z.uuid() });
+  const versionEvent = z.object({ versionId: z.uuid() });
+  const decisionEvent = z.object({ decisionId: z.uuid(), versionId: z.uuid() });
+  // 7.8: in-app notifications; Phase 8 adds carrier submission to approval.granted.
+  const notifyDecision = (topic: 'approval.granted' | 'approval.rejected' | 'approval.invalidated') => async (event: { id: string; tenantId: string; payload: unknown }) => {
+    await app.get(NotifyApprovalEvent).execute(event.tenantId, { topic, id: event.id, payload: decisionEvent.parse(event.payload) });
+  };
+  // 7.4: any order or ledger change re-checks the export version of the order's livestream (ORD-02).
+  const recheck = (cause: string) => async (event: { tenantId: string; payload: unknown }) => {
+    const actor = { tenantId: event.tenantId, userId: null };
+    const { orderId } = orderEvent.parse(event.payload);
+    await app.get(MarkStaleVersions).execute(actor, { orderId }, cause);
+    // 8.4: an order that already shipped and changed its money needs a person (POST_SUBMISSION_FINANCIAL_CHANGE).
+    await app.get(CheckPostSubmissionChange).execute(actor, orderId);
+  };
+  return {
+    'membership.roles_changed': () => Promise.resolve(),
+    // Phase 7 consumers: invalidate affected export versions (ORDER_APPROVAL_WORKFLOW), refresh projections.
+    'order.created': recheck('order created'),
+    'order.changed': recheck('order changed'),
+    'order.confirmed': recheck('order confirmed'),
+    'order.cancelled': recheck('order cancelled'),
+    // Phase 7: a ledger change marks affected export/approval versions stale (COD-12).
+    'payment.recorded': recheck('payment recorded'),
+    'payment.verified': recheck('payment verified'),
+    'payment.rejected': recheck('payment rejected'),
+    'payment.refund_recorded': recheck('refund recorded'),
+    // Step 6.4: stored webhook events become comments, then orders or review items (idempotent).
+    'webhook.received': async (event) => {
+      await app.get(ProcessWebhookEvent).execute(event.tenantId, webhookEvent.parse(event.payload).webhookEventId);
+    },
+    // Step 6.9: open orders' payment summaries follow the newly approved policy.
+    'policy.activated': async (event) => {
+      await app.get(RefreshOrderSummaries).execute(event.tenantId);
+      await app.get(MarkStaleVersions).execute({ tenantId: event.tenantId, userId: null }, { all: true }, 'policy activated');
+    },
+    // 7.1: consolidation of the livestream's orders (FR-LIVE-3); idempotent per livestream.
+    'livestream.ended': async (event) => {
+      await app.get(ConsolidateLivestream).execute({ tenantId: event.tenantId, userId: null }, livestreamEvent.parse(event.payload).livestreamId, 'LIVESTREAM_ENDED');
+    },
+    // 7.4: one export batch per consolidation run, with v1.
+    'consolidation.completed': async (event) => {
+      await app.get(CreateBatchForRun).execute({ tenantId: event.tenantId, userId: null }, runEvent.parse(event.payload));
+    },
+    // 7.5: File A and File B of each new version (idempotent; a version no longer live is skipped).
+    'export.version_generated': async (event) => {
+      await app.get(GenerateExportFiles).execute({ tenantId: event.tenantId, userId: null }, versionEvent.parse(event.payload).versionId);
+    },
+    // 7.6: a version with its files waits for a manager's decision.
+    'export.files_generated': async (event) => {
+      await app.get(OpenApprovalRequest).execute({ tenantId: event.tenantId, userId: null }, versionEvent.parse(event.payload).versionId);
+    },
+    // 7.8: approvers are notified in-app. Phase 8: approval.granted also queues carrier submission of approved items only.
+    'approval.requested': async (event) => {
+      await app.get(NotifyApprovalEvent).execute(event.tenantId, { topic: 'approval.requested', id: event.id, payload: versionEvent.parse(event.payload) });
+    },
+    'approval.granted': notifyDecision('approval.granted'),
+    'approval.rejected': notifyDecision('approval.rejected'),
+    'approval.invalidated': notifyDecision('approval.invalidated'),
+    // 8.2: carrier submission outcomes. Consumers (tracking, notifications, COD alerts) arrive in 8.3–8.4.
+    // 8.4: every successful submission becomes a shipment (a COD mismatch opens an exception there).
+    'carrier.item_succeeded': async (event) => {
+      await app.get(CreateShipment).execute({ tenantId: event.tenantId, userId: null }, z.object({ resultId: z.uuid() }).parse(event.payload).resultId);
+    },
+    'carrier.item_failed': () => Promise.resolve(),
+    'carrier.cod_mismatch': () => Promise.resolve(),
+    // 8.3: one job per dispatched item; unsettled outcomes throw and are retried by the outbox with backoff.
+    'carrier.submit_item': async (event) => {
+      await app.get(ProcessDispatchItem).execute(event.tenantId, z.object({ dispatchItemId: z.uuid() }).parse(event.payload).dispatchItemId);
+    },
+    'shipping.dispatch_completed': () => Promise.resolve(),
+    // 9.4: delivery outcomes become explainable customer risk events (idempotent per shipment and kind).
+    // 9.5: a final status stops every open follow-up of the shipment at once.
+    'shipment.status_changed': async (event) => {
+      const p = z.object({ shipmentId: z.uuid(), to: z.string() }).parse(event.payload);
+      await app.get(StopFollowUps).execute(event.tenantId, p);
+      await app.get(RecordShipmentOutcome).execute(event.tenantId, p);
+    },
+    // 9.5: scheduled per shop like tracking.poll: start follow-ups for stalled shipments and run the due ones.
+    'followup.tick': async (event) => {
+      await app.get(RunFollowUps).execute({ tenantId: event.tenantId });
+    },
+    'followup.handed_to_staff': async (event) => {
+      const payload = z
+        .object({ followupId: z.uuid(), shipmentId: z.uuid(), waybill: z.string(), carrierCode: z.string(), reason: z.enum(['NO_CHANNEL', 'LEVELS_EXHAUSTED']), level: z.number().int() })
+        .parse(event.payload);
+      await app.get(NotifyFollowUpHandedToStaff).execute(event.tenantId, { id: event.id, payload });
+    },
+    // 10.5: scheduled daily per shop: redact raw personal text past its retention period.
+    'privacy.retention': async (event) => {
+      await app.get(RunRetention).execute({ tenantId: event.tenantId });
+    },
+    // 10.7: scheduled per shop (hourly is the proposed setting): copy the audit head to the write-once store (ADR-015).
+    'audit.anchor': async (event) => {
+      await app.get(AnchorAuditHead).execute({ tenantId: event.tenantId });
+    },
+    // 9.3: no consumer yet (dashboards count sent messages from the table).
+    'message.sent': () => Promise.resolve(),
+    // 9.2: the module owning the subject applies an accepted AI proposal through its own use case.
+    'ai.review_decided': async (event) => {
+      const e = z
+        .object({ reviewId: z.uuid(), task: z.string(), subjectType: z.string(), subjectId: z.uuid(), decision: z.enum(['ACCEPTED', 'REJECTED']), decidedBy: z.uuid() })
+        .parse(event.payload);
+      await app.get(ApplyAiReview).execute(event.tenantId, e);
+    },
+    'shipment.exception_opened': () => Promise.resolve(),
+    // Scheduled per shop (every 30 min, AUTOMATION_WORKFLOWS §4): poll every active shipment.
+    'tracking.poll': async (event) => {
+      await app.get(PollActiveShipments).execute({ tenantId: event.tenantId, userId: null });
+    },
+    'export.version_stale': () => Promise.resolve(),
+  };
+}
 
 async function main() {
-  const app = await NestFactory.createApplicationContext(AppModule.register(loadConfig()));
+  const config = loadConfig();
+  const app = await NestFactory.createApplicationContext(AppModule.register(config), { bufferLogs: true });
+  app.useLogger(app.get(Logger));
   app.enableShutdownHooks();
-  const relay = new OutboxRelay(app.get(Db), handlers);
+  const log = app.get(Logger);
+  const tx = app.get(TransactionRunner);
+  const handlers = buildHandlers(app);
+
+  const workers: Worker[] = [];
+  let dispatcher: BullmqDispatcher | InlineDispatcher;
+  if (config.REDIS_URL) {
+    const settings: QueueSettings = { connection: redisConnection(config.REDIS_URL) };
+    dispatcher = new BullmqDispatcher(settings);
+    for (const q of QUEUES) workers.push(startEventWorker(q, tx, handlers, settings));
+    log.log(`Outbox relay + ${workers.length} BullMQ workers started`);
+  } else {
+    dispatcher = new InlineDispatcher(tx, handlers);
+    log.warn('REDIS_URL not set: running outbox handlers inline (development only)');
+  }
+  const relay = new OutboxRelay(tx, dispatcher);
+
   let stopping = false;
   process.on('SIGINT', () => (stopping = true));
   process.on('SIGTERM', () => (stopping = true));
-  console.log('Outbox relay started.');
   while (!stopping) {
-    const r = await relay.runOnce().catch((err) => {
-      console.error('relay error', err);
-      return { claimed: 0, completed: 0, failed: 0 };
+    const r = await relay.runOnce().catch((err: unknown) => {
+      log.error({ err }, 'outbox relay error');
+      return { claimed: 0, dispatched: 0, failed: 0 };
     });
     if (r.claimed === 0) await new Promise((res) => setTimeout(res, 1000));
   }
+  await Promise.all(workers.map((w) => w.close()));
+  if (dispatcher instanceof BullmqDispatcher) await dispatcher.close();
   await app.close();
 }
 

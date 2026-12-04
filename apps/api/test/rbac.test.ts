@@ -1,6 +1,6 @@
 import type pg from 'pg';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
-import { PERMISSIONS } from '../src/auth/permissions';
+import { PERMISSIONS } from '../src/shared/domain/permissions';
 import { adminPool, bearer, createHarness, login, type Harness } from './support/harness';
 import { createWorld, type World } from './support/world';
 
@@ -32,10 +32,10 @@ describe('RBAC and member role management', () => {
   it('every tenant gets the full set of system roles on provisioning', async () => {
     const res = await h.http().get('/roles').set(bearer(owner));
     expect(res.body.items.map((r: { code: string }) => r.code)).toEqual(
-      ['accountant', 'auditor', 'live_operator', 'ops_manager', 'order_staff', 'tenant_admin', 'tenant_owner', 'warehouse'],
+      ['auditor', 'customer_service', 'finance_reviewer', 'live_host_assistant', 'order_staff', 'shop_admin', 'shop_manager', 'shop_owner'],
     );
-    const opsManager = res.body.items.find((r: { code: string }) => r.code === 'ops_manager');
-    expect(opsManager.permissions).toContain('batches.approve');
+    const shopManager = res.body.items.find((r: { code: string }) => r.code === 'shop_manager');
+    expect(shopManager.permissions).toContain('batches.approve');
     const staff = res.body.items.find((r: { code: string }) => r.code === 'order_staff');
     expect(staff.permissions).not.toContain('batches.approve');
     expect(staff.permissions).not.toContain('payments.verify');
@@ -46,28 +46,28 @@ describe('RBAC and member role management', () => {
     expect(res.status).toBe(200);
     expect(res.body.roles).toEqual(['auditor', 'order_staff']);
     const audit = await admin.query(
-      "SELECT actor_user_id, data FROM audit_events WHERE tenant_id = $1 AND action = 'membership.roles_changed' AND entity_id = $2",
+      "SELECT actor_user_id, data FROM audit_logs WHERE tenant_id = $1 AND action = 'membership.roles_changed' AND entity_id = $2",
       [world.a.id, world.a.staff.membershipId],
     );
     expect(audit.rows.at(-1)).toMatchObject({ actor_user_id: world.a.owner.id, data: { before: ['order_staff'], after: ['auditor', 'order_staff'] } });
-    const ob = await admin.query("SELECT 1 FROM outbox WHERE tenant_id = $1 AND topic = 'membership.roles_changed'", [world.a.id]);
+    const ob = await admin.query("SELECT 1 FROM outbox_events WHERE tenant_id = $1 AND topic = 'membership.roles_changed'", [world.a.id]);
     expect(ob.rowCount).toBeGreaterThan(0);
   });
 
   it('staff without members.manage cannot change roles', async () => {
     const staff = (await login(h, world.a.staff, world.a.slug)).accessToken;
-    const res = await setRoles(staff, world.a.staff.membershipId, ['tenant_owner']);
+    const res = await setRoles(staff, world.a.staff.membershipId, ['shop_owner']);
     expect(res.status).toBe(403);
   });
 
   it('a tenant admin cannot grant the owner role', async () => {
     const tenantAdmin = (await login(h, world.a.admin, world.a.slug)).accessToken;
-    expect((await setRoles(tenantAdmin, world.a.staff.membershipId, ['tenant_owner'])).status).toBe(403);
+    expect((await setRoles(tenantAdmin, world.a.staff.membershipId, ['shop_owner'])).status).toBe(403);
     expect((await setRoles(tenantAdmin, world.a.staff.membershipId, ['order_staff'])).status).toBe(200);
   });
 
   it('the last owner cannot be removed', async () => {
-    const res = await setRoles(owner, world.a.owner.membershipId, ['tenant_admin']);
+    const res = await setRoles(owner, world.a.owner.membershipId, ['shop_admin']);
     expect(res.status).toBe(409);
     const me = await h.http().get('/me').set(bearer(owner));
     expect(me.body.permissions).toContain('batches.approve');
@@ -80,10 +80,10 @@ describe('RBAC and member role management', () => {
   });
 
   it('audit log is readable and verifiable through the API', async () => {
-    const list = await h.http().get('/audit-events?limit=5').set(bearer(owner));
+    const list = await h.http().get('/audit-logs?limit=5').set(bearer(owner));
     expect(list.status).toBe(200);
     expect(list.body.items.length).toBeGreaterThan(0);
-    const v = await h.http().get('/audit-events/verify').set(bearer(owner));
+    const v = await h.http().get('/audit-logs/verify').set(bearer(owner));
     expect(v.body).toMatchObject({ ok: true, firstBadSeq: null });
   });
 });

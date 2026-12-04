@@ -1,0 +1,208 @@
+# Automation Workflows
+
+Version 1.0 · 2026-11-27 · Directive §6, §9–§13 · Every workflow is deterministic and auditable. Configurable thresholds live in `automation_policies` (versioned). **Hard rules (marked 🔒) are not configurable.**
+
+## 1. Comment → order
+```
+comment.received
+ └─ dedupe on (platform, platform_comment_id) ─ duplicate? → mark DUPLICATE, stop
+ └─ edited? → record edit; if already linked to an order item → re-parse → change? → flag the order for review (never auto-modify a confirmed order)
+ └─ order key = platform_created_at (fallback: received_at, flagged ARRIVAL)
+ └─ RuleParser (codes, variants, qty, phone) ─ confident? ──yes──► create/extend draft order (idempotent on comment id)
+                                              └─no──► AI extraction (if enabled)
+                                                        ├─ confidence ≥ t_high → draft order (marked ai_assisted)
+                                                        ├─ t_low ≤ c < t_high → review queue
+                                                        └─ < t_low / schema invalid → review queue (or IGNORED if no purchase intent)
+ └─ stock reservation in comment order; overflow → waitlist
+```
+- **🔒 One comment never creates more than one order item.** Enforced by a unique key on `order_items.source_comment_id`.
+- **Implemented (6.4, RULES-1):**
+  - **Parser:** `modules/live/domain/comment-parser.ts`, pure and deterministic. A comment naming several codes, a cancel word, an unknown code next to a purchase word, a quantity above 10, or an ambiguous variant goes to review. It never guesses.
+  - **Draft orders:** one per (customer, livestream), keyed `live:<livestream>:<customer>`.
+  - **Processing order:** PENDING comments are processed under a livestream row lock, in `order_key` order (platform time, or arrival time flagged ARRIVAL).
+  - **Late arrivals:** a comment that *arrives* after later-timestamped comments were processed is waitlisted at first. Consolidation (7.1) then reallocates stock among DRAFT orders strictly by platform time, so it gets its unit back. CONFIRMED orders keep what they hold.
+  - **AI extraction:** not built (Phase 9). Uncertain comments go to the review queue.
+- Defaults: `t_high = 0.90`, `t_low = 0.60` (per tenant).
+
+## 2. Payment verification
+```
+record (staff / statement import / provider) ─► PENDING
+   ├─ finance reviewer verifies (SoD) with evidence ─► VERIFIED + reconciliation (MATCHED via statement | MANUALLY_CONFIRMED)
+   ├─ reject ─► REJECTED      ├─ dispute ─► DISPUTED
+financial summary recomputed on every ledger event ─► payment status (FINANCIAL §4) ─► stale-check on export versions
+```
+**🔒 AI, chat messages and screenshots cannot move a transaction to VERIFIED or MATCHED.**
+
+## 3. Livestream end → consolidation → export → approval
+1. The trigger is `livestream.ended`: either platform end, or staff pressing "End".
+2. The consolidation job runs (idempotent per livestream + run). It:
+   - waits for in-flight comment processing to drain, with a configurable grace period (default 2 min);
+   - collects orders, recomputes financial summaries and validates addresses;
+   - creates merge proposals (if the policy allows).
+3. It generates version v1, File A and File B (EXCEL spec), then notifies the approver(s).
+4. Approval follows ORDER_APPROVAL_WORKFLOW.md. **🔒 Approval is always human.**
+5. `approval.decided` → carrier submission queue for approved items.
+
+## 4. Carrier submission and tracking
+- Submission per item follows INTEGRATION_SPECIFICATION §3. Concurrency is limited per carrier account (default 3).
+- Tracking takes webhooks or polls (default every 30 min for active shipments). Raw statuses are mapped to normalized ones, and the state machine validates the transition:
+
+| From | Allowed to |
+|---|---|
+| CREATED | PICKUP_PENDING, PICKED_UP, CANCELLED |
+| PICKUP_PENDING | PICKED_UP, CANCELLED |
+| PICKED_UP | IN_TRANSIT, AT_DELIVERY_HUB, RETURNING |
+| IN_TRANSIT | AT_DELIVERY_HUB, OUT_FOR_DELIVERY, RETURNING |
+| AT_DELIVERY_HUB | OUT_FOR_DELIVERY, IN_TRANSIT, RETURNING |
+| OUT_FOR_DELIVERY | DELIVERED, DELIVERY_FAILED |
+| DELIVERY_FAILED | OUT_FOR_DELIVERY, AT_DELIVERY_HUB, RETURNING |
+| RETURNING | RETURNED |
+| DELIVERED, RETURNED, CANCELLED | (terminal) |
+
+Out-of-order events (by carrier `occurred_at`) are stored, but they move the status only forward in this graph. Invalid transitions go to review, and the shipment is not corrupted.
+
+**Built in 8.4:**
+- **Shipments:** `carrier.item_succeeded` → `CreateShipment` (one shipment per successful submission, CREATED, COD as accepted). A COD mismatch opens `CARRIER_COD_MISMATCH` on the shipment.
+- **Tracking:** `IngestTrackingEvents`. Each carrier event is stored once (dedupe by carrier event id) and the events are applied in time order. Every event's outcome is recorded:
+  - APPLIED, NO_CHANGE;
+  - OUT_OF_ORDER: older than the last applied event, kept as history, never moves the status back, even on an allowed edge;
+  - INVALID_TRANSITION, UNKNOWN_STATUS: open an exception for a person.
+  The database enforces the same edges (`shipment_transition_allowed`).
+- **Sources:**
+  - polling: `POST /shipments/{id}/refresh`, and the `tracking.poll` job per shop (`PollActiveShipments`); the 30-minute schedule is a deployment setting, not wired yet;
+  - the simulator's feed: `POST /shipping-accounts/{id}/simulator/tracking`;
+  - **webhooks are not built**: no carrier webhook format is claimed before 8.7.
+- **Status mappings:** `carrier_status_mappings` holds only the simulator's `SIM` profile.
+- **ORDER_APPROVAL §6:** after an order or ledger event, `CheckPostSubmissionChange` compares the live final COD with each non-cancelled, non-returned shipment's COD. A difference opens `POST_SUBMISSION_FINANCIAL_CHANGE` (once per new value). The order is not re-approved; staff fix it with the carrier.
+- **Exceptions:** `GET /shipment-exceptions`, `POST /shipment-exceptions/{id}/resolve` (`shipments.dispatch`, with a resolution note). The web page `/app/shipments` lists shipments and open exceptions.
+
+## 5. Shipper follow-up (directive §12)
+```
+trigger: shipment enters AT_DELIVERY_HUB (or configured status) and no progress for policy.idle_hours (default 12h)
+ level 1: send authorized message via carrier-supported channel / legitimately provided contact  → wait policy.wait1 (default 4h)
+ level 2: second message (different template)                                                     → wait policy.wait2 (default 6h)
+ level 3: third message (if configured)                                                           → wait policy.wait3
+ unresolved: notify shop manager / operations team (followup.escalation_required) → HANDED_TO_STAFF
+stop immediately (and cancel all pending timers) when: DELIVERED | CANCELLED | RETURNED | resolved by staff | authorization or consent withdrawn
+```
+- **🔒 Never impersonate carrier personnel.** Messages identify the shop or operations center.
+- **🔒 No contact after a stop condition.** Every send re-checks the shipment status and the stop flags inside the same transaction that records the attempt (FUP tests).
+- If no authorized channel exists for a carrier, level 1 is a staff task (manual call), not an automated message.
+
+**Built in 9.5:**
+- **Scheduling:** the tick (`followup.tick`, scheduled per shop like `tracking.poll`) does two things:
+  - it starts follow-ups for shipments at a trigger status that have been idle for `idleHours`;
+  - it runs each due follow-up in its own transaction.
+- **Policy** (`followup`, owner-approved). Defaults:
+  - trigger statuses AT_DELIVERY_HUB and OUT_FOR_DELIVERY;
+  - 12 h idle;
+  - levels `[4, 6]` (the wait in hours after each level; 1–3 levels).
+- **Channel:**
+  - the channel is the carrier's own (`CarrierAdapter.requestFollowUp`, capability `followUp`). Only the simulator has it today; no real carrier channel is claimed;
+  - a shipment without a channel (for example one recorded from a carrier portal) becomes a STAFF_TASK and is HANDED_TO_STAFF at once;
+  - after the last level the follow-up is HANDED_TO_STAFF;
+  - both hand-offs notify the members holding `shipments.dispatch` in-app (`FOLLOWUP_HANDED_TO_STAFF`).
+- **Message text:** it names the shop and the waybill and says it is not from carrier staff. It holds no buyer data.
+- **Stop conditions:**
+  - the `shipment.status_changed` consumer stops open follow-ups on DELIVERED, CANCELLED or RETURNED;
+  - staff can resolve one (`POST /shipment-followups/:id/resolve`, `shipments.dispatch`);
+  - a disabled shipping account stops it (AUTHORIZATION_WITHDRAWN).
+- **Restarts:** a closed follow-up is not restarted unless the carrier reports new activity.
+- **🔒 FUP-03, three layers:**
+  - each run locks the follow-up and then the shipment, and checks every stop condition first;
+  - the attempt is recorded before the request is made, in the same locked transaction (a deliberate exception to "carrier calls outside transactions": the lock is the guarantee);
+  - a database trigger refuses any attempt once the follow-up is no longer ACTIVE or the shipment is final.
+
+## 6. Customer risk (directive §7)
+- Indicators are explainable events, e.g. `DELIVERY_FAILED` (with the reason), `RETURNED`, `UNREACHABLE_CONFIRMATION` and `PAID_ON_TIME` (positive), each weighted per policy.
+- The score is the sum of weighted events in a window. The output shows every contributing event.
+- **🔒 A single failed delivery never yields "high risk".** Defaults: minimum 3 orders observed, and high risk requires ≥ 2 negative events.
+- **🔒 No automatic "fraud" label.** High risk can only *suggest* actions (require a deposit, call before shipping), and a human decides.
+
+**Built in 9.4:**
+- **Events** (`customer_risk_events`, append-only):
+  - the `shipment.status_changed` consumer records one event per shipment and kind: DELIVERY_FAILED (reason = the carrier's status), RETURNED, or DELIVERED → PAID_ON_TIME (COD paid on delivery);
+  - staff record UNREACHABLE_CONFIRMATION by hand (`customers.manage`, a reason without personal data). It is the only kind a person can enter.
+- **Weights at read time:** the weights come from the owner-approved `risk` policy when the risk is read, so a policy change re-weighs history. Defaults:
+  - window 180 days, minimum 3 confirmed orders, minimum 2 negative events;
+  - thresholds MEDIUM ≥ 3, HIGH ≥ 6;
+  - weights: DELIVERY_FAILED 3, RETURNED 4, UNREACHABLE 2, PAID_ON_TIME −1.
+- **Floor on negative events:** the policy schema refuses minNegativeEvents below 2, and the scorer applies the floor again.
+- **Capping:** a HIGH score without enough history or negatives is shown as MEDIUM, with `caps` saying why.
+- **`GET /customers/:id/risk`** (`orders.read`) returns:
+  - level and score;
+  - every contributing event with its weight and reason;
+  - orders observed and negative events;
+  - caps;
+  - suggestions: MEDIUM → call before shipping; HIGH → also require a deposit;
+  - the policy version;
+  - `decidedBy: HUMAN`.
+- **Nothing is applied:** reading the risk changes no customer, order or payment, and the output carries no label. In 9.6 the shop dashboard shows a risk watch list (customers with at least two negative events, scored by these rules). A per-order risk badge on the order and approval screens is not built yet.
+
+## 7. Customer messaging
+Templates are per tenant and per locale. AI may draft. Sending requires a human, unless the tenant enables auto-send for a specific low-risk template (order confirmation, payment instructions). Consent and platform policy are checked on every send.
+
+**Built in 9.3:**
+- **Templates:**
+  - versioned per key: a new version archives the old one and a version is never changed (DB trigger);
+  - locale `vi`;
+  - purpose ORDER_UPDATES or MARKETING; risk LOW or NORMAL. Marketing is never LOW (CHECK);
+  - variables: `{{ten_khach}}`, `{{ma_don}}`, `{{tien_cod}}` and `{{ten_shop}}`. Any other variable is refused (`UNKNOWN_VARIABLE`);
+  - only `tenant.settings_manage` creates templates.
+- **Draft** (`messaging.send`):
+  - rendered from the customer and the order. `tien_cod` is the calculator's `finalCod`, never recomputed;
+  - a missing value is refused (`MISSING_VALUE`), and so is an order of another customer;
+  - the text is personal data: sealed as PII field `message.body`.
+- **AI rewording** (optional, `reword: true`):
+  - the AI receives the template text with its `{{variables}}`, never customer data;
+  - a draft that adds or drops a variable, or no usable answer, falls back to the template as written (`aiFallback`);
+  - an AI draft is only ever sent by a person.
+- **Send:**
+  - consent is checked at the moment of sending: the latest record for (purpose, contact channel) must be GRANTED;
+  - otherwise the message is REFUSED with `NO_CONSENT` or `CONSENT_WITHDRAWN`. The refusal is recorded and audited, not thrown away;
+  - delivery CLIPBOARD returns the text for the person to paste into their own app. SIMULATED delivers to the simulator (`isSimulated`, refused in production);
+  - no real channel is connected;
+  - `message.sent` goes to the outbox.
+- **Automatic send** (`AutoSendMessage`, system actor `system:messaging`) only when all hold:
+  - the owner listed the template in the approved `messaging` policy (`autoSendTemplates`, empty by default);
+  - the template is LOW-risk ORDER_UPDATES;
+  - the text is the template as written. AI-drafted is impossible: DB CHECK;
+  - an automatic channel is bound (only the simulator today);
+  - consent stands at that moment.
+
+  Nothing triggers it yet: the shipper follow-up (9.5) is its first caller.
+
+## 8. Notifications (directive §16)
+| Event | Default recipients |
+|---|---|
+| livestream ended | Shop Manager, Order staff |
+| export complete / approval required | Approvers |
+| address verification needed | CS agents |
+| payment discrepancy | Finance reviewers |
+| carrier submission complete / failed | Approver, Order staff |
+| follow-up intervention | Shop Manager / operator |
+
+Channels: in-app + email (MVP); others via adapters later.
+
+**Built in 7.8 (in-app only):**
+- **Module:** `notifications` with table `notifications` (one row per recipient and source outbox event, so a redelivered event notifies once; only `read_at` can change, once).
+- **Events and recipients:** `approval.requested` → members with `batches.approve` ("Có lô đơn cần duyệt"); `approval.granted` / `approval.rejected` → members with `batches.generate`, except the decider; `approval.invalidated` → members with `batches.approve`.
+- **Content:** texts carry the livestream title, the version and counts only, never buyer data, and link to `/app/batches/{id}`.
+- **API and web:** `GET /notifications` (own, with `unreadCount`), `POST /notifications/{id}/read` (404 for another user's), `POST /notifications/read-all`. The web shows an unread badge in the navigation and a list at `/app/notifications`.
+- **Not yet:** email needs a verified sender (INTEGRATION_SPECIFICATION §7). Operators are not notified in the shop's inbox. Livestream-ended, address and payment notifications arrive with their workflows.
+
+## 9. Policy catalog (excerpt)
+**Built in 6.9:**
+- **Keys:**
+  - `shipping_fee` {collectFromRecipient, appliesTo};
+  - `payment_rules` {depositRequired, blockWithoutRequiredDeposit, blockOnPaymentFailed};
+  - `reconciliation` {autoMatchExactReference, autoVerifyExactMatch};
+  - `ai` {thresholds.extractOrderIntent: {autoAccept, review}} (9.1): AI confidence thresholds, default 0.9 / 0.6;
+  - `approval` {sodWaiver} (7.6): SoD-2 waiver for single-person shops. Every approval made under it records `sod_waived`. It can never skip the approval itself.
+- **Lifecycle:** each change is a new version, PROPOSED by `tenant.settings_manage`, and ACTIVE only after the **shop owner** approves it (an operator never can). Values are immutable and history is kept.
+- **Hard rules:** schemas are strict, so no key can override a 🔒 rule. Fully paid ⇒ COD 0 holds whatever `shipping_fee` says (COD-13).
+- **Effect:** `OrderService` reads the active policy for every calculation. The stored payment summaries of open orders are recomputed by the `policy.activated` consumer.
+- **Auto-verify** is attributed to the approving owner. It never applies when that owner recorded the payment (SoD), and never to amount/time guesses.
+- Other keys (`consolidation.*`, `ai.*`, `messaging.*`, `followup.*`, `risk.*`) arrive with their phases.
+
+`deposit_required`, `block_without_required_deposit`, `block_on_payment_failed`, `shipping_fee.*`, `consolidation.merge_same_customer`, `ai.thresholds.*`, `ai.enabled`, `messaging.auto_send.*`, `followup.*`, `risk.*`, `auto_verify_exact_bank_match` (owner-approved), `sod2_waiver` (owner-only).

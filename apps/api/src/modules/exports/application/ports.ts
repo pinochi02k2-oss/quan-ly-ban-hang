@@ -1,0 +1,137 @@
+import type { Tx } from '../../../shared/application/transaction';
+import type { CarrierTemplate, ExportContext } from '../domain/workbooks';
+
+export type VersionStatus =
+  | 'GENERATED'
+  | 'PENDING_APPROVAL'
+  | 'APPROVED'
+  | 'PARTIALLY_APPROVED'
+  | 'REJECTED'
+  | 'SUBMITTING'
+  | 'SUBMITTED'
+  | 'PARTIALLY_SUBMITTED'
+  | 'STALE'
+  | 'SUPERSEDED';
+
+/** Versions that still describe what will (or may) ship: a change underneath makes them STALE. */
+export const LIVE_STATUSES: readonly VersionStatus[] = ['GENERATED', 'PENDING_APPROVAL', 'APPROVED', 'PARTIALLY_APPROVED', 'REJECTED'];
+
+export interface BatchRow {
+  id: string;
+  livestreamId: string;
+  runId: string;
+  currentVersionId: string | null;
+  createdAt: Date;
+}
+
+/** A batch with its livestream and current version, for the approval inbox (ORDER_APPROVAL §8). */
+export interface BatchSummary extends BatchRow {
+  livestreamTitle: string;
+  versionNo: number | null;
+  versionStatus: VersionStatus | null;
+  orderCount: number | null;
+}
+
+export interface VersionRow {
+  id: string;
+  batchId: string;
+  versionNo: number;
+  status: VersionStatus;
+  contentHash: string;
+  calcVersion: string;
+  orderCount: number;
+  orderIds: string[];
+  isSimulated: boolean;
+  generatedBy: string | null;
+  generatedAt: Date;
+}
+
+export interface StoredItem {
+  id: string;
+  position: number;
+  orderId: string;
+  orderVersion: number;
+  orderRef: string;
+  merchandiseTotal: string;
+  verifiedDeposits: string;
+  netVerifiedPaid: string;
+  outstandingMerchandise: string;
+  finalCod: string;
+  paymentStatus: string;
+  blocksSubmission: boolean;
+  calcVersion: string;
+  addressResult: 'VALID' | 'NEEDS_REVIEW' | 'INVALID';
+  exceptionCodes: string[];
+  reasonCodes: string[];
+  rowEnc: string;
+  itemHash: string;
+}
+
+export interface VersionEventRow {
+  fromStatus: string | null;
+  toStatus: string;
+  reason: string;
+  actorUserId: string | null;
+  createdAt: Date;
+}
+
+export abstract class ExportRepository {
+  /** Undefined when the run already has a batch (idempotent). */
+  abstract createBatch(tx: Tx, p: { tenantId: string; livestreamId: string; runId: string }): Promise<string | undefined>;
+  abstract batchForRun(tx: Tx, runId: string): Promise<BatchRow | undefined>;
+  abstract getBatch(tx: Tx, id: string, lock?: boolean): Promise<BatchRow | undefined>;
+  abstract listBatches(tx: Tx, livestreamId: string): Promise<BatchRow[]>;
+  /** Newest first, optionally only batches whose current version has one of the statuses. */
+  abstract batchInbox(tx: Tx, p: { statuses: VersionStatus[] | null; limit: number }): Promise<BatchSummary[]>;
+  abstract setCurrentVersion(tx: Tx, batchId: string, versionId: string): Promise<void>;
+  abstract nextVersionNo(tx: Tx, batchId: string): Promise<number>;
+  abstract insertVersion(tx: Tx, v: Omit<VersionRow, 'id' | 'generatedAt' | 'status'> & { tenantId: string }): Promise<string>;
+  abstract insertItems(tx: Tx, tenantId: string, versionId: string, items: Omit<StoredItem, 'id'>[]): Promise<void>;
+  abstract getVersion(tx: Tx, id: string, lock?: boolean): Promise<VersionRow | undefined>;
+  abstract versionsOf(tx: Tx, batchId: string): Promise<VersionRow[]>;
+  abstract itemsOf(tx: Tx, versionId: string): Promise<StoredItem[]>;
+  abstract setStatus(tx: Tx, versionId: string, status: VersionStatus): Promise<void>;
+  abstract addEvent(tx: Tx, e: { tenantId: string; versionId: string; fromStatus: string | null; toStatus: string; reason: string; actorUserId: string | null }): Promise<void>;
+  abstract eventsOf(tx: Tx, versionId: string): Promise<VersionEventRow[]>;
+  /** Current versions in a live status, optionally only those of one livestream. */
+  abstract liveCurrentVersions(tx: Tx, livestreamId?: string): Promise<(VersionRow & { livestreamId: string })[]>;
+  abstract livestreamOfOrder(tx: Tx, orderId: string): Promise<string | null>;
+  /** RLS-scoped existence check: another shop's livestream does not exist here. */
+  abstract livestreamExists(tx: Tx, livestreamId: string): Promise<boolean>;
+  abstract livestreamIsSimulated(tx: Tx, livestreamId: string): Promise<boolean>;
+
+  // 7.5: files of a version.
+  /** Shop name and livestream title/time for the header block. */
+  abstract headerFacts(tx: Tx, livestreamId: string): Promise<Pick<ExportContext, 'shopName' | 'livestreamTitle' | 'livestreamStartedAt'>>;
+  /** The latest version of every published carrier template. */
+  abstract carrierTemplates(tx: Tx): Promise<CarrierTemplate[]>;
+  abstract insertFile(tx: Tx, f: Omit<ExportFileRow, 'id' | 'generatedAt'> & { tenantId: string }): Promise<string>;
+  abstract filesOf(tx: Tx, versionId: string): Promise<ExportFileRow[]>;
+  abstract getFile(tx: Tx, id: string): Promise<ExportFileRow | undefined>;
+}
+
+export type ExportFileKind = 'SHOP_SUMMARY' | 'CARRIER_IMPORT';
+
+export interface ExportFileRow {
+  id: string;
+  versionId: string;
+  kind: ExportFileKind;
+  carrierCode: string | null;
+  templateId: string | null;
+  templateVersion: number | null;
+  storageKey: string;
+  sha256: string;
+  byteSize: number;
+  rowCount: number;
+  excludedCount: number;
+  generatedAt: Date;
+}
+
+/**
+ * Bytes of generated files under a tenant-prefixed key (EXCEL §5). Write-once: putting an existing key
+ * is refused. The Pg adapter keeps bytes in `stored_files`; an object-store adapter can replace it.
+ */
+export abstract class FileStore {
+  abstract put(tx: Tx, tenantId: string, key: string, bytes: Buffer): Promise<{ sha256: string; byteSize: number }>;
+  abstract get(tx: Tx, key: string): Promise<Buffer | undefined>;
+}

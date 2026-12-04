@@ -2,7 +2,7 @@
 
 | | |
 |---|---|
-| Status | **v1.0 BASELINE — awaiting founder approval to start Phase 0. No implementation has started.** |
+| Status | **SUPERSEDED by docs/DISCOVERY_AND_ARCHITECTURE_ASSESSMENT_v2.md (Master Engineering Directive received 2026-11-27).** Kept for history. |
 | Date | 2026-11-27 |
 | Author | Founding CTO / Principal Architect (Claude) |
 | Inputs | Founder brief (critical financial + operational rules) only. The founder chose to **proceed without the Master Engineering Directive** (2026-11-27); this document is the governing spec. Places where a default was adopted in its absence are marked `◆ DEFAULT` and can be changed by founder decision. |

@@ -1,0 +1,124 @@
+import { Injectable } from '@nestjs/common';
+import type { AuthContext } from '../../../shared/domain/auth-context';
+import { notFound } from '../../../shared/application/errors';
+import { TransactionRunner, type Tx } from '../../../shared/application/transaction';
+import { approvalDecided, approvalInvalidated, approvalRequired, followUpHandedToStaff, type Message, type NotificationKind, type VersionFacts } from '../domain/messages';
+
+export interface NotificationRow {
+  id: string;
+  kind: NotificationKind;
+  title: string;
+  body: string;
+  link: string | null;
+  entityType: string;
+  entityId: string;
+  createdAt: Date;
+  readAt: Date | null;
+}
+
+export abstract class NotificationRepository {
+  /** Active members of the shop holding the permission. */
+  abstract membersWith(tx: Tx, permission: string): Promise<string[]>;
+  abstract versionFacts(tx: Tx, versionId: string): Promise<VersionFacts | undefined>;
+  abstract decisionFacts(tx: Tx, decisionId: string): Promise<{ versionId: string; resultingStatus: string; approvedCount: number; rejectedCount: number; approvedBy: string; cause: string | null } | undefined>;
+  /** Idempotent per (source event, recipient). Returns how many rows were new. */
+  abstract insert(tx: Tx, p: { tenantId: string; recipients: string[]; message: Message; entityType: string; entityId: string; sourceEventId: string }): Promise<number>;
+  abstract list(tx: Tx, userId: string, p: { unreadOnly: boolean; limit: number }): Promise<NotificationRow[]>;
+  abstract unreadCount(tx: Tx, userId: string): Promise<number>;
+  /** False when the notification is not this user's (or does not exist). */
+  abstract markRead(tx: Tx, userId: string, id: string): Promise<boolean>;
+  abstract markAllRead(tx: Tx, userId: string): Promise<number>;
+}
+
+export type ApprovalEvent =
+  | { topic: 'approval.requested'; id: string; payload: { versionId: string } }
+  | { topic: 'approval.granted' | 'approval.rejected' | 'approval.invalidated'; id: string; payload: { decisionId: string; versionId: string } };
+
+/**
+ * Outbox consumer for the approval events (AUTOMATION_WORKFLOWS §8): approvers learn that a batch waits
+ * for them or that their approval was invalidated; order staff learn the decision. In-app only for now
+ * (email needs a verified sender: INTEGRATION_SPECIFICATION §7). Idempotent per event and recipient.
+ */
+@Injectable()
+export class NotifyApprovalEvent {
+  constructor(
+    private readonly tx: TransactionRunner,
+    private readonly repo: NotificationRepository,
+  ) {}
+
+  execute(tenantId: string, event: ApprovalEvent): Promise<{ created: number }> {
+    return this.tx.inTenant({ tenantId }, async (t) => {
+      const version = await this.repo.versionFacts(t, event.payload.versionId);
+      if (!version) return { created: 0 };
+      let message: Message;
+      let exclude: string | null = null;
+      let entity: { type: string; id: string };
+      if (event.topic === 'approval.requested') {
+        message = approvalRequired(version);
+        entity = { type: 'export_version', id: event.payload.versionId };
+      } else {
+        const d = await this.repo.decisionFacts(t, event.payload.decisionId);
+        if (!d) return { created: 0 };
+        entity = { type: 'approval_decision', id: event.payload.decisionId };
+        if (event.topic === 'approval.invalidated') message = approvalInvalidated(version, d.cause ?? 'dữ liệu thay đổi');
+        else {
+          message = approvalDecided(version, d);
+          exclude = d.approvedBy; // the decider knows already
+        }
+      }
+      const recipients = (await this.repo.membersWith(t, message.recipientsWith)).filter((u) => u !== exclude);
+      if (recipients.length === 0) return { created: 0 };
+      return { created: await this.repo.insert(t, { tenantId, recipients, message, entityType: entity.type, entityId: entity.id, sourceEventId: event.id }) };
+    });
+  }
+}
+
+/** `followup.handed_to_staff` consumer (9.5): shop managers learn that a stalled shipment needs a person. Idempotent per event. */
+@Injectable()
+export class NotifyFollowUpHandedToStaff {
+  constructor(
+    private readonly tx: TransactionRunner,
+    private readonly repo: NotificationRepository,
+  ) {}
+
+  execute(tenantId: string, event: { id: string; payload: { followupId: string; waybill: string; carrierCode: string; reason: 'NO_CHANNEL' | 'LEVELS_EXHAUSTED'; level: number } }): Promise<{ created: number }> {
+    return this.tx.inTenant({ tenantId }, async (t) => {
+      const message = followUpHandedToStaff(event.payload);
+      const recipients = await this.repo.membersWith(t, message.recipientsWith);
+      if (recipients.length === 0) return { created: 0 };
+      return { created: await this.repo.insert(t, { tenantId, recipients, message, entityType: 'shipment_followup', entityId: event.payload.followupId, sourceEventId: event.id }) };
+    });
+  }
+}
+
+@Injectable()
+export class ListMyNotifications {
+  constructor(
+    private readonly tx: TransactionRunner,
+    private readonly repo: NotificationRepository,
+  ) {}
+
+  execute(auth: AuthContext, p: { unreadOnly: boolean; limit: number }): Promise<{ items: NotificationRow[]; unreadCount: number }> {
+    return this.tx.inTenant(auth, async (t) => ({ items: await this.repo.list(t, auth.userId, p), unreadCount: await this.repo.unreadCount(t, auth.userId) }));
+  }
+}
+
+@Injectable()
+export class MarkNotificationRead {
+  constructor(
+    private readonly tx: TransactionRunner,
+    private readonly repo: NotificationRepository,
+  ) {}
+
+  /** 404 for another user's notification, as for another shop's. */
+  one(auth: AuthContext, id: string): Promise<{ unreadCount: number }> {
+    return this.tx.inTenant(auth, async (t) => {
+      if (!(await this.repo.markRead(t, auth.userId, id))) throw notFound();
+      return { unreadCount: await this.repo.unreadCount(t, auth.userId) };
+    });
+  }
+
+  all(auth: AuthContext): Promise<{ marked: number; unreadCount: number }> {
+    return this.tx.inTenant(auth, async (t) => ({ marked: await this.repo.markAllRead(t, auth.userId), unreadCount: 0 }));
+  }
+}
