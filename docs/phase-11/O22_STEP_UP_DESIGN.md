@@ -1,0 +1,368 @@
+# O-22: server-side step-up authentication (design draft, 2026-12-04)
+
+**Status.** A **design draft** for the founder's review, written because the founder decided (round 9, item 2) that O-22 needs its own design before implementation, mapping STP-01 to STP-05 and STP-08 to authentication freshness, binding of the action, expiration, replay prevention, failure handling and audit, **without setting policy values that have not been decided**. Nothing here is built, approved or run. It changes no code, schema, authorization or migration. The permission that needs it, `shipments.reconciliation.record_external_cancellation`, stays inactive until O-22 is implemented and verified (round 8, R2).
+
+**Correction of my own earlier statement.** In the report of round 8 I said I found no design text for O-22. That was wrong: ADR-016 §3.4, "Step-up TOTP (O-18, O-22, O-23)", already holds a **proposed mechanism**. This draft starts from that text and from the code, and adds what the text does not say.
+
+## 1. What exists today (read in the code, not run)
+| Piece | Where | What it does |
+|---|---|---|
+| `TotpChecker.check(tx, userId, code)` | `identity/application/totp-checker.ts` | counts wrong codes per user (`mfa:<userId>`), refuses over the limit, verifies the code against the user's sealed secret, then consumes the time step |
+| `verifyTotp(secret, code, now, window = 1)` | `shared/infrastructure/security/totp.ts` | RFC 6238, 30-second step, 6 digits; accepts the current step and one step before and after; returns the matched step |
+| `consumeTotpStep` | `identity/infrastructure/pg-identity.repository.ts` | `UPDATE users SET totp_last_used_step = $step ... WHERE id = $1 AND (totp_last_used_step IS NULL OR totp_last_used_step < $step)`; true only when one row changed |
+| Wrong-code limit | `AUTH_LIMITS.mfaPerUser` in `rate-limiter.ts` | 5 wrong codes per 15 minutes per user; a correct code resets the counter |
+| Privileged permissions | `permissions.is_privileged`, `authenticate-request.ts` | a member holding any privileged permission must have TOTP **enrolled** to get a full session; this is checked at authentication, not at the action |
+These values are the **current code**. Whether a step-up must use the same window, limit or counter as login is a policy question that this draft does not answer (section 5).
+
+## 2. What the ADR-016 text already proposes (§3.4, lines 648-668)
+The action request carries the code in its body; the use case calls `TotpChecker.check` inside the action's own transaction; a wrong code or a consumed step refuses with `401 STEP_UP_REQUIRED`; a rolled-back action rolls back the step consumption; there is **no step-up token**; the audit record of the action carries `stepUp: { method: 'totp', step: <n> }` and never the code; the check is on the server, never only in the client; step-up runs first in the transaction (O-28); only `users.totp_last_used_step` is stored for replay. **No schema change is needed by this mechanism** (the column exists), so O-22 is not blocked by `0040`.
+
+## 3. The six dimensions, mapped to the tests
+Tests are those of TEST_STRATEGY §2.6 (STP-01 to STP-08), all unbuilt (`📝`).
+
+| Dimension | Design statement | Covered by | What is not decided |
+|---|---|---|---|
+| **Authentication freshness** | A step-up proves a TOTP code **at the moment of this action**: the code is read from this request and checked in this request's transaction. Enrolled 2FA, a login done earlier, or a client-side check do not count (O-18). Freshness is bounded by the TOTP window of `verifyTotp` (the current step and one either side, so a given code is accepted during roughly 90 seconds) | STP-01 | whether this window is acceptable for a step-up, or the step-up must accept only the current step; **not set here** |
+| **Binding of the action** | By user: the code is checked against the authenticated user's own secret. By tenant and action: the check runs inside the tenant transaction of the one request and nothing is carried out of it (no token), so a verification cannot move to another action or tenant. TOTP cannot bind a code to the **parameters** of the action (which waybill); the binding is by request, and the one-use rule below limits reuse | STP-02 | whether the action's own parameters must be bound by another means (for example a confirmation step shown to the user); not decided |
+| **Expiration** | There is no step-up token to expire. The proof lives as long as the transaction. The code itself expires with its window and is consumed once | STP-02, STP-06 | none beyond the window above |
+| **Replay prevention** | One use per time step, shared by login, enrolment and step-up, through `consumeTotpStep`: a step equal to or older than `totp_last_used_step` is refused. So a code used for login is refused for the action in the same step and the reverse (STP-06), and a code of an older step is refused once a newer one was used. Two concurrent requests with the same code: exactly one succeeds (STP-07). A replay with the same Idempotency-Key returns the first answer and needs no new code (STP-05); a new key needs a new code | STP-02, STP-05, STP-06, STP-07 | the thresholds of STP-07 (50 runs) have their own assessment pending (TEST_STRATEGY, "Each threshold needs its own assessment") |
+| **Failure handling** | A wrong code and a consumed step both answer `401 STEP_UP_REQUIRED`, so the answer does not reveal whether a code was valid but already used. Wrong codes are rate-limited per user (current: 5 per 15 minutes); a correct code resets the counter. A rolled-back action does not consume the step, so the same code can be retried (STP-03). The rate counter is kept outside the database transaction (it is the limiter's store), so wrong codes still count when the transaction rolls back | STP-01, STP-03 | whether step-up failures share the login counter `mfa:<userId>` (today they would: one key); whether a lockout of the step-up should also block login MFA; the audit of failed attempts; the behaviour for a member with no TOTP enrolled (the existing `MFA_NOT_ENROLLED` conflict) |
+| **Audit** | The audit record of the action carries `stepUp: { method: 'totp', step }`. **Neither the code nor the secret** appears in logs, audit records, outbox payloads or error bodies (STP-04) | STP-04 | whether a **refused** step-up is itself audited, and with which action name (none is chosen; names must follow the Event Catalog) |
+| **Order in the transaction** | Step-up is the **first** statement of the action transaction, so the row lock that `consumeTotpStep` takes on the `users` row comes before every tenant lock. Login, refresh and enrolment of the same user must not deadlock with it (O-28) | STP-08 | the proof (a lock-order test) |
+
+## 4. Mapping of the requested tests
+| Test | One-line content (from TEST_STRATEGY) | Dimension(s) |
+|---|---|---|
+| STP-01 | without a code, with a wrong code, and with `totp_enabled` but no code the action is refused `401 STEP_UP_REQUIRED`; with a fresh valid code it proceeds | freshness, failure |
+| STP-02 | the code is checked against the acting user's own secret, in the tenant transaction; a code consumed elsewhere is refused for another action or tenant | binding, expiration, replay |
+| STP-03 | wrong codes are rate-limited per user; a rolled-back action does not consume the step | failure |
+| STP-04 | no code or secret in logs, audit, outbox or error bodies; the audit has `stepUp.method` and the step only | audit |
+| STP-05 | a replay with the same Idempotency-Key returns the first answer without a new code | replay |
+| STP-08 | step-up first in the transaction; no deadlock with login, refresh, enrolment; only `totp_last_used_step` is stored | order, replay |
+STP-06 and STP-07 (one code, two purposes; concurrent use) are in the same family and belong to this design for replay prevention, although the founder named only STP-01 to STP-05 and STP-08.
+
+## 5. Policy values the design does **not** set (for the founder, none chosen here)
+1. The TOTP window accepted for a step-up (the current code accepts the current step and one on each side).
+2. The wrong-code limit and window for a step-up, and whether it shares the counter with login.
+3. Whether a refused step-up is audited, and its event name (after the Event Catalog convention).
+4. Whether a second factor besides TOTP may ever satisfy a step-up (the founder said to build no substitute mechanism).
+5. Behaviour for a member whose TOTP is not enrolled.
+6. Whether the parameters of the action need their own confirmation in addition to the code.
+
+## 6. Where this design stops
+- It describes a mechanism for the use cases that need it (the new permission; ADR-016 also names the manual File B start and `ResolveCarrierOutcome`). It does not choose which other actions use it.
+- The **client** passes the code through (BFF); the API decides.
+- Nothing here is a test result. TS-1 and TS-2 of the options document are the acceptance conditions added for the external-cancellation permission.
+
+## 7. Dependency and status
+| Item | State |
+|---|---|
+| Design | this draft, awaiting the founder |
+| Needs a migration | **no**, by the mechanism described (the column exists) |
+| Blocked by `0040` | no |
+| Implementation | not approved |
+| Tests STP-01 to STP-08 | written in the catalog, not built, not run |
+| The permission it protects | inactive until O-22 is implemented and verified |
+
+---
+
+# Round 10 (2026-12-04): the founder's proposed six values compared with this design — NOT recorded as a decision
+
+**What the founder asked.** Before recording the proposed values as the official O-22 decision, compare them with **exactly the six policy fields** of section 5 and with the existing STP tests; **if the structure differs or they contradict, report to the founder and do not map or change the values.** This section reports. **The proposed values are not recorded as official, and section 5 stays as it was.** Nothing is built.
+
+## A. The proposed values (as given)
+| # | Value |
+|---|---|
+| V1 | Method: a registered and verified **TOTP re-entry** |
+| V2 | Challenge TTL: **5 minutes** |
+| V3 | Validity: **one use, for one operation** |
+| V4 | Binding: **actor + tenant + permission + order or shipment + the specific action** |
+| V5 | TOTP drift: at most **±1 time-step**, with a **30-second** step |
+| V6 | At most **5 attempts per challenge** |
+Additions: TOTP enrolment is not a successful step-up; step-up is checked **at the time of the mutation**; the proof is **consumed atomically**, cannot be replayed and cannot be used for another operation; an expired or failed challenge **denies**, with no bypass; **no automatic lock of the whole account** because one challenge failed; audit of **success, failure, expiry and refusal**.
+
+## B. Do they match the six fields of section 5? **No: the structure differs.**
+Section 5 lists six **questions this design left open**; the proposed values are six **parameters of a model**. They are not the same six items, and I do not map them. What I can state without mapping, by content:
+| Section 5 field (my question) | Does a proposed value speak to it? |
+|---|---|
+| 1. the TOTP window accepted | V5 states ±1 step of 30 s. That is the same as the code today (`window = 1`, 30 s). **Consistent** |
+| 2. the wrong-code limit and whether the counter is shared with login | V6 limits attempts **per challenge**, and the additions say no automatic lock of the whole account. Neither says what happens to the **per-user** counter that exists today (5 wrong codes per 15 minutes, one key shared by login and step-up). **Not answered; see C3** |
+| 3. audit of a refused step-up, and its name | the additions say audit success, failure, expiry and refusal. **No event names are given** (they must follow the Event Catalog), and the audit of **expiry** has a precondition (C6) |
+| 4. any second factor besides TOTP | V1 says TOTP only. **Consistent** with "build no substitute" |
+| 5. behaviour for a member with no TOTP enrolled | **Not addressed.** The addition "enrolment is not a successful step-up" does not say what a non-enrolled member sees |
+| 6. confirmation of the action's own parameters | V4 binds the proof to the order or shipment and the action. This answers the question in substance **but by a mechanism the current design does not have** (C1, C5) |
+Values with **no counterpart** among the six fields: **V2 (challenge TTL)**, **V6 (attempts per challenge)**, and the very idea of a **challenge**. V3 matches what ADR-016 already says (one use per time step).
+
+## C. Contradictions and structural differences with ADR-016 §3.4, O-23 and STP-01..STP-08
+| # | The proposed values say | The existing design or tests say | Consequence |
+|---|---|---|---|
+| **C1** | A **challenge** with a TTL, an attempt counter, a binding and a consumed state; a **proof** consumed atomically at the mutation | §3.4: "There is no step-up token"; the code comes **in the request** and is checked in the action's own transaction; "never reusable"; STP-08 and O-23: **only `users.totp_last_used_step` is stored** for replay; "Not stored: ... any history beyond `totp_last_used_step`" | A challenge needs **server-side state** (id, expiry, attempts, binding, consumed). That is a new table (a migration, blocked behind `0040`) or another store (Redis is outside the development environment, plan "Not in scope"). It also breaks the earlier statement that O-22 needs **no migration** |
+| **C2** | Two or more steps: a challenge is created, a code is entered, the proof is consumed at the mutation | A single request: the code is in the body of the action (STP-01 "without a code ... refused `401 STEP_UP_REQUIRED`"; STP-05 "a new key needs a new code") | STP-01, STP-02 and STP-05 are written for the single-request model and would be rewritten |
+| **C3** | **5 attempts per challenge**; no automatic lock of the whole account for one failed challenge | STP-03 and the code: wrong codes are limited **per user** (5 per 15 minutes) on the key `mfa:<userId>`, **shared with login**. Reaching it blocks login MFA for that user | Two readings that I do not choose between: (i) the per-user limiter stays, which is **an automatic lock of the account's MFA** and conflicts with the addition; (ii) it is replaced by a per-challenge limit, and then **an authenticated session can create as many challenges as it wants, each with 5 guesses**, so the brute-force protection is **weaker than today** unless the number of challenges is limited too. **The proposed values give no limit on creating challenges.** This touches the founder's own rule that the security condition is not lowered (round 8, R2) |
+| **C4** | The proof is verified **at the time of the mutation** and also "consumed atomically" | The TOTP time step is consumed **when the code is verified** (`consumeTotpStep`), global per user, monotone | Two consumption points (the code at challenge time, the proof at the mutation) or one (the code at the mutation, which makes the challenge pointless): the text does not say which. STP-06 (one code, two purposes) and STP-07 (concurrent use of one code) would be re-specified |
+| **C5** | Binding to **permission and order or shipment and the specific action** | The proof is bound to the user and the request's tenant and action; there is no binding to the target (a TOTP code cannot carry one) | The challenge must store the target at creation and the mutation must compare it. That fits the external cancellation (an order, a waybill) but the other actions that ADR-016 names for step-up (the manual File B start, `ResolveCarrierOutcome`) have a batch or a result as their target; the generalisation is not stated |
+| **C6** | Audit of **expiry** | The ADR audits the action with `stepUp: { method, step }`; nothing audits an unused code | An unused challenge that expires produces no event by itself; it needs a sweeper, or detection when the challenge is next touched. **When expiry is observed is not stated** |
+| **C7** | A challenge row to read and update | O-28 and STP-08: step-up is **first** in the transaction so the `users` row lock comes before every tenant lock | A second row (the challenge) adds a second lock to the order; the proof of no deadlock (STP-08) must cover it |
+
+### C.1 Which existing tests would change if the values were adopted as they are
+STP-01, STP-02, STP-03, STP-05, STP-06, STP-07 and STP-08 are written for the single-request, no-token, one-column model. STP-04 (no code or secret in logs, audit, outbox or errors) stays as it is. All are **unbuilt**, so nothing is broken today; it is a change of what is to be built.
+
+## D. What the founder has to decide (I choose none)
+1. **Adopt the challenge and proof model** (V2, V4 and V6 apply as written). Then ADR-016 §3.4 changes, the STP tests are rewritten, a **store for challenges** must be chosen (a table needs a migration after `0040`; the permission therefore cannot be used before that), and a **limit on creating challenges** must be given (C3).
+2. **Keep the single-request, no-token model.** Then V2 and V6 have no meaning, V4 needs another way (for example the request body naming the target and a confirmation shown to the user), and the per-user limiter stays with its effect on login (C3).
+3. **Something else**, stated by the founder.
+Also open under either choice: the behaviour for a member with no TOTP enrolled (field 5), and the event names for success, failure, expiry and refusal (field 3, after the Event Catalog convention).
+
+## E. State
+| Item | State |
+|---|---|
+| The proposed six values | **reported, not recorded**; they differ in structure from the six fields and from the existing design |
+| Section 5 of this document | unchanged |
+| ADR-016 §3.4 and the STP tests | unchanged |
+| The permission `record_external_cancellation` | still inactive until O-22 is implemented and verified |
+| Implementation | not approved |
+
+---
+
+# Round 11 (2026-12-04): "reuse the existing general step-up mechanism" with the same six values — the directions do **not** correspond; NOT recorded
+
+**What the founder asked.** Choose to **reuse the existing general step-up authentication mechanism**, build no mechanism of its own for cancellation, and let no tenant change the security policy, with the same six values (TOTP re-entry, challenge TTL 5 minutes, one-time proof for one operation, binding actor + tenant + permission + order or shipment + action, drift at most ±1 step of 30 seconds, at most 5 attempts per challenge). Compare the three practical options of the Round 10 section (D) with the chosen values and say which corresponds; **if none does, report and do not map.** This section reports. **Nothing is recorded as official; O-22 is unchanged.**
+
+## F. The three options of section D (Round 10), restated
+1. **Challenge and proof model:** V2, V4 and V6 apply as written; needs server-side state for challenges and a limit on creating them.
+2. **Single-request model, no token:** the TOTP code travels in the action's own request and is checked in its transaction with the existing `TotpChecker`; V2 and V6 have no meaning.
+3. **Something else**, stated by the founder.
+
+## G. Which one corresponds to what was chosen? **None, because the chosen text mixes two of them.**
+| Part of the chosen direction | Corresponds to | Why |
+|---|---|---|
+| "Reuse the existing general step-up mechanism; build none of its own for cancellation" | **Option 2** | the only existing shared component is `TotpChecker` (used by login and enrolment); reusing it as it is means the code travels with the request and there is no challenge |
+| The six values, with a **5-minute challenge TTL**, **one-time proof** and **5 attempts per challenge** | **Option 1** | a challenge with an expiry and an attempt counter is the model that needs state |
+Option 1 and option 2 exclude each other on the point that matters: **whether a challenge exists.** I do not map the directions to one option and I do not change the values.
+
+## H. Two facts that bear on the words "existing general step-up mechanism"
+1. **No general step-up mechanism exists in the code today.** What exists is the TOTP check at login and enrolment (`TotpChecker`), and the privileged-permission rule that requires TOTP to be **enrolled**. A per-action step-up is exactly O-22, which is **not built** (ADR-016 §6, "Not built"). So "reuse the existing mechanism" has nothing to point at yet other than `TotpChecker`.
+2. **"No tenant may change the security policy"** is consistent with the code as far as I read it: the TOTP window (`window = 1`), the step (30 s) and the wrong-code limit (`AUTH_LIMITS.mfaPerUser`, 5 per 15 minutes) are constants in the code, not tenant settings. I did **not** search every tenant policy for a security key.
+
+## I. What stays open whichever option is meant (unchanged from Round 10)
+- **C3:** a limit per challenge without a limit on creating challenges is weaker than the per-user limit of today (an authenticated session could create as many challenges as it likes, each with 5 guesses). The chosen values still give no such limit, and the founder's earlier rule (round 8) is that the security condition is not lowered.
+- The per-user counter (5 wrong codes per 15 minutes, shared with login): its fate is not stated, and keeping it conflicts with "no automatic lock of the whole account".
+- The behaviour for a member with no TOTP enrolled.
+- The event names for success, failure, expiry and refusal; and **when expiry is observed** (C6).
+- Where challenge state lives, if option 1 (a table needs a migration after `0040`).
+
+## J. State
+| Item | State |
+|---|---|
+| The six values and the reuse direction | **reported, not recorded**: the direction (reuse, no challenge) and the values (challenge, TTL, attempts per challenge) correspond to two different options |
+| Section 5 of this document, ADR-016 §3.4, the STP tests | unchanged |
+| The permission `record_external_cancellation` | still inactive until O-22 is implemented and verified |
+| Implementation | not approved |
+
+---
+
+# Round 12 (2026-12-04): the verbatim comparison of options 1 and 2 that the founder asked for
+
+**What the founder asked.** The founder repeated the direction ("reuse the existing general step-up mechanism, build none of its own for external cancellation") with the same values, and asked me to compare **the exact text** of options 1 and 2 of the Round 10 section D, to confirm **which number corresponds**, and not to write a number before comparing.
+
+## K. The comparison, line by line
+Option 1, as written in section D:
+> **Adopt the challenge and proof model** (V2, V4 and V6 apply as written). Then ADR-016 §3.4 changes, the STP tests are rewritten, a **store for challenges** must be chosen (a table needs a migration after `0040`; the permission therefore cannot be used before that), and a **limit on creating challenges** must be given (C3).
+
+Option 2, as written in section D:
+> **Keep the single-request, no-token model.** Then V2 and V6 have no meaning, V4 needs another way (for example the request body naming the target and a confirmation shown to the user), and the per-user limiter stays with its effect on login (C3).
+
+The founder's retained values: TOTP re-entry; **challenge TTL 5 minutes (V2)**; one-time proof for one operation; **binding actor, tenant, permission, order or shipment, action (V4)**; drift ±1 step of 30 s; **at most 5 attempts per challenge (V6)**.
+
+| Test | Option 1 | Option 2 |
+|---|---|---|
+| V2 (challenge TTL 5 min) kept | "applies as written": **consistent** | "has no meaning": **contradicts** the retained value |
+| V6 (5 attempts per challenge) kept | "applies as written": **consistent** | "has no meaning": **contradicts** the retained value |
+| V4 (binding to permission and order or shipment) kept | "applies as written": **consistent** | "needs another way": not as written |
+| "Reuse the existing general mechanism" | no existing mechanism has a challenge, so a **general challenge mechanism would be built once (O-22) and reused**; **"existing" does not describe it** | `TotpChecker` exists and would be reused as it is: **consistent with the word "existing"** |
+
+## L. Result
+- **By the text, option 1 is the only one that is consistent with the retained values.** Option 2 says, in its own words, that V2 and V6 have no meaning, and the founder kept both. **Option 1 corresponds.**
+- **Two things in option 1 have not been decided or accepted by the founder, and I do not supply them:** (i) **a store for challenges** (a table, which needs a migration after `0040`, so the permission could not be used before that); (ii) **a limit on creating challenges** (C3: without it, a limit of 5 attempts per challenge is weaker than today's per-user limit); and (iii) the rewriting of ADR-016 §3.4 and of the tests STP-01, 02, 03, 05, 06, 07 and 08.
+- **One mismatch of wording:** the direction says "existing" mechanism. Under option 1 nothing exists yet; it would be a **general** mechanism built once and reused by every privileged action, including external cancellation. **That is my reading of the founder's words, not his statement.**
+
+## M. What is recorded
+| Item | State |
+|---|---|
+| The number of the option | **option 1**, by the verbatim comparison above |
+| Status | **recorded provisionally; pending the founder's confirmation of three things:** that "existing" means a general mechanism built once (my reading); the store for challenges; the limit on creating challenges |
+| ADR-016 §3.4, STP-01..STP-08 | unchanged (they describe option 2's model) |
+| Implementation | not approved |
+
+---
+
+# Round 13 (2026-12-04): the founder's "three principles" compared with the three confirmations I asked for
+
+**What the founder asked.** Compare his three confirmed principles for Y1 with **the three specific confirmations** I had asked for and with options 1 and 2; **do not assign an option number before comparing.**
+
+## N. The three principles, and the three confirmations I asked for in Round 12 (section L)
+| The founder's confirmed principle (Round 13) | My confirmation asked in Round 12 |
+|---|---|
+| **P-1.** Reuse the **general** step-up authentication mechanism; build none of its own for cancellation | **(i)** that "existing general mechanism" means a general challenge mechanism **built once and reused** (my reading of his words) |
+| **P-2.** A **successful TOTP re-entry at the time of the operation** is required; **enrolment is not enough** | **(ii)** the **store for challenges** (a table; needs a migration after `0040`) |
+| **P-3.** A **one-time proof**, **bound to actor, tenant, permission, order or shipment and action**; policy **managed centrally, not loosened by a tenant**; values kept: TTL 5 minutes, one use, drift ±1 step of 30 s, at most 5 attempts per challenge | **(iii)** a **limit on creating challenges** (C3) |
+
+## O. Result of the comparison
+- **The three principles are not the three confirmations.** They do not answer (ii) or (iii) at all, and answer (i) only partly.
+  - **(i)** P-1 says "reuse the general mechanism" without saying that it is to be **built**. It does not say whether "general" means the one O-22 would create. **Still unconfirmed.**
+  - **(ii)** the store for challenges: **not addressed.** A challenge with a 5-minute TTL and an attempt counter needs somewhere to live. **Still open.**
+  - **(iii)** the limit on creating challenges: **not addressed.** A limit of 5 attempts per challenge, with the number of challenges unlimited, is weaker than the per-user limit of today (C3). **Still open, and it bears on the founder's rule that the security condition is not lowered.**
+- **Against options 1 and 2, as worded in section D** (quoted in Round 12, K): P-2 holds under both. P-3's **binding to the permission and the order or shipment**, the **TTL of 5 minutes** and the **5 attempts per challenge** are the points on which option 2 says "V2 and V6 have no meaning" and "V4 needs another way". So P-3 and the kept values agree with **option 1** as written. P-1's word "existing" agrees with option 2 (reusing `TotpChecker`). **Same split as in Round 12; nothing has changed.**
+- **No number is assigned beyond what Round 12 recorded.** The status stays: **option 1, provisional, with confirmations (i), (ii) and (iii) still open.** The founder's principles were checked against them and **do not close them.**
+
+## P. A new point that the principles raise: "policy managed centrally; no tenant may loosen it"
+- Today the TOTP window, the step and the wrong-code limit are constants in the code (read; not every tenant policy was searched). That is "central" in a trivial sense.
+- If "managed centrally" means **a platform-level policy that an operator can change without a deployment**, it needs a **store** (a table or configuration) with its own authorization, and a rule that **no tenant-scoped path can write it**. That is a new design and a migration after `0040`. If it means "constants in the code", nothing new is needed. **The founder has not said which.** I do not choose.
+- Either way, the values stay: TTL 5 minutes, one use, ±1 step of 30 s, at most 5 attempts per challenge.
+
+## Q. State
+| Item | State |
+|---|---|
+| Option number | **option 1, provisional** (unchanged); **no new number assigned** |
+| Confirmations (i), (ii), (iii) | **still open**; the three principles do not answer them |
+| "Policy managed centrally" | **new; meaning not stated** (constants in code, or a platform-level store) |
+| ADR-016 §3.4, STP-01..STP-08 | unchanged |
+| Implementation | not approved |
+
+---
+
+# Round 14 (2026-12-04): decisions R1 to R5 for O-22, and the differences with the two options — official numbering **pending**
+
+**What the founder asked.** Record the decisions below as design; **report the differences with the two options of Round 10, section D, before the number of the option is written officially.** No challenge table is created, no database, CI or test is touched, nothing is staged or committed. `0040` stays HELD.
+
+## R. Decisions (as given)
+| # | Decision |
+|---|---|
+| R1 | **A new persistent challenge table**, built after `0040` is resolved. **Not** memory or Redis as the source of truth; **no** attempt to bring the schema in through another migration |
+| R2 | **5 failures per challenge**, and **at most 5 failed step-ups per actor per tenant in a rolling 15-minute window**; **at most 3 challenge issuances per actor in 15 minutes**; **not** raised to 15 guesses. Exceeding a limit locks **only the step-up concerned**, never the whole login |
+| R3 | The step-up counters are **fully separated from login MFA**: the rate-limit **implementation** may be shared, but **bucket, lockout state and handling policy are independent** |
+| R4 | **The proof is consumed atomically with the protected database mutation.** For an action with an **external side effect**, a **durable operation or outbox record** is written in the same transaction and processed asynchronously. **No arbitrary gap between verification and mutation** |
+| R5 | **Shared, version-controlled code policy and constants**, not a mutable platform table that a tenant or an ordinary administrator could change. A policy change is **reviewed and deployed** |
+Values kept from before: TOTP re-entry, TTL 5 minutes, one use, binding to actor, tenant, permission, order or shipment and action, drift ±1 step of 30 s.
+
+## S. The two options, word for word, against these decisions
+Option 1 (section D, as written):
+> **Adopt the challenge and proof model** (V2, V4 and V6 apply as written). Then ADR-016 §3.4 changes, the STP tests are rewritten, a **store for challenges** must be chosen (a table needs a migration after `0040`; the permission therefore cannot be used before that), and a **limit on creating challenges** must be given (C3).
+
+Option 2 (section D, as written):
+> **Keep the single-request, no-token model.** Then V2 and V6 have no meaning, V4 needs another way (for example the request body naming the target and a confirmation shown to the user), and the per-user limiter stays with its effect on login (C3).
+
+| Clause | Option 1 | Option 2 | R1 to R5 |
+|---|---|---|---|
+| a challenge and a proof exist | yes | no ("no-token") | **yes** (R1, R2, R4) |
+| V2 (TTL) and V6 (attempts per challenge) | apply as written | "have no meaning" | **kept** |
+| a store for challenges; a table after `0040` | **required, and said** | not needed | **R1 chooses it**, and the wait for `0040` |
+| a limit on creating challenges | **required** | not needed | **R2 gives it** (3 per actor in 15 minutes) |
+| ADR-016 §3.4 changes, STP tests rewritten | **said** | not said | **follows** (section T) |
+| "the per-user limiter stays with its effect on login" | not said | **said** | **R3 rejects it** |
+**By the text, option 1 is the option that corresponds, on every clause that the two texts share with the decisions.** Option 2 is contradicted by R1, R2 and R3.
+
+## T. The differences (reported before the number is official)
+These are things in R1 to R5 that **neither option's text says**, or that sit between them. I do not resolve them.
+1. **D1: verification, consumption and mutation in one transaction (R4).** Option 1's text does not say when the code is checked relative to the mutation. R4 puts the check of the code, the consumption of the challenge and the protected mutation **in one transaction**. In effect: **one request issues a challenge; a later request carries the TOTP code and performs the mutation, and the three happen together.** That keeps option 1's challenge and store, and takes from option 2 the "checked in the action's own transaction". **It is neither text exactly.** There is then no verified-but-unused proof waiting, and the TTL bounds the time between issuing and submitting.
+2. **D2: a second limit, per actor per tenant (R2).** Neither option mentions a rolling-window limit across challenges. It is what keeps the guess rate at **5 failures per 15 minutes per actor and tenant**, the same as today's per-user limit, so the weakening I reported in Round 13 (3 × 5 = 15) **is closed by R2**.
+3. **D3: scope of the 3 issuances.** Earlier the limit was "for this operation"; R2 says "per actor in 15 minutes" without "for this operation". Per actor overall, or per actor and operation, is **not stated**.
+4. **D4: where the rolling window is counted.** R1 forbids memory or Redis as the source of truth for the **challenge**. R3 allows sharing the rate-limit **implementation**, and the implementations that exist are `MemoryRateLimiter` and `RedisRateLimiter` (not the database). A per-process memory counter is diluted across several API instances, and Redis is optional in development. The exact "5 failures in a rolling 15 minutes" **needs a timestamp per failure**; per-challenge rows with a counter give the 5 per challenge and the 3 issuances (from the creation times) exactly, but **not** a rolling count of failures across challenges unless **each failed attempt is a row**. Options (not chosen): (i) a table of attempts; (ii) the shared rate limiter as a secondary guard, with the challenge rows authoritative for the other two limits.
+5. **D5: replay state stays shared.** R3 separates counters and lockout. The **replay step** (`users.totp_last_used_step`, O-23) is not a counter: ADR-016 O-23 says a time step is used once across the whole system, **shared** by login and step-up. R3 does not say to change that. So a user who has just logged in with a code cannot use the same code for a step-up in the same 30-second step.
+6. **D6: lock order.** The transaction would lock the challenge row, update the `users` row (`consumeTotpStep`) and then take the tenant locks. ADR-016 O-28 requires step-up first so that the `users` lock precedes every tenant lock; the challenge row adds a lock to that order, and STP-08 must be rewritten to prove it free of deadlock.
+7. **D7: the text of ADR-016 that these decisions contradict, exactly:** §3.4 "There is no step-up token" (line 657) and "Not stored: the code, the secret, or any history beyond `totp_last_used_step`" (line 668); O-23 (line 610) "only the minimum needed against replay is stored"; STP-08 "only `users.totp_last_used_step` is stored for replay". STP-01, 02, 03, 05, 06 and 07 are written for the single-request, no-token model. STP-04 stays. These are to be rewritten.
+8. **D8: the policy values are code** (R5). A policy version identifier **recorded with each challenge** would let an audit say which policy applied; **not decided.** The values are in the code reviewed and deployed; nothing is configurable per tenant, as the founder asked.
+
+## U. State
+| Item | State |
+|---|---|
+| The option | **option 1 by the word-for-word comparison**; **official numbering pending the founder's acknowledgement of D1 to D8** |
+| R1 to R5 | recorded as design |
+| The challenge table | **not created**; it waits for the resolution of `0040` |
+| ADR-016 §3.4, O-23, STP-01..STP-08 | **not edited yet**; section T7 lists what must be rewritten |
+| The permission | still inactive until O-22 is implemented and verified |
+| Implementation | not approved |
+
+---
+
+# Round 15 (2026-12-04): the founder's acknowledgement — **RETRACTED in Round 16**
+
+> **Correction (Round 16).** This section recorded the option number as official after the founder's one word "Xác nhận". **That was wrong.** The founder later said that the number is **not** to be written as official until the exact text of D1 to D8 has been compared, and that I must not infer the content of D1, D2 and D5 to D8. **The "official" status below is withdrawn; the number is pending again.** The original text is kept so that the error is visible.
+
+
+The founder answered "Xác nhận" to my request to acknowledge the eight differences D1 to D8 of Round 14 so that the number of the option could be recorded officially. **I read this as acknowledging that he has seen D1 to D8, and nothing more.** He did not answer the questions D3 (the scope of the 3 issuances) and D4 (where the rolling-window count of failures lives), nor the other questions of that report (the resolve permission, what reads the primary-shipment choice, the gate criteria of PostgreSQL 18). **Those stay open; I record no answer for them.**
+
+| Item | State |
+|---|---|
+| The option | **option 1** (the challenge and proof model), **official**, by the word-for-word comparison of Round 14 and the founder's acknowledgement |
+| D1 to D8 | **acknowledged by the founder**; they stay as differences to be settled in the design: D1 (check, consumption and mutation in one transaction), D2 (the per-actor, per-tenant limit), D6 (lock order), D7 (the text of ADR-016 to rewrite) and D8 (a policy version recorded with each challenge) follow from the decisions; **D3 and D4 are open** |
+| ADR-016 §3.4, O-23, STP-01..STP-08 | **still not edited**; section T7 of Round 14 lists what must be rewritten |
+| The challenge table | not created; waits for `0040` |
+| Implementation | not approved |
+
+---
+
+# Round 16 (2026-12-04): the retraction, and the verbatim comparison of D1 to D8
+
+**What the founder said.** Do not write option 1 as official until the exact text of D1 to D8 has been compared. D3 and D4 now have a decision of content (below). **Do not infer the content of D1, D2 and D5 to D8.** Before the official documents are updated, compare the options and the ADR clauses concerned, and report every conflict instead of adjusting.
+
+## V. The text of D1 to D8 (the headings, exactly as they stand in Round 14, section T) against the founder's message
+| Item | Exact heading in this document | What the founder's latest message says | Status |
+|---|---|---|---|
+| D1 | "verification, consumption and mutation in one transaction (R4)" | nothing | **not decided here** (R4 of Round 14 is the founder's decision; whether it settles D1 is **not stated**) |
+| D2 | "a second limit, per actor per tenant (R2)" | nothing | **not decided here** (R2 of Round 14 is the founder's decision; the difference is **not acknowledged in content**) |
+| D3 | "scope of the 3 issuances" (per actor overall, or per actor and operation) | **decided in Round 17**: the quota of challenge issuance, per `(actor_id, tenant_id, policy_id)` | **decided** (the reading of this row in Round 16 was wrong; see V.1 and Round 17) |
+| D4 | "where the rolling window is counted" (options (i) a table of attempts, (ii) the shared rate limiter as a secondary guard) | **decides it:** (i) is the source of truth; (ii) is accepted as a secondary layer with an independent namespace | **decided** |
+| D5 | "replay state stays shared" | nothing | **not decided** |
+| D6 | "lock order" | nothing | **not decided** |
+| D7 | "the text of ADR-016 that these decisions contradict, exactly" | nothing | **not decided** (nothing is edited) |
+| D8 | "the policy values are code (R5)… a policy version identifier recorded with each challenge… not decided" | nothing | **not decided** |
+
+### V.1 Correction (Round 17): the label D3
+> **Correction.** In Round 16 I read the founder's message headed "D3" (a table of failed verifications) as an answer to D4, and I kept D3 "open". **The founder has since said that D3 means the challenge issuance quota and is NOT the failed-attempt storage, and that D3 must not be labelled as the failed-attempt event table.** D3 is decided (Round 17). The table of failed verifications and the secondary counter are decisions under **D4** (section W), whatever label the earlier message gave them. The paragraph that stood here claimed that D3 was unanswered; that was wrong and is withdrawn.
+
+## W. D4, as decided (recorded as design; nothing built)
+- **A table of failed verifications is the source of truth.** One record per failed verification, with the challenge id, the actor, the tenant, the time, the result, a reason code and a correlation id. **No OTP in clear and no secret.**
+- **`attempt_count` on the challenge is incremented atomically.** The attempts table serves the **audit** and the **limit of failures in a 15-minute window**.
+- **The existing counter may be a secondary layer**, if it supports a **namespace independent** of login MFA. **No counter, bucket or lockout state is shared with login MFA.** The secondary counter **does not replace** the attempts table and **is not the source of audit data.**
+
+### W.1 Findings against the code and the earlier design (read, not run)
+1. **The limiter's key is an arbitrary string** (today `mfa:<userId>`), so a separate namespace (for example a distinct prefix and its own limits constant) is possible without changing the limiter. **Its window is fixed, not rolling:** the memory limiter keeps a window start and a count and starts a new window when the old one has run out. The "rolling 15 minutes" is therefore exact only in the attempts table; the counter is an approximation. The memory limiter is **per process**; Redis is shared but optional.
+2. **A failure must be recorded even though the request is refused.** If the refusal throws and the request's transaction rolls back, the attempt record and the `attempt_count` increment roll back with it, and the limit could be bypassed. The failure path has to **commit its record** and return a refusal without raising, the same constraint as the late-success branch (RC-2). **Not designed.**
+3. **"The result" column implies more than failures.** The table is called one of **failed** verifications, but a column `result` suggests other results (a success, an expired challenge). Whether the table also holds successes, or successes are only the `consumed_at` of the challenge, is **not stated**.
+4. **The table must be append-only** to serve as an audit source: no update or delete for the application role. **Not stated.** Whether a failure also writes an `audit_logs` event (two records per failure) **is not stated**; the audit log takes a per-tenant lock on every insert, and repeated failures would contend on it.
+5. **Counting the window under concurrency:** two failures arriving together at four failures can both pass and make six. The count needs a **per-actor serialisation** (a lock on a per-actor key or on the actor's challenge rows). **Not designed.**
+6. **It is a new tenant table** (tenant column, unique key, composite foreign keys, row-level security, grants, test classification, an index on tenant, actor and time): a migration after `0040`. **Retention** of these rows is not stated.
+7. **ADR-016 O-23** says only the minimum needed against replay is stored; this table stores more (the attempts). It is part of what D7 says must be rewritten.
+
+## X. State after the retraction
+| Item | State |
+|---|---|
+| The option number | **pending**; the "official" of Round 15 is **withdrawn** |
+| D4 | **decided** (W) |
+| D3 (the issuance quota) | **decided** (Round 17); the Round 16 label mismatch is corrected in V.1 |
+| D1, D2, D5, D6, D7, D8 | **not decided**; not inferred |
+| ADR-016 §3.4, O-23, STP-01..STP-08 | not edited |
+| Implementation | not approved |
+
+---
+
+# Round 17 (2026-12-05): D3 corrected — the challenge issuance quota
+
+**Decided by the founder.** D3 means the **quota of newly issued challenges**, not the storage of failed attempts. **Limit: 3 newly issued challenges per `(actor_id, tenant_id, policy_id)` in a rolling 15-minute window.** For O-22, **different protected orders in the same tenant and policy share this quota.** **Reusing an unexpired challenge for the same binding does not count as a new issuance; issuing a challenge for a different binding does.** The quota is **separate** from the maximum of **5 verification attempts per challenge**.
+
+## Y. What follows (design; nothing built)
+1. **The quota is exact in the database.** Challenge rows carry their creation time, so the number of challenges issued to an actor in a tenant under a policy in the last 15 minutes is a count of rows; no second store is needed for it. A reused challenge creates no row, so it is not counted; a challenge for a different binding is a new row and is counted. This agrees with the challenge table of R1.
+2. **`policy_id` has a name collision.** The code already has a `policies` module and a table of tenant automation policies (`automation_policy`). Here `policy_id` can only mean the **identifier of the step-up policy**, a constant in the code policy of R5 (not a row a tenant can change). That is **my reading**; the founder has not defined the identifier. I record it so that the two are not confused.
+3. **The quota is per policy, not per binding.** Several protected orders in the same tenant and policy share the 3 issuances; an actor who works through four orders in 15 minutes is stopped at the fourth issuance, however well they behave. This is the founder's decision; I note the operational consequence.
+4. **Concurrency.** Two requests that issue at the same time can both read two issuances and both issue, making four. Counting and issuing need **per-actor serialisation** (the same point as in W.1 point 5); not designed.
+5. **Exceeding the quota** is refused and audited and **locks only this step-up** (R2); the audit event name is not chosen.
+
+## Z. State
+| Item | State |
+|---|---|
+| D3 | **decided** (this section) |
+| D4 | decided (W) |
+| D1, D2, D5, D6, D7, D8 | not decided |
+| The option number | pending until D1 to D8 are compared word for word |
+| Implementation | not approved |
