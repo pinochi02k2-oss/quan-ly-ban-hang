@@ -22,5 +22,6 @@ An ADR records one significant decision: its context, the decision itself, the a
 | [016](ADR-016-order-confirmation-post-submission-lock.md) | Order confirmed on approval (aggregate version bumped; snapshot on a separate content version); no direct edit after carrier submission, change requests instead; one live submission per order; SoD on payment and reconciliation rejection | Proposed | 2026-11-28 |
 | [017](ADR-017-app-role-password.md) | The migration runner no longer rewrites the application role's password; rotation is a separate command | Accepted (mechanism superseded by ADR-018) | 2026-12-04 |
 | [018](ADR-018-held-migrations-and-disposable-databases.md) | Held migrations, application role provisioning and disposable test databases | Accepted (Decision part as built in Phase 1; proposals and O1, O5, O6, O7 undecided) | 2026-12-04 |
+| [020](ADR-020-postgresql-18-ci-leg.md) | PostgreSQL 18.7 as a CI qualification leg, with PostgreSQL 16 kept required (draft; adjusts only the 16-only clause of ADR-018) | Proposed | 2026-12-04 |
 
 Template: Context → Decision → Alternatives → Consequences → Verification.
