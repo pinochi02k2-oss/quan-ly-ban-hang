@@ -1,4 +1,4 @@
-# HANDOFF — LSC (2026-12-03)
+# HANDOFF — LSC (2026-12-05)
 
 Multi-tenant livestream commerce platform for Vietnamese sellers. Not deployed; every external integration is a simulator. Details: `PROJECT_STATUS.md`, rules: `CLAUDE.md`.
 
@@ -141,16 +141,27 @@ Remaining steps: **done and passed locally:** the checks before a push (lint, `a
 
 Note: the shadowing test fails on non-16 servers; set `LSC_EMBEDDED_PG_BIN_DIR` locally. Leave `apps/web/next-env.d.ts` unstaged.
 
+## Phase 11 design documents (2026-12-04 and 2026-12-05): documentation only
+Merged into `main` through PR #7 (`phase-11/counsel-round2`, 10 commits, +2117 lines, 0 deleted; 8/8 CI checks green before the merge). **No code, migration, database or runner was changed; `0040` stays HELD and was not applied.** No test was run locally for these documents; the result is the CI of the pull request.
+- `docs/ARCHITECTURE_DECISION_RECORDS/ADR-019-non-transactional-migrations-and-concurrent-indexes.md` (**Proposed**): section 2 holds the founder's fixed constraints, section 3 holds design options, **none selected**; six open decisions in section 7.1. It records that an `INVALID` index is not inert, that the `INDEX` check covers every property the migration specifies, and that an existing `VALID` index is adopted only with a durable `STARTED` record tied to the migration identity and checksum (provenance). Its PostgreSQL statements were checked against the PostgreSQL 16 documentation by an independent reviewer; **no database experiment was run**, and verification on a disposable 16.16 server is still required before acceptance
+- `ADR-020-postgresql-18-ci-leg.md` (**Proposed**): PostgreSQL 18.7 as a CI qualification leg, PostgreSQL 16 kept required. **No digest is selected and nothing is pinned in CI.** The PG18.7 disposable provider and the PG18.7 variant of `db:verify-migrations` neither exist nor are designed; each needs its own authorization. **The release notes of 18.7 have not been read by the drafter** (PV-7). The gate thresholds are not set
+- `docs/EVENT_CATALOG.md`: Action Catalog, Event-Message Catalog and Domain events kept separate; the three external-cancellation domain events and the audit action identifiers `shipping.external_cancellation.report`, `.record_reference`, `.verify`. A YAML plus JSON Schema catalog and five CI tests are specified, **not implemented**
+- `docs/phase-11/O22_STEP_UP_DESIGN.md`: the challenge/proof model matches the retained values, but **the official option number is PENDING** until D1–D8 are compared. D3 is the issuance quota (3 new challenges per actor, tenant and policy per rolling 15 minutes). The challenge table waits for `0040`
+- `docs/phase-11/EVIDENCE_RETRIEVAL_PATH_DESIGN.md` and `CARRIER_CANCELLATION_VERIFICATION_RESEARCH.md`: evidence levels `STAFF_ATTESTED`, `CARRIER_REFERENCE_ONLY`, `CARRIER_VERIFIED` and the durable reconciliation hold; the research is from public carrier documentation only (no carrier documents an HMAC body signature or an event id)
+- `docs/phase-11/ADR-016_T6_TF1_OPTIONS.md` (rounds up to 15): resolver roles. `carrier_outcome_resolver` and `carrier.reconciliation.resolve` are **BLOCKED** because ADR-016 O-15, O-24, O-34, O-17 and O-13 conflict with the founder's two-role design; the meaning of `both` is unresolved; the primary-shipment reference is recorded as a design point
+- **Open, not mine to infer:** O-22 D1, D2, D5–D8 and the option number; `both`; unblocking or amending O-15; the reading of the 18.7 release notes; the transition-gate thresholds; the independent reviewer of `0040` (deferred). ADR-016 is still **Proposed**; the R evidence is **not cited** in it; H1 stays HIGH / Open
+- Two files stay out of every commit: `apps/web/next-env.d.ts` and `docs/evidence/migration-0040/HUMAN_REVIEW_DRAFT.md`
+
 ## Next (each needs founder approval)
 1. ADR-017: accepted on 2026-12-04 (done)
 2. Independent human review of `0040`: still pending; seeking a reviewer is deferred (founder decision, 2026-12-01). Not a blocker for other work
 3. Apply migration `0040` to the dev database: **not approved** (pending separate Founder approval). `lsc_dev` is PostgreSQL 19; check the runner's target, `search_path` and schemas first, and take a backup
 4. Decide remaining hardening: `REVOKE TEMPORARY`, app queries on pooled connections (H1), `platform_*` functions, a catalog guard for `search_path`, empty `deployment_environment`, default function privileges
-5. Phase 11 (ADR-016 still Proposed)
+5. Phase 11 (ADR-016 still Proposed): design documents merged (see "Phase 11 design documents"); nothing is implemented; the open decisions listed there need the founder
 6. Phase 10 Part B: hosting, pen test, staging, counsel
 7. Phase 8.7: real carrier sandbox
-8. Merge phase branches into `main`
-9. ADR-018 Phase 1, next steps: the checks before a push, S9 and S10 (see above); ADR-018 accepted on 2026-12-04 (Decision part only); pushing and merging done on the founder's instruction (see above); decide about pushing the local commits (twenty-eight as of `72190a3`, more after this file is updated; not approved)
+8. Merge phase branches into `main`: done for the phase branches 5 to 10 (PRs #1–#2 and later PRs; PR #7 carries the Phase 11 documents)
+9. ADR-018 Phase 1, next steps: the checks before a push, S9 and S10 (see above); ADR-018 accepted on 2026-12-04 (Decision part only); pushing and merging done on the founder's instruction (see above); the "decide about pushing the local commits" point is **superseded**: those commits were pushed and merged on the founder's explicit commands (see above)
 
 ## Commands
 `npm install` · `npm run db:local` · `npm run db:provision-role` · `npm run db:reset-app-password` · `npm run db:migrate:status` · `npm run db:migrate` · `npm run db:verify-migrations` (Windows only, disposable PostgreSQL 16.16) · `npm run db:seed` · `npm run dev` · `npm run ci`
