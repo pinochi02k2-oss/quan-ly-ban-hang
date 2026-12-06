@@ -706,3 +706,49 @@ Draft: **no new column and no new table.** Under the `users` row lock the use ca
 | Enrolment route `@RateLimit(30, 60)`; step-up check without the login counter (Round 24) | decided; code not changed, not approved |
 | ADR-016, `docs/TEST_STRATEGY.md`, `docs/EVENT_CATALOG.md` | not edited; they lag Rounds 24 to 26 (BM) |
 | Implementation | not approved |
+
+---
+
+# Round 27 (2026-12-06): lock order for the carrier use cases, decided by Claude under the founder's delegation (documentation only; nothing built, no code changed)
+
+**What happened.** The founder delegated the open design points of this documentation cycle to me ("giao cho bạn quyết định phương án tốt nhất", then "ok tôi ủy quyền cho bạn"). This round closes the open item "the O-21 shared role lock, the batch lock and the order among the carrier tenant locks" (Rounds 22 to 25). **These are my decisions, not the founder's.** The delegation does not cover code, migration `0040`, ADR acceptance or deploys. ADR-016 stays Proposed.
+
+## BO. Facts read (2026-12-06)
+1. The existing role lock is `pg_advisory_xact_lock(hashtextextended('roles:' || tenantId, 0))`, exclusive (`pg-members.repository.ts:55`); `lockMembership` is `tenant_members … FOR UPDATE` (`:59`). No shared-mode role lock exists. `ResolveCarrierOutcome` does not exist in the code.
+2. PostgreSQL advisory locks: a **shared** lock (`pg_advisory_xact_lock_shared`) on the same key conflicts with an **exclusive** lock and not with other shared locks. The shared call must use the identical key expression.
+3. The shipping repositories lock single rows `FOR UPDATE` by id (dispatch, item, shipment, carrier result, follow-up).
+
+## BP. Decided: one global rank order for every transaction that touches these locks
+A transaction takes locks only in increasing rank; it skips ranks it does not need and never goes back.
+| Rank | Lock | Mode |
+|---|---|---|
+| 1 | step-up challenge row | `FOR UPDATE` |
+| 2 | the acting user's `users` row | `FOR UPDATE` |
+| 3 | tenant role lock, key `hashtextextended('roles:' || tenantId, 0)` | **shared** for `ResolveCarrierOutcome` and the File B start; **exclusive** for grant, revoke and self-revocation |
+| 4 | `tenant_members` row | `FOR UPDATE` (role changes only) |
+| 5 | the export batch row | `FOR UPDATE` (`DecideApproval` and the File B start, as ADR-016 already says: batch before version) |
+| 6 | the policy head | `FOR SHARE` |
+| 7 | the orders concerned | `FOR UPDATE`, **ascending by id** |
+| 8 | carrier rows (dispatch, item, carrier result), if any | `FOR UPDATE`, ascending by id, in that table order |
+| 9 | per-tenant audit lock (taken by the audit trigger) | exclusive, **always last** |
+Ranks 6 and 7 modes are design choices for OD-6 (which left the lock modes open): the policy head is only read and compared, the orders are re-checked and may be marked. They are checked against the code when the step is implemented.
+
+## BQ. Why this is free of deadlock (argument, not proof; STP-08 stays the proof)
+- Every path acquires in increasing rank, so no cycle can form among these locks.
+- Rank 3 is the only rank with two modes. Shared holders do not block each other; an exclusive request waits for them and new shared requests queue behind it. No transaction holds the shared role lock and then asks for the exclusive one on the same key (**no lock upgrade**): a use case that needs both reads the roles under the shared lock only.
+- Role grant and revoke take rank 3 before rank 4, which matches the existing code (advisory lock at `:55`, then `tenant_members` at `:59`). Self-revocation needs no step-up (O-35), so it starts at rank 3. Grant paths that do need step-up start at rank 1 and 2, before rank 3, which is the same order.
+- Login, refresh and enrolment take rank 2 and then write audit (rank 9) and never take ranks 3 to 8, so they cannot wait on a carrier transaction while holding something it needs.
+- The commit-then-refuse path takes ranks 1 and 2 and the audit lock, and releases at commit; it never needs rank 3 to 8.
+
+## BR. Consequences
+- The O-21 shared role lock is **specified**, not built: a `lockRoleChangesShared` next to `lockRoleChanges`, same key. Building it is a code change and is not approved.
+- STP-08 is extended to this table. It still cannot `PASS` until the shared lock and `ResolveCarrierOutcome` exist and the test runs; no test was written or run here.
+- ONE-29, ONE-34 and ROL-20 already describe the behaviour of the shared and exclusive role lock; this round adds the rank order they must follow.
+
+## BS. State
+| Item | State |
+|---|---|
+| Lock rank order (BP), lock modes of OD-6 | **decided by Claude under delegation**; founder may override |
+| O-21 shared role lock | specified, not built, not approved |
+| STP-08 | extended in `docs/TEST_STRATEGY.md`; still not `PASS` |
+| Implementation | not approved |
