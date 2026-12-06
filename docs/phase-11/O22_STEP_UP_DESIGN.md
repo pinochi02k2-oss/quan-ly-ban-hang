@@ -681,3 +681,28 @@ Draft: **no new column and no new table.** Under the `users` row lock the use ca
 | Window start (BI) | **open**: option A needs an index on `audit_logs`; recommendation is option B |
 | ADR-016, `docs/TEST_STRATEGY.md`, `docs/EVENT_CATALOG.md` | not edited |
 | Implementation | not approved |
+
+---
+
+# Round 26 (2026-12-06): window start decided, option B (documentation only; nothing built, no code changed)
+
+**What happened.** Round 25 section BI put the window-start question back to the founder with a recommendation for option B. The founder answered **"Phương án B"**. I read that as choosing option B of BI. **If this reading is wrong, the founder's correction overrides this section.** No code is changed; implementation is not approved.
+
+## BL. Decided by the founder (Round 26)
+- **Window start is stored in a column `quota_refusal_audited_at` on the latest challenge row of the binding** `(actor_user_id, tenant_id, step_up_policy_id)`. `audit_logs` is **not** read for this and gets **no new index** (option A is rejected).
+- **Rule.** When a request is refused because the quota of 3 new challenges in a rolling 15 minutes is exceeded, the use case, under the `users` row lock and inside the commit-then-refuse transaction, audits `auth.step_up.quota_exceeded` and sets the column to the current time **only if the column is empty or older than 15 minutes**; otherwise it refuses without auditing. A quota refusal implies at least 3 challenges issued in the window, so a latest challenge row of the binding exists.
+- **Effect on BH.2.** The challenge table gains the nullable column `quota_refusal_audited_at` (timestamp with time zone). The failed-verifications table is unchanged. The challenge table is not append-only, so the update is allowed; the final column definition is fixed when the migration is written. **Nothing is created.**
+
+## BM. Consequences to check when the step is implemented (not decided here)
+- The update of the column is a write under the `users` lock before the audit lock, which matches the lock order of ADR-016 section 3.4 (the challenge row, then `users`, then the audit lock last; STP-08).
+- A test is needed for "the first quota refusal in a window is audited, the next ones in the same window are not, and the first one after the window is audited again" (it fits STP-03; the catalog is not edited here).
+- ADR-016 section 3.4, `docs/TEST_STRATEGY.md` and `docs/EVENT_CATALOG.md` do **not** yet carry the decisions of Rounds 24 to 26 (the two actions, the columns, the enrolment route limit, the step-up check without the login counter, this column). Updating them is a separate step.
+
+## BN. State
+| Item | State |
+|---|---|
+| Window start | **decided**: option B (`quota_refusal_audited_at` on the latest challenge row) |
+| Protected actions, columns of both tables (Round 25) | decided |
+| Enrolment route `@RateLimit(30, 60)`; step-up check without the login counter (Round 24) | decided; code not changed, not approved |
+| ADR-016, `docs/TEST_STRATEGY.md`, `docs/EVENT_CATALOG.md` | not edited; they lag Rounds 24 to 26 (BM) |
+| Implementation | not approved |
