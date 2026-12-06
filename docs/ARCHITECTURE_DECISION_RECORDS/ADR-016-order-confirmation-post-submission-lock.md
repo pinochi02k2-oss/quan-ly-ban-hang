@@ -607,7 +607,7 @@ This is the target design (R-13). It is switched on only as O-30 allows (§3.7).
 |---|---|
 | R-13 (File B / API) | **MP1, plus MP2 controls when a user records the start of a manual File B submission.** API and File B can never be mixed in one version. LSC never assumes that File B was uploaded |
 | O-18 | A fresh TOTP verification at the moment of each action is required for "start manual File B submission" and for `ResolveCarrierOutcome`. `totp_enabled = true` or enrolment is not enough. It is checked on the server, bound to the user, the tenant and the action. No TOTP code or secret is logged. If step-up authentication does not exist, it is a prerequisite of both actions; a check in the user interface only is not acceptable |
-| O-23 | A TOTP time step is used once only, across the whole system, shared by login and step-up. A code used to log in cannot be used for a privileged action in the same time step. Requirements: replay protection on the server; two concurrent requests with the same code handled safely; no TOTP code in logs or audit; only the minimum needed against replay is stored; concurrency tests and tests of one code used for two purposes |
+| O-23 | A TOTP time step is used once only, across the whole system, shared by login and step-up. A code used to log in cannot be used for a privileged action in the same time step. Requirements: replay protection on the server; two concurrent requests with the same code handled safely; no TOTP code in logs or audit; the code and the secret are never stored, `users.totp_last_used_step` is what is stored for replay, and the step-up challenges and failed-attempt records are stored as section 3.4 says (O-22 design, round 18); concurrency tests and tests of one code used for two purposes |
 | O-37 | Eligibility is re-checked at the moment a File B submission starts, not only at assignment. The actor must at the same time: hold `carrier_file_submitter`; still hold `order_staff` or `shop_manager`; have TOTP enrolled and pass the O-22 step-up; not hold `carrier_reconciliation_resolver` (O-34); and meet every separation-of-duties condition of that submission. A lost base role refuses the action and is audited. The dedicated role is not revoked automatically |
 | O-41 | The user who starts a File B submission differs from the creator of the export version and from the approver of the batch; meets all of O-37 (dedicated role, base role `order_staff` or `shop_manager`, TOTP and step-up, the other separation-of-duties conditions); does not hold `carrier_reconciliation_resolver` (O-34). The backend checks at the moment of starting. With no eligible independent person, the start is refused; a shop with few staff gets no self-approval or self-submission exception |
 | O-43 | For a version with `generated_by IS NULL`, the only separation of duties concerns its deciders: the File B starter need not differ from a creator; they must still differ from everyone who decided on the version (O-44) and meet O-37, O-40, O-41 and O-42. The person who ran consolidation or ended the livestream, and the worker, are not substitute creators. A version need not be regenerated to obtain a creator, and no creator is assigned to a system-generated version |
@@ -647,25 +647,26 @@ This is the target design (R-13). It is switched on only as O-30 allows (§3.7).
 
 #### Step-up TOTP (O-18, O-22, O-23)
 - **Prerequisite:** server-side step-up authentication (O-22). Both actions may be implemented only after it exists and its tests pass.
-- **Mechanism (proposal):**
-  - The action request carries a TOTP code in its body.
-  - In the action's own transaction, the use case calls `TotpChecker.check(userId, code)`. That call verifies the code, consumes the time step and applies the rate limit.
-  - A wrong code refuses the action with `401 STEP_UP_REQUIRED`. A consumed step refuses a replay.
-  - A rolled-back action also rolls back the step consumption, so the same code can be retried.
+- **Mechanism (design decided by the founder: option 1 in the form of D1; `docs/phase-11/O22_STEP_UP_DESIGN.md`, Round 18, 2026-12-06; nothing built).** It replaces the earlier proposal of a single request with no token, which is kept in the git history:
+  - **Two requests.** The first request issues a **challenge**: a row in a new persistent table, bound to the actor, the tenant, the permission, the order or shipment and the action; TTL 5 minutes; one use; at most 5 verification attempts per challenge. The table is built after `0040` is resolved, so the permission cannot be used before that. The second request carries the TOTP code and the challenge identifier.
+  - **One transaction (D1, R4).** In the second request, the check of the code, the consumption of the challenge and the protected database mutation happen **in one transaction**. There is no verified-but-unused proof waiting. For an action with an external side effect, a durable operation or outbox record is written in the same transaction and processed asynchronously.
+  - **Limits (D2, D3, D4).** At most 5 failed step-ups per actor per tenant in a rolling 15 minutes, in addition to the 5 attempts per challenge; at most 3 newly issued challenges per `(actor_id, tenant_id, policy_id)` in a rolling 15 minutes (reusing an unexpired challenge for the same binding does not count). A table of failed verifications is the source of truth; the existing rate limiter may be a secondary layer with an independent namespace. **No counter, bucket or lockout state is shared with login MFA.** Exceeding a limit locks only the step-up concerned, never the whole login.
+  - **Policy (D8).** The limits and TTL are version-controlled code constants (R5), not a mutable table; a policy version identifier is recorded with each challenge.
+  - A wrong code refuses the action with `401 STEP_UP_REQUIRED`. A consumed step refuses a replay. A rolled-back action also rolls back the step consumption and the challenge consumption, so the same code can be retried; **a failed verification must nevertheless be recorded and counted although the request is refused. The commit path of that record, the per-actor serialisation of the counts and the meaning of `policy_id` are not designed (open in the design document).**
 - **Binding:**
   - User: the code is checked against the authenticated user's own secret.
-  - Tenant and action: the check happens inside the tenant transaction of that one request and is never reusable. There is no step-up token, so a verification cannot be carried to another action or tenant.
+  - Tenant and action: the challenge is bound to one actor, tenant, permission, target and action, and is used once, so it cannot be used for another action, target or tenant. The challenge is not a token that carries a verification: the code is checked only in the transaction of the action (D1).
   - The audit record of the action carries `stepUp: { method: 'totp', step: <time step number> }`, never the code.
-- **Idempotency:** a replay with the same Idempotency-Key returns the first answer and performs nothing again, so it needs no new code (STP-05).
+- **Idempotency:** a replay with the same Idempotency-Key returns the first answer and performs nothing again, so it needs no new challenge and no new code (STP-05).
 - **Not acceptable:** a check in the web client only. The BFF passes the code through; the API decides.
 
 One use per time step:
-- **Unchanged:** the replay rule of `consumeTotpStep`. Login, enrolment and step-up all go through `TotpChecker.check`, so a step consumed by one cannot be used by another.
+- **Unchanged (D5):** the replay rule of `consumeTotpStep`: the replay state is **shared** by login, enrolment and step-up, so a step consumed by one cannot be used by another. Only the counters and the lockout state of step-up are separate from login MFA.
 - **Proposed additions:**
-  - step-up runs first in the action transaction (O-28);
+  - step-up runs first in the action transaction (O-28); the lock order is the challenge row, then the `users` row (`consumeTotpStep`), then the tenant locks (D6), and STP-08 must prove this order free of deadlock;
   - the audit of a privileged action records `stepUp: { method: 'totp' }` and the step number;
   - wrong-code responses never reveal whether the code was valid but already used. Both answer `401 STEP_UP_REQUIRED`.
-- **Not stored:** the code, the secret, or any history beyond `totp_last_used_step`.
+- **Never stored:** the code and the secret. **Stored for replay:** `users.totp_last_used_step` (unchanged). **Stored for step-up (D1, D4):** the challenge rows and the records of failed verifications (challenge id, actor, tenant, time, result, reason code, correlation id), built after `0040` is resolved.
 
 ### 3.5 Resolving carrier outcomes
 | ID | Founder Decision |
