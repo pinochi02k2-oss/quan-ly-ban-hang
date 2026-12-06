@@ -17,7 +17,7 @@
 6. **CI qualification is not a production-upgrade approval.**
 7. **Acquiring a Windows ZIP of PostgreSQL 18.7 and provisioning the full benchmark environment are separate approvals** (section 6 and 7).
 8. PostgreSQL 19 is not required in CI.
-**Source and check:** the official release notes of 18.7 are at https://www.postgresql.org/docs/release/18.7/. The statements of section 4 follow the founder's instruction; **the drafter of this ADR has not read that page**, so the release notes must be read and section 4 checked against the relevant entries (PV-7) **before the digest is selected**.
+**Source and check:** the official release notes of 18.7 are at https://www.postgresql.org/docs/release/18.7/. The statements of section 4 follow the founder's instruction. **The drafter read that page on 2026-12-06 and recorded the check in section 4.1** (PV-7); before that date the drafter had not read it. The check is by the drafter, not an independent review, and it does not select a digest.
 
 ## 3. Transition gates (a leg becomes required only when all hold)
 The founder's list. Each gate needs **evidence**, kept with the qualification report.
@@ -31,10 +31,19 @@ The founder's list. Each gate needs **evidence**, kept with the qualification re
 8. **Evidence-backed qualification:** a written report of the differences found between the two versions, the test results of each leg, and the runs they come from. The thresholds (how many consecutive green runs, how long the leg observes) are **policy values that the founder has not set; none is set here.**
 
 ## 4. Release-note caveats for 18.7
-**Reference:** the official PostgreSQL 18.7 release notes, <https://www.postgresql.org/docs/release/18.7/>. **The drafter of this ADR has not read them;** PV-7 requires that they be read and that the two statements below be checked against the relevant entries.
+**Reference:** the official PostgreSQL 18.7 release notes, <https://www.postgresql.org/docs/release/18.7/>. **The drafter read them on 2026-12-06;** the check of the two statements below against the relevant entries is in section 4.1. (When this section was first drafted, the drafter had not read them.)
 1. **Only the indexes that the relevant release-note entries identify as potentially affected need `REINDEX` evaluation.** This does **not** mean that all indexes must be rebuilt.
 2. **A user who relies on incremental backups should establish a new full backup after updating, before continuing the incremental backup chain.**
 **Scope.** These cautions concern **long-lived databases** and **future production-upgrade planning**. Reading in this repository (documentation, not run): the CI and test databases are **created new for each run** (a disposable server, an empty data directory), so no existing index or incremental backup file is carried into them; the restore drill BKP-01 uses `pg_dump` and `pg_restore`, not an incremental backup. They are recorded here so that **any production-upgrade plan** (a separate approval) addresses them: which indexes the release notes identify and whether the database has any of them, and a new full backup before an incremental chain is continued. This ADR plans none of it.
+
+### 4.1 Check against the release notes (read 2026-12-06, release date shown: 2026-11-12)
+Read in the built-in browser from <https://www.postgresql.org/docs/release/18.7/>. **Nothing was run, and no database was inspected.**
+- **Statement 1 matches.** The page says that several bugs could result in index corruption, and asks the reader to examine the changelog entries that mention `REINDEX` and to reindex the indexes that might be affected. It does not ask for every index to be rebuilt. The entries that recommend or ask for a `REINDEX`, as read: **btree indexes on `bpchar` columns** (de-duplication is unsafe because `bpchar` equality ignores trailing spaces; the fix disables de-duplication for new entries and does not repair existing ones, so a `REINDEX` is asked for); **GIN indexes** (missed removal of dead entries by `VACUUM`, and page deletion after an incomplete split; `REINDEX` recommended if corruption is suspected); **`gist_trgm_ops` indexes** (a `REINDEX` is asked for); and **indexes of TOAST tables** (a missed update of `pg_index` fields after `REINDEX CONCURRENTLY`; a `REINDEX` suffices to recover)
+- **Statement 2 matches.** The page says that existing incremental backup files should not be trusted, and recommends taking a new full backup after updating and using it as the basis for later incremental backups
+- **An entry relevant to ADR-019.** Logical replication could use an index left behind by a failed `CREATE INDEX CONCURRENTLY`, giving wrong results because that index is likely incomplete. This agrees with ADR-019's point that an `INVALID` index is not inert; it is **not** a statement about the migration runner
+- **Reading in this repository (a keyword search of the `.sql` migrations; not a check of a database, and not of types generated by code):** the only `bpchar`-type columns found are two `char(3)` `currency` columns (`0012_catalog.sql`, `0015_payments.sql`); no index, unique constraint or primary key on them was found; no GIN, GiST or `pg_trgm` use was found. This is **not** a finding that no index of the listed kinds exists
+- The page also says that a version earlier than 18.6 should read the 18.6 notes (section E.2); **the 18.6 notes were not read**
+- **Limits.** The page is long and was searched by keyword for `REINDEX`, `CONCURRENTLY`, incremental backup and `pg_combinebackup`; entries that do not use those words were not read one by one. This check does not replace an independent review, does not select a digest and is not a production-upgrade approval
 
 ## 5. Pinning and the providers
 - **Docker leg (CI, Linux):** the image of 18.7 **must be pinned by digest before the qualification is executed**, and the pin must be **recorded by a reviewed implementation change** that also updates the expected server number. **No digest has been selected or implemented by this ADR, and no image is pinned in CI today.** The qualification leg **cannot run** until that reviewed change exists. ADR-018's policy holds one image and one number today; it would hold one pair for each major version.
@@ -69,7 +78,7 @@ The full benchmark of the audit index (372.3 million synthetic records, PostgreS
 - **PV-4.** The pin of 18.7 changes only through a reviewed change.
 - **PV-5.** `0040` is neither applied nor changed on either leg (the barrier tests hold on both).
 - **PV-6.** The documents that say "PostgreSQL 16+" are brought in line in a separate change.
-- **PV-7.** The release notes of 18.7 (<https://www.postgresql.org/docs/release/18.7/>) are read and section 4 is checked against the relevant entries, before the digest is selected.
+- **PV-7.** The release notes of 18.7 (<https://www.postgresql.org/docs/release/18.7/>) are read and section 4 is checked against the relevant entries, before the digest is selected. **Status (2026-12-06): the drafter's reading and check are recorded in section 4.1.** It is not an independent review; the 18.6 notes (E.2) were not read, and the entries that do not use the searched keywords were not read one by one. Whether PV-7 is satisfied is for the founder.
 - **PV-8.** **The qualification workflow completes successfully on both PG16 and PG18.7.** This verifies **workflow execution only**; it does **not** verify, and is not evidence of, any repository branch-protection or required-status-check setting.
 - **PV-9.** The PG18.7 disposable provider and the PG18.7 variant of `db:verify-migrations` are designed, implemented and **independently verified, each under a separate authorization**, **before** the qualification is executed; the PG16.16 path is shown unchanged.
 
@@ -80,4 +89,4 @@ The full benchmark of the audit index (372.3 million synthetic records, PostgreS
 4. Whether the 18.7 leg is made a required status check in the repository settings, and by whom.
 5. The digest of the 18.7 image, to be selected in a reviewed implementation change (none is selected).
 6. The design, implementation and independent verification of the PG18.7 disposable provider and of the PG18.7 variant of `db:verify-migrations`, each under a separate authorization (none exists).
-7. The reading of the official 18.7 release notes against section 4 (PV-7); until it is done, section 4 is as instructed by the founder and not checked by the drafter.
+7. The reading of the official 18.7 release notes against section 4 (PV-7): the drafter read them on 2026-12-06 and recorded the check in section 4.1. Open for the founder: whether that is enough, whether the 18.6 notes (E.2) are to be read, and whether an independent reading is required.
