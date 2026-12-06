@@ -486,3 +486,37 @@ The founder answered "Xác nhận" to my request to acknowledge the eight differ
 | Point 2 | **not yet shown deadlock-free**; needs AL and the O-21 lock |
 | ADR-016, `docs/TEST_STRATEGY.md`, `docs/EVENT_CATALOG.md` | not edited |
 | Implementation | not approved |
+
+---
+
+# Round 21 (2026-12-06): Round 19 point 2 checked against login, refresh and the audit trigger (reading only; nothing decided, nothing built)
+
+**What happened.** I read the rest of the identity code and the SQL it calls, to finish the check of Round 19 point 2 (lock the actor's `users` row) that Round 20 left open (AL). The founder answered "làm theo đề xuất" to my proposal to record the findings; I read that as ordering this round, **as evidence only**. It changes no decision. **If that reading is wrong, the founder's correction overrides this section.**
+
+## AN. What the code and the SQL do (read 2026-12-06)
+1. **Every audited write takes a per-tenant advisory lock.** The audit trigger runs `pg_advisory_xact_lock(hashtextextended('audit:' || tenant_id, 0))` (`packages/db/migrations/0002_audit_outbox_functions.sql:26`; repeated in `0006` and in the held `0040`). **ADR-016 does not mention this lock.** It is the last lock of any use case that writes an audit record.
+2. **Login takes its locks in this order:** the `users` row (`consumeTotpStep`), then an insert into `refresh_tokens` (`SessionIssuer.start`, `apps/api/src/modules/identity/application/session-issuer.ts:25`), then the audit lock (`session-issuer.ts:32`). No tenant lock sits between them.
+3. **Refresh does not lock `users`.** `auth_rotate_refresh_token` locks one `refresh_tokens` row (`FOR UPDATE`, `packages/db/migrations/0003_auth_functions.sql:45`) and reads `users` through a plain join, which does not conflict with a row lock. When reuse is detected, the audit record is written in a **separate** transaction (`apps/api/src/modules/identity/application/use-cases/sessions.ts:26`) that holds no lock of the first.
+4. **Privileges for the lock of point 2.** `lsc_app` holds column-level `UPDATE` on `users` (`totp_secret_enc`, `totp_enabled`, `totp_last_used_step`) and the policy `users_update_self` (`id = app_current_user()`) (`packages/db/migrations/0005_rls_and_grants.sql:32-40`). A `SELECT … FOR UPDATE` on the actor's own row therefore looks allowed. **This is a reading of the migration; it was not run.**
+5. **`auth_user_totp_secret` takes no lock** (`STABLE`, a plain select).
+
+## AO. What this means for Round 19 point 2 (findings, not decisions)
+- Point 2 **fits the code as it is today**, if the lock order is: `users` row, then the tenant locks (roles advisory lock, membership row, entity rows), then the **audit lock last**.
+- Two conditions make that order hold: the step-up is the **first** statement of the action transaction (O-28), and **nothing writes an audit record before the step-up in the same transaction**, because login takes the audit lock after `users`.
+- The commit-then-refuse path of point 1 follows the same order (`users`, then the failure record and its audit event).
+- The step-up of the same user in two tenants waits on one `users` row; this is a short serialisation, and it is the intended effect of per-actor serialisation.
+
+## AP. Not read, so not claimed
+- `login.ts` and the start of MFA enrolment (`storePendingTotpSecret`); both update `users`, and I did not confirm that they hold no tenant lock before it.
+- The lock of O-21 (shared mode), which is **not built**, and the batch lock: their position relative to `users` is design only.
+- The order among the tenant locks themselves in the carrier use cases; it is outside point 2 but needed for the whole of STP-08.
+- No test was written or run; no concurrency was exercised.
+
+## AQ. State
+| Item | State |
+|---|---|
+| Round 19 points 1 to 6 | unchanged (decisions) |
+| Point 2 | **fits the code read**, under the two conditions of AO; **not proven** (AP) |
+| The audit lock in ADR-016, O-28 and STP-08 | not mentioned there; whether to add it is **not decided** |
+| ADR-016, `docs/TEST_STRATEGY.md`, `docs/EVENT_CATALOG.md` | not edited |
+| Implementation | not approved |
