@@ -413,3 +413,41 @@ The founder answered "Xác nhận" to my request to acknowledge the eight differ
 | ADR-016 section 3.4, O-23, STP-01 to STP-08 | **not edited**; the rewrite of D7 needs a separate order |
 | The challenge table, the attempts table | not created; wait for `0040` |
 | Implementation | not approved |
+
+---
+
+# Round 19 (2026-12-06): the open points of Round 18 section AD, decided
+
+**What happened.** I compared the open points of section AD and gave a proposal for each, with options and trade-offs. The founder answered "làm theo đề xuất" and then, to the two points my proposals left without an answer, "giữ cùng vòng đời với audit_logs, tính theo từng hành động". I stated how I read these answers; **if a reading below is wrong, the founder's correction overrides this section.** Design only; nothing is built.
+
+## AF. What is decided (as the founder's decision, by the reading stated)
+| # | Point | Decided as |
+|---|---|---|
+| 1 | Commit path of the failure record (W.1 point 2) | **Option A.** The code is checked **before** the protected mutation, in the same transaction. If it is wrong, the attempt record and the `attempt_count` increment are written and **committed**, and the request is then refused; the mutation has not run, so nothing is rolled back. This needs a transaction wrapper that can **commit and then refuse** (a returned result, not a thrown exception). A second transaction after a rollback (option B) is **rejected**: a process that dies between the two would lose the record, which fails open |
+| 2 | Per-actor serialisation (W.1 point 5; Y point 4) | **Option A.** The `users` row of the actor is locked (`FOR UPDATE`) at the start of every step-up step; no new lock class. This agrees with D6 (challenge row, then `users` row, then tenant locks). Advisory locks (option B) are **rejected**: they would add a lock class to the deadlock proof of STP-08. **Not yet verified against the real lock order of the code**; that check is part of the next design step |
+| 3 | `policy_id` (Y point 2) | The **identifier of the step-up policy**, a constant in the code policy of R5; it is **not** the tenant automation-policy table. The column is named **`step_up_policy_id`** so that it is not confused with the `policies` module. The policy **version** of D8 is a separate field on each challenge |
+| 4 | Scope of the issuance quota (D3) | **Per protected action.** Each protected action has its own `step_up_policy_id`, so the 3-issuance quota is **separate for each action**; two different actions do not share it. Different protected orders under the **same** action still share it, as in Round 17 |
+| 5 | The attempts table (W.1 points 3, 4 and 6) | It records **failures only** (a success is recorded by the challenge's consumption time and by `audit_logs`). It is **append-only** (no update, no delete). A failure **also writes an `audit_logs` event**. **Retention: the same lifecycle as `audit_logs`**, read as: audit records are never deleted, so no purge job exists for this table; its growth is bounded by D2 (5 failures per actor per tenant per 15 minutes). If `audit_logs` later gets its own retention rule, this table follows it |
+| 6 | Audit event names (Y point 5) | `auth.step_up.challenge_issued`, `auth.step_up.verification_failed`, `auth.step_up.quota_exceeded`, following the existing `auth.mfa.*` pattern. For an exceeded quota, **only the first refusal in each rolling 15-minute window is written to the audit**, so that refused requests cannot fill the audit log |
+
+## AG. Notes on the reading
+1. "Giữ cùng vòng đời với audit_logs" is read as **no deletion at all**, because `audit_logs` is append-only and never deleted (CLAUDE.md, Audit rule). No number of days was given and none is invented.
+2. "Tính theo từng hành động" is read as **one policy identifier per protected action**; it narrows Round 17's "same tenant and policy" and does not contradict it.
+3. The three event names are my proposal in the pattern of `auth.mfa.enabled` and `auth.mfa.enrollment_started` in `docs/EVENT_CATALOG.md`; they are **not** added to the catalog by this round.
+
+## AH. Still open (not decided; not inferred)
+- The **real lock order of the code**, to confirm that point 2 (the `users` row lock) fits D6 and O-28 without a deadlock; STP-08 cannot be finished before that.
+- The exact **columns** of the challenge table and the attempts table, and the **list of protected actions** (each with its `step_up_policy_id`).
+- What happens to the **attempt count and the window** when the quota refusal is "first in the window" (how the window start is stored); not designed.
+- The challenge table, the attempts table and their migration: **after `0040` is resolved**, which the independent review (deferred) gates.
+- ADR-016 section 3.4 and STP-03 still describe the failure record in general terms; **whether they are updated to carry points 1 to 6 is not decided** and needs a separate order.
+- Implementation: **not approved**.
+
+## AI. State
+| Item | State |
+|---|---|
+| Points 1 to 6 of AF | **decided**, by the reading stated above |
+| D1 to D8, the option number | unchanged (Round 18) |
+| ADR-016, `docs/TEST_STRATEGY.md`, `docs/EVENT_CATALOG.md` | **not edited** by this round |
+| The challenge table, the attempts table | not created; wait for `0040` |
+| Implementation | not approved |
