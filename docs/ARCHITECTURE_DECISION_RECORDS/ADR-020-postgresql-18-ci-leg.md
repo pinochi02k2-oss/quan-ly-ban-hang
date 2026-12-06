@@ -45,6 +45,13 @@ Read in the built-in browser from <https://www.postgresql.org/docs/release/18.7/
 - The page also says that a version earlier than 18.6 should read the 18.6 notes (section E.2); **the 18.6 notes were not read**
 - **Limits.** The page is long and was searched by keyword for `REINDEX`, `CONCURRENTLY`, incremental backup and `pg_combinebackup`; entries that do not use those words were not read one by one. This check does not replace an independent review, does not select a digest and is not a production-upgrade approval
 
+### 4.2 The 18.6 release notes (read 2026-12-06, release date shown: 2026-08-13; note that 18.5 was never released)
+Read in the built-in browser from <https://www.postgresql.org/docs/release/18.6/>, by Claude under the founder's delegation, **by keyword search on index, REINDEX, incremental backup, GIN, `reltuples`, `btree_gist`, `ltree` and `bpchar`; entries without those words were not read one by one.** Nothing was run and no database was inspected. This closes the part of PV-7 that said the 18.6 notes were not read; it is not an independent review.
+- **Index entries.** `contrib/btree_gist` (NaN handling in `float4`/`float8` opclasses and sorting of `bit`/`varbit` entries: reindex recommended) and `contrib/ltree` (integer overflow in comparisons; the page says reindexing may be needed). Parallel GIN index builds could store a bogus `reltuples` (the page gives a query over GIN-indexed tables). A GiST/SP-GiST index-only scan could mis-decode index tuples (affects the `range_ops` opclass of GiST). A missed serialisation conflict on an initially empty btree index. `REINDEX CONCURRENTLY` with a deferred uniqueness constraint reported spurious violations.
+- **Backup entry.** Changes that clear visibility-map bits were missed by the WAL summarizer, which could produce **incorrect incremental backups**. This agrees with statement 2 of section 4.
+- **Reading in this repository (a keyword search of the `.sql` migrations `0001` to `0039` and the held `0040`; not a check of a database):** no `btree_gist`, `ltree`, `USING gist`, `USING gin`, exclusion constraint, `CREATE EXTENSION` or `REINDEX` was found (the only `EXCLUDE` hits are `EXCLUDED.` in an upsert and a column named `excluded_count`). So none of the indexes named by the 18.6 notes was found in the schema. This is **not** a finding about a long-lived database, which may differ.
+- **Consequence for this ADR:** nothing in 18.6 changes the CI qualification plan. For a future production upgrade the 18.6 entries join the 18.7 ones in the list a plan must check.
+
 ## 5. Pinning and the providers
 - **Docker leg (CI, Linux):** the image of 18.7 **must be pinned by digest before the qualification is executed**, and the pin must be **recorded by a reviewed implementation change** that also updates the expected server number. **No digest has been selected or implemented by this ADR, and no image is pinned in CI today.** The qualification leg **cannot run** until that reviewed change exists. ADR-018's policy holds one image and one number today; it would hold one pair for each major version.
 - **A change of minor release** (18.7 to a later minor) is a reviewed change that updates the pin, the expected number and the qualification evidence. A floating tag is not used.
@@ -90,3 +97,12 @@ The full benchmark of the audit index (372.3 million synthetic records, PostgreS
 5. The digest of the 18.7 image, to be selected in a reviewed implementation change (none is selected).
 6. The design, implementation and independent verification of the PG18.7 disposable provider and of the PG18.7 variant of `db:verify-migrations`, each under a separate authorization (none exists).
 7. The reading of the official 18.7 release notes against section 4 (PV-7): the drafter read them on 2026-12-06 and recorded the check in section 4.1. Open for the founder: whether that is enough, whether the 18.6 notes (E.2) are to be read, and whether an independent reading is required.
+
+### 11.1 Recommendations by Claude under the founder's delegation (2026-12-06; none is a founder decision, and this ADR stays Proposed)
+- **Question 1 (gate 8 thresholds):** recommend **10 consecutive green runs on `main` and pull requests of both legs, over at least 14 calendar days**, with no unexplained failure or skip (gate 6). These are policy values; the founder may set others.
+- **Question 2 (review rhythm of the pin):** recommend a review **at each PostgreSQL minor release** and at least **every quarter**, as a reviewed change (section 5).
+- **Question 3 (matrix or separate job):** recommend a **separate job** for the 18.7 leg, so the required 16 leg and its checks are unchanged and a failure of the qualification leg does not block merges until gate 8 is met.
+- **Question 4 (required status check):** recommend it **only when the leg is promoted** (decision 3 of section 2), by the repository owner; not before.
+- **Question 7 (release notes):** the 18.6 notes are now read (section 4.2). An independent reading is still for the founder.
+- **Questions 5 and 6 (digest; provider and `db:verify-migrations` variant) are implementation work** needing separate authorisations; no recommendation changes that.
+- **Acceptance of this ADR (gate 1) is not delegated.**
