@@ -647,12 +647,15 @@ This is the target design (R-13). It is switched on only as O-30 allows (§3.7).
 
 #### Step-up TOTP (O-18, O-22, O-23)
 - **Prerequisite:** server-side step-up authentication (O-22). Both actions may be implemented only after it exists and its tests pass.
-- **Mechanism (design decided by the founder: option 1 in the form of D1; `docs/phase-11/O22_STEP_UP_DESIGN.md`, Round 18, 2026-12-06; nothing built).** It replaces the earlier proposal of a single request with no token, which is kept in the git history:
+- **Mechanism (design decided by the founder: option 1 in the form of D1; `docs/phase-11/O22_STEP_UP_DESIGN.md`, Round 18, 2026-12-06; the open points decided in Round 19 and checked against the code in Rounds 20 and 21; nothing built).** It replaces the earlier proposal of a single request with no token, which is kept in the git history:
   - **Two requests.** The first request issues a **challenge**: a row in a new persistent table, bound to the actor, the tenant, the permission, the order or shipment and the action; TTL 5 minutes; one use; at most 5 verification attempts per challenge. The table is built after `0040` is resolved, so the permission cannot be used before that. The second request carries the TOTP code and the challenge identifier.
   - **One transaction (D1, R4).** In the second request, the check of the code, the consumption of the challenge and the protected database mutation happen **in one transaction**. There is no verified-but-unused proof waiting. For an action with an external side effect, a durable operation or outbox record is written in the same transaction and processed asynchronously.
-  - **Limits (D2, D3, D4).** At most 5 failed step-ups per actor per tenant in a rolling 15 minutes, in addition to the 5 attempts per challenge; at most 3 newly issued challenges per `(actor_id, tenant_id, policy_id)` in a rolling 15 minutes (reusing an unexpired challenge for the same binding does not count). A table of failed verifications is the source of truth; the existing rate limiter may be a secondary layer with an independent namespace. **No counter, bucket or lockout state is shared with login MFA.** Exceeding a limit locks only the step-up concerned, never the whole login.
+  - **Limits (D2, D3, D4).** At most 5 failed step-ups per actor per tenant in a rolling 15 minutes, in addition to the 5 attempts per challenge; at most 3 newly issued challenges per `(actor_id, tenant_id, step_up_policy_id)` in a rolling 15 minutes (reusing an unexpired challenge for the same binding does not count). The quota is **per protected action**: each protected action has its own `step_up_policy_id`, so two different actions do not share it, while different protected orders under the same action do (O22_STEP_UP_DESIGN.md, Round 19). A table of failed verifications is the source of truth; the existing rate limiter may be a secondary layer with an independent namespace. **No counter, bucket or lockout state is shared with login MFA.** Exceeding a limit locks only the step-up concerned, never the whole login.
   - **Policy (D8).** The limits and TTL are version-controlled code constants (R5), not a mutable table; a policy version identifier is recorded with each challenge.
-  - A wrong code refuses the action with `401 STEP_UP_REQUIRED`. A consumed step refuses a replay. A rolled-back action also rolls back the step consumption and the challenge consumption, so the same code can be retried; **a failed verification must nevertheless be recorded and counted although the request is refused. The commit path of that record, the per-actor serialisation of the counts and the meaning of `policy_id` are not designed (open in the design document).**
+  - A wrong code refuses the action with `401 STEP_UP_REQUIRED`. A consumed step refuses a replay. A rolled-back action also rolls back the step consumption and the challenge consumption, so the same code can be retried; **a failed verification is nevertheless recorded and counted although the request is refused (Round 19, decided by the founder; nothing built):**
+  - **Commit path.** The code is checked **before** the protected mutation, in the same transaction. If it is wrong, the record of the failed verification and the `attempt_count` increment are written together with the audit event, the transaction **commits**, and only then is the request refused with `401 STEP_UP_REQUIRED`. The mutation has not run, so nothing is rolled back. The use case therefore **returns** a result (`refused`) from the transaction callback and throws outside it; it must not throw inside it on a wrong code. A second transaction opened after a rollback is rejected, because a process that dies between the two would lose the record. `TransactionRunner` needs no change for this (Round 20).
+  - **Serialisation per actor.** The counts and the issuing of challenges are serialised by a `SELECT … FOR UPDATE` on the acting user's own `users` row. Issuing a challenge (first request) has no challenge row yet and locks the `users` row only; verification (second request) locks the challenge row first, then the `users` row (D6). Advisory locks for this purpose are rejected, so that no new lock class enters the proof of STP-08.
+  - **`step_up_policy_id`** is the identifier of the step-up policy, a constant of the code policy (D8); it is not the tenant automation-policy table (`automation_policy`). The policy version is a separate field on each challenge.
 - **Binding:**
   - User: the code is checked against the authenticated user's own secret.
   - Tenant and action: the challenge is bound to one actor, tenant, permission, target and action, and is used once, so it cannot be used for another action, target or tenant. The challenge is not a token that carries a verification: the code is checked only in the transaction of the action (D1).
@@ -663,10 +666,11 @@ This is the target design (R-13). It is switched on only as O-30 allows (§3.7).
 One use per time step:
 - **Unchanged (D5):** the replay rule of `consumeTotpStep`: the replay state is **shared** by login, enrolment and step-up, so a step consumed by one cannot be used by another. Only the counters and the lockout state of step-up are separate from login MFA.
 - **Proposed additions:**
-  - step-up runs first in the action transaction (O-28); the lock order is the challenge row, then the `users` row (`consumeTotpStep`), then the tenant locks (D6), and STP-08 must prove this order free of deadlock;
+  - step-up runs first in the action transaction (O-28); the lock order is the challenge row, then the `users` row (`consumeTotpStep` and the serialisation lock above), then the tenant locks (D6), and **last the per-tenant audit lock** (`pg_advisory_xact_lock('audit:' || tenant_id)`, taken by the audit trigger on every audited write; read in Round 21). This holds only if nothing writes an audit record before the step-up in the same transaction, because login takes the `users` row before the audit lock. STP-08 must prove this order free of deadlock; the shared-mode tenant role lock of O-21 is not built, so its position is design only;
   - the audit of a privileged action records `stepUp: { method: 'totp' }` and the step number;
-  - wrong-code responses never reveal whether the code was valid but already used. Both answer `401 STEP_UP_REQUIRED`.
-- **Never stored:** the code and the secret. **Stored for replay:** `users.totp_last_used_step` (unchanged). **Stored for step-up (D1, D4):** the challenge rows and the records of failed verifications (challenge id, actor, tenant, time, result, reason code, correlation id), built after `0040` is resolved.
+  - wrong-code responses never reveal whether the code was valid but already used. Both answer `401 STEP_UP_REQUIRED`;
+  - audit events (names proposed in Round 19; not yet in `docs/EVENT_CATALOG.md`, which lists events emitted by the code): `auth.step_up.challenge_issued`, `auth.step_up.verification_failed` and `auth.step_up.quota_exceeded`; for an exceeded quota only the first refusal in each rolling 15-minute window is audited, so that refused requests cannot fill the audit log.
+- **Never stored:** the code and the secret. **Stored for replay:** `users.totp_last_used_step` (unchanged). **Stored for step-up (D1, D4):** the challenge rows and the records of failed verifications (challenge id, actor, tenant, time, result, reason code, correlation id), built after `0040` is resolved. The table of failed verifications holds **failures only** (a success is recorded by the consumption time of the challenge and by `audit_logs`), is **append-only** (no update, no delete), and has the **same lifecycle as `audit_logs`**: audit records are never deleted, so no purge job exists for it; its growth is bounded by the limit of 5 failed step-ups per actor per tenant per 15 minutes.
 
 ### 3.5 Resolving carrier outcomes
 | ID | Founder Decision |
@@ -1018,7 +1022,7 @@ Transition risks TR-1 … TR-7 are in §3.7.
 | O-20 | Prerequisite of O-15: a single-role grant and revoke (`GrantMemberRole` and `RevokeMemberRole`) that keeps every other role and its history, and `SetMemberRoles` refusing the restricted roles. Not built | Design review; ROL-02 … ROL-05 |
 | O-22 | Prerequisite of O-18: server-side step-up TOTP in action use cases (`TotpChecker` reused). Not built | Design review; STP-01 … STP-05 |
 | O-26 | O-16 needs, per kept field, the legal basis and the review period. These require counsel (T-10). Until then the DSR record can name only the reason and the review condition, not a legal basis | Counsel (Phase 10 Part B) |
-| O-28 | Step-up as the first statement of the action transaction, so the `users` row lock taken by `consumeTotpStep` comes before every tenant lock. Prove no deadlock with login, refresh and enrolment of the same user | STP-08 |
+| O-28 | Step-up as the first statement of the action transaction, so the `users` row lock taken by `consumeTotpStep` comes before every tenant lock **and the per-tenant audit lock comes after them** (Round 21). Prove no deadlock with login, refresh and enrolment of the same user | STP-08 |
 
 ### Points opened by NR-1 … NR-6 and MT-1 (decided later, §2; the lock modes of OD-6 stay open)
 | # | From | Open point |
@@ -1303,7 +1307,7 @@ Statuses: *Decided; mechanism unproven* has a Founder Decision; *Open* has none.
 | O-45 | Decided; mechanism unproven | Scope: every version of the export batch | round 10 | §3.4 | ONE-36, ONE-40 … ONE-43, ONE-45 … ONE-48 |
 
 ## 9. Verification
-The 240 tests are specified in [TEST_STRATEGY §2.6](../TEST_STRATEGY.md). All are 📝 (specified, not written, not run). Accepting this ADR accepts the design; it does not mean any mechanism is proven. The tests must pass in CI at the Phase 11 gate, before Phase 11 is accepted.
+The 241 tests are specified in [TEST_STRATEGY §2.6](../TEST_STRATEGY.md). All are 📝 (specified, not written, not run). Accepting this ADR accepts the design; it does not mean any mechanism is proven. The tests must pass in CI at the Phase 11 gate, before Phase 11 is accepted.
 
 | Group | Area | Tests |
 |---|---|---|
@@ -1315,7 +1319,7 @@ The 240 tests are specified in [TEST_STRATEGY §2.6](../TEST_STRATEGY.md). All a
 | RVW-01 … RVW-04 | review items | 4 |
 | SOD-R01 … SOD-R08 | rejection separation of duties | 8 |
 | ROL-01 … ROL-39 | roles | 39 |
-| STP-01 … STP-08 | step-up TOTP | 8 |
+| STP-01 … STP-09 | step-up TOTP | 9 |
 | TRN-01 … TRN-07 | transition | 7 |
 | OPR-01 … OPR-18 | operators and authorizations | 18 |
 
