@@ -520,3 +520,42 @@ The founder answered "Xác nhận" to my request to acknowledge the eight differ
 | The audit lock in ADR-016, O-28 and STP-08 | not mentioned there; whether to add it is **not decided** |
 | ADR-016, `docs/TEST_STRATEGY.md`, `docs/EVENT_CATALOG.md` | not edited |
 | Implementation | not approved |
+
+---
+
+# Round 22 (2026-12-06): `login.ts` and MFA enrolment read, the gap named in AP closed (reading only; nothing decided, nothing built)
+
+**What happened.** I read the two files that AP listed as not read: `apps/api/src/modules/identity/application/use-cases/login.ts` and `.../mfa-enrollment.ts`, plus `session-issuer.ts` again for the order inside `start`. The founder answered "ghi Round 22" to my proposal; I read that as ordering this round, **as evidence only**. It changes no decision. **If that reading is wrong, the founder's correction overrides this section.** The controller and the guards of `auth` were **not** read.
+
+## AR. `login.ts` (password step) (read 2026-12-06)
+1. The lookups of the user and the membership run **outside any tenant** (`withoutTenant`) and lock nothing (`login.ts:45`, `:53`).
+2. Branch `mfa_required` **writes nothing**; it only issues an MFA token (`login.ts:57`).
+3. Branch `mfa_enrollment_required` runs one tenant transaction that records one audit event (`auth.login.enrollment_required`, `login.ts:59-68`). It takes **the audit lock only**; it does not lock `users`.
+4. The last branch calls `SessionIssuer.start`. Its order is: insert into `refresh_tokens`, then the audit record (`session-issuer.ts:25`, `:32`). This is the path recorded in AN.2.
+5. The account lockout counter is the `RateLimiter`, keyed by e-mail (`login.ts:28`, `:32-33`, `:39`). It is a different counter from the step-up failure counters of ADR-016 section 3.4, and the two are not linked.
+
+## AS. `mfa-enrollment.ts` (read 2026-12-06)
+1. **`BeginMfaEnrollment`:** in one tenant transaction it reads the e-mail, stores the pending secret (an update of the `users` row, `mfa-enrollment.ts:24`), then records `auth.mfa.enrollment_started` (`:25`). Order: `users` row, then the audit lock. This matches the order of AO.
+2. **`ActivateMfa`:** in one tenant transaction it calls `TotpChecker.check(..., { enable: true })` first (`:50`), then records `auth.mfa.enabled` (`:51`), then calls `SessionIssuer.start` (`:58`). Order: `users` row, **audit lock**, insert into `refresh_tokens`, audit again (already held).
+3. **Difference from login (AN.2):** login inserts into `refresh_tokens` before the audit lock; `ActivateMfa` takes the audit lock before it. The inserted row is new, so I found nothing that another transaction could be waiting on, and no cycle with the refresh path (AN.3), which locks an existing `refresh_tokens` row and takes the audit lock in a separate transaction. **This is a reading, not a test.**
+4. Neither class receives a `RateLimiter` or any attempt counter. Whether a limit exists in the controller or in a guard is **not read** (AU).
+
+## AT. What this means for O-22 (findings, not decisions)
+- The gap named in AP (does login or enrolment hold a tenant lock before `users`) is **closed for these two files**: neither does. Round 19 point 2 is not contradicted by them.
+- Of the paths read, only `ActivateMfa` and `completeMfaLogin` verify a TOTP code and lock `users` first; both keep `users` before the audit lock, as AO requires.
+- **A question for the founder, not answered here:** the enrolment code check (`ActivateMfa`) has no attempt counter in the class. Should the enrolment path share the failure counters of ADR-016 section 3.4, keep a separate limit, or stay as it is? The answer changes STP-03 and STP-09 only if the founder says enrolment is in scope of O-22.
+
+## AU. Not read, so not claimed
+- The controller and the guards of `auth` (whether a limiter wraps `ActivateMfa`): not read.
+- Reading from AP that stays open: the O-21 shared role lock (not built), the batch lock, and the order among the tenant locks in the carrier use cases (STP-08 cannot `PASS` until then).
+- The row of AQ that says the audit lock is not in ADR-016 is **historical**: PR #20 added it to ADR-016 section 3.4, O-28 and STP-08.
+- No test was written or run; no concurrency was exercised.
+
+## AV. State
+| Item | State |
+|---|---|
+| Round 19 points 1 to 6 | unchanged (decisions) |
+| AP gap on `login.ts` and enrolment | **closed** for the two files (AR, AS) |
+| Enrolment attempt limit | **open question** to the founder (AT) |
+| ADR-016, `docs/TEST_STRATEGY.md`, `docs/EVENT_CATALOG.md` | not edited |
+| Implementation | not approved |
