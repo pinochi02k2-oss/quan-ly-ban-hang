@@ -645,3 +645,39 @@ Draft: **no new column and no new table.** Under the `users` row lock the use ca
 | BD.1 to BD.3 (actions, columns, window start) | **draft**, awaiting the founder's review |
 | ADR-016, `docs/TEST_STRATEGY.md`, `docs/EVENT_CATALOG.md` | not edited |
 | Implementation | not approved |
+
+---
+
+# Round 25 (2026-12-06): the draft of Round 24 approved, and the `audit_logs` cost checked (documentation only; nothing built, no code changed)
+
+**What happened.** The founder answered **"duyệt"** to my request to review the draft of Round 24 section BD. I read that as: **BD.1 (the two protected actions) and BD.2 (the columns) are approved as written**, and **BD.3 (window start) is approved in principle**, but BD.3 said its cost was not yet checked. I checked it (BG). The result changes my recommendation for BD.3, so **BD.3 is not recorded as decided**: it is put back to the founder in BI. **If this reading is wrong, the founder's correction overrides this section.** No code is changed; implementation is not approved.
+
+## BG. What the code says about `audit_logs` (read 2026-12-06)
+1. **Columns** (`packages/db/migrations/0001_foundation.sql:113-126`, the table was `audit_events` and was renamed `audit_logs` in `0006`): `tenant_id`, `seq`, `id`, `occurred_at`, `actor_user_id`, `action`, `entity_type`, `entity_id`, `data` (jsonb), `prev_hash`, `hash`. The primary key is `(tenant_id, seq)`; `id` is unique.
+2. **No other index** on the table appears in the migrations read (`0001` to `0010`, and the references in `0002`, `0005`, `0006`, `0009`; a search for an index on it found none). I did not read every migration after `0010` line by line; a search for `audit_logs` in the migrations directory found it only in `0006`, `0009`, `0010` and the held `0040`.
+3. **The policy identifier would sit in `data`** (jsonb), not in a column. A lookup "same actor, same `step_up_policy_id`, event `quota_exceeded`, last 15 minutes" has no index to use: it would walk the tenant's rows backwards from the highest `seq` and filter, or it needs a new index on `(tenant_id, action, actor_user_id, occurred_at)` plus a jsonb condition.
+4. **`occurred_at` and `seq` are set by the trigger**, which takes the per-tenant audit lock on every insert (Round 21). A new index on this table is a migration on the central, hash-chained, append-only table and makes every audited insert of every tenant slightly more expensive.
+
+## BH. Decided by the founder (Round 25)
+1. **Protected actions (BD.1), approved as written:** `file_b_start` (start manual File B submission, O-18 and O-37) and `carrier_outcome_resolve` (`ResolveCarrierOutcome`, permission `carrier.reconciliation.resolve`, O-18). These are code constants (D8). No other action is protected today; a new one needs its own constant and a new row.
+2. **Columns (BD.2), approved as written:** the challenge table (draft name `step_up_challenges`: `id`, `tenant_id`, `actor_user_id`, `step_up_policy_id`, `policy_version`, `permission`, `target_type`, `target_id`, `action`, `attempt_count` default 0, `issued_at`, `expires_at`, `consumed_at`, `correlation_id`) and the failed-verifications table (draft name `step_up_failed_verifications`, append-only, failures only: `id`, `tenant_id`, `actor_user_id`, `challenge_id`, `step_up_policy_id`, `occurred_at`, `reason_code`, `correlation_id`). Both follow the repository rule for tenant tables and wait for the resolution of `0040`. The final names are fixed when the migration is written. **Nothing is created.**
+
+## BI. Not decided: window start (BD.3), put back to the founder
+- **Option A (BD.3 as drafted):** read `audit_logs` under the `users` lock. **Cost now known (BG):** it needs a new index on the audit table, or a backwards scan with a filter on `data`.
+- **Option B:** a column `quota_refusal_audited_at` on the **latest challenge row of the binding**. A quota refusal means at least 3 challenges were issued in the window, so that row exists; the use case updates the column inside the commit-then-refuse transaction, under the `users` lock, and audits only if the column is empty or older than 15 minutes. It touches no audit table and no index on it.
+- **My recommendation: option B**, because option A changes the central audit table for a rule that only protects its own growth. **The founder has not chosen**; "duyệt" was given to a draft that said A was the main path with the cost unchecked.
+
+## BJ. Not read, so not claimed
+- Every migration after `0010` line by line (BG.2).
+- The permission name for "start manual File B submission" in the permission catalog (BH.1 uses the draft identifier as a policy constant, not as a permission).
+- The O-21 shared role lock and the batch lock (not built), and the order among the carrier tenant locks (STP-08 cannot `PASS` until then).
+- No test was written or run.
+
+## BK. State
+| Item | State |
+|---|---|
+| Protected actions (BH.1) | **decided** |
+| Columns of the two tables (BH.2) | **decided** (names fixed at migration time; nothing created) |
+| Window start (BI) | **open**: option A needs an index on `audit_logs`; recommendation is option B |
+| ADR-016, `docs/TEST_STRATEGY.md`, `docs/EVENT_CATALOG.md` | not edited |
+| Implementation | not approved |
