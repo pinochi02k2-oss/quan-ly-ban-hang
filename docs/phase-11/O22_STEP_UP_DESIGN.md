@@ -451,3 +451,38 @@ The founder answered "Xác nhận" to my request to acknowledge the eight differ
 | ADR-016, `docs/TEST_STRATEGY.md`, `docs/EVENT_CATALOG.md` | **not edited** by this round |
 | The challenge table, the attempts table | not created; wait for `0040` |
 | Implementation | not approved |
+
+---
+
+# Round 20 (2026-12-06): Round 19 points 1 and 2 checked against the code (reading only; nothing decided, nothing built)
+
+**What happened.** After Round 19 I read the code to check two decisions: point 1 (commit the failure record, then refuse) and point 2 (lock the actor's `users` row). The founder answered "làm theo đề xuất" to my proposal to record the findings; I read that as ordering this round, **as evidence only**. It changes no decision of Round 19. **If that reading is wrong, the founder's correction overrides this section.**
+
+## AJ. What the code does (read 2026-12-06)
+1. **The `users` row lock exists only on a correct code, and only implicitly.** `consumeTotpStep` (`apps/api/src/modules/identity/infrastructure/pg-identity.repository.ts:80`) is one `UPDATE users SET totp_last_used_step … WHERE id = $1 AND (totp_last_used_step IS NULL OR totp_last_used_step < $2)`. It runs only when the code matches (`step !== null`, `apps/api/src/modules/identity/application/totp-checker.ts:30-36`). A wrong code does not touch `users`. A search of `apps/*/src` and `packages/*/src` found **no** `SELECT … FOR UPDATE` on `users`.
+2. **Login and enrolment already take that lock first.** `CompleteMfaLogin` (`complete-mfa-login.ts:20-21`) and the enrolment use case (`mfa-enrollment.ts:49`) call `totp.check` at the start of their `inTenant` transaction, so they touch `users` before anything else they do.
+3. **The existing failure counter is outside the database.** `RateLimiter` has `MemoryRateLimiter` (a `Map` in the process) and `RedisRateLimiter` (`apps/api/src/shared/infrastructure/rate-limiters.ts:7, 52`). It is not rolled back with a transaction, which is why D4 wants the attempts table as source of truth.
+4. **A wrong code today rolls back.** In login the use case throws `unauthenticated('INVALID_MFA_CODE')` inside `inTenant`, and `Db.transaction` then issues `ROLLBACK` (`apps/api/src/shared/infrastructure/db/db.ts:59-85`).
+5. **"Commit, then refuse" needs no change to `TransactionRunner`.** `Db.transaction` commits whenever `fn` returns. A step-up use case can **return** a result such as `{ refused }` from `fn`, let the failure record commit, and throw the 401 **outside** `inTenant`. The constraint: the step-up use case must not throw inside `fn` on a wrong code, unlike the login use case.
+6. **Tenant locks that exist:** `pg_advisory_xact_lock('roles:' || tenantId)` in exclusive mode (`pg-members.repository.ts:55`), `tenant_members … FOR UPDATE` (`:59`), and per-entity row locks (orders, export batches and versions, approvals, shipping, payments, live). **There is no shared-mode role lock**: the lock of ADR-016 O-21 is not built.
+7. **The key loader runs in its own earlier transaction** (`db.ts:41`, `inTenantRaw`), so it is outside the lock order.
+
+## AK. What this means for Round 19 (stated as findings, not as decisions)
+- **Point 1 (commit then refuse): feasible** as decided, with the constraint in AJ.5.
+- **Point 2 (the `users` row lock): not shown free of deadlock.** It is a **new explicit lock**, not existing behaviour (AJ.1). Two things are missing for the proof of STP-08: the shared-mode role lock of O-21 does not exist (AJ.6), and I have **not** read what login and refresh lock **after** `users` (see AL).
+- For O-28 the step-up must be the **first** statement of the action transaction, before every tenant lock; this is unchanged.
+
+## AL. Not read, so not claimed
+- What `SessionIssuer.start` locks after `consumeTotpStep` in login.
+- The refresh path in full (a search found no write to `users` there, which is not a proof).
+- The SQL function `auth_user_totp_secret` and any trigger on `users` in the migrations.
+- The real lock modes of O-21 and of the batch lock (they are unbuilt or open in ADR-016, OD-6).
+
+## AM. State
+| Item | State |
+|---|---|
+| Round 19 points 1 to 6 | unchanged (decisions) |
+| Point 1 | feasible; constraint AJ.5 |
+| Point 2 | **not yet shown deadlock-free**; needs AL and the O-21 lock |
+| ADR-016, `docs/TEST_STRATEGY.md`, `docs/EVENT_CATALOG.md` | not edited |
+| Implementation | not approved |
