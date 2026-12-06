@@ -559,3 +559,45 @@ The founder answered "Xác nhận" to my request to acknowledge the eight differ
 | Enrolment attempt limit | **open question** to the founder (AT) |
 | ADR-016, `docs/TEST_STRATEGY.md`, `docs/EVENT_CATALOG.md` | not edited |
 | Implementation | not approved |
+
+---
+
+# Round 23 (2026-12-06): `TotpChecker`, the `auth` controller and the rate-limit guard read; a correction to Round 22 (reading only; nothing decided, nothing built)
+
+**What happened.** Round 22 left the controller and the guards of `auth` unread (AU). I read them, together with `totp-checker.ts`, `rate-limit.guard.ts` and `rate-limiter.ts`. The founder's standing instruction of 2026-12-06 ("tiếp tục quy trình tiếp theo" is done without a command each time) ordered this step; I read it as ordering this reading **as evidence only**. It changes no decision. **If that reading is wrong, the founder's correction overrides this section.**
+
+## AW. Correction to Round 22 (AS.4, AT, AV)
+Round 22 said that `BeginMfaEnrollment` and `ActivateMfa` have **no attempt counter**, and asked the founder whether the enrolment code check should share the step-up counters. **That was incomplete.** `ActivateMfa` calls `TotpChecker.check` (`mfa-enrollment.ts:50`), and `TotpChecker.check` applies a counter itself (`totp-checker.ts:19-28`). The classes do not inject a `RateLimiter`, but the code check they call does. **The enrolment code check is already limited**, and the question as worded in Round 22 AT is **withdrawn** and replaced by AZ. Round 22 sections AR to AV stay as written; this section is the correction.
+
+## AX. What the code does (read 2026-12-06)
+1. **`TotpChecker.check`** (`totp-checker.ts:19-28`): key `mfa:<userId>`; limit `AUTH_LIMITS.mfaPerUser` = **5 wrong codes per 15 minutes** (`rate-limiter.ts:25`). It **peeks** the count, refuses with `RATE_LIMITED` if the count is already at the limit, verifies the code, and then **resets** the counter on a correct code or **hits** it on a wrong one.
+2. **One counter for two paths.** Login MFA (`CompleteMfaLogin`, through the same checker) and enrolment (`ActivateMfa`) use the **same key** `mfa:<userId>`. The key has **no tenant** in it.
+3. **The counter is outside the database.** `RateLimiter` is a fixed-window counter, Redis in production and memory otherwise (`rate-limiter.ts:9`). It is not part of the transaction: if the use case throws after a wrong code, the transaction rolls back but the counter has already moved.
+4. **Peek and hit are two separate calls** (`totp-checker.ts:22`, `:26`). The check-then-act is not atomic. Several requests that peek before any of them hits all see a count below the limit and all verify a code. **This is a reading, not a test; I did not run concurrent requests.**
+5. **The `auth` controller** (`auth.controller.ts:46-80`): `login/mfa` has `@RateLimit(30, 60)` and `refresh` has `@RateLimit(60, 60)`; **`mfa/enroll` and `mfa/activate` have no `@RateLimit`**. Both are `@SelfScoped()` and `@MfaEnrollmentAllowed()`.
+6. **`RateLimitGuard`** is a global guard (`app.module.ts:110`). It limits by route name and client IP (`rate-limit.guard.ts:28`), and it **runs before authentication** (`rate-limit.guard.ts:13`). A route without `@RateLimit` is not limited by it (`:25`).
+
+## AY. What this means for O-22 (findings, not decisions)
+- **Enrolment is limited per user, not per IP**: five wrong codes per 15 minutes, shared with login MFA, through the checker. It has no per-IP route limit.
+- **ADR-016 section 3.4 keeps its step-up counters separate from login MFA** (accepted in Round 18, PR #10). If the step-up code check were written by calling `TotpChecker.check` as it is, it would use `mfa:<userId>` and **share** the login counter. Whether the step-up check reuses the checker's `verify` without its counter, or the checker gains a parameter, is **not decided**.
+- ADR-016 puts the failure counter in the database (the attempts table) and commits the failure before refusing. The reading in AX.3 and AX.4 is **consistent with that choice**: the existing counter is outside the transaction and not atomic. It is a reading of the code, not a test.
+
+## AZ. Open question for the founder (replaces Round 22 AT)
+The enrolment path is limited by the shared `mfa:<userId>` counter and has no route limit by IP. Should it stay as it is, or get a route `@RateLimit` like `login/mfa`? This is outside O-22 unless the founder says it is in scope; it changes no STP test today.
+
+## BA. Not read, so not claimed
+- The first lines of the `login` route of the controller (its decorators were not in the lines read).
+- `CompleteMfaLogin` was not re-read; that it uses the same checker is taken from `complete-mfa-login.ts:20-21` as recorded in Round 20.
+- The Redis implementation beyond its description (`rate-limiters.ts`), and how the memory and Redis counters behave under concurrency.
+- The unbuilt O-21 shared role lock, the batch lock, and the order among the carrier tenant locks (STP-08 cannot `PASS` until then).
+- No test was written or run; no concurrency was exercised.
+
+## BB. State
+| Item | State |
+|---|---|
+| Round 19 points 1 to 6 | unchanged (decisions) |
+| Round 22 claim "no attempt counter" for enrolment | **corrected** (AW) |
+| Enrolment attempt limit | limited per user, shared with login MFA; route limit question in AZ |
+| Step-up check reusing `TotpChecker.check` as is | would share the login counter; **not decided** (AY) |
+| ADR-016, `docs/TEST_STRATEGY.md`, `docs/EVENT_CATALOG.md` | not edited |
+| Implementation | not approved |
