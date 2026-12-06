@@ -579,7 +579,7 @@ Round 22 said that `BeginMfaEnrollment` and `ActivateMfa` have **no attempt coun
 
 ## AY. What this means for O-22 (findings, not decisions)
 - **Enrolment is limited per user, not per IP**: five wrong codes per 15 minutes, shared with login MFA, through the checker. It has no per-IP route limit.
-- **ADR-016 section 3.4 keeps its step-up counters separate from login MFA** (decided in Round 18, D6 and the counters point). If the step-up code check were written by calling `TotpChecker.check` as it is, it would use `mfa:<userId>` and **share** the login counter. Whether the step-up check reuses the checker's `verify` without its counter, or the checker gains a parameter, is **not decided**.
+- **ADR-016 section 3.4 keeps its step-up counters separate from login MFA** (accepted in Round 18, PR #10). If the step-up code check were written by calling `TotpChecker.check` as it is, it would use `mfa:<userId>` and **share** the login counter. Whether the step-up check reuses the checker's `verify` without its counter, or the checker gains a parameter, is **not decided**.
 - ADR-016 puts the failure counter in the database (the attempts table) and commits the failure before refusing. The reading in AX.3 and AX.4 is **consistent with that choice**: the existing counter is outside the transaction and not atomic. It is a reading of the code, not a test.
 
 ## AZ. Open question for the founder (replaces Round 22 AT)
