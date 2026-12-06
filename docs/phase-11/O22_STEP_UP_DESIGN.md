@@ -601,3 +601,47 @@ The enrolment path is limited by the shared `mfa:<userId>` counter and has no ro
 | Step-up check reusing `TotpChecker.check` as is | would share the login counter; **not decided** (AY) |
 | ADR-016, `docs/TEST_STRATEGY.md`, `docs/EVENT_CATALOG.md` | not edited |
 | Implementation | not approved |
+
+---
+
+# Round 24 (2026-12-06): two decisions on the enrolment limit and the step-up counter, and a draft for the three remaining points (documentation only; nothing built, no code changed)
+
+**What happened.** After Round 23 I proposed three points. The founder first answered "theo đề xuất của bạn đi"; I had not yet stated a proposal, so I stated it and asked. The founder then answered **"Đồng ý cả ba"**. I read that as: **points 1 and 2 are decided**, and for **point 3 I draft a text for the founder to review** (my proposal said "chỉ để anh duyệt"), **not** a decision on its content. **If that reading is wrong, the founder's correction overrides this section.** Both decisions below change documents only. **No code is changed and implementation is not approved.**
+
+## BC. Decided by the founder (Round 24)
+1. **Enrolment route limit.** `mfa/enroll` and `mfa/activate` get a route `@RateLimit(30, 60)` per client IP, like `login/mfa`. The per-user counter (5 wrong codes per 15 minutes, key `mfa:<userId>`, shared with login MFA) stays as it is. This answers Round 23 AZ. **It is a code change that is not made and not approved**; it needs its own approved step and a test, and the test catalog is not edited here.
+2. **Step-up check and the login counter.** The step-up code check **reuses the verification part of `TotpChecker`** (opening the secret, `verifyTotp`, `consumeTotpStep`) **without** the `mfa:<userId>` counter. The failure counting of step-up is the attempts table of ADR-016 section 3.4. Calling `TotpChecker.check` as it is for step-up is therefore **not** the design. **How the code is split (a second public method, a parameter, or a separate class) is not decided here**; it is an implementation detail for the approved step.
+
+## BD. Draft for review (point 3; **not decided**; each line is a proposal)
+### BD.1 Protected actions and `step_up_policy_id`
+O-18 names exactly two actions. Draft identifiers (code constants, D8):
+
+| `step_up_policy_id` (draft) | Action | Source |
+|---|---|---|
+| `file_b_start` | start manual File B submission | O-18, O-37 |
+| `carrier_outcome_resolve` | `ResolveCarrierOutcome` (permission `carrier.reconciliation.resolve`) | O-18 |
+
+No other action is protected in ADR-016 today; a new protected action needs its own constant and a new row here.
+
+### BD.2 Columns (draft; names and types for review, nothing created)
+- **Challenge table** (draft name `step_up_challenges`): `id`, `tenant_id`, `actor_user_id`, `step_up_policy_id`, `policy_version`, `permission`, `target_type`, `target_id`, `action`, `attempt_count` (default 0), `issued_at`, `expires_at` (issued plus 5 minutes), `consumed_at` (null until used), `correlation_id`.
+- **Failed verifications table** (draft name `step_up_failed_verifications`, append-only, failures only): `id`, `tenant_id`, `actor_user_id`, `challenge_id`, `step_up_policy_id`, `occurred_at`, `reason_code`, `correlation_id`.
+- Both follow the repository rule for tenant tables: `tenant_id`, `UNIQUE (tenant_id, id)`, composite foreign keys, an RLS policy, grants, and a test classification. They wait for the resolution of `0040`.
+
+### BD.3 Window start for "first quota refusal per 15-minute window is audited"
+Draft: **no new column and no new table.** Under the `users` row lock the use case asks whether an `auth.step_up.quota_exceeded` event already exists in `audit_logs` for the same actor, tenant and `step_up_policy_id` in the last 15 minutes; it audits only if none exists. The `users` lock already serialises two requests of the same actor, so two requests cannot both audit the first refusal. **Cost, not yet checked:** this reads `audit_logs` inside the transaction and needs an index on the event name, actor and time; I did not read the `audit_logs` columns or indexes (see BE). Alternative if the founder refuses the read: a column `quota_refusal_audited_at` on the latest challenge row of the binding.
+
+## BE. Not read, so not claimed
+- The columns and indexes of `audit_logs` (BD.3 depends on them).
+- Whether the permission of "start manual File B submission" has a fixed name in the code or the permission catalog; BD.1 uses a draft identifier only.
+- The O-21 shared role lock and the batch lock (not built), and the order among the carrier tenant locks (STP-08 cannot `PASS` until then).
+- No test was written or run.
+
+## BF. State
+| Item | State |
+|---|---|
+| Enrolment route `@RateLimit(30, 60)` (BC.1) | **decided**; code change not made, not approved |
+| Step-up reuses the verification without the login counter (BC.2) | **decided**; the split of the code is open |
+| BD.1 to BD.3 (actions, columns, window start) | **draft**, awaiting the founder's review |
+| ADR-016, `docs/TEST_STRATEGY.md`, `docs/EVENT_CATALOG.md` | not edited |
+| Implementation | not approved |
