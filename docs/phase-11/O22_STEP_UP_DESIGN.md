@@ -366,3 +366,50 @@ The founder answered "Xác nhận" to my request to acknowledge the eight differ
 | D1, D2, D5, D6, D7, D8 | not decided |
 | The option number | pending until D1 to D8 are compared word for word |
 | Implementation | not approved |
+
+---
+
+# Round 18 (2026-12-06): D1 to D8 compared and accepted; the option number
+
+**What happened.** On the founder's request I compared D1 to D8 word for word against the text of the two options (Round 10, section D), against R1 to R5 and against the clauses of ADR-016 (section 3.4, O-22, O-23, O-28, STP-01 to STP-08), and reported the table and the conflicts, **without inferring the content of D1, D2 and D5 to D8**. The founder then answered "chấp nhận" to a request to accept, point by point, D1, D2, D5, D6, D7 and D8 as described, and I stated that I read it as accepting **all six as described**; the founder then ordered this round to be written. **If that reading is wrong, the founder's correction overrides this section.** (The founder's one word "Xác nhận" of Round 15 was read too widely and retracted in Round 16; the reading is therefore stated here and not left implicit.)
+
+## AA. What is accepted (as the founder's decision; design only, nothing built)
+| # | Accepted as |
+|---|---|
+| D1 | The check of the code, the consumption of the challenge and the protected mutation happen **in one transaction** (R4). One request issues a challenge; a later request carries the TOTP code and performs the mutation, the three together. There is no verified-but-unused proof waiting. This is **a hybrid**: option 1's challenge and store, with the check inside the action's own transaction as in option 2 |
+| D2 | A second limit: **5 failed step-ups per actor per tenant in a rolling 15 minutes** (R2), **in addition to** the 5 attempts per challenge; exceeding it locks only the step-up concerned. **No counter, bucket or lockout state is shared with login MFA** (R3) |
+| D3 | The issuance quota of Round 17 (unchanged) |
+| D4 | The attempts table as source of truth; the existing counter only as a secondary layer with an independent namespace (section W, unchanged) |
+| D5 | The replay state **stays shared**: `users.totp_last_used_step` is used once per time step across login and step-up (ADR-016 O-23 is unchanged on this point). A code just used to log in cannot be used for a step-up in the same 30-second step |
+| D6 | The challenge row is added to the lock order. **STP-08 is to be rewritten** to prove the order free of deadlock with login, refresh and enrolment of the same user (O-28: the `users` row lock comes before every tenant lock) |
+| D7 | The text of ADR-016 that these decisions contradict **will be rewritten**: section 3.4 line 657 ("There is no step-up token") and line 668 ("Not stored … any history beyond `totp_last_used_step`"); O-23 ("only the minimum needed against replay is stored"); STP-08 ("only `users.totp_last_used_step` is stored for replay"); and STP-01, STP-02, STP-03, STP-05, STP-06 and STP-07, written for the single-request, no-token model. **STP-04 stays.** **Nothing is edited by this round**; the rewrite needs a separate order |
+| D8 | The policy values are **version-controlled code** (R5); a **policy version identifier is recorded with each challenge**, so that an audit can say which policy applied |
+
+## AB. The option number
+**Option 1** (the challenge and proof model), **in the form of AA/D1** (a hybrid, not exactly either text). It is now recorded as the option for O-22. **This is a design decision; nothing is implemented, the challenge table is not created (it waits for `0040`) and the `carrier.*` permission that needs O-22 stays inactive.**
+
+## AC. Conflicts with the existing ADR-016 text, as reported (not edited)
+1. **D1 against section 3.4, "Mechanism (proposal)" (lines 650 to 654):** the described mechanism, the code in the request body checked in the action's transaction, is option 2's. It must be rewritten.
+2. **D2 against STP-03:** "rate-limited per user (RATE-02 limits)" against a limit per actor **and tenant**, separated from login. I did not find a definition of RATE-02 in `docs/TEST_STRATEGY.md`.
+3. **D4 against section 3.4 line 654 and STP-03:** "a rolled-back action also rolls back the step consumption" holds for the consumption only; **the failure record and the `attempt_count` increment must be committed even though the request is refused** (W.1 point 2). Not designed.
+4. **D6 against O-28 and STP-08:** one more lock in the order.
+5. **O-23** says the minimum is stored for replay; the attempts table stores more (D7).
+
+## AD. Still open (not decided; not inferred)
+- The **commit path** of the failure record when the request is refused (W.1 point 2).
+- **Per-actor serialisation** of the window counts and of issuing (W.1 point 5; Y point 4).
+- The meaning of **`policy_id`**: my reading is the identifier of the step-up policy, a constant in the code policy of R5, not the tenant automation policy table; the founder has not defined it (Y point 2).
+- Whether the attempts table also holds successes; whether it is append-only; whether a failure also writes an `audit_logs` event; the retention of its rows (W.1 points 3, 4 and 6).
+- The name of the audit event for an exceeded quota (Y point 5).
+- The challenge table, the attempts table and their migration: **after `0040` is resolved**, which the independent review (deferred) gates.
+- Implementation: **not approved**.
+
+## AE. State
+| Item | State |
+|---|---|
+| D1, D2, D5, D6, D7, D8 | **accepted** (AA), by the reading stated above |
+| D3, D4 | decided (Rounds 16 and 17, unchanged) |
+| The option number | **option 1, in the form of AA/D1** |
+| ADR-016 section 3.4, O-23, STP-01 to STP-08 | **not edited**; the rewrite of D7 needs a separate order |
+| The challenge table, the attempts table | not created; wait for `0040` |
+| Implementation | not approved |
