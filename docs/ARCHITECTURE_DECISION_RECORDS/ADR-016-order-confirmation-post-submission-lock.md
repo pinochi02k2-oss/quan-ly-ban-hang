@@ -1,6 +1,6 @@
 # ADR-016 — Order confirmation on approval, post-submission lock, and SoD on payment rejection
 
-**Status:** Proposed · 2026-11-28 · consolidated 2026-11-29 · [Phase 11 – Post-E2E Hardening](../phase-11/PHASE_11_PLAN.md).
+**Status:** Accepted · 2026-12-07 by the founder ("duyệt các phần còn lại", then "Làm 1 và 2") · proposed 2026-11-28 · consolidated 2026-11-29 · **Accepted means the design is fixed; every mechanism marked "mechanism unproven" or "Open: proof" stays unproven until its tests pass, and nothing is implemented by the acceptance** · [Phase 11 – Post-E2E Hardening](../phase-11/PHASE_11_PLAN.md).
 
 - Nothing in this ADR is implemented. Phase 11 implementation has not started.
 - **Nothing here is proven.** Every mechanism is a proposal until its tests pass. No point is marked verified.

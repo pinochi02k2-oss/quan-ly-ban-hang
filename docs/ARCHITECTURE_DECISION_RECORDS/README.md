@@ -19,10 +19,10 @@ An ADR records one significant decision: its context, the decision itself, the a
 | [014](ADR-014-envelope-encryption.md) | Envelope encryption with per-tenant data keys; key provider port (local, KMS simulator); rotation, re-wrap, re-encryption | Accepted | 2026-11-28 |
 | [015](ADR-015-audit-head-anchoring.md) | Audit head anchoring in a write-once store (simulated; disabled in production until hosting); verify compares chain and anchors | Accepted | 2026-11-28 |
 | [013](ADR-013-locked-followup-calls-and-db-metering.md) | Follow-up carrier calls under lock; usage metered and limits enforced by the database | Accepted | 2026-11-28 |
-| [016](ADR-016-order-confirmation-post-submission-lock.md) | Order confirmed on approval (aggregate version bumped; snapshot on a separate content version); no direct edit after carrier submission, change requests instead; one live submission per order; SoD on payment and reconciliation rejection | Proposed | 2026-11-28 |
+| [016](ADR-016-order-confirmation-post-submission-lock.md) | Order confirmed on approval (aggregate version bumped; snapshot on a separate content version); no direct edit after carrier submission, change requests instead; one live submission per order; SoD on payment and reconciliation rejection | Accepted (2026-12-07; mechanisms unproven until tested) | 2026-11-28 |
 | [017](ADR-017-app-role-password.md) | The migration runner no longer rewrites the application role's password; rotation is a separate command | Accepted (mechanism superseded by ADR-018) | 2026-12-04 |
 | [018](ADR-018-held-migrations-and-disposable-databases.md) | Held migrations, application role provisioning and disposable test databases | Accepted (Decision part as built in Phase 1; proposals and O1, O5, O6, O7 undecided) | 2026-12-04 |
 | [019](ADR-019-non-transactional-migrations-and-concurrent-indexes.md) | Non-transactional migration steps and `CREATE INDEX CONCURRENTLY` (draft; nothing decided) | Proposed | 2026-12-04 |
-| [020](ADR-020-postgresql-18-ci-leg.md) | PostgreSQL 18.7 as a CI qualification leg, with PostgreSQL 16 kept required (draft; adjusts only the 16-only clause of ADR-018) | Proposed | 2026-12-04 |
+| [020](ADR-020-postgresql-18-ci-leg.md) | PostgreSQL 18.7 as a CI qualification leg, with PostgreSQL 16 kept required (adjusts only the 16-only clause of ADR-018) | Accepted (2026-12-07; gates 2 to 8 open) | 2026-12-04 |
 
 Template: Context → Decision → Alternatives → Consequences → Verification.
