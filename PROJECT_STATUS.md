@@ -95,6 +95,7 @@ The founder chose option A.
 
 ### Founder decision: AI agent permission policy (2026-12-07)
 - [ADR-021 — AI agent permission policy](docs/ARCHITECTURE_DECISION_RECORDS/ADR-021-ai-agent-permission-policy.md) **accepted** and the [AI Agent Blueprint](docs/AI_AGENT_BLUEPRINT_DRAFT.md) **approved** by the founder on 2026-12-07, after the Founder Decision Registers v1 (D1–D7) and v2 (OP-1 to OP-12, FDR-PERM, FDR-REVOKE, FDR-FAILSAFE, FDR-AUDIT, FDR-STOP).
+- ADR-021 carries an amendment note for four changes made after acceptance on the founder's instructions (wording aligned with the Accepted status; PC-2: only the founder decides an ADR's status, and an agent only records it with a separate permission to edit; consistency edits; recording in the README index under row 7). The Blueprint carries a note for its edits after approval.
 - Acceptance grants **no runtime permission**: every workspace (W), delivery (D) and merge (D:merge) permission and every gated action still needs its own explicit founder grant; `CLAUDE.md` continues to apply.
 - The 2026-12-06 docs-only delegation is **not recognized** (OP-1); any future delegation must be newly recorded in the repository with scope, duration and actions.
 - OP-2 (enforcement) and OP-3 (branch protection) are approved as policy only: **not implemented, activated or verified**. Auto-merge is **not active**. No GitHub setting was changed.
