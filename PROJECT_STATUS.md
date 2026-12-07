@@ -1,13 +1,14 @@
 # Project Status
 
-_Last updated: 2026-12-07 (AI agent policy decision only; other sections as of 2026-12-01)_
+_Last updated: 2026-12-07 (Current gate, Phase tracker and Founder actions; the test results section is unchanged)_
 
 ## Current gate
-**Directive Phase 6 — Core commerce: accepted by the founder on 2026-11-27** ([PHASE_6_REPORT.md](docs/phase-6/PHASE_6_REPORT.md)), with the reported deviations and ORD-02 moved to the Phase 7 gate. Branch `phase-6/core-commerce` (from `phase-5/foundation`); neither is merged into `main` yet (founder to merge via a GitHub pull request).
+**Directive Phase 6 — Core commerce: accepted by the founder on 2026-11-27** ([PHASE_6_REPORT.md](docs/phase-6/PHASE_6_REPORT.md)), with the reported deviations and ORD-02 moved to the Phase 7 gate. Branch `phase-6/core-commerce` (from `phase-5/foundation`); both are in `main` since the merge of PR #2 (2026-12-04).
 **Phase 7 — Export and approval: accepted by the founder on 2026-11-28** ([PHASE_7_REPORT.md](docs/phase-7/PHASE_7_REPORT.md)), with deviations 1–10; EXP-12, APR-01 and the carrier-call halves of APR-02/03 and COD-11/12 move to the Phase 8 gate. Branch `phase-7/export-approval` is in `main` since the merge of PR #2 (2026-12-04).
 **Phase 8 — Shipping: accepted by the founder on 2026-11-28, with the carrier simulator only** ([PHASE_8_REPORT.md](docs/phase-8/PHASE_8_REPORT.md)), deviations 1–10 accepted. **8.7 stays open** (real GHN/GHTK adapter + sandbox contract test) until a sandbox account is provided. Branch `phase-8/shipping` is in `main` since the merge of PR #2 (2026-12-04).
 **Phase 9 — Automation and AI: accepted by the founder on 2026-11-28** ([PHASE_9_REPORT.md](docs/phase-9/PHASE_9_REPORT.md)), with deviations 1–8 and ADR-013 accepted; the gate was met with the guardrail report and CI (no live demo). Defaults stay until the founder decides otherwise: rules-only AI, clipboard and simulated channels, only the UNLIMITED plan, orders/month a soft limit. Branch `phase-9/automation` is in `main` since the merge of PR #2 (2026-12-04). 
 **Phase 10 — Security, QA and production readiness: Part A (10.1–10.8) accepted by the founder on 2026-11-28** ([PHASE_10_REPORT.md](docs/phase-10/PHASE_10_REPORT.md)), with deviations 1–8, ADR-014 and ADR-015. **The phase stays open:** Part B (pen test, staging rehearsal, legal sign-off) has not started and needs the hosting decision, a vendor and counsel. No production deployment is authorized. Branch `phase-10/readiness` was merged into `main` on 2026-12-04 on the founder's instruction (PR #1 brought ADR-018 Phase 1 into it, PR #2 brought it into `main`; the checks of both were 8/8 green). The merge is not a deployment: nothing is deployed, and `0040` is applied nowhere. CI #138 on `main` (`7db453e`, the merge commit) succeeded in 6m44s (read from the run list; the logs were not opened).
+**Phase 11: design stage; no phase plan approved.** Design documents merged through PR #7 to PR #45 (documentation only except PR #44, `0040` HELD); ADR-016 and ADR-020 accepted by the founder on 2026-12-07 (PR #43); the per-user rate limit on MFA enrolment routes (STP-10) built in PR #44 (`9dac4b2`). The three roles, the step-up tables and the O-21 shared lock need migrations after `0040` and a phase plan; nothing else of Phase 11 is implemented. Details and open decisions: `HANDOFF.md`.
 Phase 5 was **accepted by the founder on 2026-11-27** ([PHASE_5_REPORT.md](docs/phase-5/PHASE_5_REPORT.md)). `phase-5/foundation` is in `main` since the merge of PR #2 (2026-12-04).
 
 ## Phase tracker (Master Engineering Directive §19)
@@ -21,6 +22,7 @@ Phase 5 was **accepted by the founder on 2026-11-27** ([PHASE_5_REPORT.md](docs/
 | 8 Shipping | ✅ Accepted 2026-11-28 (simulator only; 8.7 open) | 8.1 shipping accounts, carrier port, simulator ✅ CI #55 (302 api + 5 web unit tests, 5 E2E, mutation 95.01 %) · 8.2 submission of approved items, DB-4/5/6, layers 1–4 ✅ CI #57 (308 api + 5 web unit tests, 5 E2E, mutation 94.78 %) · 8.3 dispatch, retry failed only, UI, E2E-06 under faults ✅ CI #59 (312 api + 5 web unit tests, 6 E2E incl. E2E-06, mutation 95.01 %) · 8.4 shipments, tracking state machine, exceptions ✅ CI #61 (321 api + 5 web unit tests, 6 E2E, mutation 94.78 %) · 8.5 manual import of portal results (EXP-12) ✅ CI #64 (325 api + 5 web unit tests, 6 E2E, mutation 94.78 %) · 8.6 carrier COD remittance reconciliation ✅ CI #66 (329 api + 5 web unit tests, 6 E2E, mutation 95.01 %) · 8.7 real adapter ⛔ no sandbox · gate: E2E-06 with the simulator · [report](docs/phase-8/PHASE_8_REPORT.md) |
 | 9 Automation and AI | ✅ Accepted 2026-11-28 | 9.1 AI port, guardrails, review queue ✅ CI #71 (338 api + 5 web unit tests, 6 E2E, mutation 94.78 %) · 9.2 AI-assisted comment extraction (AI-01) ✅ CI #74 (343 api + 5 web unit tests, 6 E2E, mutation 94.78 %) · 9.3 message templates, consent-checked sends, automatic sends (MSG-01..04) ✅ CI #78 (351 api + 5 web unit tests, 6 E2E, mutation 94.78 %) · 9.4 explainable customer risk (RSK-01..03) ✅ CI #81 (357 api + 5 web unit tests, 6 E2E, mutation 94.78 %) · 9.5 shipper follow-up (FUP-01..04) ✅ CI #84 (365 api + 5 web unit tests, 6 E2E, mutation 94.78 %) · 9.6 shop dashboard with reconciliation tests (DSH-01..03) ✅ CI #87 (369 api + 5 web unit tests, 6 E2E, mutation 95.01 %) · 9.7 plans and usage metering (BIL-01..04) ✅ CI #89 (373 api + 5 web unit tests, 6 E2E, mutation 95.01 %) |
 | 10 Security, QA, readiness | ⏸ Part A accepted 2026-11-28 ([report](docs/phase-10/PHASE_10_REPORT.md)); Part B (pen test, staging, counsel, hosting) not started, phase open | 10.1 internal security review (SR-01..06: 0 critical/high, 3 medium fixed) ✅ CI #93 (377 api + 6 web unit tests, 6 E2E, mutation 94.78 %) · 10.2 load tests NFR-2/3 (LOAD-01/02; deadlock found and fixed, WHK-02) ✅ CI #96 (378 api + 6 web unit tests, 6 E2E; on a 2-vCPU runner: 50 comments/s, p95 16 ms, 0 lost, backlog 1.8 s; File A/B for 2,250 orders 0.9 s) · 10.3 failure recovery (FAIL-01..03; 3 crash/outage bugs found and fixed) ✅ CI #99 (379 api + 6 web unit tests, 6 E2E, load + chaos: 105 connections killed, 400/400 events once, stock and audit chain intact) · 10.4 restore drill BKP-01 ✅ CI #101 (dump 0.6 s / restore 2.2 s for 90 tables, 43,350 rows, 5.3 MB; 4 audit chains verify; RLS holds; orders recompute on the restored copy; PITR/RPO awaits hosting) · 10.5 DSR and retention (DSR-01..03, RET-01/02) ✅ CI #105 (384 api + 6 web unit tests, 6 E2E, load/chaos/restore green; E2E TOTP-step flake fixed) · 10.6 envelope encryption (KMS-01..04, ADR-014 proposed) ✅ CI #108 (388 api + 6 web unit tests, 6 E2E with an explicit DATA_KEKS across API and worker; load/chaos/restore green) · 10.7 audit head anchoring (ANC-01..04, ADR-015 proposed; rewrite and cut tail detected) ✅ CI #110 (392 api + 6 web unit tests, 6 E2E; load/chaos/restore green) · 10.8 documentation review: runbooks, pre-production checklist, `queue:replay` CLI, doc-sync tests DOC-01..04 ✅ CI #112 (396 api + 6 web unit tests, 6 E2E; load/chaos/restore green). **Part A complete; [Phase 10 report](docs/phase-10/PHASE_10_REPORT.md) accepted 2026-11-28** |
+| 11 (ADR-016) | ⏳ Design; ADR-016 and ADR-020 accepted 2026-12-07; no phase plan | design documents PR #7–#45; STP-10 enrolment limit PR #44 (`9dac4b2`); see `HANDOFF.md` |
 
 ## Where tests run
 - **GitHub Actions CI** (ubuntu, Node 24, PostgreSQL 16, Redis 7) is the authoritative test runner. It runs:
@@ -90,7 +92,7 @@ The founder chose option A.
 - `docs/evidence/migration-0040/HUMAN_REVIEW_DRAFT.md` (not committed) stays `DRAFT — Pending Independent Human Review`.
 - `0040` is **NOT approved** for application to any persistent database.
 - H1 remains **HIGH / Open**.
-- ADR-017 remains **Proposed**; this decision does not accept it.
+- ADR-017 remains **Proposed**; this decision does not accept it. *(Superseded: ADR-017 was accepted on 2026-12-04, see below.)*
 - This decision authorizes no database operation, migration execution, deployment or production use.
 
 ### Founder decision: AI agent permission policy (2026-12-07)
@@ -127,7 +129,7 @@ The founder chose option A.
 - Export files are stored in PostgreSQL (no object store / presigned URLs yet); notifications are in-app only; no real carrier template (see PHASE_7_REPORT §6–§7).
 
 ## Founder actions outstanding
-1. Merge the phase branches (`phase-5/foundation` … `phase-10/readiness`) into `main` via a GitHub pull request.
+1. Merge the phase branches (`phase-5/foundation` … `phase-10/readiness`) into `main`: **done** (PR #1–#2, 2026-12-04).
 2. To close 8.7:
    - choose the first carrier (GHN or GHTK); provide a sandbox account; send its File B sample, a portal result file and a COD remittance statement;
    - check the administrative dataset against Decision 19/2025;
@@ -151,3 +153,4 @@ The founder chose option A.
    - decide whether to rename `AI_AGENT_BLUEPRINT_DRAFT.md`;
    - decide on Phase A2 (implementing OP-2 enforcement and OP-3 branch protection);
    - the OP-8 correction of SECURITY_AND_PRIVACY §3.1 (a separate P1 task).
+8. Phase 11: approve a phase plan and decide the open points listed in `HANDOFF.md`.
