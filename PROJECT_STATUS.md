@@ -101,7 +101,7 @@ The founder chose option A.
 - Acceptance grants **no runtime permission**: every workspace (W), delivery (D) and merge (D:merge) permission and every gated action still needs its own explicit founder grant; `CLAUDE.md` continues to apply.
 - The 2026-12-06 docs-only delegation is **not recognized** (OP-1); any future delegation must be newly recorded in the repository with scope, duration and actions.
 - OP-2 (enforcement) and OP-3 (branch protection) are approved as policy only: **not implemented, activated or verified**. Auto-merge is **not active**. No GitHub setting was changed.
-- Open founder questions FQ-1 to FQ-7 remain **OPEN** (ADR-021 §5).
+- Founder questions FQ-1 to FQ-7 and cross-review points XR-1 to XR-3 were decided by the founder on 2026-12-07 (ADR-021 §5), including standing CI authorizations for the unchanged `ci.yml` (XR-1, FQ-7).
 - Phase A2 is **not started**. ADR-021 is listed in the ADR index (founder decision, 2026-12-07).
 - This decision authorizes no commit, push, merge, CI run, Docker, database or migration operation.
 
@@ -149,8 +149,8 @@ The founder chose option A.
    - decide on `REVOKE TEMPORARY` (or `DISCARD TEMP` on release), the `platform_*` functions, a catalog guard, PostgreSQL 19, and which phase this work belongs to.
 6. Migration runner fixes (`366ef1f`): ADR-017 accepted on 2026-12-04 (mechanism superseded by ADR-018).
 7. AI agent policy (ADR-021, Blueprint):
-   - decide FQ-1 to FQ-7 (ADR-021 §5);
+   - decide the Task Record path (OP-4);
    - decide whether to rename `AI_AGENT_BLUEPRINT_DRAFT.md`;
    - decide on Phase A2 (implementing OP-2 enforcement and OP-3 branch protection);
-   - the OP-8 correction of SECURITY_AND_PRIVACY §3.1 (a separate P1 task).
+   - the OP-8 correction of SECURITY_AND_PRIVACY §3.1: done (PR #50).
 8. Phase 11: approve a phase plan and decide the open points listed in `HANDOFF.md`.
