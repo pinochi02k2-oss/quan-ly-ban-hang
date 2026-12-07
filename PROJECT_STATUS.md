@@ -1,6 +1,6 @@
 # Project Status
 
-_Last updated: 2026-12-01_
+_Last updated: 2026-12-07 (AI agent policy decision only; other sections as of 2026-12-01)_
 
 ## Current gate
 **Directive Phase 6 — Core commerce: accepted by the founder on 2026-11-27** ([PHASE_6_REPORT.md](docs/phase-6/PHASE_6_REPORT.md)), with the reported deviations and ORD-02 moved to the Phase 7 gate. Branch `phase-6/core-commerce` (from `phase-5/foundation`); neither is merged into `main` yet (founder to merge via a GitHub pull request).
@@ -93,6 +93,15 @@ The founder chose option A.
 - ADR-017 remains **Proposed**; this decision does not accept it.
 - This decision authorizes no database operation, migration execution, deployment or production use.
 
+### Founder decision: AI agent permission policy (2026-12-07)
+- [ADR-021 — AI agent permission policy](docs/ARCHITECTURE_DECISION_RECORDS/ADR-021-ai-agent-permission-policy.md) **accepted** and the [AI Agent Blueprint](docs/AI_AGENT_BLUEPRINT_DRAFT.md) **approved** by the founder on 2026-12-07, after the Founder Decision Registers v1 (D1–D7) and v2 (OP-1 to OP-12, FDR-PERM, FDR-REVOKE, FDR-FAILSAFE, FDR-AUDIT, FDR-STOP).
+- Acceptance grants **no runtime permission**: every workspace (W), delivery (D) and merge (D:merge) permission and every gated action still needs its own explicit founder grant; `CLAUDE.md` continues to apply.
+- The 2026-12-06 docs-only delegation is **not recognized** (OP-1); any future delegation must be newly recorded in the repository with scope, duration and actions.
+- OP-2 (enforcement) and OP-3 (branch protection) are approved as policy only: **not implemented, activated or verified**. Auto-merge is **not active**. No GitHub setting was changed.
+- Open founder questions FQ-1 to FQ-7 remain **OPEN** (ADR-021 §5).
+- Phase A2 is **not started**. ADR-021 is listed in the ADR index (founder decision, 2026-12-07).
+- This decision authorizes no commit, push, merge, CI run, Docker, database or migration operation.
+
 ## Known technical debt / open risks
 - `outbox.test.ts` was intermittent, most likely because it shared the run's database while `outbox_claim()` takes any tenant's events. Since `40e5a1d` it uses its own database (confirmed from the source and test setup; the CI log does not show it). No failure in 3 local full runs; in CI #119 its 3 tests ran and passed. The cause is a hypothesis from source inspection, not the result of an instrumented reproduction.
 - Migration `0039`: run locally on PostgreSQL 19.0 and 16.16. In CI #119 the `Migrate` step of the `e2e` job logged it as applied (PostgreSQL 16 per `ci.yml`); the `verify` job log prints no migration line. `db:verify-migrations` is not part of CI.
@@ -136,3 +145,8 @@ The founder chose option A.
    - decide on applying `0040` to the dev database (not approved); the independent human review is still pending, and seeking a reviewer is deferred (founder decision, 2026-12-01);
    - decide on `REVOKE TEMPORARY` (or `DISCARD TEMP` on release), the `platform_*` functions, a catalog guard, PostgreSQL 19, and which phase this work belongs to.
 6. Migration runner fixes (`366ef1f`): ADR-017 accepted on 2026-12-04 (mechanism superseded by ADR-018).
+7. AI agent policy (ADR-021, Blueprint):
+   - decide FQ-1 to FQ-7 (ADR-021 §5);
+   - decide whether to rename `AI_AGENT_BLUEPRINT_DRAFT.md`;
+   - decide on Phase A2 (implementing OP-2 enforcement and OP-3 branch protection);
+   - the OP-8 correction of SECURITY_AND_PRIVACY §3.1 (a separate P1 task).
