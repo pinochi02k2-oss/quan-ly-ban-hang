@@ -24,7 +24,7 @@ Version 1.0 · 2026-11-27 · Directive §4, §15 · **Not legal advice: professi
 - **Passwords:** scrypt (N = 2^15, r = 8, p = 1), minimum 10 characters, breached-password check (k-anonymity API or offline list, Phase 5).
 - **2FA:** TOTP is mandatory for roles holding privileged permissions; codes cannot be replayed. WebAuthn is later.
 - **Tokens:** access 15 min; refresh 14 days, rotating, with family revocation on reuse.
-- **Lockout:** after 10 failed logins in 15 min per account+IP, block for 15 min with progressive delays. MFA: 5 attempts per MFA token.
+- **Lockout and rate limits** (fixed 15-minute windows unless stated; `AUTH_LIMITS` in `apps/api/src/shared/application/rate-limiter.ts`): **login per account** (normalised e-mail): 10 failed attempts, then refused until the window ends; checked before the password, so the right password does not unlock it; a successful login resets the counter. **Login per client IP:** 50 attempts, successful or not. **MFA (TOTP) per user:** 5 wrong codes; a correct code resets the counter. **MFA enrolment routes** (begin, activate), per user and route: 30 calls per minute (STP-10). There are no progressive delays. Refusals return `RATE_LIMITED` with a retry-after.
 - **Central Ops:** ADR-005. Break-glass grants are time-boxed (≤ 2 h), owner-approved, read-only by default, and the tenant is notified.
 
 ### 3.2 Tenant isolation
