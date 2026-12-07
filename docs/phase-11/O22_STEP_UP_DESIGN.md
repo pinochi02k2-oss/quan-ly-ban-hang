@@ -609,7 +609,7 @@ The enrolment path is limited by the shared `mfa:<userId>` counter and has no ro
 **What happened.** After Round 23 I proposed three points. The founder first answered "theo đề xuất của bạn đi"; I had not yet stated a proposal, so I stated it and asked. The founder then answered **"Đồng ý cả ba"**. I read that as: **points 1 and 2 are decided**, and for **point 3 I draft a text for the founder to review** (my proposal said "chỉ để anh duyệt"), **not** a decision on its content. **If that reading is wrong, the founder's correction overrides this section.** Both decisions below change documents only. **No code is changed and implementation is not approved.**
 
 ## BC. Decided by the founder (Round 24)
-1. **Enrolment route limit.** `mfa/enroll` and `mfa/activate` get a route `@RateLimit(30, 60)` per client IP, like `login/mfa`. The per-user counter (5 wrong codes per 15 minutes, key `mfa:<userId>`, shared with login MFA) stays as it is. This answers Round 23 AZ. **It is a code change that is not made and not approved**; it needs its own approved step and a test, and the test catalog is not edited here.
+1. **Enrolment route limit.** `mfa/enroll` and `mfa/activate` get a route `@RateLimit(30, 60)` per client IP, like `login/mfa`. The per-user counter (5 wrong codes per 15 minutes, key `mfa:<userId>`, shared with login MFA) stays as it is. This answers Round 23 AZ. **It is a code change that is not made and not approved**; it needs its own approved step and a test, and the test catalog is not edited here. *Superseded 2026-12-07:* the founder chose a per-user limit instead (30 per 60 seconds per user on each route), because the web BFF hides the client IP; implemented and tested as STP-10.
 2. **Step-up check and the login counter.** The step-up code check **reuses the verification part of `TotpChecker`** (opening the secret, `verifyTotp`, `consumeTotpStep`) **without** the `mfa:<userId>` counter. The failure counting of step-up is the attempts table of ADR-016 section 3.4. Calling `TotpChecker.check` as it is for step-up is therefore **not** the design. **How the code is split (a second public method, a parameter, or a separate class) is not decided here**; it is an implementation detail for the approved step.
 
 ## BD. Draft for review (point 3; **not decided**; each line is a proposal)
@@ -640,7 +640,7 @@ Draft: **no new column and no new table.** Under the `users` row lock the use ca
 ## BF. State
 | Item | State |
 |---|---|
-| Enrolment route `@RateLimit(30, 60)` (BC.1) | **decided**; code change not made, not approved |
+| Enrolment route limit (BC.1) | **done 2026-12-07** as a per-user limit (30/60 s per route), not per IP; STP-10 |
 | Step-up reuses the verification without the login counter (BC.2) | **decided**; the split of the code is open |
 | BD.1 to BD.3 (actions, columns, window start) | **draft**, awaiting the founder's review |
 | ADR-016, `docs/TEST_STRATEGY.md`, `docs/EVENT_CATALOG.md` | not edited |
@@ -703,7 +703,7 @@ Draft: **no new column and no new table.** Under the `users` row lock the use ca
 |---|---|
 | Window start | **decided**: option B (`quota_refusal_audited_at` on the latest challenge row) |
 | Protected actions, columns of both tables (Round 25) | decided |
-| Enrolment route `@RateLimit(30, 60)`; step-up check without the login counter (Round 24) | decided; code not changed, not approved |
+| Enrolment limit (per user, 30/60 s, done 2026-12-07, STP-10); step-up check without the login counter (Round 24) | limit done; step-up check decided, code not changed, not approved |
 | ADR-016, `docs/TEST_STRATEGY.md`, `docs/EVENT_CATALOG.md` | not edited; they lag Rounds 24 to 26 (BM) |
 | Implementation | not approved |
 

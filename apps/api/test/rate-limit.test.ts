@@ -4,7 +4,7 @@ import type pg from 'pg';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { totp } from '../src/shared/infrastructure/security/totp';
 import { RedisRateLimiter } from '../src/shared/infrastructure/rate-limiters';
-import { adminPool, createHarness, login, type Harness } from './support/harness';
+import { adminPool, bearer, createHarness, login, type Harness } from './support/harness';
 import { createWorld, type World } from './support/world';
 
 describe('rate limiting and lockout (SECURITY_AND_PRIVACY §3.1)', () => {
@@ -60,6 +60,26 @@ describe('rate limiting and lockout (SECURITY_AND_PRIVACY §3.1)', () => {
     const r = await h.http().post('/auth/refresh').send({ refreshToken: 'garbage-final' });
     expect(r.status).toBe(429);
     expect(r.headers['retry-after']).toBeDefined();
+  });
+
+  it('STP-10 the enrolment routes are limited to 30 calls per minute per user, not per IP; other users are unaffected', async () => {
+    const tokenOf = async (email: string, password: string, slug: string) => {
+      const r = await loginAs(email, password, slug);
+      expect(r.status, JSON.stringify(r.body)).toBe(200);
+      expect(r.body.accessToken).toBeDefined();
+      return r.body.accessToken as string;
+    };
+    const first = await tokenOf(world.b.owner.email, world.b.owner.password, world.b.slug);
+    for (let i = 0; i < 30; i++) {
+      expect((await h.http().post('/auth/mfa/enroll').set(bearer(first))).status).toBe(200);
+    }
+    const over = await h.http().post('/auth/mfa/enroll').set(bearer(first));
+    expect(over.status).toBe(429);
+    expect(over.body.code).toBe('RATE_LIMITED');
+    expect(Number(over.headers['retry-after'])).toBeGreaterThan(0);
+    // same client IP, another user: not limited
+    const other = await tokenOf(world.a.staff.email, world.a.staff.password, world.a.slug);
+    expect((await h.http().post('/auth/mfa/enroll').set(bearer(other))).status).not.toBe(429);
   });
 });
 
