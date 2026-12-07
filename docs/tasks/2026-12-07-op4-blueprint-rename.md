@@ -43,13 +43,13 @@ First Task Record under OP-4 (ADR-021 §D). Not retroactive: earlier tasks of 20
 
 ## Actual tests, reviews, CI results and evidence
 - Tests run locally: none (documentation only; local CI not authorized at P1 by default, OP-10).
-- Static checks run locally: a Python check applying the DOC-03 rule (every relative `](...)` link resolves) to the five changed files found no broken link; `git grep` found the old file name only in intentional historical mentions; ADR-021 keeps its `**Status:** Accepted` line and its README index entry (DOC-02 rule).
+- Static checks run locally: a Python check applying the DOC-03 rule (every relative Markdown link resolves) to the five changed files found no broken link; `git grep` found the old file name only in intentional historical mentions; ADR-021 keeps its `**Status:** Accepted` line and its README index entry (DOC-02 rule).
 - Reviews: FQ-1 makes a review mandatory for this task (it changes decision and policy documents). **AI review** by a separate-context Reviewer agent (same model, read-only; P1 needs only a separate context), at the founder's request ("Chạy review", 2026-12-07). Verdict: FINDINGS, no blocker: 1 HIGH (the OP-4 register row's third cell still said the path was not decided), 3 MEDIUM (a stale sentence in Blueprint §C.5; the D permissions in this record to be confirmed by the founder; the static checks to be named), 6 LOW (amendment notes incomplete; missing exit codes, time limit and never-recorded line here). Fixed: the HIGH, the stale sentence, the amendment notes, the named checks, exit codes, time limit and never-recorded line. Left as acceptable history: the C-2 body text and C-3 "not done here". The D-permission wording is put to the founder with the diff. This is not a Human Review.
 - Human Review (XR-2): not required (no sensitive P4 area).
 - CI: not run at the time of writing; the result is reported on the PR.
 
 ## Errors, warnings, denied actions and stop reasons
-- None at the time of writing.
+- CI runs #293 (push) and #294 (pull request) on commit `85b0bfa` failed DOC-03: the Static checks line above quoted the link syntax literally, and the test read it as a link to a file named with three dots. The local check had passed because on Windows a path ending in dots resolves to its parent folder. Fixed in the next commit by rewording that line; not merged before the fix.
 
 ## Never recorded, never fabricated
 - No secret, token, credential, `.env` content or real data is recorded here. Nothing above is recorded unless it happened; what has not happened yet (commit, push, PR, CI) is stated as such.
