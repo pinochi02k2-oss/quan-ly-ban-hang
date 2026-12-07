@@ -99,7 +99,7 @@ The founder chose option A.
 - The 2026-12-06 docs-only delegation is **not recognized** (OP-1); any future delegation must be newly recorded in the repository with scope, duration and actions.
 - OP-2 (enforcement) and OP-3 (branch protection) are approved as policy only: **not implemented, activated or verified**. Auto-merge is **not active**. No GitHub setting was changed.
 - Open founder questions FQ-1 to FQ-7 remain **OPEN** (ADR-021 §5).
-- Phase A2 is **not started**. ADR-021 is not in the ADR index (`README.md`); indexing needs its own founder decision (D2).
+- Phase A2 is **not started**. ADR-021 is listed in the ADR index (founder decision, 2026-12-07).
 - This decision authorizes no commit, push, merge, CI run, Docker, database or migration operation.
 
 ## Known technical debt / open risks
@@ -147,6 +147,6 @@ The founder chose option A.
 6. Migration runner fixes (`366ef1f`): ADR-017 accepted on 2026-12-04 (mechanism superseded by ADR-018).
 7. AI agent policy (ADR-021, Blueprint):
    - decide FQ-1 to FQ-7 (ADR-021 §5);
-   - decide whether to add ADR-021 to the ADR index and whether to rename `AI_AGENT_BLUEPRINT_DRAFT.md`;
+   - decide whether to rename `AI_AGENT_BLUEPRINT_DRAFT.md`;
    - decide on Phase A2 (implementing OP-2 enforcement and OP-3 branch protection);
    - the OP-8 correction of SECURITY_AND_PRIVACY §3.1 (a separate P1 task).

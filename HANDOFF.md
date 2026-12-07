@@ -158,7 +158,7 @@ Merged into `main` through PR #7 (`phase-11/counsel-round2`, 10 commits, +2117 l
 - **Grants no runtime permission.** Levels P0–P4; workspace (W), delivery (D: stage, commit, push, open PR) and D:merge permissions are each granted per task, and no Git permission implies another. P0 does not fetch or run `npm run ci` by default (OP-10). Merge: P3/P4 need the founder's approval of that PR (G-MERGE-CODE); P2 auto-merge only under the six conditions of ADR §A.3 with D:merge **and** OP-2/OP-3 implemented and verified.
 - **The 2026-12-06 docs-only git delegation is not recognized** (OP-1): every stage, commit, push, PR and merge needs the founder's explicit permission for that action until a new delegation is recorded in the repository.
 - OP-2 (enforcement) and OP-3 (branch protection) are approved as policy only: **not implemented, activated or verified**; auto-merge is not active; no GitHub setting was changed. Phase A2 is **not started**.
-- **Open:** FQ-1 to FQ-7 (ADR §5); from the final cross-review, whether D:push/D:open PR need G-SCHEMA/G-DOCKER when they trigger CI, a Task Record field for Human Review, and who drafts a new delegation record and what "founder-signed" means. ADR-021 is not in the ADR index; the Blueprint file name still ends in `_DRAFT`.
+- **Open:** FQ-1 to FQ-7 (ADR §5); from the final cross-review, whether D:push/D:open PR need G-SCHEMA/G-DOCKER when they trigger CI, a Task Record field for Human Review, and who drafts a new delegation record and what "founder-signed" means. ADR-021 is listed in the ADR index; the Blueprint file name still ends in `_DRAFT`.
 
 ## Next (each needs founder approval)
 1. ADR-017: accepted on 2026-12-04 (done)
@@ -170,7 +170,7 @@ Merged into `main` through PR #7 (`phase-11/counsel-round2`, 10 commits, +2117 l
 7. Phase 8.7: real carrier sandbox
 8. Merge phase branches into `main`: done for the phase branches 5 to 10 (PRs #1–#2 and later PRs; PR #7 carries the Phase 11 documents)
 9. ADR-018 Phase 1, next steps: the checks before a push, S9 and S10 (see above); ADR-018 accepted on 2026-12-04 (Decision part only); pushing and merging done on the founder's instruction (see above); the "decide about pushing the local commits" point is **superseded**: those commits were pushed and merged on the founder's explicit commands (see above)
-10. AI agent policy (ADR-021 accepted, Blueprint approved 2026-12-07): decide FQ-1 to FQ-7, the ADR index, the Blueprint file name, Phase A2 (OP-2/OP-3) and the OP-8 fix of SECURITY_AND_PRIVACY §3.1
+10. AI agent policy (ADR-021 accepted, Blueprint approved 2026-12-07): decide FQ-1 to FQ-7, the Blueprint file name, Phase A2 (OP-2/OP-3) and the OP-8 fix of SECURITY_AND_PRIVACY §3.1
 
 ## Commands
 `npm install` · `npm run db:local` · `npm run db:provision-role` · `npm run db:reset-app-password` · `npm run db:migrate:status` · `npm run db:migrate` · `npm run db:verify-migrations` (Windows only, disposable PostgreSQL 16.16) · `npm run db:seed` · `npm run dev` · `npm run ci`
