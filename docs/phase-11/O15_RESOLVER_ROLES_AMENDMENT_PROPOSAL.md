@@ -1,6 +1,6 @@
 # O-15 resolver roles: a proposal to amend ADR-016 (2026-12-06)
 
-**Status: a proposal drafted by Claude at the founder's instruction ("Chỉ soạn đề xuất"). It is not a decision.** It amends nothing: **O-13, O-15, O-17, O-24, O-34 and the related clauses of ADR-016 are not edited** by this document. ADR-016 stays Proposed, migration `0040` stays held, nothing is implemented, no code, role, permission or table is changed. Only the founder can adopt it (RB-3 of `ADR-016_T6_TF1_OPTIONS.md` Round 15 BJ.4 requires "a new record" before either role is registered).
+**Status: ADOPTED by the founder on 2026-12-07 ("Chọn phương án A"; the four open points of section 4 answered as recommended: no to holding both resolver roles, owner/manager only, step-up yes, separation of duties as O-13).** The decision is recorded in ADR-016 §3.6, "Amendment of 2026-12-07". The text below is the proposal as drafted. It amends nothing: **O-13, O-15, O-17, O-24, O-34 and the related clauses of ADR-016 are not edited** by this document. ADR-016 stays Proposed, migration `0040` stays held, nothing is implemented, no code, role, permission or table is changed. Only the founder can adopt it (RB-3 of `ADR-016_T6_TF1_OPTIONS.md` Round 15 BJ.4 requires "a new record" before either role is registered).
 
 ## 1. The conflict (from Round 15 BJ.2, re-read against ADR-016 on 2026-12-06)
 - **Founder decision of Round 15:** two distinct roles: `carrier_reconciliation_resolver` = `shipments.reconciliation.read_evidence` + `shipments.reconciliation.resolve`; `carrier_outcome_resolver` = `carrier.reconciliation.resolve`. The two `resolve` permissions are independent (no alias, no inheritance). Neither role receives `shipments.reconciliation.record_external_cancellation`.
@@ -42,6 +42,6 @@ Say which option (A, B or C), and answer points 1 to 4 (or accept the defaults w
 | Item | State |
 |---|---|
 | O-13, O-15, O-17, O-24, O-34 | **unchanged** |
-| `carrier_outcome_resolver`, `carrier.reconciliation.resolve` | still **BLOCKED** until the founder adopts a record |
-| This proposal | drafted, **not adopted**; recommendation A |
+| `carrier_outcome_resolver`, `carrier.reconciliation.resolve` | **unblocked** by the amendment (design only; nothing built) |
+| This proposal | **adopted 2026-12-07: option A** |
 | Implementation | not approved |
