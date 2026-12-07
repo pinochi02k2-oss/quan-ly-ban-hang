@@ -1073,8 +1073,8 @@ Recorded in [O22_STEP_UP_DESIGN.md](O22_STEP_UP_DESIGN.md), Round 17: 3 newly is
 ## BN. Where each item stands after Round 15
 | Item | State |
 |---|---|
-| `carrier_outcome_resolver` and `carrier.reconciliation.resolve` | **BLOCKED**: O-15 does not permit the role or the grant path; O-15, O-17, O-13, O-34 not modified |
-| `carrier_reconciliation_resolver` with the two `shipments.*` permissions | **not covered by O-15's wording**; pending the same founder decision |
+| `carrier_outcome_resolver` and `carrier.reconciliation.resolve` | **BLOCKED** at Round 15; **unblocked on 2026-12-07** by the founder's amendment (option A, ADR-016 §3.6) |
+| `carrier_reconciliation_resolver` with the two `shipments.*` permissions | **settled on 2026-12-07** by the same amendment |
 | `both` | **unresolved**; no enum found; no formula invented |
 | Primary-shipment reference | designed logically; **`shipments` is result-bound; no attempt id; no resolution table; no carrier callbacks** |
 | D3 | corrected in the O-22 design |
