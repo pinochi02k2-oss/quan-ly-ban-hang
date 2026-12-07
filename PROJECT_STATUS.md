@@ -96,7 +96,7 @@ The founder chose option A.
 - This decision authorizes no database operation, migration execution, deployment or production use.
 
 ### Founder decision: AI agent permission policy (2026-12-07)
-- [ADR-021 — AI agent permission policy](docs/ARCHITECTURE_DECISION_RECORDS/ADR-021-ai-agent-permission-policy.md) **accepted** and the [AI Agent Blueprint](docs/AI_AGENT_BLUEPRINT_DRAFT.md) **approved** by the founder on 2026-12-07, after the Founder Decision Registers v1 (D1–D7) and v2 (OP-1 to OP-12, FDR-PERM, FDR-REVOKE, FDR-FAILSAFE, FDR-AUDIT, FDR-STOP).
+- [ADR-021 — AI agent permission policy](docs/ARCHITECTURE_DECISION_RECORDS/ADR-021-ai-agent-permission-policy.md) **accepted** and the [AI Agent Blueprint](docs/AI_AGENT_BLUEPRINT.md) **approved** by the founder on 2026-12-07, after the Founder Decision Registers v1 (D1–D7) and v2 (OP-1 to OP-12, FDR-PERM, FDR-REVOKE, FDR-FAILSAFE, FDR-AUDIT, FDR-STOP).
 - ADR-021 carries an amendment note for four changes made after acceptance on the founder's instructions (wording aligned with the Accepted status; PC-2: only the founder decides an ADR's status, and an agent only records it with a separate permission to edit; consistency edits; recording in the README index under row 7). The Blueprint carries a note for its edits after approval.
 - Acceptance grants **no runtime permission**: every workspace (W), delivery (D) and merge (D:merge) permission and every gated action still needs its own explicit founder grant; `CLAUDE.md` continues to apply.
 - The 2026-12-06 docs-only delegation is **not recognized** (OP-1); any future delegation must be newly recorded in the repository with scope, duration and actions.
@@ -149,8 +149,8 @@ The founder chose option A.
    - decide on `REVOKE TEMPORARY` (or `DISCARD TEMP` on release), the `platform_*` functions, a catalog guard, PostgreSQL 19, and which phase this work belongs to.
 6. Migration runner fixes (`366ef1f`): ADR-017 accepted on 2026-12-04 (mechanism superseded by ADR-018).
 7. AI agent policy (ADR-021, Blueprint):
-   - decide the Task Record path (OP-4);
-   - decide whether to rename `AI_AGENT_BLUEPRINT_DRAFT.md`;
+   - the Task Record path (OP-4): decided 2026-12-07, `docs/tasks/YYYY-MM-DD-<task-id>.md`;
+   - the Blueprint rename: done 2026-12-07 (`docs/AI_AGENT_BLUEPRINT.md`);
    - decide on Phase A2 (implementing OP-2 enforcement and OP-3 branch protection);
    - the OP-8 correction of SECURITY_AND_PRIVACY §3.1: done (PR #50).
 8. Phase 11: approve a phase plan and decide the open points listed in `HANDOFF.md`.
