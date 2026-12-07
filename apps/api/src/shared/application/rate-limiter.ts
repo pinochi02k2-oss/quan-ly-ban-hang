@@ -23,4 +23,6 @@ export const AUTH_LIMITS = {
   loginPerAccount: { limit: 10, windowSeconds: 15 * 60 },
   loginPerIp: { limit: 50, windowSeconds: 15 * 60 },
   mfaPerUser: { limit: 5, windowSeconds: 15 * 60 },
+  /** Per user and per enrolment route (begin, activate). Keyed by user, not IP: the web BFF calls the API from one address (STP-10). */
+  enrollmentPerUser: { limit: 30, windowSeconds: 60 },
 } as const;
