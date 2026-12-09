@@ -1,10 +1,13 @@
-// Tests for pre-tool-guard.mjs (ADR-021, Phase A2.2 and A2.2b).
+// Tests for pre-tool-guard.mjs (ADR-021, Phase A2.2, A2.2b and A2.2d).
 // Run: node --test .claude/hooks/pre-tool-guard.test.mjs (on Node 24 give the file, not the folder).
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
+import { mkdtempSync, readFileSync, existsSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { evaluate } from './pre-tool-guard.mjs';
+import { evaluate, parseOptions, isInside } from './pre-tool-guard.mjs';
 
 const ctx = (branch = 'phase-11/feature') => ({ projectDir: 'C:\\Projects\\LiveCommerce', currentBranch: () => branch, isDirectory: (p) => ['docs', 'apps'].includes(p), isFile: (p) => ['apps/api/src/x.ts', 'x.ts'].includes(p) });
 const sh = (command, tool = 'Bash', branch, mode = 'default') => evaluate({ tool_name: tool, permission_mode: mode, tool_input: { command } }, ctx(branch));
@@ -513,4 +516,72 @@ test('PowerShell expandable here-strings are inspected, literal ones are not', (
 
 test('PowerShell backtick escapes inside a word are removed', () => {
   assert.equal(sh('g`it stash', 'PowerShell').decision, 'block');
+});
+
+// ---- A2.2d (gap G4): the copy registered in the user settings, outside the repository
+
+test('the user-level guard and user settings are never edited', () => {
+  for (const tool of ['Edit', 'Write']) {
+    assert.equal(file(tool, 'C:\\Users\\PinNguyen\\.claude\\hooks\\lsc-pre-tool-guard.mjs').decision, 'block');
+    assert.equal(file(tool, 'C:\\Users\\PinNguyen\\.claude\\settings.json').decision, 'block');
+    assert.equal(file(tool, 'C:/Users/PinNguyen/.claude/hooks/new.mjs').decision, 'block');
+  }
+  assert.equal(sh('cp x.mjs C:/Users/PinNguyen/.claude/hooks/lsc-pre-tool-guard.mjs').decision, 'block');
+  assert.equal(sh('Set-Content -Path $HOME\\.claude\\settings.json -Value {}', 'PowerShell').decision, 'block');
+  assert.equal(file('Edit', 'C:\\Users\\PinNguyen\\.claude\\projects\\p\\memory\\x.md').decision, 'allow');
+});
+
+test('options: --project and --source parse; anything else is refused', () => {
+  assert.deepEqual(parseOptions([]), {});
+  assert.deepEqual(parseOptions(['--source=user', '--project=C:/Projects/LiveCommerce']), { source: 'user', project: 'C:/Projects/LiveCommerce' });
+  assert.throws(() => parseOptions(['--projects=C:/x']));
+  assert.throws(() => parseOptions(['--source']));
+  assert.throws(() => parseOptions(['user']));
+});
+
+test('isInside compares project directories case-insensitively with either slash', () => {
+  assert.equal(isInside('C:\\Projects\\LiveCommerce', 'C:/Projects/LiveCommerce'), true);
+  assert.equal(isInside('c:/projects/livecommerce/', 'C:/Projects/LiveCommerce'), true);
+  assert.equal(isInside('C:\\Projects\\LiveCommerce\\apps\\web', 'C:/Projects/LiveCommerce'), true);
+  assert.equal(isInside('C:\\Projects\\LiveCommerce2', 'C:/Projects/LiveCommerce'), false);
+  assert.equal(isInside('C:\\Projects\\Other', 'C:/Projects/LiveCommerce'), false);
+  assert.equal(isInside('C:\\Projects\\LiveCommerce', ''), false);
+});
+
+test('the hook process with --project skips other projects and guards its own; --source is logged', () => {
+  const script = fileURLToPath(new URL('./pre-tool-guard.mjs', import.meta.url));
+  const own = mkdtempSync(join(tmpdir(), 'lsc-guard-own-'));
+  const other = mkdtempSync(join(tmpdir(), 'lsc-guard-other-'));
+  const run = (projectDir, args, command = 'git stash') => spawnSync(process.execPath, [script, ...args], {
+    input: JSON.stringify({ tool_name: 'Bash', permission_mode: 'default', tool_input: { command } }),
+    encoding: 'utf8',
+    env: { ...process.env, CLAUDE_PROJECT_DIR: projectDir },
+  });
+  const skipped = run(other, ['--source=user', `--project=${own}`]);
+  assert.equal(skipped.status, 0);
+  assert.equal(skipped.stdout.trim(), '');
+  assert.equal(existsSync(join(other, '.local', 'agent-audit.log')), false);
+  const guarded = run(own, ['--source=user', `--project=${own}`]);
+  assert.equal(guarded.status, 2);
+  assert.match(guarded.stderr, /git\.stash/);
+  const entry = JSON.parse(readFileSync(join(own, '.local', 'agent-audit.log'), 'utf8').trim().split('\n').pop());
+  assert.equal(entry.source, 'user');
+  assert.equal(entry.rule, 'git.stash');
+  const bad = run(own, ['--projekt=x']);
+  assert.equal(bad.status, 2);
+  assert.match(bad.stderr, /failing closed/);
+});
+
+test('without options the hook process logs no source field (repository copy)', () => {
+  const script = fileURLToPath(new URL('./pre-tool-guard.mjs', import.meta.url));
+  const dir = mkdtempSync(join(tmpdir(), 'lsc-guard-repo-'));
+  const r = spawnSync(process.execPath, [script], {
+    input: JSON.stringify({ tool_name: 'Bash', permission_mode: 'default', tool_input: { command: 'git status' } }),
+    encoding: 'utf8',
+    env: { ...process.env, CLAUDE_PROJECT_DIR: dir },
+  });
+  assert.equal(r.status, 0);
+  const entry = JSON.parse(readFileSync(join(dir, '.local', 'agent-audit.log'), 'utf8').trim());
+  assert.equal('source' in entry, false);
+  assert.equal(entry.decision, 'allow');
 });
