@@ -1,16 +1,24 @@
 #!/usr/bin/env node
-// pre-tool-guard.mjs: Claude Code PreToolUse hook (ADR-021, Phase A2.2).
+// pre-tool-guard.mjs: Claude Code PreToolUse hook (ADR-021, Phase A2.2; fixes A2.2b).
 //
 // Blocks tool calls that ADR-021 forbids and that the permission rules in
 // .claude/settings.json cannot catch reliably (compound and nested shell
 // commands, `git -C`, option prefixes, the PowerShell tool, writes through
-// redirection). It is registered with "onFailure": "block" and also blocks on
-// any internal error, so it fails closed (FQ-6).
+// redirection, commands piped into a shell). It is registered with
+// "onFailure": "block" and also blocks on any internal error, so it fails
+// closed (FQ-6).
+//
+// Git commands that need the founder's approval for each action (commit,
+// push, fetch, pull, merge, rebase and others; OP-1) get an "ask" decision in
+// a permission mode that shows prompts (default, acceptEdits, plan). In auto
+// mode the desktop app was seen to approve without showing a prompt (A2.3 gap
+// G3, A2.2b live check), so in auto, bypassPermissions or an unknown mode
+// these commands are blocked.
 //
 // It is a guard, not a security boundary: it reads the text of a command, so
 // a command built at run time (a script file, string building) can still
 // evade it (Blueprint §C.3). Exit 0 = allow (the permission rules still
-// apply); exit 2 = block.
+// apply); exit 0 with a JSON "ask" decision on stdout = ask; exit 2 = block.
 
 import { appendFileSync, mkdirSync, statSync } from 'node:fs';
 import { execFileSync } from 'node:child_process';
@@ -116,8 +124,8 @@ const normalisePath = (p, projectDir) => {
 
 // ---------------------------------------------------------------- shell parsing
 
-const INTERPRETERS = new Set(['wsl', 'bash', 'sh', 'zsh', 'dash', 'ksh', 'pwsh', 'powershell', 'cmd', 'node', 'python', 'python3', 'py', 'perl', 'ruby', 'deno', 'bun', 'php']);
-const SHELL_INTERPRETERS = new Set(['bash', 'sh', 'zsh', 'dash', 'ksh', 'pwsh', 'powershell', 'cmd', 'wsl']);
+const INTERPRETERS = new Set(['wsl', 'bash', 'sh', 'zsh', 'dash', 'ksh', 'ash', 'fish', 'csh', 'tcsh', 'pwsh', 'powershell', 'cmd', 'node', 'python', 'python3', 'py', 'perl', 'ruby', 'deno', 'bun', 'php']);
+const SHELL_INTERPRETERS = new Set(['bash', 'sh', 'zsh', 'dash', 'ksh', 'ash', 'fish', 'csh', 'tcsh', 'pwsh', 'powershell', 'cmd', 'wsl']);
 const SAFE_HEREDOC_READERS = new Set(['git', 'gh', 'cat']);
 
 /**
@@ -125,7 +133,8 @@ const SAFE_HEREDOC_READERS = new Set(['git', 'gh', 'cat']);
  * - A heredoc that feeds an interpreter: its body is removed here and returned in `fed`, to be inspected.
  * - A heredoc with a quoted tag (a literal body, no substitution) that feeds no interpreter: its body is removed.
  * - Any other heredoc (unquoted tag): its body stays in the text and is inspected as commands.
- * PowerShell only: literal here-strings @'…'@ are removed; expandable @"…"@ stay.
+ * PowerShell only: literal here-strings @'…'@ are removed; expandable @"…"@ stay. A removed here-string
+ * piped into a shell is still caught by the stdin rule (shell.stdin).
  */
 export function stripHereDocs(cmd, isPowerShell = false) {
   const fed = [];
@@ -197,11 +206,22 @@ export function stripHereDocs(cmd, isPowerShell = false) {
   return { cmd: out, fed };
 }
 
-/** Split into segments on && || ; | & ( ) and newlines, outside quotes. */
-export function splitSegments(cmd) {
+/**
+ * Split into segments on && || ; | & ( ) { } and newlines, outside quotes. Each segment says whether it
+ * reads the output of a pipe: a single `|` before it (`|&` and PowerShell's `| &` count; `||` does not).
+ */
+export function pipeSegments(cmd) {
   const out = [];
   let cur = '';
   let q = null;
+  let pending = false;
+  const push = () => {
+    if (cur.trim()) {
+      out.push({ seg: cur.trim(), piped: pending });
+      pending = false;
+    }
+    cur = '';
+  };
   for (let i = 0; i < cmd.length; i++) {
     const c = cmd[i];
     if (q) {
@@ -214,15 +234,55 @@ export function splitSegments(cmd) {
       cur += c;
       continue;
     }
-    if (c === '\n' || c === ';' || c === '|' || c === '&' || c === '(' || c === ')' || c === '{' || c === '}') {
-      if (cur.trim()) out.push(cur.trim());
+    if (c === '|') {
+      push();
+      if (cmd[i + 1] === '|') {
+        pending = false;
+        i++;
+      } else pending = true;
+      continue;
+    }
+    if (c === '&' && cmd[i + 1] === '&') {
+      push();
+      pending = false;
+      i++;
+      continue;
+    }
+    // A comment runs to the end of the line (Bash and PowerShell).
+    if (c === '#' && !cur.trim()) {
+      const nl = cmd.indexOf('\n', i);
+      i = nl < 0 ? cmd.length : nl - 1;
+      continue;
+    }
+    // A newline right after a pipe continues the pipe (`a |` then `bash` on the next line).
+    if (c === '\n') {
+      if (cur.trim()) push();
       cur = '';
+      continue;
+    }
+    if (c === ';') {
+      push();
+      pending = false;
+      continue;
+    }
+    // `&` inside a redirection (2>&1, <&3, &>file) is not a separator.
+    if (c === '&' && (cmd[i - 1] === '>' || cmd[i - 1] === '<' || cmd[i + 1] === '>')) {
+      cur += c;
+      continue;
+    }
+    if (c === '&' || c === '(' || c === ')' || c === '{' || c === '}') {
+      push();
       continue;
     }
     cur += c;
   }
-  if (cur.trim()) out.push(cur.trim());
+  push();
   return out;
+}
+
+/** Split into segments on && || ; | & ( ) and newlines, outside quotes. */
+export function splitSegments(cmd) {
+  return pipeSegments(cmd).map((s) => s.seg);
 }
 
 /** Commands inside $( ), backticks (Bash only) and quoted strings that a shell would run. */
@@ -283,10 +343,11 @@ export function tokenize(seg, isPowerShell = false) {
 
 const PREFIX_WORDS = new Set(['do', 'then', 'else', 'elif', '$', '!']);
 /** Commands that run another command after their own options (which may take values). */
-const WRAPPERS = new Set(['builtin', 'sudo', 'doas', 'time', 'command', 'exec', 'nohup', 'env', 'nice', 'ionice', 'stdbuf', 'setsid', 'timeout', 'xargs', 'wsl', 'watch', 'chrt', 'taskset', 'runas', 'parallel']);
+const WRAPPERS = new Set(['builtin', 'sudo', 'doas', 'time', 'command', 'exec', 'nohup', 'env', 'nice', 'ionice', 'stdbuf', 'setsid', 'timeout', 'xargs', 'wsl', 'watch', 'chrt', 'taskset', 'runas', 'parallel', 'busybox']);
 /** Command names the guard has rules for; a wrapper is unwrapped at the first of these. */
 const KNOWN_HEADS = new Set(['git', 'gh', 'docker', 'docker-compose', 'podman', 'nerdctl', 'npm', 'pnpm', 'yarn', 'bun', 'node', 'npx', 'tsx', 'ts-node',
-  'bash', 'sh', 'zsh', 'dash', 'ksh', 'pwsh', 'powershell', 'cmd', 'eval', 'iex', 'invoke-expression', 'source', 'start-process', 'saps', 'invoke-command', 'icm']);
+  'bash', 'sh', 'zsh', 'dash', 'ksh', 'ash', 'fish', 'csh', 'tcsh', 'pwsh', 'powershell', 'cmd', 'eval', 'iex', 'invoke-expression', 'source', 'start-process', 'saps', 'invoke-command', 'icm',
+  'python', 'python3', 'py', 'perl', 'ruby', 'deno', 'php']);
 export const exeName = (t) => String(t).replace(/^.*[\\/]/, '').replace(/\.(exe|cmd|bat|ps1)$/i, '').toLowerCase();
 
 /** Drop prefixes (env assignments, sudo, `do`) and return the command words. */
@@ -343,9 +404,143 @@ function unwrap(words) {
   return null;
 }
 
+// ---------------------------------------------------------------- commands read from stdin (A2.3 gaps G1, G2)
+
+const CODE_INTERPRETERS = new Set(['node', 'python', 'python3', 'py', 'perl', 'ruby', 'deno', 'bun', 'php', 'lua', 'rscript', 'tsx', 'ts-node']);
+/** Interpreter name without a version or alias: python3.12 → python3, python2 → python, node22/nodejs → node, mksh → sh. */
+const interpreterName = (w) => {
+  const h = exeName(w);
+  if (/^python3[\d.]*$/.test(h)) return 'python3';
+  if (/^(python|pypy)[\d.]*$/.test(h) || /^pypy3[\d.]*$/.test(h)) return 'python';
+  if (/^node(js)?[\d.]*$/.test(h)) return 'node';
+  if (/^(php|perl|ruby|lua|bash|zsh|ksh)[\d.]*$/.test(h)) return h.replace(/[\d.]+$/, '');
+  if (['mksh', 'pdksh', 'oksh', 'yash', 'posh'].includes(h)) return 'sh';
+  return h;
+};
+/** Options that give the interpreter its code inline (the code is in the command, stdin is data). */
+const INLINE_CODE = {
+  node: ['-e', '--eval', '-p', '--print', '--test', '--run'],
+  python: ['-c', '-m'],
+  python3: ['-c', '-m'],
+  py: ['-c', '-m'],
+  perl: ['-e', '-E'],
+  ruby: ['-e'],
+  php: ['-r'],
+  deno: [],
+  bun: ['-e', '--eval', '-p', '--print'],
+  lua: ['-e'],
+  rscript: ['-e'],
+  tsx: ['-e', '--eval', '-p', '--print', '--test'],
+  'ts-node': ['-e', '--eval', '-p', '--print'],
+};
+/** Interpreter options that take a separate value (that value is not a script). */
+const VALUE_OPTS = new Set(['-r', '--require', '--import', '--loader', '--experimental-loader', '-C', '--conditions', '-W', '-X']);
+const SHELL_VALUE_OPTS = new Set(['-o', '+o', '-O', '+O', '--rcfile', '--init-file', '-d', '--distribution', '-u', '--user', '--cd', '--shell-type']);
+const REDIRECT_IN = /^\d*<(?!<)|^<<</;
+/** Any redirection word: <f, 2>f, >>f, &>f, >&2, <<<x (with or without its target attached). */
+const REDIRECT_ANY = /^(\d*[<>]|&>)/;
+/** A redirection operator whose target is the next word. */
+const REDIRECT_OP_ALONE = /^(\d*(<|<<<|>|>>|>&|<&)|&>|&>>)$/;
+/** Operands that are stdin itself. */
+const STDIN_PATH = /^(-|\/dev\/stdin|\/dev\/fd\/0|\/proc\/self\/fd\/0)$/i;
+const STDIN_BLOCK = { id: 'shell.stdin', reason: 'a command fed to a shell or interpreter through a pipe or stdin cannot be inspected' };
+
+/** The operands of a command: its words without redirections and their targets. */
+function withoutRedirects(args) {
+  const out = [];
+  for (let j = 0; j < args.length; j++) {
+    if (REDIRECT_OP_ALONE.test(args[j])) {
+      j++;
+      continue;
+    }
+    if (REDIRECT_ANY.test(args[j])) continue;
+    out.push(args[j]);
+  }
+  return out;
+}
+
+/**
+ * A shell or interpreter that would read its commands from stdin: after a pipe, from `<` or `<<<`,
+ * or told to with `-`, `-s`, `/dev/stdin`, `-Command -` or `-File -`. Heredocs are handled by stripHereDocs.
+ */
+function stdinRule(rawWords, piped) {
+  // A trailing comment is not an operand (`| bash # c`).
+  const hash = rawWords.findIndex((w, k) => k > 0 && w.startsWith('#'));
+  let words = hash > 0 ? rawWords.slice(0, hash) : rawWords;
+  // A redirection written against the command name (sh<f, node<<<x) belongs to the command.
+  const glued = /^([^<>]+)(<.*)$/.exec(words[0] || '');
+  if (glued) words = [glued[1], glued[2], ...words.slice(1)];
+  const head = interpreterName(words[0] || '');
+  // env -S splits a string into a command: after a pipe it may be a shell reading stdin.
+  if (head === 'env' && piped && words.some((w, k) => k > 0 && (w === '-S' || w.startsWith('--split-string') || /^-S./.test(w)))) return STDIN_BLOCK;
+  const redirect = words.slice(1).some((a) => REDIRECT_IN.test(a));
+  const args = withoutRedirects(words.slice(1));
+  const lower = args.map((a) => a.toLowerCase());
+  if (head === 'pwsh' || head === 'powershell') {
+    for (let j = 0; j < lower.length; j++) {
+      const w = lower[j];
+      const isCommand = w.length >= 2 && '-command'.startsWith(w) && w.startsWith('-c');
+      const isFile = w.length >= 2 && '-file'.startsWith(w) && w.startsWith('-f');
+      if (isCommand || isFile) return lower[j + 1] === undefined || STDIN_PATH.test(lower[j + 1]) ? STDIN_BLOCK : null;
+    }
+    return piped || redirect ? STDIN_BLOCK : null;
+  }
+  if (head === 'cmd') {
+    if (lower.some((w) => w === '/c' || w === '/k')) return null;
+    return piped || redirect ? STDIN_BLOCK : null;
+  }
+  if (SHELL_INTERPRETERS.has(head)) {
+    // bash sh zsh dash ksh wsl
+    if (head !== 'wsl' && lower.some((w) => /^-[a-z]*c[a-z]*$/.test(w))) return null;
+    if (lower.includes('-s') || lower.some((w) => STDIN_PATH.test(w))) return STDIN_BLOCK;
+    if (redirect) return STDIN_BLOCK;
+    if (!piped) return null;
+    for (let j = 0; j < args.length; j++) {
+      if (SHELL_VALUE_OPTS.has(args[j])) {
+        j++;
+        continue;
+      }
+      if (args[j] === '--') return args[j + 1] ? null : STDIN_BLOCK;
+      if (!args[j].startsWith('-') && !args[j].startsWith('+')) return null; // a script or command operand: stdin is data
+    }
+    return STDIN_BLOCK;
+  }
+  if (CODE_INTERPRETERS.has(head) && (piped || redirect)) {
+    if (lower.some((w) => STDIN_PATH.test(w))) return STDIN_BLOCK;
+    const inline = INLINE_CODE[head] || [];
+    for (let j = 0; j < args.length; j++) {
+      const a = args[j];
+      if (inline.includes(lower[j].split('=')[0])) return null;
+      if (VALUE_OPTS.has(a)) {
+        j++;
+        continue;
+      }
+      if (!a.startsWith('-')) return null; // a script: stdin is data for it
+    }
+    return STDIN_BLOCK;
+  }
+  return null;
+}
+
 // ---------------------------------------------------------------- git rules
 
 const GIT_GLOBAL_WITH_VALUE = new Set(['-C', '-c', '--git-dir', '--work-tree', '--namespace', '--exec-path']);
+
+/**
+ * Git actions that need the founder's approval for each action (OP-1): the hook asks (A2.3 gap G3).
+ * Beyond the six ask rules: commands that also create commits or reach the remote (A2.2b review).
+ */
+const ASK_GIT = new Set(['commit', 'push', 'fetch', 'pull', 'merge', 'rebase', 'cherry-pick', 'revert', 'am', 'commit-tree', 'ls-remote', 'svn',
+  'clone', 'fetch-pack', 'send-pack']);
+const askGit = (sub, args) => {
+  const a0 = (args[0] || '').toLowerCase();
+  return ASK_GIT.has(sub) ||
+    (sub === 'remote' && (['update', 'prune'].includes(a0) || (a0 === 'add' && args.some((x) => x === '-f' || x === '--fetch')))) ||
+    (sub === 'submodule' && ['add', 'update', 'sync', 'foreach'].includes(a0)) ||
+    (sub === 'archive' && args.some((x) => x.startsWith('--remote')));
+};
+/** git config keys that make git run another program (blocked in any form, read or write). */
+const GIT_CONFIG_EXEC = /^(alias\.|core\.(hookspath|sshcommand|pager|editor|fsmonitor|askpass|gitproxy)|include\.|includeif\.|credential\.|diff\.external|diff\.[^.]+\.(textconv|command)|filter\.|merge\.[^.]+\.driver|gpg\.|sequence\.editor|url\.|uploadpack\.|receivepack\.)/i;
 
 function parseGit(words) {
   let i = 1;
@@ -420,6 +615,11 @@ function gitRule(words, ctx) {
       return null;
     case 'push':
       return pushRule(args, dir, ctx);
+    case 'config':
+      // Setting an alias or a command-running key makes a later `git <alias>` run something else (A2.2b review).
+      if (args.some((a) => GIT_CONFIG_EXEC.test(a)))
+        return block('config-alias', 'git config of aliases or command-running keys can run another command (hard limit 4)');
+      return null;
     case 'update-ref':
     case 'filter-branch':
     case 'filter-repo':
@@ -491,11 +691,19 @@ const READONLY_HEADS = new Set([
   'get-childitem', 'gci', 'dir', 'type', 'set-location',
 ]);
 const READONLY_GIT = new Set(['diff', 'show', 'log', 'status', 'ls-files', 'grep', 'blame', 'rev-parse', 'cat-file', 'ls-tree']);
-const WRITE_OP = /(^|[^0-9&>-])>>?(?![&>])|\btee\b|out-file|set-content|add-content|copy-item|move-item|remove-item|rename-item|new-item|\bsed\s+(-[a-z]*i|--in-place)|\b(mv|cp|rm|ln|touch|truncate|dd|install|rsync)\b|\bgit\s+(add|rm|mv|checkout|restore|apply|stash)\b/i;
+/** `<tool> --version` is read-only for these tools (A2.3 false positive). */
+const VERSION_HEADS = new Set(['git', 'node', 'npm', 'npx', 'claude', 'pwsh', 'python', 'python3']);
+/** Redirections that discard or merge output and write no file: 2>&1, >/dev/null, 2>$null, >NUL (A2.3 false positive). */
+const HARMLESS_REDIRECT = /^\d?>>?(&\d|\/dev\/null|nul|\$null)$/i;
+// Writes: > and >> (not 2>&1), N> and N>> to a file (not to /dev/null, nul or $null), &> and &>>
+// (both streams to a file), >&file (not >&2 or >&-).
+const WRITE_OP = /(^|[^0-9&>-])>>?(?![&>])|\d>>?(?!&|\s*(\/dev\/null|nul|\$null)(?=$|[\s;|&)]))|&>>?|>&(?![0-9-])|\btee\b|out-file|set-content|add-content|copy-item|move-item|remove-item|rename-item|new-item|\bsed\s+(-[a-z]*i|--in-place)|\b(mv|cp|rm|ln|touch|truncate|dd|install|rsync)\b|\bgit\s+(add|rm|mv|checkout|restore|apply|stash)\b/i;
 
-function isReadOnlySegment(words) {
+function isReadOnlySegment(rawWords) {
+  const words = rawWords.filter((w) => !HARMLESS_REDIRECT.test(w));
   if (!words.length) return true;
   const head = exeName(words[0]);
+  if (words.length === 2 && words[1] === '--version' && VERSION_HEADS.has(head)) return true;
   if (head === 'git') {
     const { sub, args } = parseGit(words);
     return READONLY_GIT.has(sub) && !args.some((x) => x.startsWith('--output') || x === '-o');
@@ -507,7 +715,10 @@ function isReadOnlySegment(words) {
 
 // ---------------------------------------------------------------- evaluation
 
-/** Evaluate one shell command string. Returns a block decision or null. */
+/**
+ * Evaluate one shell command string. Returns a block decision or null. Git actions that need the
+ * founder's approval are added to ctx.asks (when given); a block anywhere in the command wins.
+ */
 export function evaluateShell(rawCmd, ctx, depth = 0) {
   if (depth > 4) return { id: 'shell.nesting', reason: 'nested commands too deep to inspect' };
   let raw = String(rawCmd);
@@ -530,7 +741,8 @@ export function evaluateShell(rawCmd, ctx, depth = 0) {
     return { id: 'git.config-env', reason: 'git configuration through environment variables can run another command (hard limit 4)' };
 
   const ps = ctx.isPowerShell;
-  const segments = splitSegments(cmd);
+  const segs = pipeSegments(cmd);
+  const segments = segs.map((s) => s.seg);
   const segWords = segments.map((s) => commandWords(s, ps));
   const allWords = segments.flatMap((s) => tokenize(s, ps));
   // Path checks read the raw text and the words as the shell would build them (quotes joined, escapes removed).
@@ -547,10 +759,12 @@ export function evaluateShell(rawCmd, ctx, depth = 0) {
     if (r) return r;
   }
 
-  for (const seg of segments) {
+  for (const { seg, piped } of segs) {
     let words = commandWords(seg, ps);
     let nested = false;
     for (let guard = 0; guard < 6 && words.length; guard++) {
+      const s = stdinRule(words, piped);
+      if (s) return s;
       const u = unwrap(words);
       if (!u) break;
       if (u.block) return u.block;
@@ -563,15 +777,24 @@ export function evaluateShell(rawCmd, ctx, depth = 0) {
       words = u.words;
     }
     if (nested || !words.length) continue;
-    const r = exeName(words[0]) === 'git' ? gitRule(words, ctx) : otherRule(words);
+    const s = stdinRule(words, piped);
+    if (s) return s;
+    const isGit = exeName(words[0]) === 'git';
+    const r = isGit ? gitRule(words, ctx) : otherRule(words);
     if (r) return r;
+    if (isGit && ctx.asks) {
+      const { sub, args } = parseGit(words);
+      if (askGit(sub, args)) ctx.asks.push({ id: `git.ask-${sub}`, reason: `git ${sub} needs the founder's approval for this action (OP-1, ADR-021)` });
+    }
   }
   return null;
 }
 
 const SHELL_TOOLS = new Set(['Bash', 'PowerShell', 'mcp__terminal__run_in_terminal']);
+/** Permission modes in which an "ask" decision shows the founder a prompt. */
+const PROMPTING_MODES = new Set(['default', 'acceptEdits', 'plan']);
 
-/** Evaluate a PreToolUse hook input. Returns { decision: 'allow' | 'block', id?, reason? }. */
+/** Evaluate a PreToolUse hook input. Returns { decision: 'allow' | 'ask' | 'block', id?, reason? }. */
 export function evaluate(input, ctx) {
   if (!input || typeof input !== 'object' || typeof input.tool_name !== 'string')
     return { decision: 'block', id: 'input.invalid', reason: 'hook input could not be read' };
@@ -583,8 +806,20 @@ export function evaluate(input, ctx) {
     if (typeof ti.command !== 'string') return { decision: 'block', id: 'input.invalid', reason: 'no command' };
     // A session whose working directory is a policy directory (e.g. after `cd .claude`) counts as naming it.
     const cwd = typeof input.cwd === 'string' && POLICY_PATTERNS.some((x) => x.re.test(pathText(input.cwd))) ? input.cwd : undefined;
-    const r = evaluateShell(ti.command, { ...ctx, isPowerShell: tool === 'PowerShell', cwd });
-    return r ? { decision: 'block', ...r } : { decision: 'allow' };
+    const asks = [];
+    const r = evaluateShell(ti.command, { ...ctx, isPowerShell: tool === 'PowerShell', cwd, asks });
+    if (r) return { decision: 'block', ...r };
+    if (asks.length) {
+      // An ask reaches the founder only in a mode that shows prompts; in auto (the app may approve on its own),
+      // bypass or an unknown mode the action is blocked instead (A2.2b live check: no prompt in auto mode).
+      if (PROMPTING_MODES.has(input.permission_mode)) return { decision: 'ask', id: asks[0].id, reason: asks[0].reason };
+      return {
+        decision: 'block',
+        id: `${asks[0].id}-unprompted`,
+        reason: `${asks[0].reason}; the permission mode "${String(input.permission_mode)}" does not show the founder a prompt: switch the session to Ask permissions (default mode) for this step`,
+      };
+    }
+    return { decision: 'allow' };
   }
 
   const p = ti.file_path ?? ti.notebook_path ?? ti.path;
@@ -664,6 +899,16 @@ async function main() {
   if (result.decision === 'block') {
     process.stderr.write(`Blocked by pre-tool-guard (ADR-021) [${result.id}]: ${result.reason}\n`);
     process.exit(2);
+  }
+  if (result.decision === 'ask') {
+    process.stdout.write(JSON.stringify({
+      hookSpecificOutput: {
+        hookEventName: 'PreToolUse',
+        permissionDecision: 'ask',
+        permissionDecisionReason: `pre-tool-guard (ADR-021) [${result.id}]: ${result.reason}`,
+      },
+    }) + '\n');
+    process.exit(0);
   }
   process.exit(0);
 }
