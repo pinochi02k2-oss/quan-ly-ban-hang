@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-// pre-tool-guard.mjs: Claude Code PreToolUse hook (ADR-021, Phase A2.2; fixes A2.2b).
+// pre-tool-guard.mjs: Claude Code PreToolUse hook (ADR-021, Phase A2.2; fixes A2.2b, A2.2d).
 //
 // Blocks tool calls that ADR-021 forbids and that the permission rules in
 // .claude/settings.json cannot catch reliably (compound and nested shell
@@ -19,6 +19,14 @@
 // a command built at run time (a script file, string building) can still
 // evade it (Blueprint §C.3). Exit 0 = allow (the permission rules still
 // apply); exit 0 with a JSON "ask" decision on stdout = ask; exit 2 = block.
+//
+// The same file is also installed outside the repository and registered in the
+// founder's user settings (A2.2d, gap G4): checking out an older commit changes
+// the copy in .claude/hooks, not that one. Options for that registration:
+//   --project=<dir>  apply only when the session's project directory is <dir>
+//                    or inside it; otherwise exit 0 without a decision or a log
+//                    entry (other projects are not affected);
+//   --source=<name>  add "source": <name> to each audit log entry.
 
 import { appendFileSync, mkdirSync, statSync } from 'node:fs';
 import { execFileSync } from 'node:child_process';
@@ -882,15 +890,37 @@ function audit(projectDir, entry) {
   }
 }
 
+/** Parses `--name=value` options; anything else is an error, so a typo in the registration fails closed. */
+export function parseOptions(argv) {
+  const opts = {};
+  for (const a of argv) {
+    const m = /^--(project|source)=(.+)$/.exec(a);
+    if (!m) throw new Error(`unknown option ${a}`);
+    opts[m[1]] = m[2];
+  }
+  return opts;
+}
+
+/** True when `dir` is `root` or inside it (case-insensitive, either slash). */
+export function isInside(dir, root) {
+  const norm = (s) => pathText(s).replace(/\/+$/, '');
+  const d = norm(dir);
+  const r = norm(root);
+  return r !== '' && (d === r || d.startsWith(r + '/'));
+}
+
 async function main() {
+  const opts = parseOptions(process.argv.slice(2));
   const chunks = [];
   for await (const c of process.stdin) chunks.push(c);
   const input = JSON.parse(Buffer.concat(chunks).toString('utf8'));
   const projectDir = process.env.CLAUDE_PROJECT_DIR || input.cwd || process.cwd();
+  if (opts.project && !isInside(projectDir, opts.project)) process.exit(0);
   const result = evaluate(input, runtimeContext(projectDir));
   const target = input?.tool_input?.command ?? input?.tool_input?.file_path ?? '';
   audit(projectDir, {
     time: new Date().toISOString(),
+    ...(opts.source ? { source: opts.source } : {}),
     tool: input?.tool_name,
     decision: result.decision,
     rule: result.id,
