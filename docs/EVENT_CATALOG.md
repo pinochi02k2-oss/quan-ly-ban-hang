@@ -51,8 +51,8 @@ Earlier designs that wrote the three event names as audit actions are **supersed
 | `auth.step_up.quota_exceeded` | action (as proposed) | a step-up quota (attempts per challenge, failures per actor and tenant, or new challenges per binding) was exceeded. Only the first refusal in each rolling 15-minute window is audited; the window start is tracked by the column `quota_refusal_audited_at` (Round 26, option B) | same documents. Not emitted; not implemented |
 The three names match the audit rule of section 2 and equal no name in section 5.3 or section 7. They are **PROPOSED**: ADR-016 was Accepted on 2026-12-07 but nothing emits them yet, migration `0040` is held, and the keys of `data` are not written. Whether they are actions or domain events is open, as for the row above.
 
-### 5.3 Inventory of actions found in the code (91)
-Sources: the AST scan of `audit.record` (82 distinct literal names, including four conditionals of two literals; `shipping.import_row_refused` added by 11.B.1 on 2026-12-10) plus 9 names that reach `audit.record` through helper functions of the orders and payments modules (found by the regular-expression search). Producer = files under `apps/api/src` that contain the literal. Schema: none found beyond `data jsonb`.
+### 5.3 Inventory of actions found in the code (93)
+Sources: the AST scan of `audit.record` (84 distinct literal names, including four conditionals of two literals; `shipping.import_row_refused` added by 11.B.1 and `membership.role_granted`, `membership.role_revoked` by 11.B.2 on 2026-12-10) plus 9 names that reach `audit.record` through helper functions of the orders and payments modules (found by the regular-expression search). Producer = files under `apps/api/src` that contain the literal. Schema: none found beyond `data jsonb`.
 | Action | Producer files | Schema | Status |
 |---|---|---|---|
 | `analytics.dashboard_read` | modules/analytics/application/dashboard.ts | none found | INVENTORY |
@@ -89,7 +89,9 @@ Sources: the AST scan of `audit.record` (82 distinct literal names, including fo
 | `live.created` | modules/live/application/use-cases.ts | none found | INVENTORY |
 | `live.ended` | modules/live/application/use-cases.ts | none found | INVENTORY |
 | `live.started` | modules/live/application/use-cases.ts | none found | INVENTORY |
-| `membership.roles_changed` | modules/identity/application/use-cases/members.ts | none found | INVENTORY |
+| `membership.role_granted` | modules/identity/application/use-cases/dedicated-roles.ts | none found; `data`: kind `GRANT`, role, recipientUserId, before, after, reason (11.B.2, O-20, Y-3) | INVENTORY |
+| `membership.role_revoked` | modules/identity/application/use-cases/dedicated-roles.ts | none found; `data`: kind `REVOKE` or `SELF_REVOKE` (actor = the member), role, recipientUserId, before, after, reason (11.B.2, O-33) | INVENTORY |
+| `membership.roles_changed` | modules/identity/application/use-cases/members.ts | none found; since 11.B.2 `data` also has `reason` (Y-3) and `after` is read back (dedicated roles kept) | INVENTORY |
 | `message.cancelled` | modules/messaging/application/messaging.ts | none found | INVENTORY |
 | `message.drafted` | modules/messaging/application/messaging.ts | none found | INVENTORY |
 | `message.refused` | modules/messaging/application/messaging.ts | none found | INVENTORY |

@@ -41,7 +41,9 @@ Code catalog (excerpt):
 | POST | /auth/login · /auth/login/mfa · /auth/refresh | public | ✅ |
 | POST | /auth/mfa/enroll · /auth/mfa/activate · /auth/logout | self | ✅ |
 | GET | /me | self | ✅ |
-| GET/PUT | /members, /members/:id, /members/:id/roles | members.* | ✅ |
+| GET/PUT | /members, /members/:id, /members/:id/roles | members.* | ✅ (since 11.B.2 the PUT body needs `reason`; it refuses the dedicated carrier roles `DEDICATED_ROLE_NOT_SETTABLE` and keeps the member's dedicated rows) |
+| POST | /members/:id/dedicated-roles/grant, /members/:id/dedicated-roles/revoke | members.manage + caller holds shop_owner | ✅ 11.B.2: `{role, reason}`, one dedicated carrier role; idempotent (`changed`); 403 `GRANTOR_NOT_OWNER`, `SELF_GRANT_NOT_ALLOWED`, `OPERATOR_NOT_ALLOWED`; 409 `RECIPIENT_NOT_ELIGIBLE`, `ROLE_CONFLICT`, `MEMBER_NOT_ACTIVE`; 400 `NOT_A_DEDICATED_ROLE` |
+| POST | /me/dedicated-roles/revoke | self (also with the restricted token of a member without TOTP) | ✅ 11.B.2: `{role, reason}`, gives up one's own dedicated role (O-33, O-35, O-38) |
 | GET | /roles, /roles/:id | members.read | ✅ |
 | POST | /members/invitations | members.manage, IK | P5 |
 

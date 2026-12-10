@@ -963,7 +963,13 @@ describe('temporary-table shadowing of database functions (migration 0040)', () 
   });
 
   it('SHD-02 0040 changes no trigger binding', () => {
-    expect(catalogs.after.triggers).toEqual(catalogs.before.triggers);
+    // "After" is everything pending, so later migrations may add triggers (0042, 11.B.2, adds three). Every binding that
+    // existed before is unchanged, and the only new ones are those named here: a new one must be added on purpose.
+    const key = (t: unknown) => JSON.stringify(t);
+    const before = new Set(catalogs.before.triggers.map(key));
+    const added = catalogs.after.triggers.filter((t) => !before.has(key(t))).map((t) => (t as { name: string }).name).sort();
+    expect(catalogs.after.triggers.filter((t) => before.has(key(t)))).toEqual(catalogs.before.triggers);
+    expect(added).toEqual(['role_permissions_dedicated_guard', 'roles_dedicated_guard', 'tenant_member_roles_dedicated_guard']);
   });
 
   it.each(Object.entries(FUNCTIONS))('SHD-02 %s: the scanned forms name no relation without its schema', (signature, count) => {

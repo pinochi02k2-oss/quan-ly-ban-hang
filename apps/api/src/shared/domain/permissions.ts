@@ -26,6 +26,11 @@ export const PERMISSIONS = [
   'reconciliation.manage',
   'tenant.authorize_operations',
   'analytics.read',
+  // Dedicated carrier roles only (ADR-016 A-1, A-2; migration 0042). Privileged; no route uses them yet.
+  'batches.submit_file_b',
+  'carrier.reconciliation.resolve',
+  'shipments.reconciliation.resolve',
+  'shipments.reconciliation.read_evidence',
 ] as const;
 
 export type Permission = (typeof PERMISSIONS)[number];

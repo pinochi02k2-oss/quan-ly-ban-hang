@@ -21,6 +21,7 @@ const NAME_0041 = '0041_one_live_submission_per_order.sql';
 /** The reviewed file. If 0041 changes, this hash (and the review) must change with it. */
 const SHA_0041 = '3a04d7814886a60edfddc41890af8e6290e71978f89d3d046c14ab1e6c2e4b66';
 const HOLD_0041 = [{ name: NAME_0041, sha256: SHA_0041, reason: 'ONE-07: stop before 0041 to seed the preflight violations' }];
+const HOLD_AFTER_0041 = [{ name: '0042_dedicated_carrier_roles.sql', sha256: '716ac01811949cf0109083a70e24eae49cdcbb8231c9e3c3326430bb1093ebda', reason: 'ONE-07: apply 0041 alone' }];
 
 describe('migration 0041: preflight (ONE-07) and the read-only check db:preflight-0041', () => {
   const name = `lsc_test_m0041_${randomBytes(6).toString('hex')}`;
@@ -99,7 +100,8 @@ describe('migration 0041: preflight (ONE-07) and the read-only check db:prefligh
     return { recorded: recorded.rowCount, objects: objects.rows[0].n as number };
   };
   const counts = async () => Object.fromEntries((await preflight0041(url)).checks.map((c) => [c.id, c.count]));
-  const migrate0041 = () => migrateWithRunLock(url, { stopBeforeHeld: false });
+  /** 0041 only: later migrations (0042 onward) are held for this file, so the run stops right after 0041. */
+  const migrate0041 = () => migrateWithRunLock(url, { stopBeforeHeld: true, extraHeld: HOLD_AFTER_0041 });
 
   it('P1 two live rows for one order: the migration stops naming P1 and the count, and changes nothing', async () => {
     await clear();

@@ -125,13 +125,13 @@ describe('authentication, sessions and mandatory 2FA', () => {
       .http()
       .put(`/members/${staff.membershipId}/roles`)
       .set(bearer(ownerSession.accessToken))
-      .send({ roles: ['order_staff', 'finance_reviewer'] });
+      .send({ roles: ['order_staff', 'finance_reviewer'], reason: 'cấp quyền tài chính' }); // a reason is required since 11.B.2 (Y-3)
     expect(grant.status).toBe(200);
     const res = await h.http().get('/audit-logs').set(bearer(s.accessToken));
     expect(res.status).toBe(403);
     expect(res.body.code).toBe('MFA_ENROLLMENT_REQUIRED');
     // restore
-    await h.http().put(`/members/${staff.membershipId}/roles`).set(bearer(ownerSession.accessToken)).send({ roles: ['order_staff'] });
+    await h.http().put(`/members/${staff.membershipId}/roles`).set(bearer(ownerSession.accessToken)).send({ roles: ['order_staff'], reason: 'trả lại' });
   });
 
   it('rejects forged, tampered and alg=none tokens', async () => {

@@ -9,6 +9,7 @@ import { TotpChecker } from './application/totp-checker';
 import { AuthenticateRequest } from './application/use-cases/authenticate-request';
 import { CompleteMfaLogin } from './application/use-cases/complete-mfa-login';
 import { Login } from './application/use-cases/login';
+import { GrantMemberRole, RevokeMemberRole, RevokeOwnDedicatedRole } from './application/use-cases/dedicated-roles';
 import { GetMe, GetMember, GetRole, ListMembers, ListRoles, SetMemberRoles } from './application/use-cases/members';
 import { ActivateMfa, BeginMfaEnrollment } from './application/use-cases/mfa-enrollment';
 import { Logout, RefreshSession } from './application/use-cases/sessions';
@@ -43,6 +44,9 @@ import { MembersController, RolesController } from './interface/http/members.con
     ListMembers,
     GetMember,
     SetMemberRoles,
+    GrantMemberRole,
+    RevokeMemberRole,
+    RevokeOwnDedicatedRole,
     ListRoles,
     GetRole,
     { provide: APP_GUARD, useClass: AuthGuard },

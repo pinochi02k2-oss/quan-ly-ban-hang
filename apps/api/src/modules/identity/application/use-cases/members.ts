@@ -6,8 +6,7 @@ import { AuditLog } from '../../../audit/application/audit-log.port';
 import { Outbox } from '../../../outbox/application/outbox.port';
 import { MembersRepository, type MemberView, type MeProfile, type RoleView } from '../ports';
 import { IdentityRepository } from '../ports';
-
-const OWNER_ROLE = 'shop_owner';
+import { dedicatedRole, isDedicatedRole, OWNER_ROLE } from '../../domain/dedicated-roles';
 
 @Injectable()
 export class GetMe {
@@ -74,7 +73,10 @@ export class GetRole {
   }
 }
 
-/** Replaces a member's roles. Only owners may grant or revoke the owner role; the last owner stays. */
+/**
+ * Replaces a member's ordinary roles. Only owners may grant or revoke the owner role; the last owner stays. A reason is
+ * required (Y-3). The dedicated carrier roles cannot be set here and the member's dedicated rows stay (11.B.2).
+ */
 @Injectable()
 export class SetMemberRoles {
   constructor(
@@ -84,7 +86,10 @@ export class SetMemberRoles {
     private readonly outbox: Outbox,
   ) {}
 
-  execute(auth: AuthContext, membershipId: string, roleCodes: string[]): Promise<MemberView> {
+  execute(auth: AuthContext, membershipId: string, roleCodes: string[], reason: string): Promise<MemberView> {
+    // ROL-04: a dedicated role is given and taken only one at a time (GrantMemberRole / RevokeMemberRole).
+    const dedicated = roleCodes.filter(isDedicatedRole);
+    if (dedicated.length > 0) throw invalid('DEDICATED_ROLE_NOT_SETTABLE', { roles: [...new Set(dedicated)].sort() });
     return this.tx.inTenant(auth, async (t) => {
       await this.members.lockRoleChanges(t, auth.tenantId);
       if (!(await this.members.lockMembership(t, membershipId))) throw notFound();
@@ -104,6 +109,14 @@ export class SetMemberRoles {
 
       await this.members.replaceRoles(t, { tenantId: auth.tenantId, membershipId, roleIds: roles.map((r) => r.id), grantedBy: auth.userId });
       if ((await this.members.countActiveOwners(t)) === 0) throw conflict('LAST_OWNER');
+      // The dedicated roles the member holds are kept (ROL-23), so `after` is read back, not taken from the request.
+      const after = await this.members.roleCodesOf(t, membershipId);
+      // A dedicated role is kept even when the change removes the role that made the member eligible for it; the
+      // action that uses it re-checks eligibility (O-21, W-4). The audit names such roles so the owner can see them.
+      const dedicatedWithoutEligibility = after.filter((code) => {
+        const role = dedicatedRole(code);
+        return role !== undefined && !role.eligibleRoles.some((e) => after.includes(e));
+      });
 
       await this.audit.record(t, {
         tenantId: auth.tenantId,
@@ -111,9 +124,10 @@ export class SetMemberRoles {
         action: 'membership.roles_changed',
         entityType: 'membership',
         entityId: membershipId,
-        data: { before, after: wanted },
+        // Y-3 / ROL-35: the reason of every role change.
+        data: { before, after, reason, ...(dedicatedWithoutEligibility.length > 0 ? { dedicatedWithoutEligibility } : {}) },
       });
-      await this.outbox.enqueue(t, auth.tenantId, 'membership.roles_changed', { membershipId, before, after: wanted });
+      await this.outbox.enqueue(t, auth.tenantId, 'membership.roles_changed', { membershipId, before, after });
       const updated = await this.members.get(t, membershipId);
       if (!updated) throw notFound();
       return updated;
