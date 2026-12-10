@@ -9,12 +9,19 @@ import { join } from 'node:path';
 import pg from 'pg';
 import { afterAll, describe, expect, inject, it } from 'vitest';
 import { migrationStatus } from '@lsc/db';
-import { HELD_MIGRATIONS } from '../../../packages/db/src/held';
 import { planRepositoryMigrations } from '../../../packages/db/src/plan';
 import { migrateWithRunLock } from './support/migrate-with-lock';
 
 const MIGRATIONS = join(__dirname, '../../../packages/db/migrations');
 const created: string[] = [];
+
+/**
+ * Since 2026-12-10 the repository holds nothing (held.ts). MIG-13 and MIG-14 hold 0040 again for the test through
+ * extraHeld, which can only add a hold, so that they still show how status reports a held file.
+ */
+const EXTRA_HELD = [
+  { name: '0040_function_relation_qualification.sql', sha256: '018630dd0a9a6159ff86647fdb9542c1e6cb5cda8a87b8a61e085eef5672dd98', reason: 'test' },
+];
 
 async function onDatabase<T>(url: string, work: (client: pg.Client) => Promise<T>): Promise<T> {
   const client = new pg.Client({ connectionString: url });
@@ -39,7 +46,7 @@ async function emptyDatabase(label: string): Promise<{ url: string; name: string
 const files = async () => (await readdir(MIGRATIONS)).filter((f) => f.endsWith('.sql')).sort();
 /** Every migration that comes before a held one: migrate() with stopBeforeHeld, so a held migration is never applied. */
 const migrateBeforeHeld = (url: string) =>
-  migrateWithRunLock(url, { stopBeforeHeld: true });
+  migrateWithRunLock(url, { stopBeforeHeld: true, extraHeld: EXTRA_HELD });
 
 /**
  * The names and SQL of the migrations a run with stopBeforeHeld would apply on an empty database, from the planner,
@@ -48,11 +55,11 @@ const migrateBeforeHeld = (url: string) =>
 const plannedBeforeHeld = async () => {
   const names = await files();
   const read = await Promise.all(names.map(async (name) => ({ name, bytes: await readFile(join(MIGRATIONS, name)) })));
-  const plan = planRepositoryMigrations(read, { applied: [], databaseHasObjects: false }, { stopBeforeHeld: true });
+  const plan = planRepositoryMigrations(read, { applied: [], databaseHasObjects: false }, { stopBeforeHeld: true, extraHeld: EXTRA_HELD });
   if (plan.status !== 'stopped_before_held') throw new Error(`unexpected plan ${plan.status}`);
   return plan.apply;
 };
-const heldNames = HELD_MIGRATIONS.map((h) => h.name);
+const heldNames = EXTRA_HELD.map((h) => h.name);
 
 /** Relations, functions and types of schema public, and the rows recorded as applied. */
 const footprint = (url: string) =>
@@ -89,7 +96,7 @@ describe('migration status (db:migrate:status)', () => {
     await migrateBeforeHeld(url);
     const server = await onDatabase(url, (c) => c.query<{ u: string; v: string }>("SELECT current_user AS u, current_setting('server_version') AS v"));
 
-    const status = await migrationStatus(url);
+    const status = await migrationStatus(url, { extraHeld: EXTRA_HELD });
 
     expect(status.applied).toEqual((await files()).filter((f) => !heldNames.includes(f)));
     expect(status.pending).toEqual(heldNames);
@@ -118,11 +125,23 @@ describe('migration status (db:migrate:status)', () => {
     });
     const before = await footprint(url);
 
-    const status = await migrationStatus(url);
+    const status = await migrationStatus(url, { extraHeld: EXTRA_HELD });
 
+    expect(status.held.pending).toEqual(heldNames);
     expect(status.pending).toEqual([planned.at(-1)!.name, ...heldNames]);
     expect(status.applied).toEqual(behind.map((m) => m.name));
     expect(await footprint(url)).toEqual(before);
+  }, 120_000);
+
+  it('MIG-14b without extraHeld nothing is held: a database at 0039 has only 0040 pending, and a run would apply it', async () => {
+    const { url } = await emptyDatabase('released');
+    await migrateBeforeHeld(url);
+
+    const status = await migrationStatus(url);
+
+    expect(status.held).toEqual({ pending: [], recorded: [] });
+    expect(status.pending).toEqual(heldNames);
+    expect(status.outcomes.default).toEqual({ result: 'would_apply', files: heldNames });
   }, 120_000);
 
   it('MIG-15 a schema ahead of public and a search_path in the URL do not change what is read', async () => {

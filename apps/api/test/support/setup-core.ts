@@ -6,7 +6,6 @@ import { startDisposablePostgres, type DisposableServer } from '../../../../pack
 import { DOCKER_LABEL_KEY } from '../../../../packages/db/src/docker-policy';
 import { defaultDockerDeps, handleOf, startDockerPostgres, type ContainerHandle, type DockerServer } from '../../../../packages/db/src/docker-provider';
 import { HELD_MIGRATIONS } from '../../../../packages/db/src/held';
-import { installHeldBarrier } from './held-barrier';
 import { describeLeftovers, findLeftovers } from './leftovers';
 
 declare module 'vitest' {
@@ -98,7 +97,7 @@ async function historyLine(adminUrl: string): Promise<string> {
     const exists = await client.query<{ yes: boolean }>("SELECT pg_catalog.to_regclass('public.schema_migrations') IS NOT NULL AS yes");
     if (!exists.rows[0]?.yes) return 'no history table yet';
     const names = (await client.query<{ name: string }>('SELECT name FROM public.schema_migrations ORDER BY name')).rows.map((r) => r.name);
-    const held = HELD_MIGRATIONS.map((h) => `${h.name} ${names.includes(h.name) ? 'RECORDED' : 'not recorded'}`).join(', ');
+    const held = HELD_MIGRATIONS.map((h) => `${h.name} ${names.includes(h.name) ? 'RECORDED' : 'not recorded'}`).join(', ') || 'nothing held';
     return `${names.length} recorded, first ${names[0] ?? '-'}, last ${names.at(-1) ?? '-'}; ${held}`;
   } catch (err) {
     return `the history could not be read: ${(err as Error).message}`;
@@ -108,22 +107,20 @@ async function historyLine(adminUrl: string): Promise<string> {
 }
 
 /**
- * Creates a fresh database for the run, migrated up to the migration before the held one (ADR-018 D1, D5), on a
- * disposable PostgreSQL 16.16 server that this process starts and stops itself: the Windows provider
- * (packages/db/src/disposable.ts) or the Docker provider (docker-provider.ts), as `kind` says.
+ * Creates a fresh database for the run, migrated through every migration that is not held (ADR-018 D1, D5; since the
+ * founder decision of 2026-12-10 nothing is held, so through 0040), on a disposable PostgreSQL 16.16 server that this
+ * process starts and stops itself: the Windows provider (packages/db/src/disposable.ts) or the Docker provider
+ * (docker-provider.ts), as `kind` says.
  *
  * There is no other way to get a server: TEST_DATABASE_ADMIN_URL, PG* variables and an unsupported platform are
  * refused by the provider before anything is created, and nothing falls back to an embedded or external server.
- * The held migration is never applied, and the execution barrier of held-barrier.ts is installed for this process
- * as it is for every worker (held-barrier-setup.ts).
+ * The execution barrier of held-barrier.ts is no longer installed here or in the workers: it existed to keep 0040
+ * away from every test database, and 0040 is now applied to them. It stays for the manual harness suite (Task B).
  *
  * A server that cannot be shown to be stopped is reported (CLEANUP_FAILED) and nothing is removed or killed here by
  * hand. What earlier runs left behind is only reported (support/leftovers.ts for directories, containers by label).
  */
 export async function setupWith(project: TestProject, kind: ProviderKind) {
-  const barrier = installHeldBarrier();
-  const uninstall = () => barrier.uninstall();
-
   let server: Started | undefined;
   let sharedAdminUrl: string | undefined;
   try {
@@ -142,7 +139,8 @@ export async function setupWith(project: TestProject, kind: ProviderKind) {
     // The role is cluster-wide and created here, by the provisioning of ADR-018 D3, before any migration: migrate()
     // only checks it. The server is new, so the role does not exist yet and the password is asked for.
     console.info(`provisioning lsc_app: ${await provisionRole(adminUrl, { getPassword: () => appPassword })}`);
-    // stopBeforeHeld: the run stops before 0040 and says so. That is not approval of 0040.
+    // stopBeforeHeld stops before a held migration, if one is ever held again; nothing is held now, so 0040 is applied
+    // to this disposable database (founder decision of 2026-12-10; G-SCHEMA for disposable test databases).
     await migrate(adminUrl, { stopBeforeHeld: true });
     console.info(`migration history after the setup: ${await historyLine(adminUrl)}`);
     await loadAdminUnits(adminUrl); // the bundled post-2025 dataset (ADDR tests)
@@ -156,18 +154,11 @@ export async function setupWith(project: TestProject, kind: ProviderKind) {
   } catch (err) {
     // The setup error is the one to report; a server that cannot be stopped is reported beside it.
     if (server) await server.stop().catch((stopError: Error) => console.error(`the disposable server could not be stopped: ${stopError.message}`));
-    uninstall();
     throw err;
   }
 
   return async () => {
-    try {
-      if (sharedAdminUrl) console.info(`migration history after the run: ${await historyLine(sharedAdminUrl)}`);
-      await server!.stop();
-    } finally {
-      const tripped = barrier.tripped();
-      uninstall();
-      if (tripped.length > 0) throw new Error(`the execution barrier stopped ${tripped.length} quer(ies) in the process that set the database up: ${tripped.join('; ')}`);
-    }
+    if (sharedAdminUrl) console.info(`migration history after the run: ${await historyLine(sharedAdminUrl)}`);
+    await server!.stop();
   };
 }

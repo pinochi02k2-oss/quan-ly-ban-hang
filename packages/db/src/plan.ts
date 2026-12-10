@@ -24,6 +24,11 @@ export interface MigrationHistory {
 export interface PlanOptions {
   /** Apply only what comes before the first pending held migration. Only the boolean true asks for it. */
   readonly stopBeforeHeld?: boolean;
+  /**
+   * Holds added to the repository's own (held.ts) for this plan only. It can only add: the repository's holds always
+   * apply too, and nothing here can lift one. Used by tests to exercise the guard on a real file.
+   */
+  readonly extraHeld?: readonly HeldMigration[];
 }
 
 export interface PlannedMigration {
@@ -179,7 +184,11 @@ export function planMigrations(
   return { status: 'held_pending', held: blocking };
 }
 
-/** The plan for this repository's own migrations: the held list cannot be chosen by the caller. */
+/**
+ * The plan for this repository's own migrations: the repository's held list always applies; a caller can only add
+ * to it (PlanOptions.extraHeld), never remove from it.
+ */
 export function planRepositoryMigrations(files: readonly MigrationFile[], history: MigrationHistory, options: PlanOptions = {}): MigrationPlan {
-  return planMigrations(files, history, HELD_MIGRATIONS, options);
+  const extra = Array.isArray(options.extraHeld) ? options.extraHeld : [];
+  return planMigrations(files, history, [...HELD_MIGRATIONS, ...extra], options);
 }

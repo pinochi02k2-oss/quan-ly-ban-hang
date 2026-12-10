@@ -4,9 +4,10 @@
  *
  * The server comes only from the disposable provider (disposable.ts), which refuses PG* variables,
  * TEST_DATABASE_ADMIN_URL, a platform other than Windows and a missing or altered PostgreSQL 16.16 tree; nothing here
- * falls back to another server. The run stops before the held migration (0040) and fails unless the last applied
- * migration is exactly 0039 and no held migration is in the history. That is not approval of 0040 and it does not
- * verify it.
+ * falls back to another server. It fails unless the last applied migration is exactly the expected one and no held
+ * migration is in the history. Since the founder decision of 2026-12-10 (ADR-018) nothing is held, so the run applies
+ * 0040 to this disposable database and expects it to be the last; that is not approval of 0040 for any persistent
+ * database.
  *
  * The final "OK:" line is printed only after the client and the server have both been stopped without an error: a
  * verification that passed but could not be cleaned up is a failure (CLEANUP_FAILED), never a success.
@@ -21,7 +22,7 @@ import { loadAdminUnits } from '../admin-units.ts';
 import { findStaleFunctions } from '../stale-functions.ts';
 
 const EXPECTED_SERVER_VERSION_NUM = '160016';
-const EXPECTED_LAST_MIGRATION = '0039_function_execute_privileges';
+const EXPECTED_LAST_MIGRATION = '0040_function_relation_qualification';
 const stem = (name: string) => name.replace(/\.sql$/, '');
 
 /** What a passed verification returns. Nothing is printed as a success until the cleanup has also succeeded. */
@@ -61,8 +62,10 @@ async function verify(server: DisposableServer, database: string, c: pg.Client):
   console.log(`${applied.length} migrations applied to a fresh database`);
   console.log(`last applied migration: ${last ?? '(none)'}`);
   console.log(
-    `held migrations: ${HELD_MIGRATIONS.map((held) => `${held.name} ${history.includes(held.name) ? 'RECORDED' : 'not applied'}`).join(', ')}; ` +
-      'the run stopped before them: they were neither applied nor approved, and this run does not verify them',
+    HELD_MIGRATIONS.length === 0
+      ? 'held migrations: none'
+      : `held migrations: ${HELD_MIGRATIONS.map((held) => `${held.name} ${history.includes(held.name) ? 'RECORDED' : 'not applied'}`).join(', ')}; ` +
+          'the run stopped before them: they were neither applied nor approved, and this run does not verify them',
   );
   console.log(`system roles: ${roles.rows.map((r) => r.code).join(', ')}`);
   console.log(`admin units ${units.version}: loaded ${units.provinces} provinces / ${units.wards} wards; second load no-op: ${!again.loaded}; rows ${counted.rows[0]?.p} / ${counted.rows[0]?.w}`);

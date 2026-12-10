@@ -152,7 +152,7 @@ The founder chose option A.
    - the AI provider;
    - the messaging channel.
 5. Temporary-object shadowing:
-   - `0040`: **decided 2026-12-10** ("Theo đề xuất", recorded in ADR-018): release it from the held list for disposable and development databases (code task to be approved and planned); applying it to the dev database stays **not approved** and deferred; the independent human review is still pending (seeking a reviewer deferred, 2026-12-01) and is **required before any database with real data or production**;
+   - `0040`: **decided 2026-12-10** ("Theo đề xuất", recorded in ADR-018): release it from the held list for disposable and development databases (Task A, `release-0040`, in its pull request; Task B, the manual harness suite, still to be approved; after the merge do **not** run `db:migrate` on `lsc_dev`, which would apply `0040`); applying it to the dev database stays **not approved** and deferred; the independent human review is still pending (seeking a reviewer deferred, 2026-12-01) and is **required before any database with real data or production**;
    - decide on `REVOKE TEMPORARY` (or `DISCARD TEMP` on release), the `platform_*` functions, a catalog guard, PostgreSQL 19, and which phase this work belongs to.
 6. Migration runner fixes (`366ef1f`): ADR-017 accepted on 2026-12-04 (mechanism superseded by ADR-018).
 7. AI agent policy (ADR-021, Blueprint):

@@ -1,5 +1,5 @@
 import pg from 'pg';
-import { STOP_BEFORE_HELD_MESSAGE } from './held.ts';
+import { STOP_BEFORE_HELD_MESSAGE, type HeldMigration } from './held.ts';
 import { checkResolution, inspectTarget, MIGRATIONS_DIR, planFor, refusalOf, SEARCH_PATH } from './migrate-inspect.ts';
 import {
   commitFailureKind,
@@ -26,6 +26,11 @@ export interface MigrateOptions {
    * lifts the refusal of a database that already records one. Only the boolean true counts.
    */
   stopBeforeHeld?: boolean;
+  /**
+   * Holds added to the repository's own for this run only (plan.ts PlanOptions.extraHeld). It can only add a hold,
+   * never lift one. Not offered by the command line; used by tests to exercise the guard on a real file.
+   */
+  extraHeld?: readonly HeldMigration[];
   log?: (message: string) => void;
 }
 
@@ -44,7 +49,7 @@ async function runInTransaction(client: Client, opts: MigrateOptions, state: { c
   await client.query('BEGIN');
   // Everything up to the plan only reads, in the order of ADR-018 D2.1; the lock is taken here.
   const inspection = await inspectTarget(client, 'take', opts.log);
-  const plan = planFor(inspection, opts.stopBeforeHeld);
+  const plan = planFor(inspection, opts.stopBeforeHeld, opts.extraHeld);
   if (plan.status === 'rejected' || plan.status === 'held_pending') throw refusalOf(plan);
 
   // Accepted. From here on this run writes, and all of it is in this transaction. No role is created, altered or repaired.

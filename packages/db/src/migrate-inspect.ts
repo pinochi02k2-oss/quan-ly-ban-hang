@@ -14,6 +14,7 @@ import {
   resolutionProblem,
   sessionRefusal,
 } from './migrate-guard.ts';
+import type { HeldMigration } from './held.ts';
 import { planRepositoryMigrations, type MigrationFile, type MigrationPlan } from './plan.ts';
 import { inspectRoleCatalog } from './role-catalog.ts';
 import type { RolePolicyResult } from './role-policy.ts';
@@ -213,8 +214,12 @@ export async function inspectTarget(client: Client, lock: LockMode, log?: (messa
 }
 
 /** The plan of the planner of S1 for what was read. */
-export function planFor(inspection: Inspection, stopBeforeHeld: boolean | undefined): MigrationPlan {
-  return planRepositoryMigrations(inspection.files, { applied: inspection.applied, databaseHasObjects: inspection.databaseHasObjects }, { stopBeforeHeld });
+export function planFor(inspection: Inspection, stopBeforeHeld: boolean | undefined, extraHeld?: readonly HeldMigration[]): MigrationPlan {
+  return planRepositoryMigrations(
+    inspection.files,
+    { applied: inspection.applied, databaseHasObjects: inspection.databaseHasObjects },
+    { stopBeforeHeld, ...(extraHeld ? { extraHeld } : {}) },
+  );
 }
 
 /** The refusal a plan stands for. */
