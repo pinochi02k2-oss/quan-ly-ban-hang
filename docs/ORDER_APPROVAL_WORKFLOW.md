@@ -43,7 +43,7 @@ Side states: `STALE` (data changed) · `SUPERSEDED` (a newer version exists).
 | V-3 | SoD-2 satisfied or waived | `SOD_VIOLATION` |
 | V-4 | Version is the batch's current version and its state is PENDING_APPROVAL | `VERSION_NOT_CURRENT` |
 | V-5 | `content_hash_seen` (sent by the client) equals the version's stored hash, **and** a fresh recomputation from live data still equals it (nothing changed underneath) | `STALE_VERSION` |
-| V-6 | Every approved item: no critical error (`ADDRESS_INVALID`, `PAYMENT_REVIEW_REQUIRED`, `REFUND_PENDING`, `DEPOSIT_REQUIRED_MISSING` when blocking, `STOCK_CONFLICT`, `DUPLICATE_ORDER_SUSPECTED`) | `ITEM_NOT_ELIGIBLE` (lists the items) |
+| V-6 | Every approved item: no critical error (`ALREADY_SUBMITTED` (11.B.1: the order has a live carrier submission elsewhere), `ADDRESS_INVALID`, `PAYMENT_REVIEW_REQUIRED`, `REFUND_PENDING`, `DEPOSIT_REQUIRED_MISSING` when blocking, `STOCK_CONFLICT`, `DUPLICATE_ORDER_SUSPECTED`) | `ITEM_NOT_ELIGIBLE` (lists the items) |
 | V-7 | Approved item IDs ⊆ version items | `UNKNOWN_ITEM` |
 | V-8 | File A and File B exist with checksums for this version | `FILES_MISSING` |
 | V-9 | Request idempotency key not already used with different content | `IDEMPOTENCY_CONFLICT` |
@@ -84,6 +84,14 @@ Already-succeeded carrier results stay valid. Only items not yet submitted are a
 - **Layer 3:** a trigger on `carrier_batch_results` (insert, and every restart to REQUESTING) enforces DB-4 and DB-6. DB-5 is a partial unique index. The submission facts are immutable, and SUCCEEDED and FAILED_FINAL are final.
 - **Layer 4:** ESLint forbids calling `createOrder` anywhere except `shipping/application/submit-approved-item.ts`.
 - **Exception:** a lost answer (UNKNOWN, or REQUESTING after its lease) is looked up even if the approval was invalidated since, because the order may already exist at the carrier. Nothing new is ever created without layers 1–3.
+
+### Built in Phase 11 step 11.B.1 (ADR-016 D2.2–D2.3, R-15, R-16; migration 0041)
+- **One live submission per order.** A `carrier_batch_results` row is live unless it is FAILED_FINAL (both sources). An order with a live row is *carrier-locked*. The database allows at most one live row per order (DB-11), so the same order cannot be sent twice through two export items (two batches after a MANUAL consolidation, two versions, or the API and a portal import).
+- **Snapshot.** A carrier-locked order gets the critical exception `ALREADY_SUBMITTED` in a new version: listed in File A, never approvable (V-6), never in File B. A version's own submissions are not counted when it is re-checked (V-5, layer 2, staleness), so a version never looks changed because it was submitted.
+- **Before the call.** After layer 1, `SubmitApprovedItem` refuses an item whose order has a live row of another export item: refusal `ORDER_ALREADY_SUBMITTED`, zero calls, audit `shipping.submission_refused` (`detectedBy: PRECHECK`). The live row keeps its own path (an UNKNOWN one is only looked up).
+- **Race (R-15, R-16).** Two workers that both pass that check meet the unique index: the second insert waits for the first transaction, then fails. That aborts its transaction, so the use case catches the violation outside it and writes the refusal (`ORDER_ALREADY_SUBMITTED`, `detectedBy: UNIQUE_INDEX`) in a fresh transaction. No carrier call; a dispatch records the item as `REFUSED:ORDER_ALREADY_SUBMITTED` and continues with the other items.
+- **Not built here:** the application lock on order changes (D2.1 item 4, 11.E), MANUAL_SUBMITTING (R-13), the R-12 lookup before FAILED_FINAL.
+- **Known consequence (by design, open as O-08):** a live row of a version that later became STALE or SUPERSEDED keeps the order carrier-locked. An UNKNOWN or REQUESTING row is still looked up through its own approval item (§7 exception). A FAILED_RETRYABLE row of a non-current version cannot be retried (layer 1), so the order stays locked, and its item in a newer version carries `ALREADY_SUBMITTED`, until that row is settled. The path for it is O-08 (lookup, then MR2; ONE-13), not built yet.
 
 ## 8. UI requirements
 - Batch list with status chips: awaiting approval, stale, approved, partially submitted.

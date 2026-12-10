@@ -67,7 +67,8 @@ export class DispatchController {
   /**
    * EXCEL §7 manual fallback: imports a carrier portal's result file (our order reference → waybill). Only
    * approved, not yet submitted items are matched (EXP-12); other rows are listed for review. 409
-   * FILE_ALREADY_IMPORTED / VERSION_NOT_IMPORTABLE / NOT_APPROVED; 400 MISSING_COLUMNS / EMPTY_FILE.
+   * FILE_ALREADY_IMPORTED / VERSION_NOT_IMPORTABLE / NOT_APPROVED / ORDER_ALREADY_SUBMITTED (a concurrent submission of
+   * the same order won the per-order index; nothing recorded); 400 MISSING_COLUMNS / EMPTY_FILE.
    */
   @Post('export-versions/:id/carrier-results/import')
   @HttpCode(201)

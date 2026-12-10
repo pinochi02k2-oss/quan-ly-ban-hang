@@ -2,10 +2,28 @@ import { Injectable } from '@nestjs/common';
 import { z } from 'zod';
 import type { Tx } from '../../../shared/application/transaction';
 import { execute, queryMany, queryOne } from '../../../shared/infrastructure/db/sql';
-import { CarrierResultRepository, type CarrierResultRow, type ResultStatus } from '../application/ports';
+import { CarrierResultRepository, OrderAlreadySubmittedError, type CarrierResultRow, type ResultStatus } from '../application/ports';
 
 /** How long a REQUESTING row is protected from a concurrent reconciliation (one carrier call's worth). */
 const LEASE = "interval '2 minutes'";
+
+/** The partial unique index of migration 0041 (ADR-016 D2.2): one live submission per order. */
+const ONE_LIVE_PER_ORDER = 'carrier_batch_results_one_live_per_order';
+
+/** A unique violation on that index, and nothing else (other unique keys keep their own meaning). */
+function isOneLivePerOrder(err: unknown): boolean {
+  return typeof err === 'object' && err !== null && 'code' in err && err.code === '23505' && 'constraint' in err && err.constraint === ONE_LIVE_PER_ORDER;
+}
+
+/** Runs an insert and turns a violation of the one-live-per-order index into OrderAlreadySubmittedError. */
+async function guardOneLive<T>(orderId: string, work: () => Promise<T>): Promise<T> {
+  try {
+    return await work();
+  } catch (err) {
+    if (isOneLivePerOrder(err)) throw new OrderAlreadySubmittedError(orderId);
+    throw err;
+  }
+}
 
 const row: z.ZodType<CarrierResultRow> = z.object({
   id: z.string(),
@@ -41,6 +59,10 @@ export class PgCarrierResultRepository extends CarrierResultRepository {
     return queryOne(tx, row, `${SELECT} WHERE export_item_id = $1${lock ? ' FOR UPDATE' : ''}`, [exportItemId]);
   }
 
+  liveForOrder(tx: Tx, orderId: string, exceptExportItemId: string): Promise<CarrierResultRow | undefined> {
+    return queryOne(tx, row, `${SELECT} WHERE order_id = $1 AND export_item_id <> $2 AND status <> 'FAILED_FINAL' LIMIT 1`, [orderId, exceptExportItemId]);
+  }
+
   get(tx: Tx, id: string, lock = false): Promise<CarrierResultRow | undefined> {
     return queryOne(tx, row, `${SELECT} WHERE id = $1${lock ? ' FOR UPDATE' : ''}`, [id]);
   }
@@ -49,14 +71,14 @@ export class PgCarrierResultRepository extends CarrierResultRepository {
     tx: Tx,
     r: Pick<CarrierResultRow, 'approvalItemId' | 'decisionId' | 'versionId' | 'exportItemId' | 'orderId' | 'clientOrderCode' | 'codSent'> & { shippingAccountId: string; carrierCode: string; tenantId: string; isSimulated: boolean; createdBy: string | null },
   ): Promise<string> {
-    const res = await queryOne(
+    const res = await guardOneLive(r.orderId, () => queryOne(
       tx,
       z.object({ id: z.string() }),
       `INSERT INTO carrier_batch_results (tenant_id, approval_item_id, decision_id, version_id, export_item_id, order_id, shipping_account_id, carrier_code, client_order_code,
                                           status, cod_sent, lease_until, is_simulated, created_by)
        VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, 'REQUESTING', $10::numeric, clock_timestamp() + ${LEASE}, $11, $12) RETURNING id`,
       [r.tenantId, r.approvalItemId, r.decisionId, r.versionId, r.exportItemId, r.orderId, r.shippingAccountId, r.carrierCode, r.clientOrderCode, r.codSent, r.isSimulated, r.createdBy],
-    );
+    ));
     if (!res) throw new Error('carrier result insert returned no id');
     return res.id;
   }
@@ -65,14 +87,14 @@ export class PgCarrierResultRepository extends CarrierResultRepository {
     tx: Tx,
     r: Pick<CarrierResultRow, 'approvalItemId' | 'decisionId' | 'versionId' | 'exportItemId' | 'orderId' | 'carrierCode' | 'clientOrderCode' | 'codSent'> & { tenantId: string; waybill: string; codAccepted: string; exceptionCode: string | null; isSimulated: boolean; createdBy: string },
   ): Promise<string> {
-    const res = await queryOne(
+    const res = await guardOneLive(r.orderId, () => queryOne(
       tx,
       z.object({ id: z.string() }),
       `INSERT INTO carrier_batch_results (tenant_id, approval_item_id, decision_id, version_id, export_item_id, order_id, shipping_account_id, carrier_code, client_order_code,
                                           status, cod_sent, cod_accepted, waybill, exception_code, source, is_simulated, created_by)
        VALUES ($1, $2, $3, $4, $5, $6, NULL, $7, $8, 'SUCCEEDED', $9::numeric, $10::numeric, $11, $12, 'MANUAL_IMPORT', $13, $14) RETURNING id`,
       [r.tenantId, r.approvalItemId, r.decisionId, r.versionId, r.exportItemId, r.orderId, r.carrierCode, r.clientOrderCode, r.codSent, r.codAccepted, r.waybill, r.exceptionCode, r.isSimulated, r.createdBy],
-    );
+    ));
     if (!res) throw new Error('imported result insert returned no id');
     return res.id;
   }

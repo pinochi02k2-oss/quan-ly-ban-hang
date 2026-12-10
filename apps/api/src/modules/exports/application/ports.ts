@@ -96,6 +96,12 @@ export abstract class ExportRepository {
   /** Current versions in a live status, optionally only those of one livestream. */
   abstract liveCurrentVersions(tx: Tx, livestreamId?: string): Promise<(VersionRow & { livestreamId: string })[]>;
   abstract livestreamOfOrder(tx: Tx, orderId: string): Promise<string | null>;
+  /**
+   * ADR-016 D2.1/D2.3: is the order carrier-locked, i.e. does it have a live carrier submission (any
+   * carrier_batch_results row not FAILED_FINAL, either source)? Rows of `exceptVersionId` are not counted: a
+   * version's own submissions never make its own items differ from what was frozen.
+   */
+  abstract orderCarrierLocked(tx: Tx, orderId: string, exceptVersionId: string | null): Promise<boolean>;
   /** RLS-scoped existence check: another shop's livestream does not exist here. */
   abstract livestreamExists(tx: Tx, livestreamId: string): Promise<boolean>;
   abstract livestreamIsSimulated(tx: Tx, livestreamId: string): Promise<boolean>;

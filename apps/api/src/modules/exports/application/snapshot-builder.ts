@@ -5,6 +5,7 @@ import { OrderService, type TenantRef } from '../../orders/application/order-ser
 import { OrderRepository } from '../../orders/application/ports';
 import { orderRef } from '../../payments/application/order-financials';
 import { exceptionCodes, type FrozenItem } from '../domain/snapshot';
+import { ExportRepository } from './ports';
 
 /**
  * Builds the frozen items of a livestream's export from live data: the order (items, frozen address),
@@ -17,25 +18,30 @@ export class SnapshotBuilder {
     private readonly orders: OrderRepository,
     private readonly service: OrderService,
     private readonly addresses: AddressValidator,
+    private readonly exports: ExportRepository,
   ) {}
 
-  async build(tx: Tx, auth: TenantRef, livestreamId: string): Promise<FrozenItem[]> {
+  /**
+   * `forVersionId`: the version these items are compared with (null when generating a new one). Its own carrier
+   * submissions do not count towards ALREADY_SUBMITTED, so a version never looks changed because it was submitted.
+   */
+  async build(tx: Tx, auth: TenantRef, livestreamId: string, forVersionId: string | null): Promise<FrozenItem[]> {
     const ids = await this.orders.livestreamOrderIds(tx, livestreamId);
     const policy = await this.service.financialPolicy(tx);
     const out: FrozenItem[] = [];
     for (const id of ids) {
-      const item = await this.item(tx, auth, id, policy);
+      const item = await this.item(tx, auth, id, policy, forVersionId);
       if (item) out.push(item);
     }
     return out;
   }
 
   /** One order's frozen item from live data (the per-item recheck before a carrier call, ORDER_APPROVAL §7 layer 2). */
-  async buildOrder(tx: Tx, auth: TenantRef, orderId: string): Promise<FrozenItem | undefined> {
-    return this.item(tx, auth, orderId, await this.service.financialPolicy(tx));
+  async buildOrder(tx: Tx, auth: TenantRef, orderId: string, forVersionId: string | null): Promise<FrozenItem | undefined> {
+    return this.item(tx, auth, orderId, await this.service.financialPolicy(tx), forVersionId);
   }
 
-  private async item(tx: Tx, auth: TenantRef, id: string, policy: Awaited<ReturnType<OrderService['financialPolicy']>>): Promise<FrozenItem | undefined> {
+  private async item(tx: Tx, auth: TenantRef, id: string, policy: Awaited<ReturnType<OrderService['financialPolicy']>>, forVersionId: string | null): Promise<FrozenItem | undefined> {
     {
       const o = await this.orders.getOrder(tx, id);
       const view = await this.service.view(tx, auth, id);
@@ -76,7 +82,12 @@ export class SnapshotBuilder {
         },
         money,
         addressResult: address.result,
-        exceptionCodes: exceptionCodes({ addressResult: address.result, money, hasWaitlistedItems: view.items.some((i) => i.status === 'WAITLISTED') }),
+        exceptionCodes: exceptionCodes({
+          addressResult: address.result,
+          money,
+          hasWaitlistedItems: view.items.some((i) => i.status === 'WAITLISTED'),
+          carrierLocked: await this.exports.orderCarrierLocked(tx, id, forVersionId),
+        }),
       };
     }
   }

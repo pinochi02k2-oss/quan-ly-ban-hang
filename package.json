@@ -18,6 +18,7 @@
     "db:local": "npm run local-postgres -w @lsc/db",
     "db:migrate": "npm run migrate -w @lsc/db",
     "db:migrate:status": "npm run migrate-status -w @lsc/db",
+    "db:preflight-0041": "npm run preflight-0041 -w @lsc/db",
     "db:provision-role": "npm run provision-role -w @lsc/db",
     "db:reset-app-password": "npm run reset-app-password -w @lsc/db",
     "db:seed": "npm run seed -w @lsc/api",

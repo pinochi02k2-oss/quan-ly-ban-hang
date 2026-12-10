@@ -9,7 +9,7 @@ import { SubmissionGate } from '../../exports/application/submission-gate';
 import { Outbox } from '../../outbox/application/outbox.port';
 import { clientOrderCode } from '../domain/carrier';
 import { parseResultCsv, ResultFileError } from '../domain/result-import';
-import { CarrierResultRepository } from './ports';
+import { CarrierResultRepository, OrderAlreadySubmittedError } from './ports';
 import { ResultImportRepository, type ImportOutcome, type ResultImportRow, type ResultImportView } from './result-import-ports';
 
 /** A version may receive portal results while it is approved, or partially submitted (some items went through the API). */
@@ -59,9 +59,20 @@ export class ImportCarrierResults {
       const seenWaybills = new Set<string>();
       const rows: Omit<ResultImportRow, 'id' | 'resultId'>[] = parsed.invalid.map((r) => ({ lineNo: r.lineNo, orderRef: r.orderRef, waybill: r.waybill, codReported: null, outcome: 'INVALID_ROW' as const, detail: r.reason, approvalItemId: null }));
       const matches: { row: (typeof parsed.rows)[number]; target: NonNullable<ReturnType<typeof targets.get>> }[] = [];
+      const liveElsewhere: { lineNo: number; approvalItemId: string | null; liveResultId: string; liveSource: string; liveStatus: string }[] = [];
       for (const r of parsed.rows) {
         const ref = r.orderRef.toUpperCase();
         const target = targets.get(ref);
+        // ADR-016 D2.2, PC-2: the order already has a live submission through another export item (an API dispatch or
+        // an import of another version). The row is not recorded; it is listed for review with the reason, and audited.
+        const live = target && target.outcome === 'APPROVED' && !seenRefs.has(ref) && !done.has(target.exportItemId) ? await this.results.liveForOrder(t, target.orderId, target.exportItemId) : undefined;
+        if (live && target) {
+          seenRefs.add(ref);
+          liveElsewhere.push({ lineNo: r.lineNo, approvalItemId: target.approvalItemId, liveResultId: live.id, liveSource: live.source, liveStatus: live.status });
+          const detail = `ORDER_ALREADY_SUBMITTED: the order has a live ${live.source} submission (${live.status}) through another export item`;
+          rows.push({ lineNo: r.lineNo, orderRef: r.orderRef, waybill: r.waybill, codReported: r.codReported, outcome: 'ALREADY_SUBMITTED', detail, approvalItemId: target.approvalItemId });
+          continue;
+        }
         const outcome: ImportOutcome = !target
           ? 'UNKNOWN_ORDER_REF'
           : seenRefs.has(ref)
@@ -136,11 +147,27 @@ export class ImportCarrierResults {
         action: 'shipping.results_imported',
         entityType: 'carrier_result_import',
         entityId: importId,
-        data: { versionId, carrierCode: p.carrierCode, filename: p.filename, sha256: sha, matched: created.length, review: rows.length },
+        data: { versionId, carrierCode: p.carrierCode, filename: p.filename, sha256: sha, matched: created.length, review: rows.length, orderAlreadySubmitted: liveElsewhere.length },
       });
+      // Each row refused because its order is already submitted elsewhere is audited on its own (ADR-016 PC-2, Q3).
+      for (const x of liveElsewhere) {
+        await this.audit.record(t, {
+          tenantId: auth.tenantId,
+          actorUserId: auth.userId,
+          action: 'shipping.import_row_refused',
+          entityType: 'carrier_result_import',
+          entityId: importId,
+          data: { versionId, reason: 'ORDER_ALREADY_SUBMITTED', lineNo: x.lineNo, approvalItemId: x.approvalItemId, liveResultId: x.liveResultId, liveSource: x.liveSource, liveStatus: x.liveStatus },
+        });
+      }
       const view = await this.imports.get(t, importId);
       if (!view) throw notFound();
       return view;
+    }).catch((e: unknown) => {
+      // A submission of the same order committed between the check above and the insert: the index refused it and
+      // the whole import rolled back (nothing recorded). Importing the file again lists that row for review.
+      if (e instanceof OrderAlreadySubmittedError) throw conflict('ORDER_ALREADY_SUBMITTED', { orderId: e.orderId });
+      throw e;
     });
   }
 }

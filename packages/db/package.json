@@ -10,6 +10,7 @@
   "scripts": {
     "migrate": "node --env-file-if-exists=../../.env src/cli/migrate.ts",
     "migrate-status": "node --env-file-if-exists=../../.env src/cli/migrate-status.ts",
+    "preflight-0041": "node --env-file-if-exists=../../.env src/cli/preflight-0041.ts",
     "local-postgres": "node --env-file-if-exists=../../.env src/cli/local-postgres.ts",
     "typecheck": "tsc -p tsconfig.json",
     "test": "vitest run",

@@ -7,7 +7,7 @@ import { Money } from '../../../shared/domain/money';
  */
 
 /** V-6: an item carrying any of these may not be approved. Hard-coded, not configurable. */
-export const CRITICAL_EXCEPTIONS: readonly string[] = ['ADDRESS_INVALID', 'PAYMENT_REVIEW_REQUIRED', 'REFUND_PENDING', 'DEPOSIT_REQUIRED_MISSING', 'STOCK_CONFLICT', 'DUPLICATE_ORDER_SUSPECTED'];
+export const CRITICAL_EXCEPTIONS: readonly string[] = ['ALREADY_SUBMITTED', 'ADDRESS_INVALID', 'PAYMENT_REVIEW_REQUIRED', 'REFUND_PENDING', 'DEPOSIT_REQUIRED_MISSING', 'STOCK_CONFLICT', 'DUPLICATE_ORDER_SUSPECTED'];
 
 export interface DecisionItem {
   id: string;
