@@ -26,6 +26,10 @@ export interface ServiceAuthorizationView {
   grantedAt: Date;
   revokedBy: string | null;
   revokedAt: Date | null;
+  /** 11.B.5 (O-42): NULL for authorizations granted before reasons existed. */
+  grantReason: string | null;
+  revokeReason: string | null;
+  previousAuthorizationId: string | null;
 }
 
 export interface OperatorShopView {
@@ -53,10 +57,17 @@ export interface ShopSummaryView {
 
 export abstract class OperationsRepository {
   abstract delegableScopes(tx: Tx): Promise<string[]>;
-  abstract createAuthorization(tx: Tx, p: { tenantId: string; scopes: string[]; validUntil: Date; termsVersion: string; grantedBy: string }): Promise<ServiceAuthorizationView>;
+  abstract createAuthorization(
+    tx: Tx,
+    p: { tenantId: string; scopes: string[]; validUntil: Date; termsVersion: string; grantedBy: string; reason: string; previousAuthorizationId: string | null },
+  ): Promise<ServiceAuthorizationView>;
   abstract listAuthorizations(tx: Tx): Promise<ServiceAuthorizationView[]>;
   abstract getAuthorization(tx: Tx, id: string): Promise<ServiceAuthorizationView | undefined>;
-  abstract revokeAuthorization(tx: Tx, id: string, revokedBy: string): Promise<ServiceAuthorizationView | undefined>;
+  abstract revokeAuthorization(tx: Tx, id: string, revokedBy: string, reason: string): Promise<ServiceAuthorizationView | undefined>;
+  /** O-42: the shop's authorization lock, exclusively (the same key as the 0045 triggers). */
+  abstract lockAuthorizations(tx: Tx, tenantId: string): Promise<void>;
+  /** O-42: the shop's latest authorization that was revoked or has expired, which a new grant names as its predecessor. */
+  abstract latestEndedAuthorization(tx: Tx): Promise<string | undefined>;
   /** Home-tenant checks for the caller (RLS: own tenant / own operator row only). */
   abstract isPlatformTenant(tx: Tx, tenantId: string): Promise<boolean>;
   abstract isOperationsAdmin(tx: Tx, userId: string): Promise<boolean>;

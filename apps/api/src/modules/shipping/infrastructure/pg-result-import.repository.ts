@@ -2,7 +2,7 @@ import { Injectable } from '@nestjs/common';
 import { z } from 'zod';
 import type { Tx } from '../../../shared/application/transaction';
 import { execute, queryMany, queryOne } from '../../../shared/infrastructure/db/sql';
-import { ResultImportRepository, type ResultImportRow, type ResultImportView } from '../application/result-import-ports';
+import { ImportBlockRepository, ResultImportRepository, type ResultImportRow, type ResultImportView } from '../application/result-import-ports';
 
 const rowSchema: z.ZodType<ResultImportRow> = z.object({
   id: z.string(),
@@ -81,5 +81,37 @@ export class PgResultImportRepository extends ResultImportRepository {
          FROM carrier_result_import_rows WHERE import_id = $1 ORDER BY line_no`,
       [importId],
     );
+  }
+}
+
+@Injectable()
+export class PgImportBlockRepository extends ImportBlockRepository {
+  async lockAuthorizationsShared(tx: Tx, tenantId: string): Promise<void> {
+    // The key of the 0045 triggers: grants, re-grants and revocations take it exclusively.
+    // ::uuid::text: the canonical text of the uuid, exactly as the triggers build the key from the uuid column.
+    await execute(tx, "SELECT pg_advisory_xact_lock_shared(hashtextextended('svc-auth:' || $1::uuid::text, 0))", [tenantId]);
+  }
+
+  async effectiveDispatchAuthorization(tx: Tx): Promise<boolean> {
+    return (
+      (
+        await queryOne(
+          tx,
+          z.object({ ok: z.boolean() }),
+          "SELECT EXISTS (SELECT 1 FROM service_authorizations WHERE status = 'active' AND valid_until > clock_timestamp() AND 'shipments.dispatch' = ANY (scopes)) AS ok",
+        )
+      )?.ok ?? false
+    );
+  }
+
+  async activeOperatorAssignment(tx: Tx, userId: string): Promise<string | undefined> {
+    return (
+      await queryOne(
+        tx,
+        z.object({ id: z.string() }),
+        "SELECT id FROM operator_assignments WHERE operator_user_id = $1 AND status = 'active' AND (valid_until IS NULL OR valid_until > clock_timestamp()) LIMIT 1",
+        [userId],
+      )
+    )?.id;
   }
 }

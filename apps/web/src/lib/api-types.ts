@@ -2277,6 +2277,7 @@ export interface operations {
                     /** Format: date-time */
                     validUntil: string;
                     termsVersion: string;
+                    reason: string;
                 };
             };
         };
@@ -2408,7 +2409,13 @@ export interface operations {
             };
             cookie?: never;
         };
-        requestBody?: never;
+        requestBody: {
+            content: {
+                "application/json": {
+                    reason: string;
+                };
+            };
+        };
         responses: {
             200: {
                 headers: {

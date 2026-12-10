@@ -22,7 +22,12 @@ export class GrantServiceAuthorization {
     private readonly audit: AuditLog,
   ) {}
 
-  execute(auth: AuthContext, p: { scopes: string[]; validUntil: Date; termsVersion: string }): Promise<ServiceAuthorizationView> {
+  /**
+   * O-42: a reason is required; a grant made after an earlier authorization ended (revoked or expired) is a re-grant
+   * and names it. The insert takes the shop's authorization lock exclusively (trigger of 0045), so it is serialised
+   * with any running File B result import.
+   */
+  execute(auth: AuthContext, p: { scopes: string[]; validUntil: Date; termsVersion: string; reason: string }): Promise<ServiceAuthorizationView> {
     requireOwnStaff(auth);
     const days = (p.validUntil.getTime() - Date.now()) / 86_400_000;
     if (days <= 0 || days > MAX_AUTHORIZATION_DAYS) throw invalid('INVALID_VALIDITY', { maxDays: MAX_AUTHORIZATION_DAYS });
@@ -31,14 +36,24 @@ export class GrantServiceAuthorization {
       const scopes = [...new Set(p.scopes)].sort();
       const rejected = scopes.filter((s) => !allowed.has(s));
       if (rejected.length) throw invalid('SCOPE_NOT_DELEGABLE', { scopes: rejected });
-      const created = await this.ops.createAuthorization(t, { tenantId: auth.tenantId, scopes, validUntil: p.validUntil, termsVersion: p.termsVersion, grantedBy: auth.userId });
+      await this.ops.lockAuthorizations(t, auth.tenantId); // before the predecessor is read: no revoke can slip in between
+      const previous = (await this.ops.latestEndedAuthorization(t)) ?? null;
+      const created = await this.ops.createAuthorization(t, {
+        tenantId: auth.tenantId,
+        scopes,
+        validUntil: p.validUntil,
+        termsVersion: p.termsVersion,
+        grantedBy: auth.userId,
+        reason: p.reason,
+        previousAuthorizationId: previous,
+      });
       await this.audit.record(t, {
         tenantId: auth.tenantId,
         actorUserId: auth.userId,
         action: 'service_authorization.granted',
         entityType: 'service_authorization',
         entityId: created.id,
-        data: { scopes, validUntil: p.validUntil.toISOString(), termsVersion: p.termsVersion },
+        data: { kind: previous ? 'REGRANT' : 'GRANT', scopes, validUntil: p.validUntil.toISOString(), termsVersion: p.termsVersion, reason: p.reason, previousAuthorizationId: previous },
       });
       return created;
     });
@@ -66,15 +81,16 @@ export class RevokeServiceAuthorization {
     private readonly audit: AuditLog,
   ) {}
 
-  execute(auth: AuthContext, id: string): Promise<ServiceAuthorizationView> {
+  /** O-42: a reason is required; the update takes the shop's authorization lock exclusively (trigger of 0045). */
+  execute(auth: AuthContext, id: string, reason: string): Promise<ServiceAuthorizationView> {
     requireOwnStaff(auth);
     return this.tx.inTenant(auth, async (t) => {
       const existing = await this.ops.getAuthorization(t, id);
       if (!existing) throw notFound();
-      const revoked = existing.status === 'revoked' ? existing : await this.ops.revokeAuthorization(t, id, auth.userId);
+      const revoked = existing.status === 'revoked' ? existing : await this.ops.revokeAuthorization(t, id, auth.userId, reason);
       if (!revoked) throw notFound();
       if (existing.status !== 'revoked') {
-        await this.audit.record(t, { tenantId: auth.tenantId, actorUserId: auth.userId, action: 'service_authorization.revoked', entityType: 'service_authorization', entityId: id });
+        await this.audit.record(t, { tenantId: auth.tenantId, actorUserId: auth.userId, action: 'service_authorization.revoked', entityType: 'service_authorization', entityId: id, data: { reason, scopes: existing.scopes } });
       }
       return revoked;
     });

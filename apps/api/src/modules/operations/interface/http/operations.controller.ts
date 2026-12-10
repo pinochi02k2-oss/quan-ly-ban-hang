@@ -14,11 +14,15 @@ import {
   RevokeServiceAuthorization,
 } from '../../application/use-cases';
 
+/** O-42 (11.B.5): every grant, re-grant and revocation carries a reason, kept on the row and in the audit record. */
+const authorizationReason = z.string().trim().min(3).max(500);
 const grantBody = z.object({
   scopes: z.array(z.string().min(1).max(63)).min(1).max(50),
   validUntil: z.iso.datetime(),
   termsVersion: z.string().min(1).max(50),
+  reason: authorizationReason,
 });
+const revokeBody = z.object({ reason: authorizationReason });
 
 const assignBody = z.object({
   tenantId: z.uuid(),
@@ -52,15 +56,16 @@ export class ServiceAuthorizationsController {
   @RequirePermission('tenant.authorize_operations')
   create(@Auth() auth: AuthContext, @Body() body: unknown) {
     const b = parseInput(grantBody, body);
-    return this.grant.execute(auth, { scopes: b.scopes, validUntil: new Date(b.validUntil), termsVersion: b.termsVersion });
+    return this.grant.execute(auth, { scopes: b.scopes, validUntil: new Date(b.validUntil), termsVersion: b.termsVersion, reason: b.reason });
   }
 
   @Post(':id/revoke')
   @HttpCode(200)
-  @TenantResource('service_authorization', { exampleBody: {} })
+  @ApiZodBody(revokeBody)
+  @TenantResource('service_authorization', { exampleBody: { reason: 'kết thúc hợp đồng' } })
   @RequirePermission('tenant.authorize_operations')
-  revokeOne(@Auth() auth: AuthContext, @Param('id', ParseUUIDPipe) id: string) {
-    return this.revoke.execute(auth, id);
+  revokeOne(@Auth() auth: AuthContext, @Param('id', ParseUUIDPipe) id: string, @Body() body: unknown) {
+    return this.revoke.execute(auth, id, parseInput(revokeBody, body).reason);
   }
 }
 
