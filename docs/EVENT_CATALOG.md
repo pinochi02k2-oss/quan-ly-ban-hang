@@ -51,8 +51,8 @@ Earlier designs that wrote the three event names as audit actions are **supersed
 | `auth.step_up.quota_exceeded` | action (as proposed) | a step-up quota (attempts per challenge, failures per actor and tenant, or new challenges per binding) was exceeded. Only the first refusal in each rolling 15-minute window is audited; the window start is tracked by the column `quota_refusal_audited_at` (Round 26, option B). Since 11.B.3 it is emitted for the challenge quota only (the other limits refuse without an audit event) | same documents. **Emitted since 11.B.3**; `data`: action, policyVersion, issuedInWindow, limit |
 The three `auth.step_up.*` names match the audit rule of section 2 and equal no name in section 7. **Since 11.B.3 (2026-12-10) they are emitted** by the step-up infrastructure, as audit actions, with the `data` keys above, and are also listed in section 5.3; the rows stay here for their history. No protected action exists yet, so in production they appear only when a member holding a dedicated carrier permission requests a challenge.
 
-### 5.3 Inventory of actions found in the code (96)
-Sources: the AST scan of `audit.record` (87 distinct literal names, including four conditionals of two literals; `shipping.import_row_refused` added by 11.B.1, `membership.role_granted`, `membership.role_revoked` by 11.B.2 and the three `auth.step_up.*` names by 11.B.3 on 2026-12-10) plus 9 names that reach `audit.record` through helper functions of the orders and payments modules (found by the regular-expression search). Producer = files under `apps/api/src` that contain the literal. Schema: none found beyond `data jsonb`.
+### 5.3 Inventory of actions found in the code (97)
+Sources: the AST scan of `audit.record` (88 distinct literal names, including four conditionals of two literals; `shipping.import_row_refused` added by 11.B.1, `membership.role_granted`, `membership.role_revoked` by 11.B.2, the three `auth.step_up.*` names by 11.B.3 and `carrier.import_refused` by 11.B.5 on 2026-12-10) plus 9 names that reach `audit.record` through helper functions of the orders and payments modules (found by the regular-expression search). Producer = files under `apps/api/src` that contain the literal. Schema: none found beyond `data jsonb`.
 | Action | Producer files | Schema | Status |
 |---|---|---|---|
 | `analytics.dashboard_read` | modules/analytics/application/dashboard.ts | none found | INVENTORY |
@@ -69,6 +69,7 @@ Sources: the AST scan of `audit.record` (87 distinct literal names, including fo
 | `auth.step_up.challenge_issued` | modules/identity/application/use-cases/step-up.ts | see 5.2 (11.B.3) | INVENTORY |
 | `auth.step_up.quota_exceeded` | modules/identity/application/use-cases/step-up.ts | see 5.2 (11.B.3) | INVENTORY |
 | `auth.step_up.verification_failed` | modules/identity/application/use-cases/step-up.ts | see 5.2 (11.B.3) | INVENTORY |
+| `carrier.import_refused` | modules/shipping/application/result-import.ts | none found; `data`: reason (`OPERATOR_NOT_ALLOWED` / `IDENTITY_UNVERIFIED`), actorKind, assignmentId; written in its own transaction (ADR-016 O-36, O-40, 11.B.5) | INVENTORY |
 | `catalog.product_created` | modules/catalog/application/use-cases.ts | none found | INVENTORY |
 | `catalog.product_updated` | modules/catalog/application/use-cases.ts | none found | INVENTORY |
 | `catalog.variant_created` | modules/catalog/application/use-cases.ts | none found | INVENTORY |
@@ -130,8 +131,8 @@ Sources: the AST scan of `audit.record` (87 distinct literal names, including fo
 | `review.dismissed` | modules/live/application/use-cases.ts | none found | INVENTORY |
 | `review.resolved` | modules/live/application/use-cases.ts | none found | INVENTORY |
 | `review.resolved_by_ai_proposal` | modules/live/application/apply-ai-review.ts | none found | INVENTORY |
-| `service_authorization.granted` | modules/operations/application/use-cases.ts | none found | INVENTORY |
-| `service_authorization.revoked` | modules/operations/application/use-cases.ts | none found | INVENTORY |
+| `service_authorization.granted` | modules/operations/application/use-cases.ts | none found; since 11.B.5 `data` also has kind (`GRANT` / `REGRANT`), reason, previousAuthorizationId | INVENTORY |
+| `service_authorization.revoked` | modules/operations/application/use-cases.ts | none found; since 11.B.5 `data`: reason, scopes | INVENTORY |
 | `shipment.created` | modules/shipping/application/tracking.ts | none found | INVENTORY |
 | `shipment.exception_resolved` | modules/shipping/application/tracking.ts | none found | INVENTORY |
 | `shipment.followup_resolved` | modules/shipping/application/followup.ts | none found | INVENTORY |

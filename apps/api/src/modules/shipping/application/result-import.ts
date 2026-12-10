@@ -10,7 +10,7 @@ import { Outbox } from '../../outbox/application/outbox.port';
 import { clientOrderCode } from '../domain/carrier';
 import { parseResultCsv, ResultFileError } from '../domain/result-import';
 import { CarrierResultRepository, OrderAlreadySubmittedError } from './ports';
-import { ResultImportRepository, type ImportOutcome, type ResultImportRow, type ResultImportView } from './result-import-ports';
+import { ImportBlockRepository, ResultImportRepository, type ImportOutcome, type ResultImportRow, type ResultImportView } from './result-import-ports';
 
 /** A version may receive portal results while it is approved, or partially submitted (some items went through the API). */
 const IMPORTABLE = new Set(['APPROVED', 'PARTIALLY_APPROVED', 'PARTIALLY_SUBMITTED']);
@@ -31,10 +31,13 @@ export class ImportCarrierResults {
     private readonly files: FileStore,
     private readonly audit: AuditLog,
     private readonly outbox: Outbox,
+    private readonly block: ImportBlockRepository,
   ) {}
 
-  execute(auth: AuthContext, versionId: string, p: { carrierCode: string; filename: string; csv: string }): Promise<ResultImportView> {
+  async execute(auth: AuthContext, versionId: string, p: { carrierCode: string; filename: string; csv: string }): Promise<ResultImportView> {
     if (!auth.permissions.has('shipments.dispatch')) throw forbidden();
+    // O-36: an operator is refused before anything is read or written, whatever the scope delegated to it.
+    if (auth.actor.kind === 'operator') return this.refuse(auth, versionId, 'OPERATOR_NOT_ALLOWED', null);
     let parsed: ReturnType<typeof parseResultCsv>;
     try {
       parsed = parseResultCsv(p.csv);
@@ -44,7 +47,16 @@ export class ImportCarrierResults {
     }
     const bytes = Buffer.from(p.csv, 'utf8');
     const sha = createHash('sha256').update(bytes).digest('hex');
-    return this.tx.inTenant(auth, async (t) => {
+    const out = await this.tx.inTenant(auth, async (t): Promise<{ view: ResultImportView } | { refused: ImportRefusal; assignmentId: string | null }> => {
+      // O-42: first statement. A grant, re-grant or revocation of this shop waits for the import, or the import waits
+      // for it and then sees it; never both. The 0045 trigger on carrier_result_imports re-checks under the same lock.
+      await this.block.lockAuthorizationsShared(t, auth.tenantId);
+      // O-39: a member who is also an assigned operator of this shop (same users.id) is refused as an operator.
+      const assignment = await this.block.activeOperatorAssignment(t, auth.userId);
+      if (assignment) return { refused: 'OPERATOR_NOT_ALLOWED', assignmentId: assignment };
+      // O-40: while the shop has an effective shipments.dispatch delegation, nobody imports (another account of an
+      // operator cannot be told apart, so every other account is refused).
+      if (await this.block.effectiveDispatchAuthorization(t)) return { refused: 'IDENTITY_UNVERIFIED', assignmentId: null };
       const state = await this.gate.versionState(t, versionId);
       if (!state) throw notFound();
       // The same file first: the most precise answer, whatever the version became since.
@@ -168,15 +180,34 @@ export class ImportCarrierResults {
       }
       const view = await this.imports.get(t, importId);
       if (!view) throw notFound();
-      return view;
+      return { view };
     }).catch((e: unknown) => {
       // A submission of the same order committed between the check above and the insert: the index refused it and
       // the whole import rolled back (nothing recorded). Importing the file again lists that row for review.
       if (e instanceof OrderAlreadySubmittedError) throw conflict('ORDER_ALREADY_SUBMITTED', { orderId: e.orderId });
       throw e;
     });
+    if ('refused' in out) return this.refuse(auth, versionId, out.refused, out.assignmentId);
+    return out.view;
+  }
+
+  /** O-36: the refusal is audited in its own transaction (the import's transaction wrote nothing), then thrown. */
+  private async refuse(auth: AuthContext, versionId: string, reason: ImportRefusal, assignmentId: string | null): Promise<never> {
+    await this.tx.inTenant(auth, (t) =>
+      this.audit.record(t, {
+        tenantId: auth.tenantId,
+        actorUserId: auth.userId,
+        action: 'carrier.import_refused',
+        entityType: 'export_version',
+        entityId: versionId,
+        data: { reason, actorKind: auth.actor.kind, assignmentId: assignmentId ?? (auth.actor.kind === 'operator' ? auth.actor.assignmentId : null) },
+      }),
+    );
+    throw forbidden(reason);
   }
 }
+
+type ImportRefusal = 'OPERATOR_NOT_ALLOWED' | 'IDENTITY_UNVERIFIED';
 
 @Injectable()
 export class ListResultImports {

@@ -33,7 +33,7 @@ Status: ✅ exists (Phase 0) · 🔁 rename (ADR-004) · 🆕 to create (phase n
 | step_up_failed_verifications | T **AO** | actor, challenge (composite FK), step_up_policy_id, occurred_at, reason_code WRONG_CODE / STEP_ALREADY_USED, correlation_id; failures only, append-only for the owner too (`forbid_mutation`), no purge (O-22, STP-09) | ✅ 0043 |
 | platform_operators | G | user_id UNIQUE, status | 🆕 P5 |
 | operator_roles / operator_role_permissions | G | — | 🆕 P5 |
-| service_authorizations | T | scopes text[], valid_from/until, status, granted_by, revoked_by/at, terms_version; CHECK valid_until > valid_from | 🆕 P5 |
+| service_authorizations | T | scopes text[], valid_from/until, status, granted_by, revoked_by/at, terms_version; CHECK valid_until > valid_from; since 0045 grant_reason, revoke_reason, previous_authorization_id (re-grant), never re-activated after revocation, valid_until never extended by an update, every write serialised with the File B result import (DB-14) | 🆕 P5, 0045 |
 | operator_assignments | T | (tenant_id, operator_id, service_authorization_id) FK; validity within the authorization (trigger) | 🆕 P5 |
 | break_glass_grants | T | requested_by, approved_by, reason, expires_at ≤ 2 h | 🆕 P10 |
 | idempotency_keys | T | UNIQUE(tenant_id, scope, key), request_hash, response jsonb, expires_at | 🆕 P5 |
@@ -84,7 +84,7 @@ Status: ✅ exists (Phase 0) · 🔁 rename (ADR-004) · 🆕 to create (phase n
 | step_up_failed_verifications | T **AO** | actor, challenge (composite FK), step_up_policy_id, occurred_at, reason_code WRONG_CODE / STEP_ALREADY_USED, correlation_id; failures only, append-only for the owner too (`forbid_mutation`), no purge (O-22, STP-09) | ✅ 0043 |
 | platform_operators | G | user_id UNIQUE, status | 🆕 P5 |
 | operator_roles / operator_role_permissions | G | — | 🆕 P5 |
-| service_authorizations | T | scopes text[], valid_from/until, status, granted_by, revoked_by/at, terms_version; CHECK valid_until > valid_from | 🆕 P5 |
+| service_authorizations | T | scopes text[], valid_from/until, status, granted_by, revoked_by/at, terms_version; CHECK valid_until > valid_from; since 0045 grant_reason, revoke_reason, previous_authorization_id (re-grant), never re-activated after revocation, valid_until never extended by an update, every write serialised with the File B result import (DB-14) | 🆕 P5, 0045 |
 | operator_assignments | T | (tenant_id, operator_id, service_authorization_id) FK; validity within the authorization (trigger) | 🆕 P5 |
 | break_glass_grants | T | requested_by, approved_by, reason, expires_at ≤ 2 h | 🆕 P10 |
 | idempotency_keys | T | UNIQUE(tenant_id, scope, key), request_hash, response jsonb, expires_at | 🆕 P5 |
@@ -192,6 +192,7 @@ Status: ✅ exists (Phase 0) · 🔁 rename (ADR-004) · 🆕 to create (phase n
 | DB-8 | No simulated rows in production | trigger reading `app.environment` |
 | DB-9 | Refunds never exceed the counted original | trigger |
 | DB-10 | Operator assignment valid only within an active authorization | trigger + guard re-check |
+| DB-14 | No File B result import row while the shop has an effective `shipments.dispatch` authorization (active, not expired); every write of `service_authorizations` and every import are serialised on the shop's lock, so a grant and an import never both pass (ADR-016 O-40, O-42) | triggers on `service_authorizations` (exclusive) and `carrier_result_imports` (shared, re-check) (0045) |
 | DB-13 | One submission channel per export version, set once and never changed; a version's carrier rows match its channel (API rows in an API version, MANUAL_IMPORT rows in a FILE_B version, either in a NULL-channel version) (ADR-016 §3.4, R-13) | triggers on `order_export_versions` and `carrier_batch_results` (0044) |
 | DB-12 | A member holds at most one dedicated carrier role; the four dedicated permissions exist only in their own dedicated role, which holds nothing else and cannot be renamed or deleted; a dedicated role is granted only by a shop owner, never to oneself, only to an eligible member (ADR-016 A-1 to A-4, O-20) | partial unique index + triggers on `tenant_member_roles`, `role_permissions`, `roles` (0042) |
 | DB-11 | At most one live carrier submission per order (a row is live unless FAILED_FINAL), across export items, versions, batches and both sources (ADR-016 D2.2) | partial unique index + composite FK on `carrier_batch_results` (0041); preflight R-14 inside the migration and as the read-only `npm run db:preflight-0041` |

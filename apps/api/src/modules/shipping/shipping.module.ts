@@ -12,8 +12,8 @@ import { ImportCodRemittance, ReadRemittances } from './application/remittance';
 import { RemittanceRepository } from './application/remittance-ports';
 import { PgRemittanceRepository } from './infrastructure/pg-remittance.repository';
 import { RemittancesController } from './interface/http/remittances.controller';
-import { ResultImportRepository } from './application/result-import-ports';
-import { PgResultImportRepository } from './infrastructure/pg-result-import.repository';
+import { ImportBlockRepository, ResultImportRepository } from './application/result-import-ports';
+import { PgImportBlockRepository, PgResultImportRepository } from './infrastructure/pg-result-import.repository';
 import { CheckPostSubmissionChange, CreateShipment, IngestTrackingEvents, PollActiveShipments, ReadShipments, RefreshShipment, ResolveShipmentException } from './application/tracking';
 import { PgShipmentRepository } from './infrastructure/pg-shipment.repository';
 import { FollowUpRepository, ListFollowUps, ResolveFollowUp, RunFollowUps, StopFollowUps } from './application/followup';
@@ -47,6 +47,7 @@ import { ShippingAccountsController } from './interface/http/shipping-accounts.c
     ResolveFollowUp,
     ListFollowUps,
     { provide: ResultImportRepository, useClass: PgResultImportRepository },
+    { provide: ImportBlockRepository, useClass: PgImportBlockRepository },
     { provide: RemittanceRepository, useClass: PgRemittanceRepository },
     {
       provide: CarrierAdapters,

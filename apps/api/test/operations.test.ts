@@ -62,7 +62,7 @@ describe('Central Operations Mode', () => {
       .http()
       .post('/service-authorizations')
       .set(bearer(ownerA))
-      .send({ scopes: ['members.read', 'analytics.read', 'audit.read'], validUntil: new Date(Date.now() + 30 * 86_400_000).toISOString(), termsVersion: 'mo-2026-11' });
+      .send({ scopes: ['members.read', 'analytics.read', 'audit.read'], validUntil: new Date(Date.now() + 30 * 86_400_000).toISOString(), termsVersion: 'mo-2026-11', reason: 'thuê vận hành' }); // a reason is required since 11.B.5 (O-42)
     expect(grant.status, JSON.stringify(grant.body)).toBe(201);
     authorizationA = grant.body.id;
     const assign = await h
@@ -108,7 +108,7 @@ describe('Central Operations Mode', () => {
     expect(me.body.permissions).toEqual(['analytics.read', 'audit.read', 'members.read']);
     const put = await h.http().put(`/members/${world.a.staff.membershipId}/roles`).set(bearer(operatorToken)).set('X-Tenant-Id', world.a.id).send({ roles: ['auditor'], reason: 'qua vận hành' }); // refused for the permission, not for a missing reason (11.B.2)
     expect(put.status).toBe(403);
-    const grant = await h.http().post('/service-authorizations').set(bearer(ownerA)).send({ scopes: ['members.manage'], validUntil: new Date(Date.now() + 86_400_000).toISOString(), termsVersion: 'x' });
+    const grant = await h.http().post('/service-authorizations').set(bearer(ownerA)).send({ scopes: ['members.manage'], validUntil: new Date(Date.now() + 86_400_000).toISOString(), termsVersion: 'x', reason: 'thử phạm vi' });
     expect(grant.status).toBe(400);
     expect(grant.body.code).toBe('SCOPE_NOT_DELEGABLE');
     const viaOperator = await h.http().get('/service-authorizations').set(bearer(operatorToken)).set('X-Tenant-Id', world.a.id);
@@ -184,7 +184,7 @@ describe('Central Operations Mode', () => {
   });
 
   it('OPS-03 an expired authorization cuts access on the next request', async () => {
-    const auth2 = await h.http().post('/service-authorizations').set(bearer(ownerA)).send({ scopes: ['members.read'], validUntil: new Date(Date.now() + 86_400_000).toISOString(), termsVersion: 'mo-2026-11' });
+    const auth2 = await h.http().post('/service-authorizations').set(bearer(ownerA)).send({ scopes: ['members.read'], validUntil: new Date(Date.now() + 86_400_000).toISOString(), termsVersion: 'mo-2026-11', reason: 'thuê vận hành' }); // a reason is required since 11.B.5 (O-42)
     const helper = await platformUser(admin, platform.id, 'temp-operator', { operator: true, opsAdmin: false });
     const helperToken = (await login(h, helper, platform.slug)).accessToken;
     await h.http().post('/ops/assignments').set(bearer(adminToken)).send({ tenantId: world.a.id, operatorUserId: helper.id, operatorRole: 'ops_auditor', serviceAuthorizationId: auth2.body.id });
@@ -195,7 +195,7 @@ describe('Central Operations Mode', () => {
 
   it('OPS-02b revocation by the shop owner takes effect immediately and is audited', async () => {
     expect((await asOperator('/members', world.a.id)).status).toBe(200);
-    const r = await h.http().post(`/service-authorizations/${authorizationA}/revoke`).set(bearer(ownerA));
+    const r = await h.http().post(`/service-authorizations/${authorizationA}/revoke`).set(bearer(ownerA)).send({ reason: 'kết thúc thử nghiệm' });
     expect(r.status).toBe(200);
     expect(r.body.status).toBe('revoked');
     expect((await asOperator('/members', world.a.id)).status).toBe(404);

@@ -53,6 +53,8 @@ Code catalog (excerpt):
 |---|---|---|
 | GET/POST | /service-authorizations | tenant.settings_manage (owner role for POST), IK |
 | POST | /service-authorizations/:id/revoke | owner |
+
+Since 11.B.5 (O-42): `POST /service-authorizations` and `.../revoke` require `reason` (3–500 characters); a grant made after an earlier authorization ended names it (`previousAuthorizationId`, audited as `REGRANT`). `POST /export-versions/:id/carrier-results/import` answers `403 OPERATOR_NOT_ALLOWED` for an operator or a member with an active operator assignment in the shop, and `403 IDENTITY_UNVERIFIED` for anyone while the shop has an effective `shipments.dispatch` authorization; both are audited as `carrier.import_refused`.
 | GET | /ops/shops | operator — lists assigned, authorized shops only |
 | GET | /ops/dashboard/summary | operator analytics.read — multi-tenant summary views |
 | GET | /subscription | analytics.read — the shop's plan, limits and this month's metered usage (Vietnamese calendar month), atLimit / overLimit (9.7, FR-BIL-1); no invoicing |
