@@ -5,7 +5,7 @@ import { SubmissionGate, type OpenedSubmission } from '../../exports/application
 import { MarkStaleVersions } from '../../exports/application/versions';
 import { Outbox } from '../../outbox/application/outbox.port';
 import { clientOrderCode, type CarrierCreateResult, type CarrierLookupResult, type CarrierOrderDraft } from '../domain/carrier';
-import { CarrierAdapters, CarrierResultRepository, ShippingAccountRepository, type CarrierAdapter, type CarrierResultRow, type ResultStatus, type ShippingAccountRow } from './ports';
+import { CarrierAdapters, CarrierResultRepository, OrderAlreadySubmittedError, ShippingAccountRepository, type CarrierAdapter, type CarrierResultRow, type ResultStatus, type ShippingAccountRow } from './ports';
 
 export interface Actor {
   tenantId: string;
@@ -31,6 +31,9 @@ type Plan =
  *  2. The carrier call, outside any transaction.
  *  3. In a transaction: the outcome. A lost or garbled answer becomes UNKNOWN and is resolved by a lookup
  *     with our client order code, never by resending (SHP-01). Re-running a succeeded item does nothing (APR-05).
+ * One live submission per order (ADR-016 D2.2/D2.3): an order with a live row of another export item is refused
+ * ORDER_ALREADY_SUBMITTED before any call. Two workers racing past that check meet the unique index of 0041: the
+ * second insert waits, then fails; its transaction is aborted, so the refusal is audited in a fresh one (R-16).
  */
 @Injectable()
 export class SubmitApprovedItem {
@@ -47,7 +50,22 @@ export class SubmitApprovedItem {
 
   async execute(actor: Actor, p: { approvalItemId: string; shippingAccountId: string }): Promise<SubmitOutcome> {
     let stale: string | null = null;
-    const plan = await this.tx.inTenant(actor, async (t): Promise<Plan> => {
+    let plan: Plan;
+    try {
+      plan = await this.plan(actor, p, (orderId) => (stale = orderId));
+    } catch (err) {
+      if (!(err instanceof OrderAlreadySubmittedError)) throw err;
+      // R-16: the plan transaction was aborted and rolled back; the refusal is recorded in a fresh one. No carrier call.
+      // If this transaction fails too (database outage), the error reaches the caller and no refusal is audited; nothing
+      // was sent, so that is safe, and a dispatch retries the item.
+      return this.tx.inTenant(actor, (t) => this.refuse(t, actor, p.approvalItemId, 'ORDER_ALREADY_SUBMITTED', { orderId: err.orderId, detectedBy: 'UNIQUE_INDEX' }));
+    }
+    return this.carry(actor, plan, stale);
+  }
+
+  /** Step 1: the checks and the submission record, committed before the call. */
+  private plan(actor: Actor, p: { approvalItemId: string; shippingAccountId: string }, markStale: (orderId: string) => void): Promise<Plan> {
+    return this.tx.inTenant(actor, async (t): Promise<Plan> => {
       const g = await this.gate.load(t, actor.tenantId, p.approvalItemId);
       const known = g.ok ? g.facts : g.facts;
       if (!known) return { kind: 'done', out: await this.refuse(t, actor, p.approvalItemId, 'NOT_FOUND') };
@@ -70,10 +88,17 @@ export class SubmitApprovedItem {
       // Layer 1: anything new needs a valid approval.
       if (!g.ok) return { kind: 'done', out: await this.refuse(t, actor, p.approvalItemId, g.refusal) };
       const f = g.facts;
+      // ADR-016 D2.3: the order already has a live submission through another export item (another version or batch,
+      // or a portal import). Nothing is sent; that live row keeps its own path (an unknown one is only looked up, SHP-01).
+      const live = await this.results.liveForOrder(t, f.orderId, f.exportItemId);
+      if (live) {
+        const detail = { orderId: f.orderId, liveResultId: live.id, liveStatus: live.status, liveSource: live.source, detectedBy: 'PRECHECK' };
+        return { kind: 'done', out: await this.refuse(t, actor, p.approvalItemId, 'ORDER_ALREADY_SUBMITTED', detail) };
+      }
       const draft = toDraft(actor.tenantId, f, account);
       // Layer 2: nothing is created at the carrier for an order that changed after approval.
       if (!(await this.gate.stillFresh(t, actor, f))) {
-        stale = f.orderId;
+        markStale(f.orderId);
         return { kind: 'done', out: await this.refuse(t, actor, p.approvalItemId, 'STALE_ITEM') };
       }
       let id: string;
@@ -112,7 +137,10 @@ export class SubmitApprovedItem {
       });
       return { kind: 'call', mode: 'CREATE', resultId: id, draft, account, adapter };
     });
+  }
 
+  /** Steps 2 and 3: the carrier call outside any transaction, then its outcome. */
+  private async carry(actor: Actor, plan: Plan, stale: string | null): Promise<SubmitOutcome> {
     if (stale) await this.markStale.execute(actor, { orderId: stale }, 'changed after approval (detected before the carrier call)');
     if (plan.kind === 'done') return plan.out;
 
@@ -162,8 +190,8 @@ export class SubmitApprovedItem {
     if (r.exceptionCode === 'CARRIER_COD_MISMATCH') await this.outbox.enqueue(t, actor.tenantId, 'carrier.cod_mismatch', { ...payload, codSent: row.codSent, codAccepted: r.codAccepted ?? null });
   }
 
-  private async refuse(t: Tx, actor: Actor, approvalItemId: string, reason: string): Promise<SubmitOutcome> {
-    await this.audit.record(t, { tenantId: actor.tenantId, actorUserId: actor.userId, action: 'shipping.submission_refused', entityType: 'approval_item', entityId: approvalItemId, data: { reason } });
+  private async refuse(t: Tx, actor: Actor, approvalItemId: string, reason: string, detail: Record<string, string> = {}): Promise<SubmitOutcome> {
+    await this.audit.record(t, { tenantId: actor.tenantId, actorUserId: actor.userId, action: 'shipping.submission_refused', entityType: 'approval_item', entityId: approvalItemId, data: { reason, ...detail } });
     return { outcome: 'REFUSED', reason };
   }
 }

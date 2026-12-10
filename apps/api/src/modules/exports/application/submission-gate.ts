@@ -76,7 +76,7 @@ export class SubmissionGate {
 
   /** The order's final COD computed now from live data (post-submission change detection, ORDER_APPROVAL §6). */
   async liveFinalCod(tx: Tx, actor: { tenantId: string; userId: string | null }, orderId: string): Promise<string | undefined> {
-    return (await this.builder.buildOrder(tx, actor, orderId))?.money.finalCod;
+    return (await this.builder.buildOrder(tx, actor, orderId, null))?.money.finalCod;
   }
 
   /** For the manual result import (EXCEL §7): the version's state and its effective decision, without changing anything. */
@@ -129,7 +129,7 @@ export class SubmissionGate {
 
   /** Layer 2: does the order, computed now from live data, still equal what was approved? */
   async stillFresh(tx: Tx, actor: { tenantId: string; userId: string | null }, f: SubmissionFacts): Promise<boolean> {
-    const live = await this.builder.buildOrder(tx, actor, f.orderId);
+    const live = await this.builder.buildOrder(tx, actor, f.orderId, f.versionId);
     return live !== undefined && live.orderVersion === f.orderVersion && live.money.finalCod === f.finalCod && itemHash(live) === f.itemHash;
   }
 

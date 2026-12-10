@@ -86,6 +86,8 @@ interface Statement {
   params?: unknown[];
 }
 interface Chain {
+  /** The chain's own order: since 0041 an order has at most one live carrier row, so the chains do not share one. */
+  order: string;
   batch: string;
   version: string;
   item: string;
@@ -231,7 +233,7 @@ const makeStale = (chain: 'pending' | 'approved' | 'retried') => (f: Fixtures) =
 // ---- carrier_batch_results_guard: INSERT, and the move into REQUESTING
 const submit = (codSent: number) => (f: Fixtures) => ({
   sql: "INSERT INTO public.carrier_batch_results (tenant_id, approval_item_id, decision_id, version_id, export_item_id, order_id, shipping_account_id, carrier_code, client_order_code, status, cod_sent, is_simulated) VALUES ($1, $2, $3, $4, $5, $6, $7, 'GHN', 'LSC-SHD-NEW', 'REQUESTING', $8, true)",
-  params: [f.world.b.id, f.approved.approvalItem, f.approved.decision, f.approved.version, f.approved.item, f.order, f.shippingAccount, codSent],
+  params: [f.world.b.id, f.approved.approvalItem, f.approved.decision, f.approved.version, f.approved.item, f.approved.order, f.shippingAccount, codSent],
 });
 const retry = (f: Fixtures) => ({ sql: "UPDATE public.carrier_batch_results SET status = 'REQUESTING', attempts = attempts + 1 WHERE id = $1", params: [f.retryResult] });
 const db4 = refused('23000', 'DB-4');
@@ -660,7 +662,10 @@ describe('temporary-table shadowing of database functions (migration 0040)', () 
   async function exportChain(world: World, approve: boolean): Promise<Chain> {
     const t = world.b.id;
     const [social] = world.bEntities.social_account;
-    const [order] = world.bEntities.order;
+    const [customer] = world.bEntities.customer;
+    // A new order per chain (11.B.1): tenant B's world order already has a SUCCEEDED carrier row, and migration 0041
+    // allows one live row per order, so a chain on that order would stop 0041's preflight (P1) or meet its index.
+    const order = await newId("INSERT INTO orders (tenant_id, customer_id, source, notes) VALUES ($1, $2, 'MANUAL', 'shadow chain order')", [t, customer]);
     const live = await newId("INSERT INTO livestreams (tenant_id, social_account_id, title) VALUES ($1, $2, 'shadow chain')", [t, social]);
     const run = await newId("INSERT INTO consolidation_runs (tenant_id, livestream_id, run_no, trigger, status, completed_at) VALUES ($1, $2, 1, 'MANUAL', 'COMPLETED', now())", [t, live]);
     const batch = await newId('INSERT INTO order_export_batches (tenant_id, livestream_id, run_id) VALUES ($1, $2, $3)', [t, live, run]);
@@ -675,7 +680,7 @@ describe('temporary-table shadowing of database functions (migration 0040)', () 
     );
     await admin.query("UPDATE order_export_versions SET status = 'PENDING_APPROVAL' WHERE id = $1", [version]);
     const request = await newId('INSERT INTO order_approval_requests (tenant_id, batch_id, version_id) VALUES ($1, $2, $3)', [t, batch, version]);
-    if (!approve) return { batch, version, item, request };
+    if (!approve) return { order, batch, version, item, request };
     const decision = await newId(
       "INSERT INTO approval_decisions (tenant_id, request_id, export_batch_id, export_version_id, version_no, decision, resulting_status, approved_by, actor_kind, sod_waived, content_hash_seen, financial_snapshot, idempotency_key) VALUES ($1, $2, $3, $4, 1, 'APPROVE_ALL', 'APPROVED', $5, 'shop_user', false, repeat('c', 64), '{}', 'shd-setup')",
       [t, request, batch, version, world.b.owner.id],
@@ -683,7 +688,7 @@ describe('temporary-table shadowing of database functions (migration 0040)', () 
     const approvalItem = await newId("INSERT INTO approval_items (tenant_id, decision_id, version_id, export_item_id, order_id, outcome) VALUES ($1, $2, $3, $4, $5, 'APPROVED')", [t, decision, version, item, order]);
     await admin.query("UPDATE order_approval_requests SET status = 'DECIDED', closed_at = now() WHERE id = $1", [request]);
     await admin.query("UPDATE order_export_versions SET status = 'APPROVED' WHERE id = $1", [version]);
-    return { batch, version, item, request, decision, approvalItem };
+    return { order, batch, version, item, request, decision, approvalItem };
   }
 
   async function buildFixtures(): Promise<Fixtures> {
@@ -720,7 +725,7 @@ describe('temporary-table shadowing of database functions (migration 0040)', () 
     const retried = await exportChain(world, true);
     const retryResult = await newId(
       "INSERT INTO carrier_batch_results (tenant_id, approval_item_id, decision_id, version_id, export_item_id, order_id, shipping_account_id, carrier_code, client_order_code, status, cod_sent, is_simulated) VALUES ($1, $2, $3, $4, $5, $6, $7, 'GHN', 'LSC-SHD-RETRY', 'FAILED_RETRYABLE', 0, true)",
-      [t, retried.approvalItem, retried.decision, retried.version, retried.item, order, shippingAccount],
+      [t, retried.approvalItem, retried.decision, retried.version, retried.item, retried.order, shippingAccount],
     );
     const identity = await newId("INSERT INTO customer_identities (tenant_id, customer_id, platform, platform_user_id, display_name) VALUES ($1, $2, 'MANUAL', 'shd-identity', 'Shadow')", [t, customer]);
     const riskEvent = (await one<{ id: string }>('SELECT id FROM customer_risk_events WHERE tenant_id = $1 AND reason IS NOT NULL LIMIT 1', [t])).id;

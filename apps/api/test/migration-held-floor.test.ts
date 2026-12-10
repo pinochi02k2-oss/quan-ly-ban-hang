@@ -29,7 +29,8 @@ const repository = () =>
   readdirSync(MIGRATIONS)
     .filter((f) => f.endsWith('.sql'))
     .map((name) => ({ name, bytes: readFileSync(join(MIGRATIONS, name)) }));
-const upTo39 = () => ({ applied: repository().map((f) => f.name).filter((n) => n !== HELD_0040), databaseHasObjects: true });
+/** A database at 0039: every file before 0040 (not "every file but 0040": 0041 and later come after it). */
+const upTo39 = () => ({ applied: repository().map((f) => f.name).filter((n) => n < HELD_0040), databaseHasObjects: true });
 const codes = (plan: ReturnType<typeof planMigrations>) => (plan.status === 'rejected' ? plan.problems.map((p) => p.code) : []);
 
 describe('the floor of the repository registry (held.ts replaced for this file)', () => {

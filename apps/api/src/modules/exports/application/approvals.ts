@@ -94,7 +94,7 @@ export class DecideApproval {
       if (batch.currentVersionId !== v.id || v.status !== 'PENDING_APPROVAL') throw conflict('VERSION_NOT_CURRENT', { status: v.status, currentVersionId: batch.currentVersionId });
       // V-5: the hash the approver saw, and a fresh recomputation from live data.
       if (input.contentHashSeen !== v.contentHash) throw conflict('STALE_VERSION', { reason: 'CONTENT_HASH_SEEN_MISMATCH' });
-      if ((await this.versions.liveHash(t, { tenantId: auth.tenantId, userId: auth.userId }, batch.livestreamId)) !== v.contentHash) throw conflict('STALE_VERSION', { reason: 'LIVE_DATA_CHANGED' });
+      if ((await this.versions.liveHash(t, { tenantId: auth.tenantId, userId: auth.userId }, batch.livestreamId, v.id)) !== v.contentHash) throw conflict('STALE_VERSION', { reason: 'LIVE_DATA_CHANGED' });
       // V-6 / V-7.
       const items: DecisionItem[] = (await this.repo.itemsOf(t, v.id)).map((i) => ({
         id: i.id,

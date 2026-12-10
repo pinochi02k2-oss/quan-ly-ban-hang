@@ -231,6 +231,19 @@ export class PgExportRepository extends ExportRepository {
     return (await queryOne(tx, z.object({ l: z.string().nullable() }), 'SELECT livestream_id AS l FROM orders WHERE id = $1', [orderId]))?.l ?? null;
   }
 
+  async orderCarrierLocked(tx: Tx, orderId: string, exceptVersionId: string | null): Promise<boolean> {
+    return (
+      (
+        await queryOne(
+          tx,
+          z.object({ locked: z.boolean() }),
+          `SELECT EXISTS (SELECT 1 FROM carrier_batch_results WHERE order_id = $1 AND status <> 'FAILED_FINAL' AND ($2::uuid IS NULL OR version_id <> $2)) AS locked`,
+          [orderId, exceptVersionId],
+        )
+      )?.locked ?? false
+    );
+  }
+
   async livestreamExists(tx: Tx, livestreamId: string): Promise<boolean> {
     return (await queryOne(tx, z.object({ ok: z.boolean() }), 'SELECT EXISTS (SELECT 1 FROM livestreams WHERE id = $1) AS ok', [livestreamId]))?.ok ?? false;
   }

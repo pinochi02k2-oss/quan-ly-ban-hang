@@ -18,7 +18,7 @@
    - **Built in 7.2:** the bundled dataset is `vnpd-v5.2.0` (public, MIT; see `packages/db/data/admin-units/README.md`), readiness NOT_VERIFIED.
    - **Reasons:** ADDRESS_MISSING, PROVINCE_UNKNOWN, WARD_UNKNOWN, WARD_NOT_IN_PROVINCE → INVALID; DATASET_UNAVAILABLE, LEGACY_DISTRICT_CODE, ADDRESS_LINE_TOO_SHORT, CARRIER_MAPPING_MISSING → NEEDS_REVIEW.
    - Consolidation validates every order.
-5. **Exception codes:** `ADDRESS_INVALID`, `ADDRESS_NEEDS_REVIEW`, `PHONE_INVALID`, `PAYMENT_REVIEW_REQUIRED`, `REFUND_PENDING`, `DEPOSIT_REQUIRED_MISSING`, `STOCK_CONFLICT`, `DUPLICATE_ORDER_SUSPECTED`, `ZERO_VALUE_ORDER`.
+5. **Exception codes:** `ALREADY_SUBMITTED` (the order has a live carrier submission through another export item: listed in File A, not approvable, excluded from File B; ADR-016 D2.3, 11.B.1), `ADDRESS_INVALID`, `ADDRESS_NEEDS_REVIEW`, `PHONE_INVALID`, `PAYMENT_REVIEW_REQUIRED`, `REFUND_PENDING`, `DEPOSIT_REQUIRED_MISSING`, `STOCK_CONFLICT`, `DUPLICATE_ORDER_SUSPECTED`, `ZERO_VALUE_ORDER`.
 
 ## 3. File A — Shop Order Summary (`.xlsx`)
 **Invariant X-1:** every order of the version appears **exactly once** in *All Orders*, whatever its payment status. The category sheets are filtered views. Their counts and totals reconcile to *Statistics*, and this is tested.
@@ -113,6 +113,7 @@ A version becomes **STALE** when any included order's data or financial summary 
   - **If nothing matches**, the import is still recorded and the version is unchanged.
   - **Records:** the file is kept (stored_files) with its SHA-256 and is refused if imported again (`FILE_ALREADY_IMPORTED`). `GET .../carrier-results/imports` lists the imports and their rows.
   - **Tracking:** a shipment from an import has no tracking feed here (no account).
+- **Since Phase 11 step 11.B.1 (ADR-016 D2.2, PC-2; ONE-12):** a row whose order already has a live carrier submission through another export item (an API dispatch or an import of another version, any status but FAILED_FINAL) is not recorded. It is listed for review with outcome ALREADY_SUBMITTED and the detail `ORDER_ALREADY_SUBMITTED: the order has a live <source> submission (<status>) through another export item`, and audited one by one as `shipping.import_row_refused`. If such a submission commits between that check and the insert, the unique index refuses the insert and the whole import rolls back with `409 ORDER_ALREADY_SUBMITTED`. Nothing of that import is recorded (so `FILE_ALREADY_IMPORTED` does not apply): the same file can be imported again, and that import lists the row for review and applies the others.
 
 ## 8. Tests
 - EXP-01: X-1 partition invariant.

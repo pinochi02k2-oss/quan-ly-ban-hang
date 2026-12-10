@@ -55,13 +55,14 @@ export class VersionService {
     return (await this.repo.itemsOf(tx, versionId)).map(({ rowEnc, ...i }) => ({ ...i, row: frozenRow.parse(JSON.parse(this.pii.open(tenantId, 'export.row', rowEnc))) }));
   }
 
-  async liveHash(tx: Tx, actor: Actor, livestreamId: string): Promise<string> {
-    return contentHash(await this.builder.build(tx, actor, livestreamId));
+  /** The content hash recomputed from live data for comparison with version `versionId` (its own submissions excluded). */
+  async liveHash(tx: Tx, actor: Actor, livestreamId: string, versionId: string): Promise<string> {
+    return contentHash(await this.builder.build(tx, actor, livestreamId, versionId));
   }
 
   /** Generates v(n+1) for a locked batch and makes it current; the previous current version is SUPERSEDED. */
   async generate(tx: Tx, actor: Actor, batch: BatchRow, reason: string): Promise<VersionRow> {
-    const items = await this.builder.build(tx, actor, batch.livestreamId);
+    const items = await this.builder.build(tx, actor, batch.livestreamId, null);
     const hash = contentHash(items);
     const calcVersion = items[0]?.money.calcVersion ?? 'FIN-1';
     const versionNo = await this.repo.nextVersionNo(tx, batch.id);
@@ -171,7 +172,7 @@ export class MarkStaleVersions {
         const batch = await this.repo.getBatch(t, c.batchId, true);
         const current = batch?.currentVersionId ? await this.repo.getVersion(t, batch.currentVersionId, true) : undefined;
         if (!batch || !current || !LIVE_STATUSES.includes(current.status)) continue;
-        if ((await this.versions.liveHash(t, actor, batch.livestreamId)) === current.contentHash) continue;
+        if ((await this.versions.liveHash(t, actor, batch.livestreamId, current.id)) === current.contentHash) continue;
         await this.repo.setStatus(t, current.id, 'STALE');
         await this.repo.addEvent(t, { tenantId: actor.tenantId, versionId: current.id, fromStatus: current.status, toStatus: 'STALE', reason: cause, actorUserId: actor.userId });
         await this.lifecycle.versionLeaving(t, actor, current, cause);
@@ -267,7 +268,7 @@ export class ReadExports {
       if (!v) throw notFound();
       const b = await this.repo.getBatch(t, v.batchId);
       if (!b) throw notFound();
-      const live = await this.versions.liveHash(t, { tenantId: auth.tenantId, userId: auth.userId }, b.livestreamId);
+      const live = await this.versions.liveHash(t, { tenantId: auth.tenantId, userId: auth.userId }, b.livestreamId, v.id);
       return { contentHash: v.contentHash, liveHash: live, fresh: live === v.contentHash };
     });
   }

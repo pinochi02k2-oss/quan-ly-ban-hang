@@ -99,15 +99,32 @@ export interface CarrierResultRow {
 }
 
 /** The submission record (INTEGRATION §3 step 2), written before the carrier call. */
+/**
+ * ADR-016 D2.2/D2.3: the order already has a live carrier submission (another row that is not FAILED_FINAL), so the
+ * database refused this one (index carrier_batch_results_one_live_per_order). The PostgreSQL transaction that tried
+ * the insert is aborted: whatever it wrote is gone (R-16).
+ */
+export class OrderAlreadySubmittedError extends Error {
+  constructor(readonly orderId: string) {
+    super('ORDER_ALREADY_SUBMITTED');
+    this.name = 'OrderAlreadySubmittedError';
+  }
+}
+
 export abstract class CarrierResultRepository {
   abstract forExportItem(tx: Tx, exportItemId: string, lock?: boolean): Promise<CarrierResultRow | undefined>;
+  /** The order's live submission (not FAILED_FINAL, either source) of another export item, if any (ADR-016 D2.1). */
+  abstract liveForOrder(tx: Tx, orderId: string, exceptExportItemId: string): Promise<CarrierResultRow | undefined>;
   abstract get(tx: Tx, id: string, lock?: boolean): Promise<CarrierResultRow | undefined>;
-  /** Status REQUESTING with a lease; the DB-4/DB-6 trigger checks the approval and the COD. */
+  /**
+   * Status REQUESTING with a lease; the DB-4/DB-6 trigger checks the approval and the COD. Throws
+   * OrderAlreadySubmittedError when the order already has a live row (the transaction is then aborted).
+   */
   abstract insertRequesting(
     tx: Tx,
     r: Pick<CarrierResultRow, 'approvalItemId' | 'decisionId' | 'versionId' | 'exportItemId' | 'orderId' | 'clientOrderCode' | 'codSent'> & { shippingAccountId: string; carrierCode: CarrierCode; tenantId: string; isSimulated: boolean; createdBy: string | null },
   ): Promise<string>;
-  /** EXCEL §7: a submission done through the carrier portal, recorded SUCCEEDED (the DB-4/DB-6 trigger checks it). */
+  /** EXCEL §7: a submission done through the carrier portal, recorded SUCCEEDED (the DB-4/DB-6 trigger checks it). Throws OrderAlreadySubmittedError as insertRequesting. */
   abstract insertImported(
     tx: Tx,
     r: Pick<CarrierResultRow, 'approvalItemId' | 'decisionId' | 'versionId' | 'exportItemId' | 'orderId' | 'carrierCode' | 'clientOrderCode' | 'codSent'> & { tenantId: string; waybill: string; codAccepted: string; exceptionCode: string | null; isSimulated: boolean; createdBy: string },

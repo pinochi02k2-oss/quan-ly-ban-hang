@@ -51,8 +51,8 @@ Earlier designs that wrote the three event names as audit actions are **supersed
 | `auth.step_up.quota_exceeded` | action (as proposed) | a step-up quota (attempts per challenge, failures per actor and tenant, or new challenges per binding) was exceeded. Only the first refusal in each rolling 15-minute window is audited; the window start is tracked by the column `quota_refusal_audited_at` (Round 26, option B) | same documents. Not emitted; not implemented |
 The three names match the audit rule of section 2 and equal no name in section 5.3 or section 7. They are **PROPOSED**: ADR-016 was Accepted on 2026-12-07 but nothing emits them yet, migration `0040` is held, and the keys of `data` are not written. Whether they are actions or domain events is open, as for the row above.
 
-### 5.3 Inventory of actions found in the code (90)
-Sources: the AST scan of `audit.record` (81 distinct literal names, including four conditionals of two literals) plus 9 names that reach `audit.record` through helper functions of the orders and payments modules (found by the regular-expression search). Producer = files under `apps/api/src` that contain the literal. Schema: none found beyond `data jsonb`.
+### 5.3 Inventory of actions found in the code (91)
+Sources: the AST scan of `audit.record` (82 distinct literal names, including four conditionals of two literals; `shipping.import_row_refused` added by 11.B.1 on 2026-12-10) plus 9 names that reach `audit.record` through helper functions of the orders and payments modules (found by the regular-expression search). Producer = files under `apps/api/src` that contain the literal. Schema: none found beyond `data jsonb`.
 | Action | Producer files | Schema | Status |
 |---|---|---|---|
 | `analytics.dashboard_read` | modules/analytics/application/dashboard.ts | none found | INVENTORY |
@@ -139,10 +139,11 @@ Sources: the AST scan of `audit.record` (81 distinct literal names, including fo
 | `shipping.cod_remittance_imported` | modules/shipping/application/remittance.ts | none found | INVENTORY |
 | `shipping.dispatch_completed` | modules/shipping/application/dispatch.ts | none found | INVENTORY |
 | `shipping.dispatch_started` | modules/shipping/application/dispatch.ts | none found | INVENTORY |
-| `shipping.results_imported` | modules/shipping/application/result-import.ts | none found | INVENTORY |
+| `shipping.import_row_refused` | modules/shipping/application/result-import.ts | none found; `data`: versionId, reason (`ORDER_ALREADY_SUBMITTED`), lineNo, approvalItemId, liveResultId, liveSource, liveStatus (ADR-016 PC-2, 11.B.1) | INVENTORY |
+| `shipping.results_imported` | modules/shipping/application/result-import.ts | none found; since 11.B.1 `data` also has `orderAlreadySubmitted` (count) | INVENTORY |
 | `shipping.retry_started` | modules/shipping/application/dispatch.ts | none found | INVENTORY |
 | `shipping.simulator_faults_queued` | modules/shipping/application/accounts.ts | none found | INVENTORY |
-| `shipping.submission_refused` | modules/shipping/application/submit-approved-item.ts | none found | INVENTORY |
+| `shipping.submission_refused` | modules/shipping/application/submit-approved-item.ts | none found; for `reason` = `ORDER_ALREADY_SUBMITTED` (11.B.1) `data` also has orderId and detectedBy (`PRECHECK` with liveResultId, liveStatus, liveSource; or `UNIQUE_INDEX`, written in a fresh transaction, R-16) | INVENTORY |
 | `shipping.submission_requested` | modules/shipping/application/submit-approved-item.ts | none found | INVENTORY |
 | `shipping.submission_result` | modules/shipping/application/submit-approved-item.ts | none found | INVENTORY |
 

@@ -44,6 +44,7 @@ export interface FrozenItem {
 }
 
 export type ExceptionCode =
+  | 'ALREADY_SUBMITTED'
   | 'ADDRESS_INVALID'
   | 'ADDRESS_NEEDS_REVIEW'
   | 'PAYMENT_REVIEW_REQUIRED'
@@ -53,8 +54,10 @@ export type ExceptionCode =
   | 'ZERO_VALUE_ORDER';
 
 /** EXCEL §2.5 exception codes, sorted, from facts already computed elsewhere. */
-export function exceptionCodes(p: { addressResult: FrozenItem['addressResult']; money: FrozenMoney; hasWaitlistedItems: boolean }): ExceptionCode[] {
+export function exceptionCodes(p: { addressResult: FrozenItem['addressResult']; money: FrozenMoney; hasWaitlistedItems: boolean; carrierLocked: boolean }): ExceptionCode[] {
   const out = new Set<ExceptionCode>();
+  // ADR-016 D2.3: the order already has a live carrier submission elsewhere: listed in File A, never approvable or in File B.
+  if (p.carrierLocked) out.add('ALREADY_SUBMITTED');
   if (p.addressResult === 'INVALID') out.add('ADDRESS_INVALID');
   if (p.addressResult === 'NEEDS_REVIEW') out.add('ADDRESS_NEEDS_REVIEW');
   if (p.money.paymentStatus === 'PAYMENT_REVIEW_REQUIRED') out.add('PAYMENT_REVIEW_REQUIRED');

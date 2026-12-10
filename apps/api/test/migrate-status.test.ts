@@ -60,6 +60,9 @@ const plannedBeforeHeld = async () => {
   return plan.apply;
 };
 const heldNames = EXTRA_HELD.map((h) => h.name);
+/** The held file and every file after it (0041 since 11.B.1): what a database stopped before the held one lacks. */
+const fromHeld = async () => (await files()).filter((f) => f >= heldNames[0]!);
+const beforeHeld = async () => (await files()).filter((f) => f < heldNames[0]!);
 
 /** Relations, functions and types of schema public, and the rows recorded as applied. */
 const footprint = (url: string) =>
@@ -91,15 +94,15 @@ describe('migration status (db:migrate:status)', () => {
     expect(await footprint(url)).toEqual(before);
   });
 
-  it('MIG-13 a database migrated up to the held file: only the held file is pending, and the target is the one connected to', async () => {
+  it('MIG-13 a database migrated up to the held file: only the held file and the files after it are pending, and the target is the one connected to', async () => {
     const { url, name } = await emptyDatabase('full');
     await migrateBeforeHeld(url);
     const server = await onDatabase(url, (c) => c.query<{ u: string; v: string }>("SELECT current_user AS u, current_setting('server_version') AS v"));
 
     const status = await migrationStatus(url, { extraHeld: EXTRA_HELD });
 
-    expect(status.applied).toEqual((await files()).filter((f) => !heldNames.includes(f)));
-    expect(status.pending).toEqual(heldNames);
+    expect(status.applied).toEqual(await beforeHeld());
+    expect(status.pending).toEqual(await fromHeld());
     expect(status.target).toMatchObject({
       host: new URL(url).hostname,
       port: Number(new URL(url).port || 5432),
@@ -128,20 +131,20 @@ describe('migration status (db:migrate:status)', () => {
     const status = await migrationStatus(url, { extraHeld: EXTRA_HELD });
 
     expect(status.held.pending).toEqual(heldNames);
-    expect(status.pending).toEqual([planned.at(-1)!.name, ...heldNames]);
+    expect(status.pending).toEqual([planned.at(-1)!.name, ...(await fromHeld())]);
     expect(status.applied).toEqual(behind.map((m) => m.name));
     expect(await footprint(url)).toEqual(before);
   }, 120_000);
 
-  it('MIG-14b without extraHeld nothing is held: a database at 0039 has only 0040 pending, and a run would apply it', async () => {
+  it('MIG-14b without extraHeld nothing is held: a database at 0039 has 0040 and the later files pending, and a run would apply them', async () => {
     const { url } = await emptyDatabase('released');
     await migrateBeforeHeld(url);
 
     const status = await migrationStatus(url);
 
     expect(status.held).toEqual({ pending: [], recorded: [] });
-    expect(status.pending).toEqual(heldNames);
-    expect(status.outcomes.default).toEqual({ result: 'would_apply', files: heldNames });
+    expect(status.pending).toEqual(await fromHeld());
+    expect(status.outcomes.default).toEqual({ result: 'would_apply', files: await fromHeld() });
   }, 120_000);
 
   it('MIG-15 a schema ahead of public and a search_path in the URL do not change what is read', async () => {
