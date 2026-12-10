@@ -5,6 +5,7 @@ import type { Tx } from '../../../shared/application/transaction';
 import { itemHash, type FrozenRow } from '../domain/snapshot';
 import { ApprovalRepository, type SubmissionFacts } from './approval-ports';
 import { ExportRepository } from './ports';
+import { R13Switch } from './r13-switch';
 import { SnapshotBuilder } from './snapshot-builder';
 
 const frozenRow: z.ZodType<FrozenRow> = z.object({
@@ -45,6 +46,7 @@ export class SubmissionGate {
     private readonly builder: SnapshotBuilder,
     private readonly pii: PiiCipher,
     private readonly exports: ExportRepository,
+    private readonly r13: R13Switch,
   ) {}
 
   /**
@@ -72,6 +74,27 @@ export class SubmissionGate {
     await this.exports.setStatus(tx, v.id, 'SUBMITTING');
     await this.exports.addEvent(tx, { tenantId: actor.tenantId, versionId: v.id, fromStatus: v.status, toStatus: 'SUBMITTING', reason: kind === 'INITIAL' ? 'dispatched to the carrier' : 'retry of failed items', actorUserId: actor.userId });
     return { ok: true, decisionId: d.id, isSimulated: v.isSimulated, approvedItemIds: await this.approvals.approvedItemIds(tx, d.id) };
+  }
+
+  /**
+   * R-13 (11.B.4): an API dispatch claims the version's API channel, once. A FILE_B version, or a version that already
+   * holds portal-imported rows, is refused (`VERSION_CHANNEL_FILE_B`): one version never mixes the channels. Does
+   * nothing while the R-13 switch is off (every version keeps a NULL channel, O-30). Call after `beginSubmission`, in
+   * the same transaction, so a refusal also rolls back the status change.
+   */
+  async claimApiChannel(tx: Tx, versionId: string): Promise<'VERSION_CHANNEL_FILE_B' | null> {
+    if (!this.r13.on) return null;
+    const v = await this.exports.getVersion(tx, versionId, true);
+    if (!v || v.submissionChannel === 'API') return null;
+    if (v.submissionChannel === 'FILE_B' || (await this.exports.versionHasResultsOfSource(tx, versionId, 'MANUAL_IMPORT'))) return 'VERSION_CHANNEL_FILE_B';
+    await this.exports.setSubmissionChannel(tx, versionId, 'API');
+    return null;
+  }
+
+  /** R-13 (11.B.4): a portal result import into an API version is refused (`VERSION_CHANNEL_API`). Nothing while R-13 is off. */
+  async importRefusedByChannel(tx: Tx, versionId: string, lock = false): Promise<'VERSION_CHANNEL_API' | null> {
+    if (!this.r13.on) return null;
+    return (await this.exports.getVersion(tx, versionId, lock))?.submissionChannel === 'API' ? 'VERSION_CHANNEL_API' : null;
   }
 
   /** The order's final COD computed now from live data (post-submission change detection, ORDER_APPROVAL §6). */

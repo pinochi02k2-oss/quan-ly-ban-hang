@@ -63,6 +63,9 @@ export class DispatchVersion {
       const accountId = kind === 'INITIAL' ? shippingAccountId : (previous[0]?.shippingAccountId ?? null);
       const begun = await this.gate.beginSubmission(t, actor, versionId, kind);
       if (!begun.ok) throw begun.refusal === 'NOT_FOUND' ? notFound() : conflict(begun.refusal);
+      // R-13 (11.B.4): the version's channel becomes API, or a File B version is refused. Nothing while R-13 is off.
+      const channel = await this.gate.claimApiChannel(t, versionId);
+      if (channel) throw conflict(channel);
       const account = accountId ? await this.accounts.get(t, accountId) : undefined;
       if (!account || account.status !== 'active') throw conflict('SHIPPING_ACCOUNT_UNAVAILABLE');
       if (!this.adapters.for(account)) throw conflict('CARRIER_ADAPTER_UNAVAILABLE');

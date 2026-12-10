@@ -19,6 +19,7 @@ const versionRow: z.ZodType<VersionRow> = z.object({
   isSimulated: z.boolean(),
   generatedBy: z.string().nullable(),
   generatedAt: z.date(),
+  submissionChannel: z.enum(['API', 'FILE_B']).nullable(),
 });
 const itemRow: z.ZodType<StoredItem> = z.object({
   id: z.string(),
@@ -44,7 +45,8 @@ const eventRow: z.ZodType<VersionEventRow> = z.object({ fromStatus: z.string().n
 
 const BATCH_SELECT = 'SELECT id, livestream_id AS "livestreamId", run_id AS "runId", current_version_id AS "currentVersionId", created_at AS "createdAt" FROM order_export_batches';
 const VERSION_COLUMNS = `v.id, v.batch_id AS "batchId", v.version_no AS "versionNo", v.status, v.content_hash AS "contentHash", v.calc_version AS "calcVersion",
-  v.order_count AS "orderCount", v.order_ids::text[] AS "orderIds", v.is_simulated AS "isSimulated", v.generated_by AS "generatedBy", v.generated_at AS "generatedAt"`;
+  v.order_count AS "orderCount", v.order_ids::text[] AS "orderIds", v.is_simulated AS "isSimulated", v.generated_by AS "generatedBy", v.generated_at AS "generatedAt",
+  v.submission_channel AS "submissionChannel"`;
 const ITEM_SELECT = `SELECT id, position, order_id AS "orderId", order_version AS "orderVersion", order_ref AS "orderRef", merchandise_total::text AS "merchandiseTotal",
   verified_deposits::text AS "verifiedDeposits", net_verified_paid::text AS "netVerifiedPaid", outstanding_merchandise::text AS "outstandingMerchandise",
   final_cod::text AS "finalCod", payment_status AS "paymentStatus", blocks_submission AS "blocksSubmission", calc_version AS "calcVersion",
@@ -134,7 +136,7 @@ export class PgExportRepository extends ExportRepository {
     return (await queryOne(tx, z.object({ n: z.number().int() }), 'SELECT coalesce(max(version_no), 0)::int + 1 AS n FROM order_export_versions WHERE batch_id = $1', [batchId]))?.n ?? 1;
   }
 
-  async insertVersion(tx: Tx, v: Omit<VersionRow, 'id' | 'generatedAt' | 'status'> & { tenantId: string }): Promise<string> {
+  async insertVersion(tx: Tx, v: Omit<VersionRow, 'id' | 'generatedAt' | 'status' | 'submissionChannel'> & { tenantId: string }): Promise<string> {
     const r = await queryOne(
       tx,
       idRow,
@@ -189,6 +191,14 @@ export class PgExportRepository extends ExportRepository {
 
   itemsOf(tx: Tx, versionId: string): Promise<StoredItem[]> {
     return queryMany(tx, itemRow, `${ITEM_SELECT} WHERE version_id = $1 ORDER BY position`, [versionId]);
+  }
+
+  async setSubmissionChannel(tx: Tx, versionId: string, channel: 'API' | 'FILE_B'): Promise<void> {
+    await execute(tx, 'UPDATE order_export_versions SET submission_channel = $2 WHERE id = $1 AND submission_channel IS NULL', [versionId, channel]);
+  }
+
+  async versionHasResultsOfSource(tx: Tx, versionId: string, source: 'API' | 'MANUAL_IMPORT'): Promise<boolean> {
+    return (await queryOne(tx, z.object({ ok: z.boolean() }), 'SELECT EXISTS (SELECT 1 FROM carrier_batch_results WHERE version_id = $1 AND source = $2) AS ok', [versionId, source]))?.ok ?? false;
   }
 
   async setStatus(tx: Tx, versionId: string, s: VersionStatus): Promise<void> {

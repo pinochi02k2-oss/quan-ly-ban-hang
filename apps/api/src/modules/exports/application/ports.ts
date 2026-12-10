@@ -44,6 +44,8 @@ export interface VersionRow {
   isSimulated: boolean;
   generatedBy: string | null;
   generatedAt: Date;
+  /** R-13 (11.B.4): NULL until the first API dispatch or the File B start sets it, once; NULL while R-13 is off. */
+  submissionChannel: 'API' | 'FILE_B' | null;
 }
 
 export interface StoredItem {
@@ -85,12 +87,15 @@ export abstract class ExportRepository {
   abstract batchInbox(tx: Tx, p: { statuses: VersionStatus[] | null; limit: number }): Promise<BatchSummary[]>;
   abstract setCurrentVersion(tx: Tx, batchId: string, versionId: string): Promise<void>;
   abstract nextVersionNo(tx: Tx, batchId: string): Promise<number>;
-  abstract insertVersion(tx: Tx, v: Omit<VersionRow, 'id' | 'generatedAt' | 'status'> & { tenantId: string }): Promise<string>;
+  abstract insertVersion(tx: Tx, v: Omit<VersionRow, 'id' | 'generatedAt' | 'status' | 'submissionChannel'> & { tenantId: string }): Promise<string>;
   abstract insertItems(tx: Tx, tenantId: string, versionId: string, items: Omit<StoredItem, 'id'>[]): Promise<void>;
   abstract getVersion(tx: Tx, id: string, lock?: boolean): Promise<VersionRow | undefined>;
   abstract versionsOf(tx: Tx, batchId: string): Promise<VersionRow[]>;
   abstract itemsOf(tx: Tx, versionId: string): Promise<StoredItem[]>;
   abstract setStatus(tx: Tx, versionId: string, status: VersionStatus): Promise<void>;
+  /** R-13: sets the channel once (NULL → value); the 0044 trigger refuses a change or a mixed version. */
+  abstract setSubmissionChannel(tx: Tx, versionId: string, channel: 'API' | 'FILE_B'): Promise<void>;
+  abstract versionHasResultsOfSource(tx: Tx, versionId: string, source: 'API' | 'MANUAL_IMPORT'): Promise<boolean>;
   abstract addEvent(tx: Tx, e: { tenantId: string; versionId: string; fromStatus: string | null; toStatus: string; reason: string; actorUserId: string | null }): Promise<void>;
   abstract eventsOf(tx: Tx, versionId: string): Promise<VersionEventRow[]>;
   /** Current versions in a live status, optionally only those of one livestream. */

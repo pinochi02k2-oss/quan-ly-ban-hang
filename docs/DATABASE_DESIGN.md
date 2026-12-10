@@ -136,7 +136,7 @@ Status: ✅ exists (Phase 0) · 🔁 rename (ADR-004) · 🆕 to create (phase n
 |---|---|---|---|
 | consolidation_runs | T | livestream_id, run_no UNIQUE per livestream, trigger LIVESTREAM_ENDED (once per livestream) / MANUAL, status, stats, started_by/at, completed_at | ✅ 0020 |
 | order_export_batches | T | livestream_id, run_id (one batch per consolidation run), current_version_id | ✅ 0022 |
-| order_export_versions | T (facts immutable by trigger; status along ORDER_APPROVAL §3.1 only) | batch_id, version_no, status, content_hash, calc_version, order_count, order_ids uuid[], is_simulated (SIM-02 guard), generated_by | ✅ 0022 |
+| order_export_versions | T (facts immutable by trigger; status along ORDER_APPROVAL §3.1 only) | batch_id, version_no, status, content_hash, calc_version, order_count, order_ids uuid[], is_simulated (SIM-02 guard), generated_by; submission_channel NULL / API / FILE_B (R-13): born NULL, set once, never changed, refused on a version holding rows of the other source; NULL for every version while R-13 is off (DB-13) | ✅ 0022, 0044 |
 | order_export_version_events | T **AO** | version_id, from/to status, reason, actor | ✅ 0022 |
 | order_export_items | T **AO** (no UPDATE/DELETE grant) | version_id, position, order_id, order_version, order_ref, frozen money (merchandise, deposits, net paid, outstanding, final_cod numeric(19,0)), payment_status, blocks_submission, calc_version, address_result, exception_codes, reason_codes, row_enc (EXCEL §3 row sealed: PII field `export.row`), item_hash; UNIQUE(tenant_id, id, order_id), the target of the carrier result's composite FK | ✅ 0022, 0041 |
 | export_files | T **AO** (no UPDATE/DELETE grant) | version_id, kind (SHOP_SUMMARY/CARRIER_IMPORT), carrier_code, template_id/version, storage_key, sha256, byte_size, row_count, excluded_count; one per (version, kind, carrier) | ✅ 0023 |
@@ -150,6 +150,7 @@ Status: ✅ exists (Phase 0) · 🔁 rename (ADR-004) · 🆕 to create (phase n
 | approval_decisions | T **AO** | see APPROVAL §5, plus resulting_status and reason; one per version; insert trigger requires the batch's current version in PENDING_APPROVAL with the same hash | ✅ 0024 |
 | approval_items | T **AO** | decision_id, version_id, export_item_id, order_id, outcome, reason; UNIQUE(decision_id, export_item_id); composite FKs keep the item inside the decision's version (V-7) | ✅ 0024 |
 | approval_invalidations | T **AO** | decision_id UNIQUE (whole decision), cause, created_at | ✅ 0024 |
+| (approval history) | — | since 0044 `approval_decisions`, `approval_items` and `approval_invalidations` refuse UPDATE, DELETE and TRUNCATE by trigger, for the owner too (O-44, O-45: the File B start reads the whole decision history of a batch) | ✅ 0044 |
 | shipping_accounts | T | carrier_code GHN/GHTK, display_name UNIQUE per carrier, is_simulated (guarded), status, pickup_enc (PII `shipping.pickup`), pickup province/ward, default_service; real-carrier credentials go to the vault (owner `shipping_account`) in 8.7 | ✅ 0026 |
 | carrier_sim_orders / carrier_sim_faults | T (simulated only) | the simulator's accepted orders (UNIQUE client code per account, waybill) and scripted faults (consumed once) | ✅ 0026 |
 | carrier_batch_jobs | T | decision_id NOT NULL, carrier_code, status | 🆕 P8 |
@@ -191,6 +192,7 @@ Status: ✅ exists (Phase 0) · 🔁 rename (ADR-004) · 🆕 to create (phase n
 | DB-8 | No simulated rows in production | trigger reading `app.environment` |
 | DB-9 | Refunds never exceed the counted original | trigger |
 | DB-10 | Operator assignment valid only within an active authorization | trigger + guard re-check |
+| DB-13 | One submission channel per export version, set once and never changed; a version's carrier rows match its channel (API rows in an API version, MANUAL_IMPORT rows in a FILE_B version, either in a NULL-channel version) (ADR-016 §3.4, R-13) | triggers on `order_export_versions` and `carrier_batch_results` (0044) |
 | DB-12 | A member holds at most one dedicated carrier role; the four dedicated permissions exist only in their own dedicated role, which holds nothing else and cannot be renamed or deleted; a dedicated role is granted only by a shop owner, never to oneself, only to an eligible member (ADR-016 A-1 to A-4, O-20) | partial unique index + triggers on `tenant_member_roles`, `role_permissions`, `roles` (0042) |
 | DB-11 | At most one live carrier submission per order (a row is live unless FAILED_FINAL), across export items, versions, batches and both sources (ADR-016 D2.2) | partial unique index + composite FK on `carrier_batch_results` (0041); preflight R-14 inside the migration and as the read-only `npm run db:preflight-0041` |
 
