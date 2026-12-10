@@ -1,6 +1,6 @@
 # Project Status
 
-_Last updated: 2026-12-10 (Phase A2 result and its acceptance under the AI agent policy decision, and Founder actions; the rest is as of 2026-12-07; the test results section is unchanged)_
+_Last updated: 2026-12-10 (Phase A2 result and its acceptance under the AI agent policy decision; the `0040` decision; Founder actions; the rest is as of 2026-12-07; the test results section is unchanged)_
 
 ## Current gate
 **Directive Phase 6 — Core commerce: accepted by the founder on 2026-11-27** ([PHASE_6_REPORT.md](docs/phase-6/PHASE_6_REPORT.md)), with the reported deviations and ORD-02 moved to the Phase 7 gate. Branch `phase-6/core-commerce` (from `phase-5/foundation`); both are in `main` since the merge of PR #2 (2026-12-04).
@@ -152,7 +152,7 @@ The founder chose option A.
    - the AI provider;
    - the messaging channel.
 5. Temporary-object shadowing:
-   - decide on applying `0040` to the dev database (not approved); the independent human review is still pending, and seeking a reviewer is deferred (founder decision, 2026-12-01);
+   - `0040`: **decided 2026-12-10** ("Theo đề xuất", recorded in ADR-018): release it from the held list for disposable and development databases (code task to be approved and planned); applying it to the dev database stays **not approved** and deferred; the independent human review is still pending (seeking a reviewer deferred, 2026-12-01) and is **required before any database with real data or production**;
    - decide on `REVOKE TEMPORARY` (or `DISCARD TEMP` on release), the `platform_*` functions, a catalog guard, PostgreSQL 19, and which phase this work belongs to.
 6. Migration runner fixes (`366ef1f`): ADR-017 accepted on 2026-12-04 (mechanism superseded by ADR-018).
 7. AI agent policy (ADR-021, Blueprint):

@@ -43,6 +43,8 @@ Committed (CI #119 green at `197f266`):
 - ADR-017 remains **Proposed**; this decision does not accept it
 - This decision authorizes no database operation, migration execution, deployment or production use
 
+**Founder decision, 2026-12-10 ("Theo đề xuất"; recorded in ADR-018 under its Status line): `0040` to be released for disposable and development databases.** Q1 (a): AI review plus automated evidence suffice there; independent human review stays **required before any database with real data or production** (still deferred, not waived). Q2 (i): remove `0040` from `HELD_MIGRATIONS` so tests and CI run at schema 0040 and runtime shadowing tests can return; any persistent database still needs separate G-SCHEMA/G-DATA approval with a backup. Q3 (a): `lsc_dev` stays at 0039 for now. H1 stays HIGH / Open. **Not yet implemented:** the code change is a separate task that needs its own approval, and running CI or tests at schema 0040 also needs a new G-SCHEMA decision (the standing XR-1 grant covers the migrations before `0040` only); until it is merged, `0040` stays held and the statements in this file about the hold remain true.
+
 **In `366ef1f`:** migration runner fixes
 - F1: the runner sets `search_path = public, pg_temp`; a schema ahead of `public` made it start over from `0001`
 - F2: `db:migrate` no longer rewrites the `lsc_app` password; use `db:reset-app-password` (since `2b1fc0e` that command changes only the password of a compliant role, and `db:migrate` creates no role either: see ADR-018 Phase 1 below). Operational change: ADR-017 (Proposed), awaiting founder acceptance
@@ -171,8 +173,8 @@ Merged into `main` through PR #7 (`phase-11/counsel-round2`, 10 commits, +2117 l
 
 ## Next (each needs founder approval)
 1. ADR-017: accepted on 2026-12-04 (done)
-2. Independent human review of `0040`: still pending; seeking a reviewer is deferred (founder decision, 2026-12-01). Not a blocker for other work
-3. Apply migration `0040` to the dev database: **not approved** (pending separate Founder approval). `lsc_dev` is PostgreSQL 19; check the runner's target, `search_path` and schemas first, and take a backup
+2. Independent human review of `0040`: still pending; seeking a reviewer is deferred (founder decision, 2026-12-01); **required before any database with real data or production** (founder decision, 2026-12-10). Not a blocker for disposable or development use
+3. Release `0040` from the held list (founder decision, 2026-12-10): next is a code task (`held.ts`, CIH-06/07 and related tests, runtime shadowing tests), plan first. Applying `0040` to `lsc_dev`: **not approved**, deferred (Q3 a); `lsc_dev` is PostgreSQL 19; check the runner's target, `search_path`, schemas and role policy first, and take a backup
 4. Decide remaining hardening: `REVOKE TEMPORARY`, app queries on pooled connections (H1), `platform_*` functions, a catalog guard for `search_path`, empty `deployment_environment`, default function privileges
 5. Phase 11 (ADR-016 Accepted 2026-12-07, PR #43): design documents merged; the enrolment per-user limit is built (PR #44); the three roles, step-up tables and O-21 shared lock need migrations after `0040` and a phase plan (see "Phase 11 design documents"); nothing else of Phase 11 is implemented; the open decisions listed there need the founder
 6. Phase 10 Part B: hosting, pen test, staging, counsel
