@@ -3,7 +3,7 @@ import { defineConfig } from 'vitest/config';
 
 /**
  * The API tests on the Docker provider (ADR-018 D5.3, S7b), on any machine with the pinned image and a Docker
- * engine. Same tests and same barrier as vitest.config.ts; only the global setup differs (global-setup-docker.ts),
+ * engine. Same tests as vitest.config.ts; only the global setup differs (global-setup-docker.ts),
  * so the server is the container of docker-provider.ts and not the Windows server.
  *
  *   vitest run --config vitest.docker.config.ts               every test of `npm test`
@@ -19,8 +19,7 @@ export default defineConfig(({ mode }) => {
     plugins: [swc.vite({ module: { type: 'es6' } })],
     test: {
       globalSetup: ['./test/support/global-setup-docker.ts'],
-      // The execution barrier of the held migration, in every worker (ADR-018 D1.5, D8.2).
-      setupFiles: ['./test/support/held-barrier-setup.ts'],
+      // No execution barrier since 0040 was released for disposable databases (founder decision of 2026-12-10, ADR-018).
       include: restoreDrill ? ['test/load/backup.load.ts'] : ['test/**/*.test.ts'],
       testTimeout: restoreDrill ? 600_000 : 30_000,
       hookTimeout: 120_000,

@@ -6,8 +6,8 @@ export default defineConfig({
   plugins: [swc.vite({ module: { type: 'es6' } })],
   test: {
     globalSetup: ['./test/support/global-setup.ts'],
-    // The execution barrier of the held migration, in every worker (ADR-018 D1.5, D8.2).
-    setupFiles: ['./test/support/held-barrier-setup.ts'],
+    // No execution barrier since 0040 was released for disposable databases (founder decision of 2026-12-10, ADR-018);
+    // test/support/held-barrier-setup.ts is kept for the manual harness suite only.
     include: ['test/**/*.test.ts'],
     testTimeout: 30_000,
     hookTimeout: 120_000,

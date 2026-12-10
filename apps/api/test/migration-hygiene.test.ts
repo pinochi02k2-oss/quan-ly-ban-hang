@@ -9,8 +9,8 @@
  * reason. No database.
  *
  * What it does NOT show: that a file which does call the planner never runs other SQL by another path, or that no
- * helper elsewhere reaches a migration file. The execution barrier (`support/held-barrier.ts`) is what stops the held
- * SQL at run time, in the tests that run against a server.
+ * helper elsewhere reaches a migration file. The execution barrier (`support/held-barrier.ts`) stopped held SQL at run
+ * time while 0040 was held; since 2026-12-10 nothing is held and the barrier is installed only by the manual harness suite.
  */
 import { readdirSync, readFileSync } from 'node:fs';
 import path from 'node:path';

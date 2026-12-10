@@ -17,6 +17,7 @@ export default defineConfig({
       'test/leftovers.test.ts',
       'test/migrate-cli-args.test.ts',
       'test/migration-held.test.ts',
+      'test/migration-held-floor.test.ts',
       'test/migration-hygiene.test.ts',
       'test/migration-plan.test.ts',
       'test/temp-shadowing.test.ts',

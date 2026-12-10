@@ -34,7 +34,7 @@ async function emptyDatabase(label: string): Promise<string> {
   return url.toString();
 }
 
-/** The migrations a run applies: every file before the held one (ADR-018 D1; a held migration is never applied). */
+/** The migrations a run applies: every file not held (ADR-018 D1; since 2026-12-10 nothing is held, so all of them). */
 const files = async () =>
   (await readdir(MIGRATIONS))
     .filter((f) => f.endsWith('.sql') && !HELD_MIGRATIONS.some((held) => held.name === f))

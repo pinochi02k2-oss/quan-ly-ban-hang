@@ -1,5 +1,5 @@
 import pg from 'pg';
-import { HELD_MIGRATIONS } from './held.ts';
+import { HELD_MIGRATIONS, type HeldMigration } from './held.ts';
 import { MigrationRefused, type Problem, type RefusalCode } from './migrate-guard.ts';
 import {
   inspectTarget,
@@ -95,13 +95,18 @@ function outcomeOf(plan: MigrationPlan): Outcome {
   return plan.status === 'stopped_before_held' ? { result: 'would_stop_before_held', files, held: plan.held } : { result: 'would_apply', files };
 }
 
+export interface MigrationStatusOptions {
+  /** Holds added to the repository's own, as for migrate() (MigrateOptions.extraHeld): can only add. Used by tests. */
+  extraHeld?: readonly HeldMigration[];
+}
+
 /**
  * Where a migration run would go and what it would do, for each option. Changes nothing: one read-only
  * transaction, which the server itself holds to that, no schema_migrations created, no role touched, no lock taken
  * (it reads who holds one). A database that a run would refuse is reported as such, not thrown. Not a check that
  * applied files are unchanged. The prediction is as of the moment it reads.
  */
-export async function migrationStatus(adminUrl: string): Promise<MigrationStatus> {
+export async function migrationStatus(adminUrl: string, opts: MigrationStatusOptions = {}): Promise<MigrationStatus> {
   const client = new pg.Client({ connectionString: adminUrl });
   await client.connect();
   try {
@@ -169,7 +174,8 @@ export async function migrationStatus(adminUrl: string): Promise<MigrationStatus
     const fingerprint: Fingerprint | undefined = inspection?.fingerprint ?? (await attempt(client, () => readFingerprint(client)));
 
     const names = files.map((f) => f.name).sort();
-    const heldNames = HELD_MIGRATIONS.map((h) => h.name);
+    // The same rule as the planner (plan.ts planRepositoryMigrations): anything but an array adds nothing.
+    const heldNames = [...HELD_MIGRATIONS, ...(Array.isArray(opts.extraHeld) ? opts.extraHeld : [])].map((h) => h.name);
     return {
       target: {
         host: client.host,
@@ -195,8 +201,8 @@ export async function migrationStatus(adminUrl: string): Promise<MigrationStatus
         lockHeldByAnotherSession: lockHeld ?? null,
       },
       outcomes: {
-        default: refusal ? refusedOutcome(refusal) : outcomeOf(planFor(inspection!, undefined)),
-        stopBeforeHeld: refusal ? refusedOutcome(refusal) : outcomeOf(planFor(inspection!, true)),
+        default: refusal ? refusedOutcome(refusal) : outcomeOf(planFor(inspection!, undefined, opts.extraHeld)),
+        stopBeforeHeld: refusal ? refusedOutcome(refusal) : outcomeOf(planFor(inspection!, true, opts.extraHeld)),
       },
     };
   } finally {
