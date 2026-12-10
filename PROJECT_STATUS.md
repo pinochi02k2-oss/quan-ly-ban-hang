@@ -1,6 +1,6 @@
 # Project Status
 
-_Last updated: 2026-12-10 (Phase A2 result under the AI agent policy decision, and Founder actions; the rest is as of 2026-12-07; the test results section is unchanged)_
+_Last updated: 2026-12-10 (Phase A2 result and its acceptance under the AI agent policy decision, and Founder actions; the rest is as of 2026-12-07; the test results section is unchanged)_
 
 ## Current gate
 **Directive Phase 6 — Core commerce: accepted by the founder on 2026-11-27** ([PHASE_6_REPORT.md](docs/phase-6/PHASE_6_REPORT.md)), with the reported deviations and ORD-02 moved to the Phase 7 gate. Branch `phase-6/core-commerce` (from `phase-5/foundation`); both are in `main` since the merge of PR #2 (2026-12-04).
@@ -102,10 +102,11 @@ The founder chose option A.
 - The 2026-12-06 docs-only delegation is **not recognized** (OP-1); any future delegation must be newly recorded in the repository with scope, duration and actions.
 - OP-2 (enforcement) and OP-3 (branch protection) were approved as policy only, **not implemented, activated or verified**, at acceptance. *(Updated 2026-12-10: implemented and verified in Phase A2, see below.)* Auto-merge is **not active**.
 - Founder questions FQ-1 to FQ-7 and cross-review points XR-1 to XR-3 were decided by the founder on 2026-12-07 (ADR-021 §5), including standing CI authorizations for the unchanged `ci.yml` (XR-1, FQ-7).
-- Phase A2 is **not started**. ADR-021 is listed in the ADR index (founder decision, 2026-12-07). *(Superseded: Phase A2 was carried out 2026-12-07 to 2026-12-10 and awaits the founder's acceptance, see below.)*
+- Phase A2 is **not started**. ADR-021 is listed in the ADR index (founder decision, 2026-12-07). *(Superseded: Phase A2 was carried out 2026-12-07 to 2026-12-10 and accepted by the founder on 2026-12-10, see below.)*
 - This decision authorizes no commit, push, merge, CI run, Docker, database or migration operation.
 
-### Phase A2: enforcement of ADR-021 (2026-12-07 to 2026-12-10; awaiting the founder's acceptance)
+### Phase A2: enforcement of ADR-021 (2026-12-07 to 2026-12-10; accepted by the founder on 2026-12-10)
+- **Accepted by the founder on 2026-12-10** ("Nghiệm thu A2"), after PR #62 was merged (merge commit `7a90d25`). Acceptance grants no permission: no D:merge, auto-merge stays off.
 - Task Records in `docs/tasks/` (A2.1, A2.2, A2.3, A2.2b, A2.3b, fail-closed, A2.4, A2.2d, A2.5); PRs #53 to #61 merged by the founder; the A2.5 record is in its own PR.
 - **OP-2 implemented and verified, with known limits:** permission rules (67 deny, 12 ask) and a PreToolUse hook with `"onFailure": "block"` in `.claude/`, plus an identical copy of the hook in the founder's user settings (A2.2d, so that a checkout of an older commit does not weaken the guard); negative controls, fail-closed test and audit log checked. Limits are listed in the Blueprint §C.3 (commands built at run time; deny rules alone not tested for shell tools; fail-closed tested for one tool and one failure mode; the user-level copy must be updated by the founder after each hook change).
 - **OP-3 implemented and verified:** GitHub ruleset `protect-main` on `main` (no deletion or force push, pull request required, merge commits only, required checks `verify`, `e2e`, `load`, `mutation` on an up-to-date branch, empty bypass list), applied by the founder.
@@ -157,6 +158,6 @@ The founder chose option A.
 7. AI agent policy (ADR-021, Blueprint):
    - the Task Record path (OP-4): decided 2026-12-07, `docs/tasks/YYYY-MM-DD-<task-id>.md`;
    - the Blueprint rename: done 2026-12-07 (`docs/AI_AGENT_BLUEPRINT.md`);
-   - Phase A2 (implementing OP-2 enforcement and OP-3 branch protection): carried out by 2026-12-10, **accept or reject Phase A2**; after each merged change to the guard hook, copy it to `~/.claude/hooks/lsc-pre-tool-guard.mjs` and compare hashes;
+   - Phase A2 (implementing OP-2 enforcement and OP-3 branch protection): done and accepted by the founder on 2026-12-10; after each merged change to the guard hook, copy it to `~/.claude/hooks/lsc-pre-tool-guard.mjs` and compare hashes;
    - the OP-8 correction of SECURITY_AND_PRIVACY §3.1: done (PR #50).
 8. Phase 11: approve a phase plan and decide the open points listed in `HANDOFF.md`.
