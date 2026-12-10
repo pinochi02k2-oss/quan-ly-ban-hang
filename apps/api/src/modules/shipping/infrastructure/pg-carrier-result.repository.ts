@@ -37,7 +37,7 @@ const row: z.ZodType<CarrierResultRow> = z.object({
   source: z.enum(['API', 'MANUAL_IMPORT']),
   isSimulated: z.boolean(),
   clientOrderCode: z.string(),
-  status: z.enum(['REQUESTING', 'SUCCEEDED', 'FAILED_RETRYABLE', 'FAILED_FINAL', 'UNKNOWN_NEEDS_RECONCILIATION', 'MANUAL_RECONCILIATION']),
+  status: z.enum(['REQUESTING', 'SUCCEEDED', 'FAILED_RETRYABLE', 'FAILED_FINAL', 'UNKNOWN_NEEDS_RECONCILIATION', 'MANUAL_RECONCILIATION', 'MANUAL_SUBMITTING']),
   codSent: z.string(),
   codAccepted: z.string().nullable(),
   waybill: z.string().nullable(),

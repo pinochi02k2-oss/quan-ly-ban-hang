@@ -71,7 +71,8 @@ export abstract class CarrierAdapter {
   abstract requestFollowUp(ctx: CarrierContext, p: { waybill: string; message: string }): Promise<{ kind: 'SENT' } | { kind: 'UNAVAILABLE' }>;
 }
 
-export type ResultStatus = 'REQUESTING' | 'SUCCEEDED' | 'FAILED_RETRYABLE' | 'FAILED_FINAL' | 'UNKNOWN_NEEDS_RECONCILIATION' | 'MANUAL_RECONCILIATION';
+/** MANUAL_SUBMITTING (11.B.6a): a File B placeholder, live, left only for SUCCEEDED (by the import or a resolution). */
+export type ResultStatus = 'REQUESTING' | 'SUCCEEDED' | 'FAILED_RETRYABLE' | 'FAILED_FINAL' | 'UNKNOWN_NEEDS_RECONCILIATION' | 'MANUAL_RECONCILIATION' | 'MANUAL_SUBMITTING';
 
 export interface CarrierResultRow {
   id: string;
