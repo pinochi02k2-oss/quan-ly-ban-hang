@@ -52,6 +52,9 @@ export class ImportCarrierResults {
       if (!state.isCurrent) throw conflict('VERSION_NOT_CURRENT');
       if (!state.effective || !state.decisionId) throw conflict('NOT_APPROVED');
       if (!IMPORTABLE.has(state.status)) throw conflict('VERSION_NOT_IMPORTABLE', { status: state.status });
+      // R-13 (11.B.4): no portal results into an API version. Nothing while R-13 is off.
+      const channel = await this.gate.importRefusedByChannel(t, versionId);
+      if (channel) throw conflict(channel);
 
       const targets = await this.gate.importTargets(t, versionId, state.decisionId);
       const done = new Set((await this.results.listForVersion(t, versionId)).map((r) => r.exportItemId));
@@ -96,6 +99,9 @@ export class ImportCarrierResults {
       if (matches.length > 0) {
         const begun = await this.gate.beginSubmission(t, { tenantId: auth.tenantId, userId: auth.userId }, versionId, state.status === 'PARTIALLY_SUBMITTED' ? 'RETRY_FAILED' : 'INITIAL');
         if (!begun.ok) throw conflict(begun.refusal);
+        // Again under the version lock taken by beginSubmission: a dispatch may have claimed API since the first check.
+        const claimed = await this.gate.importRefusedByChannel(t, versionId, true);
+        if (claimed) throw conflict(claimed);
         for (const m of matches) {
           const codAccepted = m.row.codReported ?? m.target.finalCod;
           const resultId = await this.results.insertImported(t, {

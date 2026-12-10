@@ -127,6 +127,8 @@ Code catalog (excerpt):
 | GET | /export-batches/:id/approval-history | batches.read |
 | POST | /carrier-results:import (manual tracking import) | shipments.dispatch, IK |
 
+Since 11.B.4 (R-13 switch, off today): when R-13 is on, `POST /export-versions/:id/dispatch` and `.../dispatch/retry-failed` answer `409 VERSION_CHANNEL_FILE_B` for a FILE_B version or one holding portal-imported rows, and `POST /export-versions/:id/carrier-results/import` answers `409 VERSION_CHANNEL_API` for an API version. While it is off nothing changes.
+
 ### Shipping & tracking [P8]
 | Method | Path | P |
 |---|---|---|

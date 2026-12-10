@@ -7,6 +7,7 @@ import { ExcelWriter } from './application/excel-writer';
 import { ApprovalLifecycle } from './application/approval-lifecycle';
 import { ApprovalRepository } from './application/approval-ports';
 import { DecideApproval, OpenApprovalRequest, ReadApproval } from './application/approvals';
+import { R13Switch } from './application/r13-switch';
 import { SubmissionGate } from './application/submission-gate';
 import { DownloadExportFile, GenerateExportFiles, ListExportFiles } from './application/files';
 import { ExportRepository, FileStore } from './application/ports';
@@ -31,6 +32,7 @@ import { ExportsController } from './interface/http/exports.controller';
     OpenApprovalRequest,
     DecideApproval,
     ReadApproval,
+    R13Switch,
     SubmissionGate,
     SnapshotBuilder,
     VersionService,
@@ -42,6 +44,6 @@ import { ExportsController } from './interface/http/exports.controller';
     ListExportFiles,
     DownloadExportFile,
   ],
-  exports: [ExcelWriter, CreateBatchForRun, MarkStaleVersions, GenerateExportFiles, OpenApprovalRequest, SubmissionGate, FileStore],
+  exports: [ExcelWriter, CreateBatchForRun, MarkStaleVersions, GenerateExportFiles, OpenApprovalRequest, SubmissionGate, FileStore, R13Switch],
 })
 export class ExportsModule {}
