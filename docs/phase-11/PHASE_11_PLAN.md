@@ -1,6 +1,13 @@
 # Phase 11 — Post-E2E Hardening (plan)
 
-**Status:** planned. The scope was chosen by the founder on 2026-11-28. No code, migration, schema or data change has been made. Implementation starts only after the founder approves this plan and [ADR-016](../ARCHITECTURE_DECISION_RECORDS/ADR-016-order-confirmation-post-submission-lock.md).
+**Status:** planned. The scope was chosen by the founder on 2026-11-28. No code, migration, schema or data change has been made. Implementation starts only after the founder approves this plan and [ADR-016](../ARCHITECTURE_DECISION_RECORDS/ADR-016-order-confirmation-post-submission-lock.md). *(Historical text, see the update below: ADR-016 was accepted on 2026-12-07 and 11.A on 2026-12-10; PR #44 built the enrolment per-user limit; implementation of 11.B needs the approved detailed plan of 11.B.1.)*
+
+**Update of 2026-12-10 (founder decisions P1 to P4, "Duyệt P1–P4"; recorded by the agent):** ADR-016 was accepted on 2026-12-07. Migration `0040` was released from the held list for disposable databases (ADR-018, PR #65); applying it to `lsc_dev` or any persistent database is not approved. Applying the migrations after it is governed by P3 below.
+- **P1:** 11.A (ADR-016, TEST_STRATEGY §2.6, this plan) is **accepted** as the basis to start Phase 11. 11.I stays a design to be done last, on the founder's counsel decisions of 2026-12-04 (`COUNSEL_DECISIONS_T10_O26_ROUND2.md`). This grants no permission.
+- **P2:** the first implementation step is **11.B.1** (the first step inside 11.B, defined here), **the per-order unique index** (ADR-016 D2.2 and D2.3): migration `0041` (preflight, `UNIQUE (tenant_id, id, order_id)` on `order_export_items`, the composite foreign key on `carrier_batch_results`, the partial unique index), `ALREADY_SUBMITTED`, and its tests. The order inside 11.B stays as decided in O-30 (the index, O-20, O-22, then R-13). A detailed plan for 11.B.1 is approved before any code.
+- **P3:** a standing G-SCHEMA authorization for every new Phase 11 migration (`0041` onward) on **disposable databases only** (the jobs of `ci.yml` and local test runs, PostgreSQL 16.16); never a persistent database such as `lsc_dev`. Recording it in ADR-021 is the founder's edit; until then each run is checked against the existing ADR-021 text and the guard.
+- **P4:** the restore-drill measurement (ONE-06, BKP-01) needs Docker on the development machine (G-DOCKER for each run); it is deferred and recorded as not run until the founder authorizes it.
+- Phase 11 implementation beyond PR #44 has not started at this update.
 
 ## Why
 The `demo-b` E2E run (simulated carrier, 3 orders submitted) and the read-only audit that followed found:
@@ -59,7 +66,7 @@ Founder decisions of 2026-11-29 and where they land:
   - 11.B: the operator and authorization block in the old import, with the lock shared with grant and revoke, and a mandatory reason on grant and revoke (O-36, O-42). The mechanism is unproven until OPR-15 passes.
   - 11.B, with R-13: the File B start refuses the version's creator (when `generated_by` is set) and everyone who ever approved or rejected any version of the batch (O-41, O-43, O-44, O-45); decision history protected by trigger.
 - PC-3 lifts only for shops without an effective authorization, once the block is deployed and OPR-04 … OPR-18 and TRN-05 pass.
-- Proposed: the O-36 block is the first, smallest change of 11.B, because it ends that pause. The founder confirms the order; nothing is implemented before ADR-016 is accepted, unless the founder authorises this fix separately.
+- *(Superseded 2026-12-10 by P2 for the first step: 11.B.1 is the per-order unique index.)* Proposed: the O-36 block is the first, smallest change of 11.B, because it ends that pause. The founder confirms the order; nothing is implemented before ADR-016 is accepted, unless the founder authorises this fix separately.
 Each mechanism is implemented only after its O-point is proven or decided.
 
 11.G and 11.H get their own ADR or ADR section when they are designed in detail. They are listed here so the phase covers the whole audit.
@@ -107,7 +114,7 @@ Decisions NR-1 … NR-6 and MT-1 (2026-11-29) and where they land:
 
 ## Order of work
 Each step is one change, checked in CI before the next starts:
-1. Acceptance of 11.A, that is of its documentation and design (ADR-016, the test catalog §2.6, this plan). Not yet given; it would not by itself approve or start Phase 11. All founder decisions are in ADR-016 §2 and §3 (history in its appendix). X-1 … X-9, Y-1 … Y-4 and Z-1 … Z-6, W-1 … W-4, V-1, T-1, T-9, T-11 and U-1 … U-5 and N-1 … N-3 (with conditions or in part), NR-1 … NR-6, MT-1, OD-1 … OD-8 and the immediate-retry count (RT-1) are decided; the lock modes of OD-6 stay open for design. Acceptance still needs: counsel input for O-26 and T-10. The designs for O-06, O-07, the lock order (NR-6) and the lookup schedule are accepted as unproven and are confirmed only by their tests during Phase 11; no lock order is treated as decided before then (NR-6).
+1. Acceptance of 11.A, that is of its documentation and design (ADR-016, the test catalog §2.6, this plan). **Given on 2026-12-10 (P1, see the update under the Status line).** The text that follows is as written before it: Not yet given; it would not by itself approve or start Phase 11. All founder decisions are in ADR-016 §2 and §3 (history in its appendix). X-1 … X-9, Y-1 … Y-4 and Z-1 … Z-6, W-1 … W-4, V-1, T-1, T-9, T-11 and U-1 … U-5 and N-1 … N-3 (with conditions or in part), NR-1 … NR-6, MT-1, OD-1 … OD-8 and the immediate-retry count (RT-1) are decided; the lock modes of OD-6 stay open for design. Acceptance still needs: counsel input for O-26 and T-10. The designs for O-06, O-07, the lock order (NR-6) and the lookup schedule are accepted as unproven and are confirmed only by their tests during Phase 11; no lock order is treated as decided before then (NR-6).
 2. 11.B.
 3. 11.C.
 4. 11.G.
@@ -126,7 +133,7 @@ Each step is one change, checked in CI before the next starts:
 - A `demo-b` E2E rerun with the simulated carrier, if the founder authorises it.
 
 ## Not in scope
-- Any implementation before the founder accepts ADR-016: the Phase 11 implementation has not started.
+- Any implementation before the founder accepts ADR-016: the Phase 11 implementation has not started. *(ADR-016 accepted 2026-12-07; see the update of 2026-12-10 under the Status line.)*
 - A real carrier API, Redis in the development environment, deployment.
 - Changing the existing E2E data on `demo-b`.
 - Re-shipping returned goods: a future flow (ADR-016, OPEN-11).
