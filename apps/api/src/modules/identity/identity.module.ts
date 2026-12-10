@@ -3,7 +3,7 @@ import { APP_GUARD } from '@nestjs/core';
 import { AuditModule } from '../audit/audit.module';
 import { OperationsModule } from '../operations/operations.module';
 import { OutboxModule } from '../outbox/outbox.module';
-import { CredentialCrypto, IdentityRepository, MembersRepository, SessionRepository, TokenIssuer } from './application/ports';
+import { CredentialCrypto, IdentityRepository, MembersRepository, SessionRepository, StepUpRepository, TokenIssuer } from './application/ports';
 import { SessionIssuer } from './application/session-issuer';
 import { TotpChecker } from './application/totp-checker';
 import { AuthenticateRequest } from './application/use-cases/authenticate-request';
@@ -16,6 +16,9 @@ import { Logout, RefreshSession } from './application/use-cases/sessions';
 import { NodeCredentialCrypto } from './infrastructure/node-credential-crypto';
 import { PgIdentityRepository } from './infrastructure/pg-identity.repository';
 import { PgMembersRepository } from './infrastructure/pg-members.repository';
+import { PgStepUpRepository } from './infrastructure/pg-step-up.repository';
+import { IssueStepUpChallenge, StepUpVerifier } from './application/use-cases/step-up';
+import { StepUpController } from './interface/http/step-up.controller';
 import { PgSessionRepository } from './infrastructure/pg-session.repository';
 import { TokenService } from './infrastructure/token.service';
 import { AuthController, MeController } from './interface/http/auth.controller';
@@ -24,11 +27,14 @@ import { MembersController, RolesController } from './interface/http/members.con
 
 @Module({
   imports: [AuditModule, OutboxModule, OperationsModule],
-  controllers: [AuthController, MeController, MembersController, RolesController],
+  controllers: [AuthController, MeController, MembersController, RolesController, StepUpController],
   providers: [
     { provide: IdentityRepository, useClass: PgIdentityRepository },
     { provide: SessionRepository, useClass: PgSessionRepository },
     { provide: MembersRepository, useClass: PgMembersRepository },
+    { provide: StepUpRepository, useClass: PgStepUpRepository },
+    IssueStepUpChallenge,
+    StepUpVerifier,
     { provide: TokenIssuer, useClass: TokenService },
     { provide: CredentialCrypto, useClass: NodeCredentialCrypto },
     SessionIssuer,

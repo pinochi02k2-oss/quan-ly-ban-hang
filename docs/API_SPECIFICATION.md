@@ -43,6 +43,7 @@ Code catalog (excerpt):
 | GET | /me | self | ✅ |
 | GET/PUT | /members, /members/:id, /members/:id/roles | members.* | ✅ (since 11.B.2 the PUT body needs `reason`; it refuses the dedicated carrier roles `DEDICATED_ROLE_NOT_SETTABLE` and keeps the member's dedicated rows) |
 | POST | /members/:id/dedicated-roles/grant, /members/:id/dedicated-roles/revoke | members.manage + caller holds shop_owner | ✅ 11.B.2: `{role, reason}`, one dedicated carrier role; idempotent (`changed`); 403 `GRANTOR_NOT_OWNER`, `SELF_GRANT_NOT_ALLOWED`, `OPERATOR_NOT_ALLOWED`; 409 `RECIPIENT_NOT_ELIGIBLE`, `ROLE_CONFLICT`, `MEMBER_NOT_ACTIVE`; 400 `NOT_A_DEDICATED_ROLE` |
+| POST | /step-up/challenges | the protected action's permission + TOTP enabled | ✅ 11.B.3: `{action, targetType, targetId}` → `{challengeId, action, targetType, targetId, expiresAt, reused}` (201); one challenge per binding while unexpired; 400 `UNKNOWN_STEP_UP_ACTION`, `STEP_UP_TARGET_TYPE`; 403; 409 `MFA_NOT_ENROLLED`; 429 `STEP_UP_QUOTA_EXCEEDED`. The second request is the protected action itself with `challengeId` and the code; a refusal there is `401 STEP_UP_REQUIRED`. No protected action exists yet (R-13) |
 | POST | /me/dedicated-roles/revoke | self (also with the restricted token of a member without TOTP) | ✅ 11.B.2: `{role, reason}`, gives up one's own dedicated role (O-33, O-35, O-38) |
 | GET | /roles, /roles/:id | members.read | ✅ |
 | POST | /members/invitations | members.manage, IK | P5 |

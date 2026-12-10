@@ -1,0 +1,252 @@
+import { randomBytes, randomUUID } from 'node:crypto';
+import type pg from 'pg';
+import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { AuditLog } from '../src/modules/audit/application/audit-log.port';
+import { StepUpVerifier, type StepUpProof } from '../src/modules/identity/application/use-cases/step-up';
+import { addMember, createUser } from '../src/modules/tenancy/infrastructure/provisioning';
+import type { AuthContext } from '../src/shared/domain/auth-context';
+import type { Permission } from '../src/shared/domain/permissions';
+import { totp } from '../src/shared/infrastructure/security/totp';
+import { adminPool, bearer, createHarness, login, type Harness } from './support/harness';
+import { createWorld, type TestUser, type World } from './support/world';
+
+/**
+ * Phase 11 step 11.B.3 (ADR-016 §3.4 O-18, O-22, O-23; migration 0043): the step-up TOTP infrastructure.
+ * No protected action exists yet (R-13), so the second request is a test-only action: `StepUpVerifier.run` with a
+ * mutation that writes one audit record, in the same transaction (founder decision 11.B.3 Q1).
+ * STP-02, STP-03, STP-04, STP-06, STP-07, STP-09. STP-01, STP-05 and STP-08 need the real actions (Q3).
+ */
+const ACTION = 'carrier_outcome_resolve';
+const TARGET_TYPE = 'carrier_result';
+const WINDOW = 16 * 60_000; // past the 15-minute windows of every limit
+
+describe('step-up TOTP (11.B.3: STP-02, 03, 04, 06, 07, 09)', () => {
+  let admin: pg.Pool;
+  let h: Harness;
+  let world: World;
+  let resolver: TestUser;
+  let resolverToken: string;
+  let ownerToken: string;
+  let auth: AuthContext;
+
+  beforeAll(async () => {
+    admin = adminPool();
+    world = await createWorld(admin, 'stp');
+    h = await createHarness();
+    const sfx = randomBytes(3).toString('hex');
+    const password = `Pw-${randomBytes(9).toString('base64url')}`;
+    const id = await createUser(admin, { email: `resolver.${sfx}@example.test`, displayName: `resolver ${sfx}`, password });
+    resolver = { id, email: `resolver.${sfx}@example.test`, password, membershipId: await addMember(admin, { tenantId: world.a.id, userId: id, roleCodes: ['shop_manager'] }) };
+    ownerToken = (await login(h, world.a.owner, world.a.slug)).accessToken;
+    const g = await h.http().post(`/members/${resolver.membershipId}/dedicated-roles/grant`).set(bearer(ownerToken)).send({ role: 'carrier_outcome_resolver', reason: 'thử step-up' });
+    expect(g.status, JSON.stringify(g.body)).toBe(200);
+    resolverToken = (await login(h, resolver, world.a.slug)).accessToken; // enrols TOTP (shop_manager is privileged)
+    auth = {
+      userId: resolver.id,
+      tenantId: world.a.id,
+      membershipId: resolver.membershipId,
+      scope: 'full',
+      permissions: new Set<Permission>(['carrier.reconciliation.resolve']),
+      totpEnabled: true,
+      actor: { kind: 'user' },
+    };
+  });
+  afterAll(async () => {
+    await h?.close();
+    await admin?.end();
+  });
+
+  /** A fresh 30-second step, and past every 15-minute window, so each test starts clean. */
+  const freshWindow = () => h.clock.advance(WINDOW);
+  const nextStep = () => h.clock.advance(30_000);
+  const code = (u: TestUser = resolver) => totp(u.totpSecret!, h.clock.now());
+  const challenge = (targetId: string, token = resolverToken, action = ACTION, targetType = TARGET_TYPE) =>
+    h.http().post('/step-up/challenges').set(bearer(token)).send({ action, targetType, targetId });
+  const newChallenge = async (targetId = randomUUID()) => {
+    const r = await challenge(targetId);
+    expect(r.status, JSON.stringify(r.body)).toBe(201);
+    return { id: r.body.challengeId as string, targetId };
+  };
+  /** The test-only protected action: one audit record carrying the step-up proof, written after the step-up. */
+  const act = (c: { id: string; targetId: string }, totpCode: string, who: AuthContext = auth, fail = false) =>
+    h.app.get(StepUpVerifier).run(who, { action: ACTION, targetType: TARGET_TYPE, targetId: c.targetId, challengeId: c.id, code: totpCode }, async (t, proof: StepUpProof) => {
+      await h.app.get(AuditLog).record(t, { tenantId: who.tenantId, actorUserId: who.userId, action: 'test.step_up_protected', entityType: 'carrier_result', entityId: c.targetId, data: { stepUp: proof } });
+      if (fail) throw new Error('the protected mutation failed');
+      return proof;
+    });
+  const refused = { code: 'STEP_UP_REQUIRED' };
+  const failures = async () => (await admin.query<{ n: number }>('SELECT count(*)::int AS n FROM step_up_failed_verifications WHERE actor_user_id = $1', [resolver.id])).rows[0]!.n;
+  const lastStep = async () => (await admin.query<{ s: string | null }>('SELECT totp_last_used_step::text AS s FROM users WHERE id = $1', [resolver.id])).rows[0]!.s;
+
+  it('the challenge route: known action and target type, the permission, TOTP; an operator-free, tenant-bound row', async () => {
+    freshWindow();
+    expect((await challenge(randomUUID(), resolverToken, 'no_such_action')).body.code).toBe('UNKNOWN_STEP_UP_ACTION');
+    expect((await challenge(randomUUID(), resolverToken, ACTION, 'shipment')).body.code).toBe('STEP_UP_TARGET_TYPE');
+    expect((await challenge(randomUUID(), ownerToken)).status).toBe(403); // the owner holds no carrier.reconciliation.resolve
+    const target = randomUUID();
+    const first = await challenge(target);
+    expect(first.status).toBe(201);
+    expect(first.body).toMatchObject({ action: ACTION, targetType: TARGET_TYPE, targetId: target, reused: false });
+    const again = await challenge(target);
+    expect(again.body).toMatchObject({ challengeId: first.body.challengeId, reused: true }); // same binding, unexpired
+    const row = (await admin.query('SELECT tenant_id, actor_user_id, step_up_policy_id, policy_version, permission, attempt_count, consumed_at FROM step_up_challenges WHERE id = $1', [first.body.challengeId])).rows[0];
+    expect(row).toMatchObject({ tenant_id: world.a.id, actor_user_id: resolver.id, step_up_policy_id: ACTION, policy_version: 'SU-1', permission: 'carrier.reconciliation.resolve', attempt_count: 0, consumed_at: null });
+  });
+
+  it('STP-02 the code is checked against the actor’s own secret, in the action’s transaction; another binding is refused; the proof carries the step', async () => {
+    freshWindow();
+    nextStep();
+    const c = await newChallenge();
+    await expect(act(c, code(world.a.owner))).rejects.toMatchObject(refused); // the owner's code, the resolver's challenge
+    await expect(act({ id: c.id, targetId: randomUUID() }, code())).rejects.toMatchObject(refused); // another target
+    const ownerAuth: AuthContext = { ...auth, userId: world.a.owner.id, membershipId: world.a.owner.membershipId };
+    await expect(act(c, code(world.a.owner), ownerAuth)).rejects.toMatchObject(refused); // another actor
+    await expect(act({ id: randomUUID(), targetId: c.targetId }, code())).rejects.toMatchObject(refused); // no challenge
+    const proof = await act(c, code());
+    expect(proof).toEqual({ method: 'totp', step: Math.floor(h.clock.now() / 30_000) });
+    expect((await admin.query('SELECT consumed_at FROM step_up_challenges WHERE id = $1', [c.id])).rows[0].consumed_at).not.toBeNull();
+    // Used once: the same challenge (and the same step on another challenge) is refused.
+    await expect(act(c, code())).rejects.toMatchObject(refused);
+    const other = await newChallenge();
+    await expect(act(other, code())).rejects.toMatchObject(refused); // step already used
+    const audit = (await admin.query("SELECT data FROM audit_logs WHERE tenant_id = $1 AND action = 'test.step_up_protected' AND entity_id = $2", [world.a.id, c.targetId])).rows;
+    expect(audit).toEqual([{ data: { stepUp: { method: 'totp', step: proof.step } } }]);
+  });
+
+  it('a rolled-back action also rolls back the consumption of the step and of the challenge: the same code works again', async () => {
+    freshWindow();
+    nextStep();
+    const c = await newChallenge();
+    const before = await lastStep();
+    await expect(act(c, code(), auth, true)).rejects.toThrow('the protected mutation failed');
+    expect(await lastStep()).toBe(before);
+    expect((await admin.query('SELECT consumed_at, attempt_count FROM step_up_challenges WHERE id = $1', [c.id])).rows[0]).toEqual({ consumed_at: null, attempt_count: 0 });
+    expect((await act(c, code())).method).toBe('totp');
+  });
+
+  it('STP-03 / STP-09 at most 5 attempts per challenge and 5 failed step-ups per actor in 15 minutes, counted from the failure records; failures are committed with their audit; the table is append-only', async () => {
+    freshWindow();
+    nextStep();
+    const c = await newChallenge();
+    const f0 = await failures();
+    for (let n = 0; n < 5; n++) await expect(act(c, '000000')).rejects.toMatchObject(refused);
+    expect(await failures()).toBe(f0 + 5); // committed although refused (commit, then refuse)
+    const audited = (await admin.query("SELECT count(*)::int AS n FROM audit_logs WHERE tenant_id = $1 AND action = 'auth.step_up.verification_failed' AND entity_id = $2", [world.a.id, c.id])).rows[0].n;
+    expect(audited).toBe(5);
+    const before = await lastStep();
+    await expect(act(c, code())).rejects.toMatchObject(refused); // attempts exhausted: the right code is not even checked
+    expect([await failures(), await lastStep()]).toEqual([f0 + 5, before]);
+    // Five failures in the window: a new challenge is refused too, with the right code.
+    const d = await newChallenge();
+    await expect(act(d, code())).rejects.toMatchObject(refused);
+    expect(await lastStep()).toBe(before);
+    // A success leaves no failure row; after the window the actor may step up again.
+    freshWindow();
+    nextStep();
+    const e = await newChallenge();
+    await act(e, code());
+    expect(await failures()).toBe(f0 + 5);
+    // Append-only, for the owner too.
+    await expect(admin.query('UPDATE step_up_failed_verifications SET reason_code = reason_code WHERE actor_user_id = $1', [resolver.id])).rejects.toBeDefined();
+    await expect(admin.query('DELETE FROM step_up_failed_verifications WHERE actor_user_id = $1', [resolver.id])).rejects.toBeDefined();
+    // Failures only: no row has any other reason (STEP_ALREADY_USED comes from STP-02's used step).
+    const reasons = (await admin.query('SELECT DISTINCT reason_code FROM step_up_failed_verifications WHERE actor_user_id = $1 ORDER BY 1', [resolver.id])).rows.map((r) => r.reason_code);
+    expect(reasons.every((r) => ['STEP_ALREADY_USED', 'WRONG_CODE'].includes(r))).toBe(true);
+  });
+
+  it('STP-03 at most 3 new challenges per action in 15 minutes; a reused challenge does not count; the first refusal of the window is audited once', async () => {
+    freshWindow();
+    for (let n = 0; n < 3; n++) await newChallenge();
+    const reuse = await challenge((await newChallengeTargetOfLatest())!);
+    expect(reuse.body.reused).toBe(true);
+    const q = (await admin.query("SELECT count(*)::int AS n FROM audit_logs WHERE tenant_id = $1 AND action = 'auth.step_up.quota_exceeded' AND actor_user_id = $2", [world.a.id, resolver.id])).rows[0].n;
+    for (let n = 0; n < 3; n++) {
+      const r = await challenge(randomUUID());
+      expect([r.status, r.body.code]).toEqual([429, 'STEP_UP_QUOTA_EXCEEDED']);
+    }
+    expect((await admin.query("SELECT count(*)::int AS n FROM audit_logs WHERE tenant_id = $1 AND action = 'auth.step_up.quota_exceeded' AND actor_user_id = $2", [world.a.id, resolver.id])).rows[0].n).toBe(q + 1);
+    freshWindow();
+    expect((await challenge(randomUUID())).status).toBe(201);
+  });
+  const newChallengeTargetOfLatest = async () =>
+    (await admin.query<{ t: string }>('SELECT target_id AS t FROM step_up_challenges WHERE actor_user_id = $1 ORDER BY issued_at DESC LIMIT 1', [resolver.id])).rows[0]?.t;
+
+  it('STP-04 neither the code nor the secret appears in the audit records, the outbox or the step-up tables', async () => {
+    freshWindow();
+    nextStep();
+    const c = await newChallenge();
+    const wrong = '135792';
+    await expect(act(c, wrong)).rejects.toMatchObject(refused);
+    const right = code();
+    await act(c, right);
+    const values = (o: unknown): string[] => (o && typeof o === 'object' ? Object.entries(o).flatMap(([k, v]) => [k, ...values(v)]) : [String(o)]);
+    const audit = (await admin.query("SELECT data FROM audit_logs WHERE tenant_id = $1 AND action LIKE 'auth.step_up.%'", [world.a.id])).rows.flatMap((r) => values(r.data));
+    const outbox = (await admin.query('SELECT payload FROM outbox_events WHERE tenant_id = $1', [world.a.id])).rows.flatMap((r) => values(r.payload));
+    const rows = (await admin.query('SELECT row_to_json(f) AS j FROM step_up_failed_verifications f WHERE actor_user_id = $1', [resolver.id])).rows.flatMap((r) => values(r.j));
+    for (const secretish of [wrong, right, 'code', 'totpCode', 'secret']) {
+      expect(audit, secretish).not.toContain(secretish);
+      expect(outbox, secretish).not.toContain(secretish);
+      expect(rows, secretish).not.toContain(secretish);
+    }
+  });
+
+  it('STP-06 one code, two purposes: a code used to log in is refused for a step-up in the same step, and the reverse', async () => {
+    freshWindow();
+    nextStep();
+    const viaLogin = await h.http().post('/auth/login').send({ email: resolver.email, password: resolver.password, tenant: world.a.slug });
+    const loginCode = code();
+    const mfa = await h.http().post('/auth/login/mfa').send({ mfaToken: viaLogin.body.mfaToken, code: loginCode });
+    expect(mfa.status).toBe(200);
+    const c = await newChallenge();
+    await expect(act(c, loginCode)).rejects.toMatchObject(refused);
+    nextStep();
+    const used = code();
+    await act(c, used);
+    const again = await h.http().post('/auth/login').send({ email: resolver.email, password: resolver.password, tenant: world.a.slug });
+    expect((await h.http().post('/auth/login/mfa').send({ mfaToken: again.body.mfaToken, code: used })).status).toBe(401);
+    // An older step is refused once a newer one was used.
+    const older = totp(resolver.totpSecret!, h.clock.now() - 30_000);
+    const d = await newChallenge();
+    await expect(act(d, older)).rejects.toMatchObject(refused);
+  });
+
+  it('STP-07 the same challenge twice at once, 50 runs: consumed once, never both; two challenges with the same code, 50 runs: one success; login × step-up forced both ways', async () => {
+    let bothSucceeded = 0;
+    for (let n = 0; n < 50; n++) {
+      freshWindow();
+      nextStep();
+      const c = await newChallenge();
+      const k = code();
+      const results = await Promise.allSettled([act(c, k), act(c, k)]);
+      const ok = results.filter((r) => r.status === 'fulfilled').length;
+      if (ok !== 1) bothSucceeded++;
+      expect(ok, `same challenge, run ${n + 1}`).toBe(1);
+    }
+    for (let n = 0; n < 50; n++) {
+      freshWindow();
+      nextStep();
+      const a = await newChallenge();
+      const b = await newChallenge();
+      const k = code();
+      const results = await Promise.allSettled([act(a, k), act(b, k)]);
+      expect(results.filter((r) => r.status === 'fulfilled').length, `two challenges, run ${n + 1}`).toBe(1);
+    }
+    expect(bothSucceeded).toBe(0);
+    // Forced: login first, then step-up with the same code (refused); step-up first, then login (refused).
+    for (const first of ['login', 'step-up'] as const) {
+      freshWindow();
+      nextStep();
+      const c = await newChallenge();
+      const k = code();
+      const start = await h.http().post('/auth/login').send({ email: resolver.email, password: resolver.password, tenant: world.a.slug });
+      const loginWith = () => h.http().post('/auth/login/mfa').send({ mfaToken: start.body.mfaToken, code: k });
+      if (first === 'login') {
+        expect((await loginWith()).status).toBe(200);
+        await expect(act(c, k)).rejects.toMatchObject(refused);
+      } else {
+        await act(c, k);
+        expect((await loginWith()).status).toBe(401);
+      }
+    }
+  }, 240_000);
+});

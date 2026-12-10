@@ -61,6 +61,7 @@ const NOT_APP_EXECUTABLE = [
   'public.service_authorizations_check_scopes()',
   'public.shipment_followups_guard()',
   'public.shipments_guard()',
+  'public.step_up_challenges_guard()',
   'public.tenant_data_keys_guard()',
   'public.tenant_member_roles_dedicated_guard()',
   'public.tenants_default_subscription()',

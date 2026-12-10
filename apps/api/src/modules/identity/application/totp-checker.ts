@@ -28,10 +28,19 @@ export class TotpChecker {
   }
 
   private async verify(tx: Tx, userId: string, code: string, opts: { enable?: boolean }): Promise<boolean> {
+    return (await this.verifyAndConsume(tx, userId, code, opts)).ok;
+  }
+
+  /**
+   * The verification part alone, without the login counter `mfa:<userId>` (ADR-016 §3.4, Round 24): step-up counts its
+   * failures in its own table. The replay state (`users.totp_last_used_step`) is the same for every caller (D5).
+   */
+  async verifyAndConsume(tx: Tx, userId: string, code: string, opts: { enable?: boolean } = {}): Promise<{ ok: true; step: number } | { ok: false; reason: 'WRONG_CODE' | 'STEP_ALREADY_USED' }> {
     const sealed = await this.identity.getSealedTotpSecret(tx, userId);
     if (!sealed) throw conflict('MFA_NOT_ENROLLED');
     const step = this.crypto.verifyTotp(this.crypto.openTotpSecret(sealed, userId), code, this.clock.now());
-    if (step === null) return false;
-    return this.identity.consumeTotpStep(tx, userId, step, opts.enable ?? false);
+    if (step === null) return { ok: false, reason: 'WRONG_CODE' };
+    if (!(await this.identity.consumeTotpStep(tx, userId, step, opts.enable ?? false))) return { ok: false, reason: 'STEP_ALREADY_USED' };
+    return { ok: true, step };
   }
 }

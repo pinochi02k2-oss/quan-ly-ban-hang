@@ -80,7 +80,8 @@ describe('migration 0042: the dedicated carrier roles reach existing tenants and
     await tenant([['shop_manager', 'order_staff'], ['finance_reviewer']]);
     const before = await effective();
     expect(before.length).toBeGreaterThanOrEqual(8);
-    expect(await migrateWithRunLock(url, { stopBeforeHeld: false })).toEqual([NAME_0042]);
+    // 0042, then exactly the later files of the repository at this commit (0043, 11.B.3); update with each new file.
+    expect(await migrateWithRunLock(url, { stopBeforeHeld: false })).toEqual([NAME_0042, '0043_step_up_challenges.sql']);
     expect(await effective()).toEqual(before);
     const perTenant = (
       await db.query<{ tenant_id: string; codes: string[]; members: number }>(

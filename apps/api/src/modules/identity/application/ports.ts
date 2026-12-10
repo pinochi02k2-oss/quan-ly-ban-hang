@@ -101,6 +101,45 @@ export abstract class MembersRepository {
   abstract countActiveOwners(tx: Tx): Promise<number>;
 }
 
+export interface StepUpChallengeRow {
+  id: string;
+  actorUserId: string;
+  stepUpPolicyId: string;
+  policyVersion: string;
+  permission: string;
+  targetType: string;
+  targetId: string;
+  action: string;
+  attemptCount: number;
+  issuedAt: Date;
+  expiresAt: Date;
+  consumedAt: Date | null;
+  correlationId: string;
+  quotaRefusalAuditedAt: Date | null;
+}
+
+/** Storage of step-up TOTP (migration 0043). Tenant-scoped through RLS. */
+export abstract class StepUpRepository {
+  /** Serialises the step-up counts and the issuing of challenges of one actor (D6): `SELECT … FOR UPDATE` on the user's row. */
+  abstract lockActor(tx: Tx, userId: string): Promise<void>;
+  /** The challenge, locked (rank 1 of the lock order on verification). */
+  abstract getForUpdate(tx: Tx, id: string): Promise<StepUpChallengeRow | undefined>;
+  /** An unexpired, unconsumed challenge with attempts left for exactly this binding, if any. */
+  abstract findReusable(tx: Tx, b: { actorUserId: string; action: string; targetType: string; targetId: string; now: Date; maxAttempts: number }): Promise<StepUpChallengeRow | undefined>;
+  abstract countIssuedSince(tx: Tx, actorUserId: string, stepUpPolicyId: string, since: Date): Promise<number>;
+  /** The issue time of the `limit`-th newest challenge in the window: the quota frees a slot when it leaves the window. */
+  abstract slotFreesAt(tx: Tx, actorUserId: string, stepUpPolicyId: string, since: Date, limit: number): Promise<Date | undefined>;
+  /** The latest challenge of the binding (actor, tenant, policy), which carries `quota_refusal_audited_at` (Round 26). */
+  abstract latest(tx: Tx, actorUserId: string, stepUpPolicyId: string): Promise<StepUpChallengeRow | undefined>;
+  abstract insert(tx: Tx, c: Omit<StepUpChallengeRow, 'id' | 'attemptCount' | 'consumedAt' | 'quotaRefusalAuditedAt'> & { tenantId: string }): Promise<StepUpChallengeRow>;
+  abstract countAttempt(tx: Tx, id: string): Promise<void>;
+  abstract consume(tx: Tx, id: string, at: Date): Promise<void>;
+  /** Sets `quota_refusal_audited_at` unless the row is locked by a running verification; true when set. */
+  abstract markQuotaAudited(tx: Tx, id: string, at: Date): Promise<boolean>;
+  abstract countFailuresSince(tx: Tx, actorUserId: string, since: Date): Promise<number>;
+  abstract recordFailure(tx: Tx, f: { tenantId: string; actorUserId: string; challengeId: string; stepUpPolicyId: string; occurredAt: Date; reasonCode: 'WRONG_CODE' | 'STEP_ALREADY_USED'; correlationId: string }): Promise<void>;
+}
+
 // ---------------------------------------------------------------- security ports
 
 export interface SessionIds {

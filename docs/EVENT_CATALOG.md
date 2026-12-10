@@ -46,13 +46,13 @@ Earlier designs that wrote the three event names as audit actions are **supersed
 | Name | Kind | Meaning | Where proposed |
 |---|---|---|---|
 | `shipping.late_success_recorded` | action (as proposed) | a successful carrier result for an old send was kept as evidence instead of being applied | the options document, J.1. **Not chosen**; the founder decides after TF1-B, the evidence model and the event semantics are complete. Whether it is an action or a domain event is also open |
-| `auth.step_up.challenge_issued` | action (as proposed) | a step-up challenge was issued to an actor for one protected action | ADR-016 section 3.4 and `docs/phase-11/O22_STEP_UP_DESIGN.md` (name proposed in Round 19). Not emitted by any code; not implemented |
-| `auth.step_up.verification_failed` | action (as proposed) | a step-up code was wrong; recorded and counted although the request is refused (commit-then-refuse) | same documents. Not emitted; not implemented. **Not in the data:** the code or the secret |
-| `auth.step_up.quota_exceeded` | action (as proposed) | a step-up quota (attempts per challenge, failures per actor and tenant, or new challenges per binding) was exceeded. Only the first refusal in each rolling 15-minute window is audited; the window start is tracked by the column `quota_refusal_audited_at` (Round 26, option B) | same documents. Not emitted; not implemented |
-The three names match the audit rule of section 2 and equal no name in section 5.3 or section 7. They are **PROPOSED**: ADR-016 was Accepted on 2026-12-07 but nothing emits them yet, migration `0040` is held, and the keys of `data` are not written. Whether they are actions or domain events is open, as for the row above.
+| `auth.step_up.challenge_issued` | action | a step-up challenge was issued to an actor for one protected action | ADR-016 section 3.4 and `docs/phase-11/O22_STEP_UP_DESIGN.md` (Round 19). **Emitted since 11.B.3** (`modules/identity/application/use-cases/step-up.ts`); `data`: action, targetType, targetId, policyVersion, expiresAt |
+| `auth.step_up.verification_failed` | action | a step-up code was wrong or its step already used; recorded and counted although the request is refused (commit-then-refuse) | same documents. **Emitted since 11.B.3**; `data`: action, reason (`WRONG_CODE` / `STEP_ALREADY_USED`), attempt, policyVersion. **Not in the data:** the code or the secret |
+| `auth.step_up.quota_exceeded` | action (as proposed) | a step-up quota (attempts per challenge, failures per actor and tenant, or new challenges per binding) was exceeded. Only the first refusal in each rolling 15-minute window is audited; the window start is tracked by the column `quota_refusal_audited_at` (Round 26, option B). Since 11.B.3 it is emitted for the challenge quota only (the other limits refuse without an audit event) | same documents. **Emitted since 11.B.3**; `data`: action, policyVersion, issuedInWindow, limit |
+The three `auth.step_up.*` names match the audit rule of section 2 and equal no name in section 7. **Since 11.B.3 (2026-12-10) they are emitted** by the step-up infrastructure, as audit actions, with the `data` keys above, and are also listed in section 5.3; the rows stay here for their history. No protected action exists yet, so in production they appear only when a member holding a dedicated carrier permission requests a challenge.
 
-### 5.3 Inventory of actions found in the code (93)
-Sources: the AST scan of `audit.record` (84 distinct literal names, including four conditionals of two literals; `shipping.import_row_refused` added by 11.B.1 and `membership.role_granted`, `membership.role_revoked` by 11.B.2 on 2026-12-10) plus 9 names that reach `audit.record` through helper functions of the orders and payments modules (found by the regular-expression search). Producer = files under `apps/api/src` that contain the literal. Schema: none found beyond `data jsonb`.
+### 5.3 Inventory of actions found in the code (96)
+Sources: the AST scan of `audit.record` (87 distinct literal names, including four conditionals of two literals; `shipping.import_row_refused` added by 11.B.1, `membership.role_granted`, `membership.role_revoked` by 11.B.2 and the three `auth.step_up.*` names by 11.B.3 on 2026-12-10) plus 9 names that reach `audit.record` through helper functions of the orders and payments modules (found by the regular-expression search). Producer = files under `apps/api/src` that contain the literal. Schema: none found beyond `data jsonb`.
 | Action | Producer files | Schema | Status |
 |---|---|---|---|
 | `analytics.dashboard_read` | modules/analytics/application/dashboard.ts | none found | INVENTORY |
@@ -66,6 +66,9 @@ Sources: the AST scan of `audit.record` (84 distinct literal names, including fo
 | `auth.mfa.enabled` | modules/identity/application/use-cases/mfa-enrollment.ts | none found | INVENTORY |
 | `auth.mfa.enrollment_started` | modules/identity/application/use-cases/mfa-enrollment.ts | none found | INVENTORY |
 | `auth.refresh.reuse_detected` | modules/identity/application/use-cases/sessions.ts | none found | INVENTORY |
+| `auth.step_up.challenge_issued` | modules/identity/application/use-cases/step-up.ts | see 5.2 (11.B.3) | INVENTORY |
+| `auth.step_up.quota_exceeded` | modules/identity/application/use-cases/step-up.ts | see 5.2 (11.B.3) | INVENTORY |
+| `auth.step_up.verification_failed` | modules/identity/application/use-cases/step-up.ts | see 5.2 (11.B.3) | INVENTORY |
 | `catalog.product_created` | modules/catalog/application/use-cases.ts | none found | INVENTORY |
 | `catalog.product_updated` | modules/catalog/application/use-cases.ts | none found | INVENTORY |
 | `catalog.variant_created` | modules/catalog/application/use-cases.ts | none found | INVENTORY |

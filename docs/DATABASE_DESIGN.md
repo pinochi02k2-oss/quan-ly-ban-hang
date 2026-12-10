@@ -29,6 +29,8 @@ Status: ✅ exists (Phase 0) · 🔁 rename (ADR-004) · 🆕 to create (phase n
 | tenant_member_roles | T | composite FKs; `exclusive_group` set only by trigger, partial UNIQUE(tenant_id, membership_id, exclusive_group) (DB-12); a dedicated role is inserted only with granted_by = the acting user, a shop_owner, never the recipient, to an eligible recipient (0042) | 🔁 membership_roles, 0042 |
 | dedicated_roles / dedicated_role_permissions | G (read-only for lsc_app) | the three dedicated carrier roles (exclusive group, eligible recipient roles, grantor role) and each dedicated permission with its only role; read by the 0042 triggers and mirrored in `identity/domain/dedicated-roles.ts` | ✅ 0042 |
 | refresh_tokens | T | token_hash UNIQUE, family_id | ✅ |
+| step_up_challenges | T | actor, step_up_policy_id (= the protected action), policy_version, permission, target_type/target_id, action, attempt_count 0–5, issued_at/expires_at (application clock), consumed_at (once), correlation_id, quota_refusal_audited_at; binding immutable (trigger); lsc_app updates only attempt_count, consumed_at, quota_refusal_audited_at (ADR-016 §3.4, O-22) | ✅ 0043 |
+| step_up_failed_verifications | T **AO** | actor, challenge (composite FK), step_up_policy_id, occurred_at, reason_code WRONG_CODE / STEP_ALREADY_USED, correlation_id; failures only, append-only for the owner too (`forbid_mutation`), no purge (O-22, STP-09) | ✅ 0043 |
 | platform_operators | G | user_id UNIQUE, status | 🆕 P5 |
 | operator_roles / operator_role_permissions | G | — | 🆕 P5 |
 | service_authorizations | T | scopes text[], valid_from/until, status, granted_by, revoked_by/at, terms_version; CHECK valid_until > valid_from | 🆕 P5 |
@@ -78,6 +80,8 @@ Status: ✅ exists (Phase 0) · 🔁 rename (ADR-004) · 🆕 to create (phase n
 | tenant_member_roles | T | composite FKs; `exclusive_group` set only by trigger, partial UNIQUE(tenant_id, membership_id, exclusive_group) (DB-12); a dedicated role is inserted only with granted_by = the acting user, a shop_owner, never the recipient, to an eligible recipient (0042) | 🔁 membership_roles, 0042 |
 | dedicated_roles / dedicated_role_permissions | G (read-only for lsc_app) | the three dedicated carrier roles (exclusive group, eligible recipient roles, grantor role) and each dedicated permission with its only role; read by the 0042 triggers and mirrored in `identity/domain/dedicated-roles.ts` | ✅ 0042 |
 | refresh_tokens | T | token_hash UNIQUE, family_id | ✅ |
+| step_up_challenges | T | actor, step_up_policy_id (= the protected action), policy_version, permission, target_type/target_id, action, attempt_count 0–5, issued_at/expires_at (application clock), consumed_at (once), correlation_id, quota_refusal_audited_at; binding immutable (trigger); lsc_app updates only attempt_count, consumed_at, quota_refusal_audited_at (ADR-016 §3.4, O-22) | ✅ 0043 |
+| step_up_failed_verifications | T **AO** | actor, challenge (composite FK), step_up_policy_id, occurred_at, reason_code WRONG_CODE / STEP_ALREADY_USED, correlation_id; failures only, append-only for the owner too (`forbid_mutation`), no purge (O-22, STP-09) | ✅ 0043 |
 | platform_operators | G | user_id UNIQUE, status | 🆕 P5 |
 | operator_roles / operator_role_permissions | G | — | 🆕 P5 |
 | service_authorizations | T | scopes text[], valid_from/until, status, granted_by, revoked_by/at, terms_version; CHECK valid_until > valid_from | 🆕 P5 |
