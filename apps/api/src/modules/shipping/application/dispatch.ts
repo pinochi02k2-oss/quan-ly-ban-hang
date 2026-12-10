@@ -9,7 +9,7 @@ import { DispatchRepository, type DispatchRow } from './dispatch-ports';
 import { CarrierAdapters, CarrierResultRepository, ShippingAccountRepository, type CarrierResultRow } from './ports';
 import { SubmitApprovedItem, type SubmitOutcome } from './submit-approved-item';
 
-/** Statuses a retry of "failed items only" picks up (APR-06): never SUCCEEDED, FAILED_FINAL or MANUAL_RECONCILIATION. */
+/** Statuses a retry of "failed items only" picks up (APR-06): never SUCCEEDED, FAILED_FINAL, MANUAL_RECONCILIATION or MANUAL_SUBMITTING. */
 const RETRYABLE: readonly CarrierResultRow['status'][] = ['FAILED_RETRYABLE', 'UNKNOWN_NEEDS_RECONCILIATION', 'REQUESTING'];
 /** Our own limit of tries per dispatch item before the round ends (then a person may retry the failed ones). */
 export const MAX_TRIES = 5;

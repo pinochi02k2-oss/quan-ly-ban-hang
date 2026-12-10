@@ -76,7 +76,8 @@ export class SubmitApprovedItem {
       if (known.isSimulated && !account.isSimulated) return { kind: 'done', out: await this.refuse(t, actor, p.approvalItemId, 'SIMULATED_DATA_TO_REAL_CARRIER') };
 
       const existing = await this.results.forExportItem(t, known.exportItemId, true);
-      if (existing && ['SUCCEEDED', 'FAILED_FINAL', 'MANUAL_RECONCILIATION'].includes(existing.status)) return { kind: 'done', out: view(existing, true) };
+      // MANUAL_SUBMITTING: a File B placeholder of this item (11.B.6); the API never sends it, it only reports it.
+      if (existing && ['SUCCEEDED', 'FAILED_FINAL', 'MANUAL_RECONCILIATION', 'MANUAL_SUBMITTING'].includes(existing.status)) return { kind: 'done', out: view(existing, true) };
       if (existing && existing.shippingAccountId !== account.id) return { kind: 'done', out: await this.refuse(t, actor, p.approvalItemId, 'SHIPPING_ACCOUNT_MISMATCH') };
       if (existing?.status === 'REQUESTING' && existing.leaseActive) return { kind: 'done', out: { outcome: 'IN_PROGRESS', resultId: existing.id } };
 

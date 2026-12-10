@@ -28,6 +28,7 @@ const SHIPPING_LABEL: Record<string, string> = {
   FAILED_FINAL: 'Bị hãng từ chối',
   UNKNOWN_NEEDS_RECONCILIATION: 'Đang đối soát với hãng',
   MANUAL_RECONCILIATION: 'Cần đối soát thủ công',
+  MANUAL_SUBMITTING: 'Đang nộp thủ công (File B)',
 };
 
 const ADDRESS_LABEL = { VALID: 'Hợp lệ', NEEDS_REVIEW: 'Cần kiểm tra', INVALID: 'Không hợp lệ' } as const;

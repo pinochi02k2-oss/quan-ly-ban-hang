@@ -53,6 +53,21 @@ describe('submission channel and the R-13 switch (11.B.4: TRN-02, TRN-06, ONE-16
   const version = async (id: string) => (await admin.query<{ status: string; submission_channel: string | null }>('SELECT status, submission_channel FROM order_export_versions WHERE id = $1', [id])).rows[0]!;
   const refOf = async (versionId: string, orderId: string) => (await admin.query<{ order_ref: string }>('SELECT order_ref FROM order_export_items WHERE version_id = $1 AND order_id = $2', [versionId, orderId])).rows[0]!.order_ref;
   const waybill = () => `VTP${randomUUID().replace(/-/g, '').slice(0, 12)}`;
+  /**
+   * Sets FILE_B directly (the File B start is 11.B.6b). Since 0046 the channel FILE_B needs an acting user who neither
+   * created the version nor decided on its batch (O-41, O-45): the staff member, who never decided.
+   */
+  const setFileB = async (id: string) => {
+    const c = await admin.connect();
+    try {
+      await c.query('BEGIN');
+      await c.query("SELECT set_config('app.user_id', $1, true)", [world.a.staff.id]);
+      await c.query("UPDATE order_export_versions SET submission_channel = 'FILE_B' WHERE id = $1", [id]);
+      await c.query('COMMIT');
+    } finally {
+      c.release();
+    }
+  };
   /** Runs `work` with the R-13 switch on for this test only, and always turns it back off. */
   const withR13 = async (work: () => Promise<void>) => {
     const sw = h.app.get(R13Switch);
@@ -111,7 +126,7 @@ describe('submission channel and the R-13 switch (11.B.4: TRN-02, TRN-06, ONE-16
 
       // A FILE_B version (set directly: the File B start is 11.B.6) refuses an API dispatch.
       const u = await scenario();
-      await admin.query("UPDATE order_export_versions SET submission_channel = 'FILE_B' WHERE id = $1", [u.versionId]);
+      await setFileB(u.versionId);
       const before = await version(u.versionId);
       const refused = await dispatch(u.versionId);
       expect([refused.status, refused.body.code]).toEqual([409, 'VERSION_CHANNEL_FILE_B']);
