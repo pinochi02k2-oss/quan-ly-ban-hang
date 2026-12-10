@@ -106,7 +106,7 @@ describe('Central Operations Mode', () => {
     // ops_auditor has orders.read but the shop did not grant it → not effective
     const me = await asOperator('/me', world.a.id);
     expect(me.body.permissions).toEqual(['analytics.read', 'audit.read', 'members.read']);
-    const put = await h.http().put(`/members/${world.a.staff.membershipId}/roles`).set(bearer(operatorToken)).set('X-Tenant-Id', world.a.id).send({ roles: ['auditor'] });
+    const put = await h.http().put(`/members/${world.a.staff.membershipId}/roles`).set(bearer(operatorToken)).set('X-Tenant-Id', world.a.id).send({ roles: ['auditor'], reason: 'qua vận hành' }); // refused for the permission, not for a missing reason (11.B.2)
     expect(put.status).toBe(403);
     const grant = await h.http().post('/service-authorizations').set(bearer(ownerA)).send({ scopes: ['members.manage'], validUntil: new Date(Date.now() + 86_400_000).toISOString(), termsVersion: 'x' });
     expect(grant.status).toBe(400);

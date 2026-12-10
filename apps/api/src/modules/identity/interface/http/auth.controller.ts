@@ -7,6 +7,8 @@ import { Auth, MfaEnrollmentAllowed, Public, SelfScoped } from '../../../../shar
 import { RateLimit } from '../../../../shared/interface/rate-limit.guard';
 import { parseInput } from '../../../../shared/interface/validation';
 import { CompleteMfaLogin } from '../../application/use-cases/complete-mfa-login';
+import { RevokeOwnDedicatedRole } from '../../application/use-cases/dedicated-roles';
+import { dedicatedRoleBody } from './role-schemas';
 import { Login } from '../../application/use-cases/login';
 import { GetMe } from '../../application/use-cases/members';
 import { ActivateMfa, BeginMfaEnrollment } from '../../application/use-cases/mfa-enrollment';
@@ -92,12 +94,30 @@ export class AuthController {
 @ApiProblems(401, 403)
 @Controller('me')
 export class MeController {
-  constructor(private readonly getMe: GetMe) {}
+  constructor(
+    private readonly getMe: GetMe,
+    private readonly revokeOwnDedicatedRole: RevokeOwnDedicatedRole,
+  ) {}
 
   @Get()
   @SelfScoped()
   @MfaEnrollmentAllowed()
   me(@Auth() auth: AuthContext) {
     return this.getMe.execute(auth);
+  }
+
+  /**
+   * Gives up one of the caller's own dedicated carrier roles (ADR-016 O-33, O-35, O-38). Takes no member id, needs no
+   * permission and no step-up, and is the only business route a restricted token (TOTP not enrolled) may call.
+   */
+  @Post('dedicated-roles/revoke')
+  @HttpCode(200)
+  @ApiProblems(400, 404)
+  @ApiZodBody(dedicatedRoleBody)
+  @SelfScoped()
+  @MfaEnrollmentAllowed()
+  revokeOwnRole(@Auth() auth: AuthContext, @Body() body: unknown) {
+    const b = parseInput(dedicatedRoleBody, body);
+    return this.revokeOwnDedicatedRole.execute(auth, b.role, b.reason);
   }
 }

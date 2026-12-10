@@ -21,8 +21,9 @@ describe('RBAC and member role management', () => {
     await admin?.end();
   });
 
+  // Since 11.B.2 every role change carries a reason (Y-3, ROL-35); ROL-35 itself is in dedicated-roles.test.ts.
   const setRoles = (token: string, membershipId: string, roles: string[]) =>
-    h.http().put(`/members/${membershipId}/roles`).set(bearer(token)).send({ roles });
+    h.http().put(`/members/${membershipId}/roles`).set(bearer(token)).send({ roles, reason: 'thay đổi trong test RBAC' });
 
   it('the code permission list matches the database catalog', async () => {
     const db = (await admin.query<{ code: string }>('SELECT code FROM permissions ORDER BY code')).rows.map((r) => r.code);
@@ -32,7 +33,8 @@ describe('RBAC and member role management', () => {
   it('every tenant gets the full set of system roles on provisioning', async () => {
     const res = await h.http().get('/roles').set(bearer(owner));
     expect(res.body.items.map((r: { code: string }) => r.code)).toEqual(
-      ['auditor', 'customer_service', 'finance_reviewer', 'live_host_assistant', 'order_staff', 'shop_admin', 'shop_manager', 'shop_owner'],
+      // The three dedicated carrier roles since 11.B.2 (migration 0042), with no member.
+      ['auditor', 'carrier_file_submitter', 'carrier_outcome_resolver', 'carrier_reconciliation_resolver', 'customer_service', 'finance_reviewer', 'live_host_assistant', 'order_staff', 'shop_admin', 'shop_manager', 'shop_owner'],
     );
     const shopManager = res.body.items.find((r: { code: string }) => r.code === 'shop_manager');
     expect(shopManager.permissions).toContain('batches.approve');

@@ -26,7 +26,8 @@ Status: ✅ exists (Phase 0) · 🔁 rename (ADR-004) · 🆕 to create (phase n
 | users | G (self + same-tenant read) | lower(email) UNIQUE, password_hash/totp_secret_enc not grantable | ✅ |
 | tenant_members | T | UNIQUE(tenant_id,user_id), status | 🔁 memberships |
 | roles / permissions / role_permissions | T / G / T | catalog-driven; `is_privileged` | ✅ |
-| tenant_member_roles | T | composite FKs | 🔁 membership_roles |
+| tenant_member_roles | T | composite FKs; `exclusive_group` set only by trigger, partial UNIQUE(tenant_id, membership_id, exclusive_group) (DB-12); a dedicated role is inserted only with granted_by = the acting user, a shop_owner, never the recipient, to an eligible recipient (0042) | 🔁 membership_roles, 0042 |
+| dedicated_roles / dedicated_role_permissions | G (read-only for lsc_app) | the three dedicated carrier roles (exclusive group, eligible recipient roles, grantor role) and each dedicated permission with its only role; read by the 0042 triggers and mirrored in `identity/domain/dedicated-roles.ts` | ✅ 0042 |
 | refresh_tokens | T | token_hash UNIQUE, family_id | ✅ |
 | platform_operators | G | user_id UNIQUE, status | 🆕 P5 |
 | operator_roles / operator_role_permissions | G | — | 🆕 P5 |
@@ -74,7 +75,8 @@ Status: ✅ exists (Phase 0) · 🔁 rename (ADR-004) · 🆕 to create (phase n
 | users | G (self + same-tenant read) | lower(email) UNIQUE, password_hash/totp_secret_enc not grantable | ✅ |
 | tenant_members | T | UNIQUE(tenant_id,user_id), status | 🔁 memberships |
 | roles / permissions / role_permissions | T / G / T | catalog-driven; `is_privileged` | ✅ |
-| tenant_member_roles | T | composite FKs | 🔁 membership_roles |
+| tenant_member_roles | T | composite FKs; `exclusive_group` set only by trigger, partial UNIQUE(tenant_id, membership_id, exclusive_group) (DB-12); a dedicated role is inserted only with granted_by = the acting user, a shop_owner, never the recipient, to an eligible recipient (0042) | 🔁 membership_roles, 0042 |
+| dedicated_roles / dedicated_role_permissions | G (read-only for lsc_app) | the three dedicated carrier roles (exclusive group, eligible recipient roles, grantor role) and each dedicated permission with its only role; read by the 0042 triggers and mirrored in `identity/domain/dedicated-roles.ts` | ✅ 0042 |
 | refresh_tokens | T | token_hash UNIQUE, family_id | ✅ |
 | platform_operators | G | user_id UNIQUE, status | 🆕 P5 |
 | operator_roles / operator_role_permissions | G | — | 🆕 P5 |
@@ -185,6 +187,7 @@ Status: ✅ exists (Phase 0) · 🔁 rename (ADR-004) · 🆕 to create (phase n
 | DB-8 | No simulated rows in production | trigger reading `app.environment` |
 | DB-9 | Refunds never exceed the counted original | trigger |
 | DB-10 | Operator assignment valid only within an active authorization | trigger + guard re-check |
+| DB-12 | A member holds at most one dedicated carrier role; the four dedicated permissions exist only in their own dedicated role, which holds nothing else and cannot be renamed or deleted; a dedicated role is granted only by a shop owner, never to oneself, only to an eligible member (ADR-016 A-1 to A-4, O-20) | partial unique index + triggers on `tenant_member_roles`, `role_permissions`, `roles` (0042) |
 | DB-11 | At most one live carrier submission per order (a row is live unless FAILED_FINAL), across export items, versions, batches and both sources (ADR-016 D2.2) | partial unique index + composite FK on `carrier_batch_results` (0041); preflight R-14 inside the migration and as the read-only `npm run db:preflight-0041` |
 
 ## 4. Indexing strategy (initial)

@@ -12,6 +12,8 @@ const GLOBAL_TABLES = [
   'carrier_area_mappings',
   'carrier_status_mappings',
   'carrier_templates',
+  'dedicated_role_permissions',
+  'dedicated_roles',
   'delegable_scopes',
   'deployment_environment',
   'operator_role_permissions',

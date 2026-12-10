@@ -92,7 +92,12 @@ export abstract class MembersRepository {
   abstract lockMembership(tx: Tx, membershipId: string): Promise<boolean>;
   abstract findRolesByCodes(tx: Tx, codes: string[]): Promise<{ id: string; code: string }[]>;
   abstract roleCodesOf(tx: Tx, membershipId: string): Promise<string[]>;
+  /** Replaces the member's ordinary roles. Rows of the dedicated roles (11.B.2) are left untouched, whatever the list. */
   abstract replaceRoles(tx: Tx, p: { tenantId: string; membershipId: string; roleIds: string[]; grantedBy: string }): Promise<void>;
+  /** Adds one role row. A second role of the same exclusive group (unique index of 0042) is refused `ROLE_CONFLICT`. */
+  abstract addRole(tx: Tx, p: { tenantId: string; membershipId: string; roleId: string; grantedBy: string }): Promise<void>;
+  /** Removes one role row; false when the member did not hold it. */
+  abstract removeRole(tx: Tx, membershipId: string, roleId: string): Promise<boolean>;
   abstract countActiveOwners(tx: Tx): Promise<number>;
 }
 
