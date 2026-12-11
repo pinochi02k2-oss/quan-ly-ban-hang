@@ -2,7 +2,7 @@ import { Controller, Get, Inject, NotFoundException, Param } from '@nestjs/commo
 import type pg from 'pg';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { RequirePermission, TenantResource } from '../src/shared/interface/decorators';
-import { crossTenantViolations, listRoutes } from './support/cross-tenant';
+import { crossTenantViolations, grantProbeDedicatedRoles, listRoutes } from './support/cross-tenant';
 import { adminPool, createHarness, login, type Harness } from './support/harness';
 import { createWorld, type World } from './support/world';
 
@@ -15,6 +15,7 @@ describe('cross-tenant isolation (generated from the live route table)', () => {
   beforeAll(async () => {
     admin = adminPool();
     world = await createWorld(admin, 'xt');
+    await grantProbeDedicatedRoles(admin, world);
     h = await createHarness();
     ownerA = (await login(h, world.a.owner, world.a.slug)).accessToken;
   });
@@ -73,6 +74,7 @@ describe('cross-tenant suite negative control', () => {
     admin = adminPool();
     buggyPool = adminPool();
     world = await createWorld(admin, 'neg');
+    await grantProbeDedicatedRoles(admin, world);
     h = await createHarness({ controllers: [BuggyController], providers: [{ provide: BUGGY_POOL, useValue: buggyPool }] });
   });
   afterAll(async () => {

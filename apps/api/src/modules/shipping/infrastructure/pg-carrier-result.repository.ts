@@ -99,6 +99,22 @@ export class PgCarrierResultRepository extends CarrierResultRepository {
     return res.id;
   }
 
+  async insertPlaceholder(
+    tx: Tx,
+    r: Pick<CarrierResultRow, 'approvalItemId' | 'decisionId' | 'versionId' | 'exportItemId' | 'orderId' | 'carrierCode' | 'clientOrderCode' | 'codSent'> & { tenantId: string; isSimulated: boolean; createdBy: string },
+  ): Promise<string> {
+    const res = await guardOneLive(r.orderId, () => queryOne(
+      tx,
+      z.object({ id: z.string() }),
+      `INSERT INTO carrier_batch_results (tenant_id, approval_item_id, decision_id, version_id, export_item_id, order_id, shipping_account_id, carrier_code, client_order_code,
+                                          status, cod_sent, source, is_simulated, created_by, uncertain_at)
+       VALUES ($1, $2, $3, $4, $5, $6, NULL, $7, $8, 'MANUAL_SUBMITTING', $9::numeric, 'MANUAL_IMPORT', $10, $11, clock_timestamp()) RETURNING id`,
+      [r.tenantId, r.approvalItemId, r.decisionId, r.versionId, r.exportItemId, r.orderId, r.carrierCode, r.clientOrderCode, r.codSent, r.isSimulated, r.createdBy],
+    ));
+    if (!res) throw new Error('placeholder insert returned no id');
+    return res.id;
+  }
+
   async waybillInUse(tx: Tx, carrierCode: string, waybill: string): Promise<boolean> {
     return (await queryOne(tx, z.object({ ok: z.boolean() }), 'SELECT EXISTS (SELECT 1 FROM carrier_batch_results WHERE carrier_code = $1 AND waybill = $2) AS ok', [carrierCode, waybill]))?.ok ?? false;
   }

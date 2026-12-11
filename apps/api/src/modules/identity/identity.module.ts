@@ -57,5 +57,7 @@ import { MembersController, RolesController } from './interface/http/members.con
     GetRole,
     { provide: APP_GUARD, useClass: AuthGuard },
   ],
+  // The step-up of the protected actions that live in other modules (the File B start, 11.B.6b).
+  exports: [StepUpVerifier],
 })
 export class IdentityModule {}

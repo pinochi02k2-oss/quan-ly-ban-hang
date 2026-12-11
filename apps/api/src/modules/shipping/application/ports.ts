@@ -130,6 +130,15 @@ export abstract class CarrierResultRepository {
     tx: Tx,
     r: Pick<CarrierResultRow, 'approvalItemId' | 'decisionId' | 'versionId' | 'exportItemId' | 'orderId' | 'carrierCode' | 'clientOrderCode' | 'codSent'> & { tenantId: string; waybill: string; codAccepted: string; exceptionCode: string | null; isSimulated: boolean; createdBy: string },
   ): Promise<string>;
+  /**
+   * A File B placeholder (11.B.6b, O-11): MANUAL_SUBMITTING, source MANUAL_IMPORT, no waybill, `uncertain_at` set now
+   * (R-12), created by the acting user. The 0041 index refuses it when the order has a live row (OrderAlreadySubmittedError);
+   * the 0046 trigger re-checks the starter.
+   */
+  abstract insertPlaceholder(
+    tx: Tx,
+    r: Pick<CarrierResultRow, 'approvalItemId' | 'decisionId' | 'versionId' | 'exportItemId' | 'orderId' | 'carrierCode' | 'clientOrderCode' | 'codSent'> & { tenantId: string; isSimulated: boolean; createdBy: string },
+  ): Promise<string>;
   abstract waybillInUse(tx: Tx, carrierCode: string, waybill: string): Promise<boolean>;
   /** FAILED_RETRYABLE → REQUESTING (attempt + 1, lease); the trigger re-checks DB-4/DB-6. */
   abstract restart(tx: Tx, id: string): Promise<void>;

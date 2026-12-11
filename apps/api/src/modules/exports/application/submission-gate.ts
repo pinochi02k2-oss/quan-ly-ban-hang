@@ -2,7 +2,7 @@ import { Injectable } from '@nestjs/common';
 import { z } from 'zod';
 import { PiiCipher } from '../../../shared/application/pii';
 import type { Tx } from '../../../shared/application/transaction';
-import { itemHash, type FrozenRow } from '../domain/snapshot';
+import { contentHash, itemHash, type FrozenRow } from '../domain/snapshot';
 import { ApprovalRepository, type SubmissionFacts } from './approval-ports';
 import { ExportRepository } from './ports';
 import { R13Switch } from './r13-switch';
@@ -29,6 +29,22 @@ const frozenRow: z.ZodType<FrozenRow> = z.object({
 const SUBMITTABLE_VERSION = new Set(['APPROVED', 'PARTIALLY_APPROVED', 'SUBMITTING', 'PARTIALLY_SUBMITTED']);
 
 export type GateRefusal = 'NOT_FOUND' | 'ITEM_NOT_APPROVED' | 'DECISION_NOT_APPROVING' | 'APPROVAL_INVALIDATED' | 'VERSION_NOT_CURRENT' | 'VERSION_NOT_SUBMITTABLE';
+
+export type FileBTargetRefusal = 'NOT_FOUND' | 'VERSION_NOT_CURRENT' | 'NOT_APPROVED' | 'APPROVAL_INVALIDATED' | 'VERSION_CHANNEL_API' | 'VERSION_NOT_DISPATCHABLE' | 'NOTHING_TO_SUBMIT';
+
+/** A version locked for a File B start (11.B.6b), with its approved items. */
+export interface FileBTarget {
+  versionId: string;
+  batchId: string;
+  livestreamId: string;
+  versionStatus: string;
+  contentHash: string;
+  orderIds: string[];
+  decisionId: string;
+  isSimulated: boolean;
+  generatedBy: string | null;
+  items: { approvalItemId: string; exportItemId: string; orderId: string; finalCod: string }[];
+}
 
 export interface OpenedSubmission extends SubmissionFacts {
   row: FrozenRow;
@@ -89,6 +105,52 @@ export class SubmissionGate {
     if (v.submissionChannel === 'FILE_B' || (await this.exports.versionHasResultsOfSource(tx, versionId, 'MANUAL_IMPORT'))) return 'VERSION_CHANNEL_FILE_B';
     await this.exports.setSubmissionChannel(tx, versionId, 'API');
     return null;
+  }
+
+  /**
+   * File B start, first half (11.B.6b, ADR-016 §3.4): locks the batch, then the version (the order of approval and
+   * invalidation, so a decision on the batch either committed before and is seen, or waits: ONE-48), and checks that the
+   * version may start a File B submission: current, an effective approving decision, APPROVED or PARTIALLY_APPROVED,
+   * no channel yet. Returns the approved items. Writes nothing.
+   */
+  async lockFileBTarget(tx: Tx, versionId: string): Promise<{ ok: true; target: FileBTarget } | { ok: false; refusal: FileBTargetRefusal }> {
+    const v0 = await this.exports.getVersion(tx, versionId);
+    if (!v0) return { ok: false, refusal: 'NOT_FOUND' };
+    const batch = await this.exports.getBatch(tx, v0.batchId, true);
+    const v = await this.exports.getVersion(tx, versionId, true);
+    if (!batch || !v) return { ok: false, refusal: 'NOT_FOUND' };
+    if (batch.currentVersionId !== v.id) return { ok: false, refusal: 'VERSION_NOT_CURRENT' };
+    const d = await this.approvals.decisionForVersion(tx, v.id);
+    if (!d || d.resultingStatus === 'REJECTED') return { ok: false, refusal: 'NOT_APPROVED' };
+    if (d.effectiveState === 'INVALIDATED') return { ok: false, refusal: 'APPROVAL_INVALIDATED' };
+    if (v.submissionChannel === 'API') return { ok: false, refusal: 'VERSION_CHANNEL_API' };
+    if (!['APPROVED', 'PARTIALLY_APPROVED'].includes(v.status) || v.submissionChannel === 'FILE_B') return { ok: false, refusal: 'VERSION_NOT_DISPATCHABLE' };
+    const items = [...(await this.importTargets(tx, v.id, d.id)).values()]
+      .filter((i) => i.outcome === 'APPROVED' && i.approvalItemId !== null)
+      .map((i) => ({ approvalItemId: i.approvalItemId!, exportItemId: i.exportItemId, orderId: i.orderId, finalCod: i.finalCod }));
+    if (items.length === 0) return { ok: false, refusal: 'NOTHING_TO_SUBMIT' };
+    return { ok: true, target: { versionId: v.id, batchId: batch.id, livestreamId: batch.livestreamId, versionStatus: v.status, contentHash: v.contentHash, orderIds: v.orderIds, decisionId: d.id, isSimulated: v.isSimulated, generatedBy: v.generatedBy, items } };
+  }
+
+  /**
+   * File B start, second half (NR-5, OD-6): locks the active money policies and the version's orders (Round 27 ranks 6
+   * and 7), recomputes the version from live data and refuses `STALE_VERSION` when anything changed, a COD changed only
+   * by a policy included. Writes nothing.
+   */
+  async checkFileBFresh(tx: Tx, actor: { tenantId: string; userId: string }, t: FileBTarget): Promise<'STALE_VERSION' | null> {
+    await this.exports.lockFreshnessInputs(tx, [...t.orderIds].sort());
+    return contentHash(await this.builder.build(tx, actor, t.livestreamId, t.versionId)) === t.contentHash ? null : 'STALE_VERSION';
+  }
+
+  /**
+   * File B start, the writes on the version: SUBMITTING and the channel FILE_B (the 0044 trigger refuses a version that
+   * holds rows of the other channel; the 0046 trigger re-checks the starter, who must be the transaction's acting user).
+   * The caller writes the placeholder rows next.
+   */
+  async markFileBStarted(tx: Tx, actor: { tenantId: string; userId: string }, t: FileBTarget): Promise<void> {
+    await this.exports.setStatus(tx, t.versionId, 'SUBMITTING');
+    await this.exports.addEvent(tx, { tenantId: actor.tenantId, versionId: t.versionId, fromStatus: t.versionStatus, toStatus: 'SUBMITTING', reason: 'manual File B submission started', actorUserId: actor.userId });
+    await this.exports.setSubmissionChannel(tx, t.versionId, 'FILE_B');
   }
 
   /** R-13 (11.B.4): a portal result import into an API version is refused (`VERSION_CHANNEL_API`). Nothing while R-13 is off. */

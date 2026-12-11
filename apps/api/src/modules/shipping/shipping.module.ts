@@ -27,6 +27,10 @@ import { DispatchVersion, ProcessDispatchItem, ReadSubmissions } from './applica
 import { DispatchRepository } from './application/dispatch-ports';
 import { PgDispatchRepository } from './infrastructure/pg-dispatch.repository';
 import { DispatchController } from './interface/http/dispatch.controller';
+import { IdentityModule } from '../identity/identity.module';
+import { StartFileBSubmission } from './application/file-b-start';
+import { FileBStartRepository } from './application/file-b-start-ports';
+import { PgFileBStartRepository } from './infrastructure/pg-file-b-start.repository';
 import { PgCarrierResultRepository } from './infrastructure/pg-carrier-result.repository';
 import { BoundCarrierAdapters } from './infrastructure/carrier-adapters';
 import { PgShippingAccountRepository } from './infrastructure/pg-shipping.repository';
@@ -34,7 +38,7 @@ import { ShippingAccountsController } from './interface/http/shipping-accounts.c
 
 /** Shipping (Phase 8): accounts and the carrier port (8.1); submission of approved items (8.2). Every bound adapter is declared in the registry (ADR-010). */
 @Module({
-  imports: [AuditModule, OutboxModule, ExportsModule, PoliciesModule],
+  imports: [AuditModule, OutboxModule, ExportsModule, PoliciesModule, IdentityModule],
   controllers: [ShippingAccountsController, DispatchController, ShipmentsController, RemittancesController, FollowUpsController],
   providers: [
     { provide: ShippingAccountRepository, useClass: PgShippingAccountRepository },
@@ -48,6 +52,8 @@ import { ShippingAccountsController } from './interface/http/shipping-accounts.c
     ListFollowUps,
     { provide: ResultImportRepository, useClass: PgResultImportRepository },
     { provide: ImportBlockRepository, useClass: PgImportBlockRepository },
+    { provide: FileBStartRepository, useClass: PgFileBStartRepository },
+    StartFileBSubmission,
     { provide: RemittanceRepository, useClass: PgRemittanceRepository },
     {
       provide: CarrierAdapters,
