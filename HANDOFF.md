@@ -1,4 +1,4 @@
-# HANDOFF — LSC (2026-12-11, Phase 11 steps 11.B.1–11.B.7 merged; next 11.B.8)
+# HANDOFF — LSC (2026-12-11, Phase 11 steps 11.B.1–11.B.8a merged; next 11.B.8b)
 
 Multi-tenant livestream commerce platform for Vietnamese sellers. Not deployed; every external integration is a simulator. Details: `PROJECT_STATUS.md`, rules: `CLAUDE.md`.
 
@@ -263,7 +263,34 @@ Merged into `main` through PR #7 (`phase-11/counsel-round2`, 10 commits, +2117 l
      - 11.B.8: the R-12 marking and lookups, with the UPDATE grant on `uncertain_at` and `absence_verified_at`.
      - 11.B.9: `ResolveCarrierOutcome` and its path out of `MANUAL_SUBMITTING`.
      - The OD-8 warning (Q4: a separate step).
-   The three roles (11.B.2), the step-up storage (11.B.3), the channel (11.B.4), the import block (11.B.5), the placeholder foundation (11.B.6a), the File B start with the O-21 shared role lock (11.B.6b) and the File B completion import (11.B.7) exist; the other protected actions come in 11.B.9; the open decisions listed there still need the founder
+   **11.B.8 plan approved 2026-12-11 ("Duyệt theo đề xuất", Q1–Q6 as recommended):**
+   - Split into 8a (the rules) and 8b (the lookup schedule, the 24-hour threshold, RT-1 and OD-5).
+   - Only the simulator declares a verified E-4.
+   - The W-1 immediate-retry list is empty.
+   - `absence_verified_at` stays frozen, so a second uncertain send after a verified ABSENT goes to manual reconciliation.
+   - File B placeholders are untouched.
+   - The rules apply to the API path even while R-13 is off.
+   **11.B.8a implemented, PR #75, branch `phase-11/b8a-r12-rules`, commit `ba7c7b6` (with the HANDOFF commit `a245562` of 11.B.7); merged by the founder 2026-12-11 (origin `main` at `a75cd54`); Task Record `docs/tasks/2026-12-11-phase-11-b8a-r12-rules.md`:**
+   - **Migration `0048`:**
+     - UPDATE of `uncertain_at` and `absence_verified_at` granted to `lsc_app`.
+     - New column `duplicate_code_seen_at`, set when the carrier answers DUPLICATE_CLIENT_ORDER_CODE and frozen by a trigger.
+   - **`SubmitApprovedItem` (every API submission):**
+     - Every uncertain outcome marks `uncertain_at`: a timeout, a network error, a malformed answer, a duplicate code, a 5xx, or an expired REQUESTING lease.
+     - A 5xx becomes UNKNOWN and is looked up, never resent at once (W-1).
+     - An ABSENT is evidence only when E-1 … E-5 hold:
+       - E-3 fails after a duplicate answer;
+       - E-4 needs the simulator's declaration with no delay.
+       Then the row becomes FAILED_RETRYABLE with `absence_verified_at`; otherwise MANUAL_RECONCILIATION. Every check is audited as `shipping.absence_checked`.
+     - A row with an unverified uncertain send is only looked up (Z-6).
+     - A lookup that throws keeps UNKNOWN.
+   - **Behaviour change in the simulated environment:** SHP-01, SHP-02 and APR-06 were changed to the Phase 11 rules. A 5xx is no longer resent at once.
+   - **CI:**
+     - Local `npm run ci` exit 0 twice (db 283, API 775 passed / 6 skipped, web 6).
+     - GitHub CI #387 and #388 passed.
+     - Sonnet review "ready after fixes", addressed. The two MEDIUM fixes: no E-4 with a delay; no ABSENT evidence after a duplicate answer.
+   - **Residual, for the founder:** a FAILED_RETRYABLE row written by the old rules (a 5xx before 8a) has no marker and would be resent. This matters only on a database that already holds such rows.
+   - **Next: 11.B.8b.** The time of the last send is also needed there, to measure an E-4 visibility delay.
+   The three roles (11.B.2), the step-up storage (11.B.3), the channel (11.B.4), the import block (11.B.5), the placeholder foundation (11.B.6a), the File B start with the O-21 shared role lock (11.B.6b), the File B completion import (11.B.7) and the R-12 rules (11.B.8a) exist; the other protected actions come in 11.B.9; the open decisions listed there still need the founder
 6. Phase 10 Part B: hosting, pen test, staging, counsel
 7. Phase 8.7: real carrier sandbox
 8. Merge phase branches into `main`: done for the phase branches 5 to 10 (PRs #1–#2 and later PRs; PR #7 carries the Phase 11 documents)
@@ -273,6 +300,6 @@ Merged into `main` through PR #7 (`phase-11/counsel-round2`, 10 commits, +2117 l
 ## Commands
 `npm install` · `npm run db:local` · `npm run db:provision-role` · `npm run db:reset-app-password` · `npm run db:migrate:status` · `npm run db:migrate` · `npm run db:verify-migrations` (Windows only, disposable PostgreSQL 16.16) · `npm run db:seed` · `npm run dev` · `npm run ci`
 
-**Warning (2026-12-10):** nothing is held any more (PR #65), so on a persistent database `db:migrate`, `db:seed` and `db:local` would apply `0040`, `0041` (PR #67, merged) `0042` (PR #68, merged) `0043` (PR #69, merged) `0044` (PR #70, merged) `0045` (PR #71, merged), `0046` (PR #72, merged) and `0047` (PR #74, merged). Neither is approved for `lsc_dev` or any persistent database (G-SCHEMA covers disposable databases only); the history below describes the time when `0040` was held.
+**Warning (2026-12-10):** nothing is held any more (PR #65), so on a persistent database `db:migrate`, `db:seed` and `db:local` would apply `0040`, `0041` (PR #67, merged) `0042` (PR #68, merged) `0043` (PR #69, merged) `0044` (PR #70, merged) `0045` (PR #71, merged), `0046` (PR #72, merged), `0047` (PR #74, merged) and `0048` (PR #75, merged). Neither is approved for `lsc_dev` or any persistent database (G-SCHEMA covers disposable databases only); the history below describes the time when `0040` was held.
 
 **Earlier warning:** since `55ec9b9`, `db:migrate` **refuses** while `0040` is pending: it applies nothing, whatever the database. `--stop-before-held` applies only the files before `0040`; it is not approval of `0040`. This protection is in the code, not a security boundary against `psql`, a restore or edited code, and `0040` is still **not approved** for any persistent database. Do not run `db:migrate` on `lsc_dev` (PostgreSQL 19) without founder approval: the runner's changes are untested there. Since `2b1fc0e` a new database also needs `npm run db:provision-role` first: without a compliant `lsc_app`, `db:migrate` refuses. `db:migrate:status` exits 0 also when part of its inspection failed: read its output, not its exit code.
