@@ -145,7 +145,8 @@ Sources: the AST scan of `audit.record` (88 distinct literal names, including fo
 | `shipping.account_connected` | modules/shipping/application/accounts.ts | none found | INVENTORY |
 | `shipping.account_disabled` | modules/shipping/application/accounts.ts | none found | INVENTORY |
 | `shipping.cod_remittance_imported` | modules/shipping/application/remittance.ts | none found | INVENTORY |
-| `shipping.dispatch_completed` | modules/shipping/application/dispatch.ts | none found | INVENTORY |
+| `shipping.dispatch_completed` | modules/shipping/application/dispatch.ts | none found; since 11.B.8b `data` also has unknownCount (OD-5) | INVENTORY |
+| `shipping.version_completed` | modules/shipping/application/lookups.ts | none found; `data`: by `SCHEDULED_LOOKUP`; a PARTIALLY_SUBMITTED version became SUBMITTED when a scheduled lookup found its last unknown item (ADR-016 OD-5, 11.B.8b) | INVENTORY |
 | `shipping.dispatch_started` | modules/shipping/application/dispatch.ts | none found | INVENTORY |
 | `shipping.import_row_refused` | modules/shipping/application/result-import.ts | none found; `data`: versionId, reason (`ORDER_ALREADY_SUBMITTED`), lineNo, approvalItemId, liveResultId, liveSource, liveStatus (ADR-016 PC-2, 11.B.1) | INVENTORY |
 | `shipping.results_imported` | modules/shipping/application/result-import.ts | none found; since 11.B.1 `data` also has `orderAlreadySubmitted` (count) | INVENTORY |
@@ -198,6 +199,7 @@ Sources: the AST scan of `outbox.enqueue` (24 distinct literal names) plus 6 nam
 | `followup.tick` | worker.ts handler key | no `outbox.enqueue` producer found | not an outbox topic as far as I found |
 | `privacy.retention` | worker.ts handler key | no `outbox.enqueue` producer found | not an outbox topic as far as I found |
 | `tracking.poll` | worker.ts handler key | no `outbox.enqueue` producer found | not an outbox topic as far as I found |
+| `carrier.lookups_due` | worker.ts handler key (11.B.8b) | no `outbox.enqueue` producer; run by a scheduler or by `npm run carrier:lookups` | not an outbox topic as far as I found; `RunDueLookups` |
 I did not confirm how these are scheduled.
 
 ## 7. Domain events

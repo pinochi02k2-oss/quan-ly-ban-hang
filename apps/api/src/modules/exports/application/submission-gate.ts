@@ -201,6 +201,23 @@ export class SubmissionGate {
     return (await this.exports.getVersion(tx, versionId)) !== undefined;
   }
 
+  /**
+   * OD-5 (11.B.8b): a PARTIALLY_SUBMITTED version becomes SUBMITTED once every approved item of its effective decision
+   * has SUCCEEDED (a scheduled lookup found the last unknown one). `succeeded` holds the approval item ids that have.
+   * Locks the version; changes nothing in any other status.
+   */
+  async completeIfAllSucceeded(tx: Tx, actor: { tenantId: string; userId: string | null }, versionId: string, succeeded: ReadonlySet<string>): Promise<boolean> {
+    const v = await this.exports.getVersion(tx, versionId, true);
+    if (!v || v.status !== 'PARTIALLY_SUBMITTED') return false;
+    const d = await this.approvals.decisionForVersion(tx, v.id);
+    if (!d) return false;
+    const approved = await this.approvals.approvedItemIds(tx, d.id);
+    if (approved.length === 0 || !approved.every((id) => succeeded.has(id))) return false;
+    await this.exports.setStatus(tx, v.id, 'SUBMITTED');
+    await this.exports.addEvent(tx, { tenantId: actor.tenantId, versionId: v.id, fromStatus: 'PARTIALLY_SUBMITTED', toStatus: 'SUBMITTED', reason: 'the last unknown item was found by a scheduled lookup', actorUserId: actor.userId });
+    return true;
+  }
+
   /** Ends a submission round: SUBMITTING → SUBMITTED (every approved item has a waybill) or PARTIALLY_SUBMITTED. */
   async finishSubmission(tx: Tx, actor: { tenantId: string; userId: string | null }, versionId: string, status: 'SUBMITTED' | 'PARTIALLY_SUBMITTED', reason: string): Promise<boolean> {
     const v = await this.exports.getVersion(tx, versionId, true);

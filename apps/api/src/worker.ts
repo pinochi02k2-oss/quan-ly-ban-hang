@@ -25,6 +25,7 @@ import { RunRetention } from './modules/privacy/application/privacy';
 import { AnchorAuditHead } from './modules/audit/application/use-cases/audit-queries';
 import { ProcessDispatchItem } from './modules/shipping/application/dispatch';
 import { CheckPostSubmissionChange, CreateShipment, PollActiveShipments } from './modules/shipping/application/tracking';
+import { RunDueLookups } from './modules/shipping/application/lookups';
 import { TransactionRunner } from './shared/application/transaction';
 
 /** Outbox consumers. Most are still no-ops; real consumers (Excel, carrier submission, …) arrive in later phases. */
@@ -148,6 +149,10 @@ function buildHandlers(app: INestApplicationContext): OutboxHandlers {
       await app.get(PollActiveShipments).execute({ tenantId: event.tenantId, userId: null });
     },
     'export.version_stale': () => Promise.resolve(),
+    // 11.B.8b: scheduled per shop (every 30 s, founder decision Q3): the due lookups of UNKNOWN carrier rows; never a send.
+    'carrier.lookups_due': async (event) => {
+      await app.get(RunDueLookups).execute({ tenantId: event.tenantId, userId: null });
+    },
   };
 }
 

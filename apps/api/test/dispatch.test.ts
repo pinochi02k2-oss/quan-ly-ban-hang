@@ -2,6 +2,7 @@ import { randomUUID } from 'node:crypto';
 import type pg from 'pg';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { MAX_TRIES, ProcessDispatchItem, RetryLaterError } from '../src/modules/shipping/application/dispatch';
+import { RunDueLookups } from '../src/modules/shipping/application/lookups';
 import { CarrierAdapters, type ShippingAccountRow } from '../src/modules/shipping/application/ports';
 import type { SimulatedCarrier } from '../src/modules/shipping/infrastructure/simulated-carrier';
 import { approvedScenario } from './support/flows';
@@ -87,13 +88,17 @@ describe('dispatch of an approved version and retry of failed items only (8.3)',
 
   it('APR-06 a failing item ends the round PARTIALLY_SUBMITTED; retry-failed resubmits only that item; the succeeded one is never called again', async () => {
     const s = await scenario();
-    // Since 11.B.8a (W-1, R-12) a 5xx is possibly accepted: the item is UNKNOWN and only looked up; with the lookups
-    // down for the whole round it stays UNKNOWN, unsettled, and the round ends without it.
-    await faults(['HTTP_5XX', ...Array<string>(MAX_TRIES).fill('LOOKUP_UNAVAILABLE')]);
+    // Since 11.B.8a (W-1, R-12) a 5xx is possibly accepted: the item is UNKNOWN and only looked up. Since 11.B.8b the
+    // round does not wait for it (NR-4) and "retry failed" does not pick it (Q2): the scheduled lookup does. It finds a
+    // verified ABSENT, so the item becomes FAILED_RETRYABLE, and "retry failed" then sends it again.
+    await faults(['HTTP_5XX']);
     const r = await dispatch(s.versionId);
     const outcomes = await drain(r.body.dispatchId as string);
     expect(outcomes.sort()).toEqual(['SUCCEEDED', 'UNKNOWN_NEEDS_RECONCILIATION']);
     expect(await status(s.versionId)).toBe('PARTIALLY_SUBMITTED');
+    expect((await retry(s.versionId)).body.code).toBe('NOTHING_TO_DISPATCH'); // the unknown item is not resent
+    h.clock.advance(31_000);
+    expect(await h.app.get(RunDueLookups).execute({ tenantId: world.a.id, userId: null })).toMatchObject({ claimed: 1, outcomes: { FAILED_RETRYABLE: 1 } });
     const before = { ...sim().calls };
     const again = await retry(s.versionId);
     expect(again.status, JSON.stringify(again.body)).toBe(202);

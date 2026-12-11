@@ -105,7 +105,18 @@ type CarrierCreateResult =
     - A row whose absence was verified once, then sent again and again uncertain, cannot record new evidence: its next ABSENT goes to MANUAL_RECONCILIATION (`ABSENCE_ALREADY_RECORDED`).
   - **Z-6:** a row with an uncertain send and no verified absence is only looked up, never resent.
   - **Unchanged:** a lookup error keeps UNKNOWN (also a lookup that throws, which earlier became MANUAL_RECONCILIATION); no lookup capability gives MANUAL_RECONCILIATION.
-  - **Not yet (11.B.8b):** the lookup schedule, the 24-hour threshold, the immediate resends of RT-1 and the OD-5 version mapping.
+  - **Since 11.B.8b (ADR-016 N-3, NR-1, NR-2, NR-4, OD-1, OD-2, OD-5; migration 0049):**
+    - **Schedule:** an UNKNOWN row is looked up on its own schedule by `RunDueLookups` (topic `carrier.lookups_due`, `npm run carrier:lookups`), which only looks up and never sends.
+      - The first lookup of a send is 30 s after it (`last_sent_at`).
+      - The slots are then 30 s, 2 min, 10 min, 30 min and 1 h from `uncertain_at`, then hourly.
+      - After missed slots there is one catch-up lookup, then the next future slot.
+      - Rows are claimed with SKIP LOCKED and a 2-minute lease.
+    - **Threshold:** past 24 hours from `uncertain_at`, a failed lookup moves the row to MANUAL_RECONCILIATION (`LOOKUP_THRESHOLD`). The first lookup of the latest send keeps it UNKNOWN for one more slot.
+    - **Dispatch round:** the round no longer waits for an UNKNOWN item, and "retry failed" no longer picks one (founder decision Q2).
+    - **Version status:** a version with an unknown item is PARTIALLY_SUBMITTED. It becomes SUBMITTED when the lookup finds the last unknown item.
+    - **Unknown count:** `unknownCount` is reported in `GET /export-versions/{id}/submissions` and in the round audit.
+    - **E-4 visibility delay:** measured from `last_sent_at`.
+    - **Not built:** the immediate resends of RT-1, because the W-1 list is empty (founder decision Q1).
 
 ### Built in 8.3
 - **Dispatch:** `POST /export-versions/{id}/dispatch` (`shipments.dispatch`, Idempotency-Key, 202) works on the current version with an effective approving decision.

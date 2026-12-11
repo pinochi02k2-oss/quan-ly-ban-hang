@@ -26,6 +26,7 @@
     "worker": "npm run worker -w @lsc/api",
     "audit:verify": "npm run audit:verify -w @lsc/api --",
     "audit:anchor": "npm run audit:anchor -w @lsc/api --",
+    "carrier:lookups": "npm run carrier:lookups -w @lsc/api --",
     "keys": "npm run keys -w @lsc/api --",
     "queue:replay": "npm run queue:replay -w @lsc/api --",
     "arch": "depcruise apps/api/src --config .dependency-cruiser.cjs",

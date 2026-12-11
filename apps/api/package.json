@@ -12,6 +12,7 @@
     "seed": "tsc -p tsconfig.json && node --env-file-if-exists=../../.env dist/cli/seed.js",
     "audit:verify": "tsc -p tsconfig.json && node --env-file-if-exists=../../.env dist/cli/audit-verify.js",
     "audit:anchor": "tsc -p tsconfig.json && node --env-file-if-exists=../../.env dist/cli/audit-anchor.js",
+    "carrier:lookups": "tsc -p tsconfig.json && node --env-file-if-exists=../../.env dist/cli/carrier-lookups.js",
     "keys": "tsc -p tsconfig.json && node --env-file-if-exists=../../.env dist/cli/keys.js",
     "queue:replay": "tsc -p tsconfig.json && node --env-file-if-exists=../../.env dist/cli/queue-replay.js",
     "openapi": "tsc -p tsconfig.json && node dist/cli/openapi.js",

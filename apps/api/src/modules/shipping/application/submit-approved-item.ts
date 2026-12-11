@@ -1,11 +1,13 @@
 import { Injectable } from '@nestjs/common';
+import { Clock } from '../../../shared/application/clock';
 import { TransactionRunner, type Tx } from '../../../shared/application/transaction';
 import { AuditLog } from '../../audit/application/audit-log.port';
 import { SubmissionGate, type OpenedSubmission } from '../../exports/application/submission-gate';
 import { MarkStaleVersions } from '../../exports/application/versions';
 import { Outbox } from '../../outbox/application/outbox.port';
 import { clientOrderCode, type CarrierCreateResult, type CarrierLookupResult, type CarrierOrderDraft } from '../domain/carrier';
-import { CarrierAdapters, CarrierResultRepository, OrderAlreadySubmittedError, ShippingAccountRepository, type CarrierAdapter, type CarrierResultRow, type ResultStatus, type ShippingAccountRow } from './ports';
+import { LOOKUP_DEFER_MS, nextLookupAt, thresholdReached } from '../domain/lookup-schedule';
+import { CarrierAdapters, CarrierResultRepository, OrderAlreadySubmittedError, ShippingAccountRepository, type CarrierAdapter, type CarrierResultRow, type RecordOutcome, type ResultStatus, type ShippingAccountRow } from './ports';
 
 export interface Actor {
   tenantId: string;
@@ -20,7 +22,7 @@ export type SubmitOutcome =
 type Plan =
   | { kind: 'done'; out: SubmitOutcome }
   | { kind: 'call'; mode: 'CREATE'; resultId: string; draft: CarrierOrderDraft; account: ShippingAccountRow; adapter: CarrierAdapter }
-  | { kind: 'call'; mode: 'LOOKUP'; resultId: string; clientOrderCode: string; account: ShippingAccountRow; adapter: CarrierAdapter };
+  | { kind: 'call'; mode: 'LOOKUP'; resultId: string; clientOrderCode: string; account: ShippingAccountRow; adapter: CarrierAdapter; from: ResultStatus };
 
 /**
  * Submits one approved export item to its carrier (INTEGRATION_SPECIFICATION §3; ORDER_APPROVAL §7).
@@ -46,6 +48,7 @@ export class SubmitApprovedItem {
     private readonly markStale: MarkStaleVersions,
     private readonly audit: AuditLog,
     private readonly outbox: Outbox,
+    private readonly clock: Clock,
   ) {}
 
   async execute(actor: Actor, p: { approvalItemId: string; shippingAccountId: string }): Promise<SubmitOutcome> {
@@ -89,9 +92,9 @@ export class SubmitApprovedItem {
       const unverified = existing !== undefined && existing.uncertainAt !== null && existing.absenceVerifiedAt === null;
       if (existing && (existing.status === 'UNKNOWN_NEEDS_RECONCILIATION' || existing.status === 'REQUESTING' || (existing.status === 'FAILED_RETRYABLE' && unverified))) {
         // R-12: a lease that expired while REQUESTING is an uncertain outcome.
-        if (existing.status === 'REQUESTING') await this.results.markUncertain(t, existing.id);
+        if (existing.status === 'REQUESTING') await this.results.markUncertain(t, existing.id, new Date(this.clock.now()));
         await this.results.lease(t, existing.id);
-        return { kind: 'call', mode: 'LOOKUP', resultId: existing.id, clientOrderCode: existing.clientOrderCode, account, adapter };
+        return { kind: 'call', mode: 'LOOKUP', resultId: existing.id, clientOrderCode: existing.clientOrderCode, account, adapter, from: existing.status };
       }
       // Layer 1: anything new needs a valid approval.
       if (!g.ok) return { kind: 'done', out: await this.refuse(t, actor, p.approvalItemId, g.refusal) };
@@ -131,7 +134,7 @@ export class SubmitApprovedItem {
       }
       const issues = adapter.validate(draft);
       if (issues.length > 0) {
-        await this.finish(t, actor, id, { status: 'FAILED_FINAL', errorCode: `VALIDATION: ${issues.map((i) => `${i.field}:${i.code}`).join(', ')}`.slice(0, 500) });
+        await this.finish(t, actor, id, { status: 'FAILED_FINAL', at: new Date(this.clock.now()), errorCode: `VALIDATION: ${issues.map((i) => `${i.field}:${i.code}`).join(', ')}`.slice(0, 500) });
         const r = await this.results.get(t, id);
         return { kind: 'done', out: view(r!, false) };
       }
@@ -143,6 +146,8 @@ export class SubmitApprovedItem {
         entityId: id,
         data: { approvalItemId: f.approvalItemId, exportItemId: f.exportItemId, carrier: account.carrierCode, codSent: f.finalCod, clientOrderCode: draft.clientOrderCode, attempt: (existing?.attempts ?? 0) + 1 },
       });
+      // 11.B.8b: the time of this send (E-4 delay, OD-2 first lookup); no lookup of it yet.
+      await this.results.markSent(t, id, new Date(this.clock.now()));
       return { kind: 'call', mode: 'CREATE', resultId: id, draft, account, adapter };
     });
   }
@@ -167,28 +172,39 @@ export class SubmitApprovedItem {
     return this.tx.inTenant(actor, async (t) => {
       const r = await this.results.get(t, plan.resultId, true);
       if (!r) throw new Error('submission record vanished');
+      // 11.B.8b: another path settled the row while this lookup was at the carrier (a dispatch, a scheduled run, an
+      // import): its outcome stands; this answer is not written over it.
+      if (plan.mode === 'LOOKUP' && r.status !== plan.from) return view(r, true);
       const codSent = r.codSent;
-      const success = async (waybill: string, codAccepted: string) =>
-        this.finish(t, actor, r.id, { status: 'SUCCEEDED', waybill, codAccepted, errorCode: null, exceptionCode: codAccepted === codSent ? null : 'CARRIER_COD_MISMATCH' });
-      // R-12 (11.B.8a): every uncertain outcome marks the row (uncertain_at, never cleared); it is then only looked up.
-      const unknown = (errorCode: string) => this.finish(t, actor, r.id, { status: 'UNKNOWN_NEEDS_RECONCILIATION', errorCode, uncertain: true });
+      const now = new Date(this.clock.now());
+      const lookup = plan.mode === 'LOOKUP';
+      // Every outcome is stamped with the application's clock; a lookup counts one more lookup of the latest send.
+      const write = (o: Omit<RecordOutcome, 'at' | 'lookup'>) => this.finish(t, actor, r.id, { ...o, at: now, lookup });
+      const success = async (waybill: string, codAccepted: string) => write({ status: 'SUCCEEDED', waybill, codAccepted, errorCode: null, exceptionCode: codAccepted === codSent ? null : 'CARRIER_COD_MISMATCH' });
+      // R-12 (11.B.8a): every uncertain outcome marks the row (uncertain_at, never cleared); it is then only looked up, on
+      // its schedule (11.B.8b). Past the 24-hour threshold, a lookup error ends in MANUAL_RECONCILIATION (NR-2, OD-1).
+      const unknown = async (errorCode: string, duplicateSeen = false) => {
+        const lookups = lookup ? r.lookupsSinceSend + 1 : 0;
+        const uncertainAt = r.uncertainAt ?? now;
+        if (lookup && thresholdReached({ uncertainAt, lookupsSinceSend: lookups, now })) return write({ status: 'MANUAL_RECONCILIATION', errorCode: 'LOOKUP_THRESHOLD', uncertain: true });
+        return write({ status: 'UNKNOWN_NEEDS_RECONCILIATION', errorCode, uncertain: true, duplicateSeen, nextLookupAt: nextLookupAt({ uncertainAt, lastSentAt: r.lastSentAt, lookupsSinceSend: lookups, now }) });
+      };
       if (plan.mode === 'LOOKUP') {
-        if (!found) await this.finish(t, actor, r.id, { status: 'MANUAL_RECONCILIATION', errorCode: 'LOOKUP_NOT_SUPPORTED' });
+        if (!found) await write({ status: 'MANUAL_RECONCILIATION', errorCode: 'LOOKUP_NOT_SUPPORTED' });
         else if (found.kind === 'FOUND') await success(found.ref.waybill, found.codAccepted);
-        else if (found.kind === 'ABSENT') await this.absent(t, actor, r, plan);
+        else if (found.kind === 'ABSENT') await this.absent(t, actor, r, plan, now);
         else await unknown('LOOKUP_UNAVAILABLE'); // Y-2: a lookup error keeps UNKNOWN, never a resend
       } else if (created) {
         if (created.kind === 'SUCCEEDED') await success(created.ref.waybill, created.codAccepted);
         // The carrier says it already has our code: never resend; find it instead.
         // It is remembered (duplicate_code_seen_at): a later ABSENT contradicts it and is never evidence (E-3).
-        else if (created.kind === 'REJECTED' && created.code === 'DUPLICATE_CLIENT_ORDER_CODE')
-          await this.finish(t, actor, r.id, { status: 'UNKNOWN_NEEDS_RECONCILIATION', errorCode: created.code, uncertain: true, duplicateSeen: true });
-        else if (created.kind === 'REJECTED') await this.finish(t, actor, r.id, { status: 'FAILED_FINAL', errorCode: created.code });
+        else if (created.kind === 'REJECTED' && created.code === 'DUPLICATE_CLIENT_ORDER_CODE') await unknown(created.code, true);
+        else if (created.kind === 'REJECTED') await write({ status: 'FAILED_FINAL', errorCode: created.code });
         // W-1: only a failure the adapter proves happened before the request reached the carrier may be resent at once;
         // any other retryable failure (a 5xx) is possibly accepted: UNKNOWN, marked, looked up.
-        else if (created.kind === 'FAILED' && created.retryable && plan.adapter.capabilities.preSendErrors.includes(created.code)) await this.finish(t, actor, r.id, { status: 'FAILED_RETRYABLE', errorCode: created.code });
+        else if (created.kind === 'FAILED' && created.retryable && plan.adapter.capabilities.preSendErrors.includes(created.code)) await write({ status: 'FAILED_RETRYABLE', errorCode: created.code });
         else if (created.kind === 'FAILED' && created.retryable) await unknown(created.code);
-        else if (created.kind === 'FAILED') await this.finish(t, actor, r.id, { status: 'FAILED_FINAL', errorCode: created.code });
+        else if (created.kind === 'FAILED') await write({ status: 'FAILED_FINAL', errorCode: created.code });
         else await unknown(created.reason);
       }
       const after = await this.results.get(t, r.id);
@@ -202,20 +218,21 @@ export class SubmitApprovedItem {
    * - E-2: it asked for exactly the row's client order code;
    * - E-3: the adapter answered ABSENT, not an error or an empty answer (those are UNAVAILABLE), and the carrier never
    *   said it holds this code (a DUPLICATE_CLIENT_ORDER_CODE answer contradicts any later ABSENT);
-   * - E-4: the adapter carries a verified declaration with no visibility delay. A declaration with a delay is not
-   *   accepted yet: the time of the last send is not recorded (11.B.8b), so the delay cannot be measured;
+   * - E-4: the adapter carries a verified declaration, and its visibility delay has passed since the latest send
+   *   (`last_sent_at`, 11.B.8b; a row with no recorded send is accepted only with no delay);
    * - E-5: the code is built from this export item only and is unique per shop (UNIQUE (tenant_id, client_order_code)).
    * Then FAILED_RETRYABLE with `absence_verified_at`, and the evidence is audited. Otherwise MANUAL_RECONCILIATION,
    * never a resend. A row whose absence was already verified once (a second uncertain send after a resend) cannot
    * record new evidence (founder decision 11.B.8 Q4): MANUAL_RECONCILIATION.
    */
-  private async absent(t: Tx, actor: Actor, r: CarrierResultRow, plan: Extract<Plan, { kind: 'call'; mode: 'LOOKUP' }>): Promise<void> {
+  private async absent(t: Tx, actor: Actor, r: CarrierResultRow, plan: Extract<Plan, { kind: 'call'; mode: 'LOOKUP' }>, now: Date): Promise<void> {
     const proof = plan.adapter.capabilities.absenceProof;
+    const delayPassed = proof !== null && (proof.visibilityDelayMs === 0 || (r.lastSentAt !== null && now.getTime() - r.lastSentAt.getTime() >= proof.visibilityDelayMs));
     const e = {
       e1: r.shippingAccountId === plan.account.id && r.carrierCode === plan.account.carrierCode,
       e2: r.clientOrderCode === plan.clientOrderCode,
       e3: r.duplicateCodeSeenAt === null,
-      e4: proof !== null && proof.visibilityDelayMs === 0,
+      e4: delayPassed,
       e5: true,
     };
     const verified = e.e1 && e.e2 && e.e3 && e.e4 && e.e5;
@@ -228,11 +245,39 @@ export class SubmitApprovedItem {
       entityId: r.id,
       data: { carrier: plan.account.carrierCode, shippingAccountId: plan.account.id, clientOrderCode: plan.clientOrderCode, answer: 'ABSENT', criteria: e, simulated: plan.account.isSimulated, outcome: reason ?? 'ABSENT_VERIFIED' },
     });
-    if (reason) await this.finish(t, actor, r.id, { status: 'MANUAL_RECONCILIATION', errorCode: reason });
-    else await this.finish(t, actor, r.id, { status: 'FAILED_RETRYABLE', errorCode: 'ABSENT_VERIFIED', absenceVerified: true });
+    if (reason) await this.finish(t, actor, r.id, { status: 'MANUAL_RECONCILIATION', errorCode: reason, at: now, lookup: true });
+    else await this.finish(t, actor, r.id, { status: 'FAILED_RETRYABLE', errorCode: 'ABSENT_VERIFIED', absenceVerified: true, at: now, lookup: true });
   }
 
-  private async finish(t: Tx, actor: Actor, id: string, r: { status: ResultStatus; waybill?: string; codAccepted?: string; errorCode?: string | null; exceptionCode?: string | null; uncertain?: boolean; absenceVerified?: boolean; duplicateSeen?: boolean }): Promise<void> {
+  /**
+   * The scheduled lookup of one UNKNOWN row (11.B.8b), claimed by `RunDueLookups`. It looks up only, through the same
+   * outcome rules as a dispatch: FOUND, a verified ABSENT, MANUAL_RECONCILIATION, or UNKNOWN with its next slot. It
+   * does not depend on the approval still being effective (the order may exist at the carrier). Returns the outcome,
+   * or null when the row is no longer UNKNOWN or its account or adapter is gone (the claim lapses).
+   */
+  async lookupDue(actor: Actor, resultId: string, claim: Date): Promise<{ outcome: ResultStatus; versionId: string } | null> {
+    let versionId = '';
+    const plan = await this.tx.inTenant(actor, async (t): Promise<Plan | null> => {
+      const r = await this.results.get(t, resultId, true);
+      // The claim is the run's token: a row re-claimed by another run after this claim lapsed is that run's now.
+      if (!r || r.status !== 'UNKNOWN_NEEDS_RECONCILIATION' || r.lookupLeaseUntil?.getTime() !== claim.getTime()) return null;
+      versionId = r.versionId;
+      const account = r.shippingAccountId ? await this.accounts.get(t, r.shippingAccountId) : undefined;
+      const adapter = account ? this.adapters.for(account) : undefined;
+      // No usable account (disabled, gone) or no adapter: the carrier is not called with it; the row waits an hour.
+      if (!account || account.status !== 'active' || !adapter) {
+        await this.results.deferLookup(t, r.id, new Date(this.clock.now() + LOOKUP_DEFER_MS));
+        return null;
+      }
+      await this.results.lease(t, r.id);
+      return { kind: 'call', mode: 'LOOKUP', resultId: r.id, clientOrderCode: r.clientOrderCode, account, adapter, from: 'UNKNOWN_NEEDS_RECONCILIATION' };
+    });
+    if (!plan) return null;
+    const out = await this.carry(actor, plan, null);
+    return out.outcome === 'REFUSED' || out.outcome === 'IN_PROGRESS' ? null : { outcome: out.outcome, versionId };
+  }
+
+  private async finish(t: Tx, actor: Actor, id: string, r: RecordOutcome): Promise<void> {
     await this.results.record(t, id, r);
     const row = await this.results.get(t, id);
     if (!row) return;

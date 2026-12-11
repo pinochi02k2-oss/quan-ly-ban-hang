@@ -101,6 +101,12 @@ export interface CarrierResultRow {
   absenceVerifiedAt: Date | null;
   /** The carrier said it holds our code (DUPLICATE_CLIENT_ORDER_CODE); a later ABSENT contradicts it (0048). */
   duplicateCodeSeenAt: Date | null;
+  /** 11.B.8b: the latest send, the lookups since it, the next scheduled lookup (0049). */
+  lastSentAt: Date | null;
+  lookupsSinceSend: number;
+  nextLookupAt: Date | null;
+  /** 11.B.8b: the claim of a lookup run; its value is the run's token (claimDueLookups). */
+  lookupLeaseUntil: Date | null;
   createdAt: Date;
   updatedAt: Date;
 }
@@ -111,6 +117,25 @@ export interface CarrierResultRow {
  * database refused this one (index carrier_batch_results_one_live_per_order). The PostgreSQL transaction that tried
  * the insert is aborted: whatever it wrote is gone (R-16).
  */
+/**
+ * An outcome written on a carrier row. `at` is the application's clock: it stamps the R-12 markers set here
+ * (`uncertain`, `absenceVerified`, `duplicateSeen`, each only if not set yet). `lookup` counts one more lookup since
+ * the latest send; `nextLookupAt` is the schedule of an UNKNOWN row (null otherwise). The lookup lease is released.
+ */
+export interface RecordOutcome {
+  status: ResultStatus;
+  at: Date;
+  waybill?: string;
+  codAccepted?: string;
+  errorCode?: string | null;
+  exceptionCode?: string | null;
+  uncertain?: boolean;
+  absenceVerified?: boolean;
+  duplicateSeen?: boolean;
+  lookup?: boolean;
+  nextLookupAt?: Date | null;
+}
+
 export class OrderAlreadySubmittedError extends Error {
   constructor(readonly orderId: string) {
     super('ORDER_ALREADY_SUBMITTED');
@@ -158,9 +183,15 @@ export abstract class CarrierResultRepository {
   /** Takes the lease for a reconciliation lookup (REQUESTING after a crash, or UNKNOWN). */
   abstract lease(tx: Tx, id: string): Promise<void>;
   /** `uncertain`: set `uncertain_at` if it is not set yet (R-12); `absenceVerified`: set `absence_verified_at` likewise. */
-  abstract record(tx: Tx, id: string, r: { status: ResultStatus; waybill?: string; codAccepted?: string; errorCode?: string | null; exceptionCode?: string | null; uncertain?: boolean; absenceVerified?: boolean; duplicateSeen?: boolean }): Promise<void>;
+  abstract record(tx: Tx, id: string, r: RecordOutcome): Promise<void>;
   /** R-12: a REQUESTING row whose lease expired is an uncertain outcome; marks it before its lookup. */
-  abstract markUncertain(tx: Tx, id: string): Promise<void>;
+  abstract markUncertain(tx: Tx, id: string, at: Date): Promise<void>;
+  /** 11.B.8b: a send is about to be made: its time, no lookup since, no scheduled lookup. */
+  abstract markSent(tx: Tx, id: string, at: Date): Promise<void>;
+  /** 11.B.8b: claims up to `limit` UNKNOWN rows due for a lookup at `now` (SKIP LOCKED + a lease until `leaseUntil`). */
+  abstract claimDueLookups(tx: Tx, now: Date, leaseUntil: Date, limit: number): Promise<string[]>;
+  /** 11.B.8b: a claimed row that could not be looked up now: released, next lookup at `until`. */
+  abstract deferLookup(tx: Tx, id: string, until: Date): Promise<void>;
   abstract listForVersion(tx: Tx, versionId: string): Promise<CarrierResultRow[]>;
 }
 
