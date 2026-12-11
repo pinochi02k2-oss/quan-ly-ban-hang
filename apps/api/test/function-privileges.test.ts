@@ -40,6 +40,7 @@ const NOT_APP_EXECUTABLE = [
   'public.audit_events_chain()',
   'public.automation_policies_guard()',
   'public.carrier_batch_results_channel_guard()',
+  'public.carrier_batch_results_completion_guard()',
   'public.carrier_batch_results_file_b_guard()',
   'public.carrier_batch_results_guard()',
   'public.carrier_batch_results_placeholder_guard()',

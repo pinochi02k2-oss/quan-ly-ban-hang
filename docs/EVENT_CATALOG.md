@@ -166,7 +166,7 @@ Sources: the AST scan of `outbox.enqueue` (24 distinct literal names) plus 6 nam
 | `approval.requested` | modules/exports/application/approvals.ts<br>modules/notifications/application/notifications.ts | worker.ts handler | none found | INVENTORY |
 | `carrier.cod_mismatch` | modules/shipping/application/result-import.ts<br>modules/shipping/application/submit-approved-item.ts | worker.ts handler | none found | INVENTORY |
 | `carrier.item_failed` | modules/shipping/application/submit-approved-item.ts | worker.ts handler | none found | INVENTORY |
-| `carrier.item_succeeded` | modules/shipping/application/result-import.ts<br>modules/shipping/application/submit-approved-item.ts | worker.ts handler | none found | INVENTORY |
+| `carrier.item_succeeded` | modules/shipping/application/result-import.ts<br>modules/shipping/application/submit-approved-item.ts | worker.ts handler | none found; since 11.B.7 a File B completion adds `orderId` and `late` (approval no longer effective): the handler then also runs the post-submission COD check after creating the shipment (OD-7 (5), O-07) | INVENTORY |
 | `carrier.submit_item` | modules/shipping/application/dispatch.ts | worker.ts handler | none found | INVENTORY |
 | `consolidation.completed` | modules/live/application/consolidation.ts | worker.ts handler | none found | INVENTORY |
 | `export.files_generated` | modules/exports/application/files.ts | worker.ts handler | none found | INVENTORY |

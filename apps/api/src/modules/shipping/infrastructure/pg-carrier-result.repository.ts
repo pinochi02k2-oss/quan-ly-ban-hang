@@ -115,6 +115,21 @@ export class PgCarrierResultRepository extends CarrierResultRepository {
     return res.id;
   }
 
+  placeholdersForVersion(tx: Tx, versionId: string): Promise<CarrierResultRow[]> {
+    return queryMany(tx, row, `${SELECT} WHERE version_id = $1 AND status = 'MANUAL_SUBMITTING' ORDER BY id FOR UPDATE`, [versionId]);
+  }
+
+  async completePlaceholder(tx: Tx, id: string, r: { waybill: string; codAccepted: string; exceptionCode: string | null; importId: string }): Promise<boolean> {
+    return (
+      (await execute(
+        tx,
+        `UPDATE carrier_batch_results SET status = 'SUCCEEDED', waybill = $2, cod_accepted = $3::numeric, exception_code = $4, completed_import_id = $5, updated_at = now()
+          WHERE id = $1 AND status = 'MANUAL_SUBMITTING'`,
+        [id, r.waybill, r.codAccepted, r.exceptionCode, r.importId],
+      )) === 1
+    );
+  }
+
   async waybillInUse(tx: Tx, carrierCode: string, waybill: string): Promise<boolean> {
     return (await queryOne(tx, z.object({ ok: z.boolean() }), 'SELECT EXISTS (SELECT 1 FROM carrier_batch_results WHERE carrier_code = $1 AND waybill = $2) AS ok', [carrierCode, waybill]))?.ok ?? false;
   }

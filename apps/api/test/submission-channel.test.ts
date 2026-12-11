@@ -111,14 +111,22 @@ describe('submission channel and the R-13 switch (11.B.4: TRN-02, TRN-06, ONE-16
       expect((await dispatch(s.versionId)).status).toBe(202);
       expect(await version(s.versionId)).toMatchObject({ status: 'SUBMITTING', submission_channel: 'API' });
       const imp = await importCsv(s.versionId, `Ma don hang,Ma van don\n${await refOf(s.versionId, s.orders.paid)},${waybill()}`);
-      expect([imp.status, imp.body.code]).toEqual([409, 'VERSION_NOT_IMPORTABLE']); // SUBMITTING: refused before the channel check
+      // Since 11.B.7 (founder decision Q1) the channel is checked first while R-13 is on: an API version is refused for its
+      // channel, whatever its status (it was VERSION_NOT_IMPORTABLE for this SUBMITTING version before).
+      expect([imp.status, imp.body.code]).toEqual([409, 'VERSION_CHANNEL_API']);
       await admin.query("UPDATE order_export_versions SET status = 'PARTIALLY_SUBMITTED' WHERE id = $1", [s.versionId]);
       const imp2 = await importCsv(s.versionId, `Ma don hang,Ma van don\n${await refOf(s.versionId, s.orders.paid)},${waybill()}`);
       expect([imp2.status, imp2.body.code]).toEqual([409, 'VERSION_CHANNEL_API']);
 
-      // A version that received portal results while its channel was NULL: an API dispatch would mix the channels.
+      // A version that received portal results while its channel was NULL (before the switch: since 11.B.7 Q1 an import
+      // into a NULL-channel version is refused while R-13 is on): an API dispatch would mix the channels.
       const t = await scenario();
-      expect((await importCsv(t.versionId, `Ma don hang,Ma van don\n${await refOf(t.versionId, t.orders.paid)},${waybill()}`)).status).toBe(201);
+      h.app.get(R13Switch).on = false;
+      try {
+        expect((await importCsv(t.versionId, `Ma don hang,Ma van don\n${await refOf(t.versionId, t.orders.paid)},${waybill()}`)).status).toBe(201);
+      } finally {
+        h.app.get(R13Switch).on = true;
+      }
       expect((await version(t.versionId)).status).toBe('PARTIALLY_SUBMITTED');
       const mixed = await retry(t.versionId);
       expect([mixed.status, mixed.body.code]).toEqual([409, 'VERSION_CHANNEL_FILE_B']);

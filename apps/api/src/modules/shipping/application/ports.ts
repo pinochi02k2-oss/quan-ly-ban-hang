@@ -139,6 +139,13 @@ export abstract class CarrierResultRepository {
     tx: Tx,
     r: Pick<CarrierResultRow, 'approvalItemId' | 'decisionId' | 'versionId' | 'exportItemId' | 'orderId' | 'carrierCode' | 'clientOrderCode' | 'codSent'> & { tenantId: string; isSimulated: boolean; createdBy: string },
   ): Promise<string>;
+  /** 11.B.7: the File B placeholders (MANUAL_SUBMITTING) of a version, locked FOR UPDATE in id order. */
+  abstract placeholdersForVersion(tx: Tx, versionId: string): Promise<CarrierResultRow[]>;
+  /**
+   * 11.B.7 (OD-7): a placeholder → SUCCEEDED with its waybill, completed by `importId` (0047 checks the import is of
+   * the same version and that only an import moves it). False when the row is no longer MANUAL_SUBMITTING.
+   */
+  abstract completePlaceholder(tx: Tx, id: string, r: { waybill: string; codAccepted: string; exceptionCode: string | null; importId: string }): Promise<boolean>;
   abstract waybillInUse(tx: Tx, carrierCode: string, waybill: string): Promise<boolean>;
   /** FAILED_RETRYABLE → REQUESTING (attempt + 1, lease); the trigger re-checks DB-4/DB-6. */
   abstract restart(tx: Tx, id: string): Promise<void>;

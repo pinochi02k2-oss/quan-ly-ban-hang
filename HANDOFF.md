@@ -1,4 +1,4 @@
-# HANDOFF — LSC (2026-12-10, Phase 11 steps 11.B.1–11.B.5 and 11.B.6a merged; next 11.B.6b)
+# HANDOFF — LSC (2026-12-11, Phase 11 steps 11.B.1–11.B.6b merged; next 11.B.7)
 
 Multi-tenant livestream commerce platform for Vietnamese sellers. Not deployed; every external integration is a simulator. Details: `PROJECT_STATUS.md`, rules: `CLAUDE.md`.
 
@@ -213,7 +213,35 @@ Merged into `main` through PR #7 (`phase-11/counsel-round2`, 10 commits, +2117 l
    - Tests: the database side of ONE-14, 21, 35, 36 and 45. Local `npm run ci` exit 0 twice (db 283, API 753 passed / 6 skipped, web 6); Sonnet review "ready after fixes", addressed.
    - **Residual, for the founder:** `lsc_app` can still insert a `MANUAL_IMPORT` FAILED_FINAL row without `uncertain_at` (ADR allows the status; forbidding it needs a decision).
    - 6b must set `app.user_id` before setting the channel. Next: 11.B.6b (`StartFileBSubmission`).
-   The three roles (11.B.2), the step-up storage (11.B.3), the channel (11.B.4), the import block (11.B.5) and the placeholder foundation (11.B.6a) exist; the O-21 shared lock and the protected actions come in 11.B.6 and 11.B.9; the open decisions listed there still need the founder
+   **11.B.6b implemented (plan approved "Duyệt theo đề xuất", Q1–Q5 as recommended), PR #73, branch `phase-11/b6b-file-b-start`, commits `cf4453a` and `783a843` (with the HANDOFF commit `3be10d7` of 6a); merged by the founder 2026-12-11 (origin `main` at `e42e8e6`); Task Record `docs/tasks/2026-12-11-phase-11-b6b-file-b-start.md`:**
+   - **Route:** `POST /export-versions/:id/file-b-start` (`batches.submit_file_b`, Idempotency-Key) with `{challengeId, code, shippingAccountId}`. It runs **only while the R-13 switch is on**, which it still is not. While off: 404 for an unknown version, otherwise 409 `FILE_B_START_NOT_ENABLED`.
+   - **One transaction, in the Round 27 lock order:**
+     1. step-up first (a wrong code commits its failure, then 401);
+     2. the role lock `roles:<tenant>`, shared;
+     3. the service-authorization lock, shared: an effective `shipments.dispatch` delegation refuses `IDENTITY_UNVERIFIED`, an operator assignment refuses `OPERATOR_NOT_ALLOWED`;
+     4. the File B role, no other carrier role, a base role;
+     5. batch, then version;
+     6. `file_b_starter_refusal()`: refused `SEPARATION_OF_DUTIES`, or `NO_ELIGIBLE_SUBMITTER` when nobody else qualifies;
+     7. policy rows `FOR SHARE`, orders `FOR UPDATE`, the live hash (`STALE_VERSION`);
+     8. one live order refuses the whole start;
+     9. version SUBMITTING, channel FILE_B, one `MANUAL_SUBMITTING` placeholder per approved item, and the audit `carrier.file_b_started` with the step.
+   - **Starter refusals** roll back (the step is not consumed) and are audited as `carrier.file_b_start_refused` in their own transaction.
+   - **Tests:** `file-b-start.test.ts` 13/13 (ONE-34 forced both ways, ONE-48 with the start first). The partial rows are listed in TEST_STRATEGY.
+   - **CI:**
+     - Local `npm run ci` exit 0 (db 283, API 766 passed / 6 skipped, web 6), after a first run with two cross-tenant failures that were fixed.
+     - GitHub CI: the first runs failed at "Web API types match OpenAPI" because the web types had not been regenerated. This was fixed in `783a843`, and runs #379 and #380 passed.
+     - Sonnet review "ready after fixes", addressed.
+   - **Residuals, for the founder:**
+     - a policy proposal created and activated entirely during a start is not waited for;
+     - `tenant_members` is not locked;
+     - a refused starter can retry and write more refusal audits;
+     - `IDENTITY_UNVERIFIED` is reused for a delegation.
+   - **Open for 11.B.7:**
+     - the import completing placeholders and the late path (OD-7);
+     - whether an import into a NULL-channel version stays allowed once R-13 is on.
+   - Use-case tests of ONE-35 and ONE-45 are still to be written.
+   - **Note:** local `npm run ci` does not run the web-types step. After a route change, run `npm run api-types -w @lsc/web`.
+   The three roles (11.B.2), the step-up storage (11.B.3), the channel (11.B.4), the import block (11.B.5), the placeholder foundation (11.B.6a) and the File B start with the O-21 shared role lock (11.B.6b) exist; the other protected actions come in 11.B.9; the open decisions listed there still need the founder
 6. Phase 10 Part B: hosting, pen test, staging, counsel
 7. Phase 8.7: real carrier sandbox
 8. Merge phase branches into `main`: done for the phase branches 5 to 10 (PRs #1–#2 and later PRs; PR #7 carries the Phase 11 documents)

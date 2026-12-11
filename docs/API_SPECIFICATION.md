@@ -139,6 +139,12 @@ Since 11.B.6b: `POST /export-versions/:id/file-b-start` (`batches.submit_file_b`
 - **Conflicts (409):** `ROLE_CONFLICT`, `NO_ELIGIBLE_SUBMITTER`, `STALE_VERSION`, `ORDER_ALREADY_SUBMITTED` (one live order refuses the whole start), `VERSION_NOT_CURRENT`, `NOT_APPROVED`, `APPROVAL_INVALIDATED`, `VERSION_CHANNEL_API`, `VERSION_NOT_DISPATCHABLE`, `SHIPPING_ACCOUNT_UNAVAILABLE`, `SIMULATED_DATA_TO_REAL_CARRIER`.
 - The refusals of the starter are audited as `carrier.file_b_start_refused`; nothing else is written and the TOTP step is not consumed. Downloading File B never sets the channel.
 
+Since 11.B.7, while R-13 is on, `POST /export-versions/:id/carrier-results/import` accepts only a FILE_B version:
+- `409 VERSION_CHANNEL_NOT_FILE_B` for a version with no channel; `409 VERSION_CHANNEL_API` for an API version (checked before the version's status).
+- For a FILE_B version, each line completes the `MANUAL_SUBMITTING` placeholder of its item, also when the version is no longer current (ADR-016 OD-7); other lines are listed for review.
+- `409 CARRIER_CODE_MISMATCH` when `carrierCode` is not the carrier named at the File B start.
+- While R-13 is off, the import is unchanged.
+
 ### Shipping & tracking [P8]
 | Method | Path | P |
 |---|---|---|
