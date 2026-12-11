@@ -153,6 +153,11 @@ export class SubmissionGate {
     await this.exports.setSubmissionChannel(tx, t.versionId, 'FILE_B');
   }
 
+  /** R-13 (11.B.7): is the switch on? The import then accepts FILE_B versions only (founder decision 11.B.7 Q1). */
+  get r13On(): boolean {
+    return this.r13.on;
+  }
+
   /** R-13 (11.B.4): a portal result import into an API version is refused (`VERSION_CHANNEL_API`). Nothing while R-13 is off. */
   async importRefusedByChannel(tx: Tx, versionId: string, lock = false): Promise<'VERSION_CHANNEL_API' | null> {
     if (!this.r13.on) return null;
@@ -165,8 +170,8 @@ export class SubmissionGate {
   }
 
   /** For the manual result import (EXCEL §7): the version's state and its effective decision, without changing anything. */
-  async versionState(tx: Tx, versionId: string): Promise<{ status: string; isCurrent: boolean; isSimulated: boolean; decisionId: string | null; effective: boolean } | undefined> {
-    const v = await this.exports.getVersion(tx, versionId);
+  async versionState(tx: Tx, versionId: string, lock = false): Promise<{ status: string; isCurrent: boolean; isSimulated: boolean; decisionId: string | null; effective: boolean; channel: 'API' | 'FILE_B' | null } | undefined> {
+    const v = await this.exports.getVersion(tx, versionId, lock);
     if (!v) return undefined;
     const batch = await this.exports.getBatch(tx, v.batchId);
     const d = await this.approvals.decisionForVersion(tx, v.id);
@@ -176,6 +181,7 @@ export class SubmissionGate {
       isSimulated: v.isSimulated,
       decisionId: d?.id ?? null,
       effective: d !== undefined && d.effectiveState === 'EFFECTIVE' && d.resultingStatus !== 'REJECTED',
+      channel: v.submissionChannel,
     };
   }
 

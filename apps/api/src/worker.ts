@@ -94,7 +94,12 @@ function buildHandlers(app: INestApplicationContext): OutboxHandlers {
     // 8.2: carrier submission outcomes. Consumers (tracking, notifications, COD alerts) arrive in 8.3–8.4.
     // 8.4: every successful submission becomes a shipment (a COD mismatch opens an exception there).
     'carrier.item_succeeded': async (event) => {
-      await app.get(CreateShipment).execute({ tenantId: event.tenantId, userId: null }, z.object({ resultId: z.uuid() }).parse(event.payload).resultId);
+      const p = z.object({ resultId: z.uuid(), orderId: z.uuid().optional(), late: z.boolean().optional() }).parse(event.payload);
+      const actor = { tenantId: event.tenantId, userId: null };
+      await app.get(CreateShipment).execute(actor, p.resultId);
+      // 11.B.7 (OD-7 (5), O-07): a File B result that arrived after its approval stopped being effective; once the
+      // shipment exists, a COD that changed since the start opens POST_SUBMISSION_FINANCIAL_CHANGE.
+      if (p.late && p.orderId) await app.get(CheckPostSubmissionChange).execute(actor, p.orderId);
     },
     'carrier.item_failed': () => Promise.resolve(),
     'carrier.cod_mismatch': () => Promise.resolve(),

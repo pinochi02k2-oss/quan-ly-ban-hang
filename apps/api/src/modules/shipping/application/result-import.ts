@@ -2,7 +2,7 @@ import { createHash } from 'node:crypto';
 import { Injectable } from '@nestjs/common';
 import type { AuthContext } from '../../../shared/domain/auth-context';
 import { conflict, forbidden, invalid, notFound } from '../../../shared/application/errors';
-import { TransactionRunner } from '../../../shared/application/transaction';
+import { TransactionRunner, type Tx } from '../../../shared/application/transaction';
 import { AuditLog } from '../../audit/application/audit-log.port';
 import { FileStore } from '../../exports/application/ports';
 import { SubmissionGate } from '../../exports/application/submission-gate';
@@ -61,10 +61,18 @@ export class ImportCarrierResults {
       if (!state) throw notFound();
       // The same file first: the most precise answer, whatever the version became since.
       if (await this.imports.fileSeen(t, versionId, sha)) throw conflict('FILE_ALREADY_IMPORTED');
+      // R-13 on (11.B.7, founder decision Q1): only a FILE_B version receives portal results, and only through the
+      // completion path of its placeholders. A version with no channel must be started as File B first (step-up, SoD).
+      if (this.gate.r13On) {
+        if (state.channel === 'API') throw conflict('VERSION_CHANNEL_API');
+        if (state.channel !== 'FILE_B') throw conflict('VERSION_CHANNEL_NOT_FILE_B');
+        return { view: await this.completeFileB(t, auth, versionId, p, parsed, sha, bytes) };
+      }
       if (!state.isCurrent) throw conflict('VERSION_NOT_CURRENT');
       if (!state.effective || !state.decisionId) throw conflict('NOT_APPROVED');
       if (!IMPORTABLE.has(state.status)) throw conflict('VERSION_NOT_IMPORTABLE', { status: state.status });
-      // R-13 (11.B.4): no portal results into an API version. Nothing while R-13 is off.
+      // R-13 (11.B.4): no portal results into an API version. Since 11.B.7 this path runs only while R-13 is off, so these
+      // channel checks answer nothing today; they stay as a second guard if the order of the checks above changes.
       const channel = await this.gate.importRefusedByChannel(t, versionId);
       if (channel) throw conflict(channel);
 
@@ -189,6 +197,85 @@ export class ImportCarrierResults {
     });
     if ('refused' in out) return this.refuse(auth, versionId, out.refused, out.assignmentId);
     return out.view;
+  }
+
+  /**
+   * The completion path of a FILE_B version (ADR-016 §3.3 O-11, V-1, W-2; OD-7 option A; 11.B.7). It does not depend on
+   * the version still being current or its approval effective: a late result completes its placeholder whatever the
+   * version became, and the version's status and approval are not restored. Each line completes the existing
+   * MANUAL_SUBMITTING placeholder of its item (by our order reference, with an unused waybill), once; no row is ever
+   * created. Every other line is listed for review. Placeholders not in the file stay MANUAL_SUBMITTING (absence is
+   * never ABSENT). Lock order: the shop's authorization lock (taken by the caller), the version row, the placeholders
+   * by id, the audit last. The import is written before the rows it completes (0047 requires it).
+   */
+  private async completeFileB(t: Tx, auth: AuthContext, versionId: string, p: { carrierCode: string; filename: string }, parsed: ReturnType<typeof parseResultCsv>, sha: string, bytes: Buffer): Promise<ResultImportView> {
+    const state = await this.gate.versionState(t, versionId, true);
+    if (!state) throw notFound();
+    // Again under the version lock: an identical file committed by a concurrent import meanwhile is a 409, not a 500.
+    if (await this.imports.fileSeen(t, versionId, sha)) throw conflict('FILE_ALREADY_IMPORTED');
+    const placeholders = await this.results.placeholdersForVersion(t, versionId);
+    const all = await this.results.listForVersion(t, versionId);
+    // The waybills belong to one carrier: the one the File B start named (every row of the version carries it).
+    const expected = all[0]?.carrierCode;
+    if (expected && expected !== p.carrierCode) throw conflict('CARRIER_CODE_MISMATCH', { expected });
+    const byItem = new Map(placeholders.map((r) => [r.exportItemId, r]));
+    const targets = await this.gate.importTargets(t, versionId, null);
+    const done = new Set(all.filter((r) => r.status === 'SUCCEEDED').map((r) => r.exportItemId));
+    const seenRefs = new Set<string>();
+    const seenWaybills = new Set<string>();
+    const rows: Omit<ResultImportRow, 'id'>[] = parsed.invalid.map((r) => ({ lineNo: r.lineNo, orderRef: r.orderRef, waybill: r.waybill, codReported: null, outcome: 'INVALID_ROW' as const, detail: r.reason, approvalItemId: null, resultId: null }));
+    const matches: { lineNo: number; waybill: string; codReported: string | null; placeholder: (typeof placeholders)[number] }[] = [];
+    for (const r of parsed.rows) {
+      const ref = r.orderRef.toUpperCase();
+      const target = targets.get(ref);
+      const placeholder = target ? byItem.get(target.exportItemId) : undefined;
+      const outcome: ImportOutcome = !target
+        ? 'UNKNOWN_ORDER_REF'
+        : seenRefs.has(ref)
+          ? 'DUPLICATE_IN_FILE'
+          : !placeholder
+            ? done.has(target.exportItemId)
+              ? 'ALREADY_SUBMITTED'
+              : 'NOT_APPROVED' // an item without a placeholder was not approved when File B started (OD-7 (3))
+            : seenWaybills.has(r.waybill) || (await this.results.waybillInUse(t, p.carrierCode, r.waybill))
+              ? 'WAYBILL_IN_USE'
+              : 'MATCHED';
+      seenRefs.add(ref);
+      if (outcome === 'MATCHED' && placeholder) {
+        seenWaybills.add(r.waybill);
+        matches.push({ lineNo: r.lineNo, waybill: r.waybill, codReported: r.codReported, placeholder });
+        rows.push({ lineNo: r.lineNo, orderRef: r.orderRef, waybill: r.waybill, codReported: r.codReported, outcome, detail: null, approvalItemId: placeholder.approvalItemId, resultId: placeholder.id });
+      } else rows.push({ lineNo: r.lineNo, orderRef: r.orderRef, waybill: r.waybill, codReported: r.codReported, outcome, detail: null, approvalItemId: placeholder?.approvalItemId ?? target?.approvalItemId ?? null, resultId: null });
+    }
+
+    const key = `t/${auth.tenantId}/carrier-results/${versionId}/${sha}.csv`;
+    await this.files.put(t, auth.tenantId, key, bytes);
+    const importId = await this.imports.insert(t, { tenantId: auth.tenantId, versionId, carrierCode: p.carrierCode, filename: p.filename, fileSha256: sha, storageKey: key, uploadedBy: auth.userId, rows });
+    const late = !(state.isCurrent && state.effective);
+    for (const m of matches) {
+      const codAccepted = m.codReported ?? m.placeholder.codSent;
+      const mismatch = codAccepted !== m.placeholder.codSent;
+      if (!(await this.results.completePlaceholder(t, m.placeholder.id, { waybill: m.waybill, codAccepted, exceptionCode: mismatch ? 'CARRIER_COD_MISMATCH' : null, importId }))) throw new Error(`placeholder ${m.placeholder.id} changed under its lock`);
+      // late: the consumer also runs the post-submission COD check once the shipment exists (OD-7 (5), O-07).
+      await this.outbox.enqueue(t, auth.tenantId, 'carrier.item_succeeded', { resultId: m.placeholder.id, versionId, exportItemId: m.placeholder.exportItemId, status: 'SUCCEEDED', orderId: m.placeholder.orderId, late });
+      if (mismatch) await this.outbox.enqueue(t, auth.tenantId, 'carrier.cod_mismatch', { resultId: m.placeholder.id, versionId, codSent: m.placeholder.codSent, codAccepted: m.codReported });
+    }
+    const waiting = placeholders.length - matches.length;
+    // Founder decision 11.B.7 Q2 (NR-4: no new status): the current version is SUBMITTED once no placeholder is left;
+    // otherwise it stays SUBMITTING. A STALE or SUPERSEDED version keeps its status (OD-7 (4)).
+    if (state.isCurrent && state.status === 'SUBMITTING' && waiting === 0 && matches.length > 0)
+      await this.gate.finishSubmission(t, { tenantId: auth.tenantId, userId: auth.userId }, versionId, 'SUBMITTED', `${matches.length} File B placeholder(s) completed from ${p.carrierCode} portal results`);
+    await this.audit.record(t, {
+      tenantId: auth.tenantId,
+      actorUserId: auth.userId,
+      action: 'shipping.results_imported',
+      entityType: 'carrier_result_import',
+      entityId: importId,
+      data: { versionId, carrierCode: p.carrierCode, filename: p.filename, sha256: sha, path: 'FILE_B_COMPLETION', matched: matches.length, review: rows.length - matches.length, stillWaiting: waiting, approvalEffective: !late, versionStatus: state.status },
+    });
+    const view = await this.imports.get(t, importId);
+    if (!view) throw notFound();
+    return view;
   }
 
   /** O-36: the refusal is audited in its own transaction (the import's transaction wrote nothing), then thrown. */

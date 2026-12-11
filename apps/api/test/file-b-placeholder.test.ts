@@ -109,7 +109,22 @@ describe('File B placeholder rows and the starter backstop (11.B.6a)', () => {
       await expect(admin.query(`UPDATE carrier_batch_results SET status = '${status}' WHERE id = $1`, [id]), status).rejects.toMatchObject({ code: expect.stringMatching(/^23/) });
     }
     await expect(admin.query('UPDATE carrier_batch_results SET uncertain_at = NULL WHERE id = $1', [id])).rejects.toMatchObject({ code: expect.stringMatching(/^23/) });
-    await admin.query("UPDATE carrier_batch_results SET status = 'SUCCEEDED', waybill = $2, cod_accepted = cod_sent WHERE id = $1", [id, `VTP${randomUUID().replace(/-/g, '').slice(0, 10)}`]);
+    const waybill = `VTP${randomUUID().replace(/-/g, '').slice(0, 10)}`;
+    // Since 0047 (11.B.7) only an import of the same version moves a placeholder out (completed_import_id).
+    await expect(admin.query("UPDATE carrier_batch_results SET status = 'SUCCEEDED', waybill = $2, cod_accepted = cod_sent WHERE id = $1", [id, waybill])).rejects.toMatchObject({ code: '23000' });
+    const sha = randomUUID().replace(/-/g, '').padEnd(64, '0');
+    const key = `t/${world.a.id}/carrier-results/${s.versionId}/${sha}.csv`;
+    await admin.query("INSERT INTO stored_files (tenant_id, storage_key, content, sha256, byte_size) VALUES ($1, $2, '\\x61'::bytea, $3, 1)", [world.a.id, key, sha]);
+    const importId = (
+      await admin.query<{ id: string }>(
+        "INSERT INTO carrier_result_imports (tenant_id, version_id, carrier_code, format, filename, file_sha256, storage_key, row_count, matched_count, review_count, uploaded_by) VALUES ($1, $2, 'GHN', 'GENERIC_CSV', 'kq.csv', $3, $4, 1, 1, 0, $5) RETURNING id",
+        [world.a.id, s.versionId, sha, key, world.a.staff.id],
+      )
+    ).rows[0]!.id;
+    await admin.query("INSERT INTO carrier_result_import_rows (tenant_id, import_id, line_no, order_ref, waybill, outcome, approval_item_id, result_id) VALUES ($1, $2, 2, 'REF', $3, 'MATCHED', $4, $5)", [world.a.id, importId, waybill, s.paid.id, id]);
+    // 0047: the import must hold a MATCHED line for this row with the same waybill.
+    await expect(admin.query("UPDATE carrier_batch_results SET status = 'SUCCEEDED', waybill = 'OTHER', cod_accepted = cod_sent, completed_import_id = $2 WHERE id = $1", [id, importId])).rejects.toMatchObject({ code: '23000', message: expect.stringMatching(/MATCHED line/) });
+    await admin.query("UPDATE carrier_batch_results SET status = 'SUCCEEDED', waybill = $2, cod_accepted = cod_sent, completed_import_id = $3 WHERE id = $1", [id, waybill, importId]);
     expect((await row(s.paid.id)).status).toBe('SUCCEEDED');
     await expect(admin.query("UPDATE carrier_batch_results SET status = 'MANUAL_SUBMITTING', waybill = NULL, cod_accepted = NULL WHERE id = $1", [id])).rejects.toMatchObject({ code: expect.stringMatching(/^23/) });
   });

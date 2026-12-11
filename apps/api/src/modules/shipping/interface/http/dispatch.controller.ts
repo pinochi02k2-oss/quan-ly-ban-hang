@@ -102,6 +102,9 @@ export class DispatchController {
    * approved, not yet submitted items are matched (EXP-12); other rows are listed for review. 409
    * FILE_ALREADY_IMPORTED / VERSION_NOT_IMPORTABLE / NOT_APPROVED / ORDER_ALREADY_SUBMITTED (a concurrent submission of
    * the same order won the per-order index; nothing recorded); 400 MISSING_COLUMNS / EMPTY_FILE.
+   * While the R-13 switch is on (11.B.7): only a FILE_B version is accepted (409 VERSION_CHANNEL_NOT_FILE_B /
+   * VERSION_CHANNEL_API), and each line completes the MANUAL_SUBMITTING placeholder of its item, also when the version
+   * is no longer current (OD-7); 409 CARRIER_CODE_MISMATCH when the file is of another carrier than the start's.
    */
   @Post('export-versions/:id/carrier-results/import')
   @HttpCode(201)
