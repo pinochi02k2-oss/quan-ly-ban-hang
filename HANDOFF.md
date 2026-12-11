@@ -195,7 +195,7 @@ Merged into `main` through PR #7 (`phase-11/counsel-round2`, 10 commits, +2117 l
    **R-13 breakdown approved 2026-12-10 ("Duyệt theo đề xuất"):** 11.B.4 channel; 11.B.5 operator block of the old import (O-36, O-40, O-42; ends PC-3); 11.B.6 File B start; 11.B.7 import completing placeholders and the late path; 11.B.8 R-12; 11.B.9 reconciliation requests and the resolutions. Each sub-step gets its own plan approval.
    **11.B.4 implemented (plan approved with the breakdown, Q1–Q4 as recommended), PR #70, branch `phase-11/b4-submission-channel`, commits `360a147` and `0d9e149`; merged by the founder 2026-12-10 (origin `main` at `5f97cc8`); Task Record `docs/tasks/2026-12-10-phase-11-b4-submission-channel.md`:**
    - Migration `0044`: `order_export_versions.submission_channel` (NULL / API / FILE_B; born NULL, set once, never changed, refused on a mixed version); `carrier_batch_results` rows match the channel; `approval_decisions`, `approval_items`, `approval_invalidations` refuse UPDATE, DELETE and TRUNCATE (O-44, O-45).
-   - **R-13 switch:** code constant `R13_SWITCHED_ON = false` (`exports/application/r13-switch.ts`). While off nothing changes. When on: the first API dispatch sets API; FILE_B or imported versions refuse dispatch (`VERSION_CHANNEL_FILE_B`); API versions refuse import (`VERSION_CHANNEL_API`). TRN-06 lets the constant become true only when every gate row (ONE-01..30, ROL, STP) is ✅.
+   - **R-13 switch:** code constant `R13_SWITCHED_ON = false` (`exports/application/r13-switch.ts`). While off nothing changes. When on: the first API dispatch sets API; FILE_B or imported versions refuse dispatch (`VERSION_CHANNEL_FILE_B`); API versions refuse import (`VERSION_CHANNEL_API`). TRN-06 lets the constant become true only when every row of the amended gate (ONE-01..30, STP, and ROL except the eight X-1 rows ROL-30..34 and ROL-37..39; ADR-016 amendment of 2026-12-11) is ✅.
    - Tests TRN-02, TRN-06, ONE-16 (API half). Local `npm run ci` exit 0 twice (db 283, API 740 passed / 6 skipped, web 6); Sonnet review "ready after fixes", addressed. **Open for 11.B.7:** whether an import into a NULL-channel version stays allowed once R-13 is on. Next: 11.B.5.
    **11.B.5 implemented (operator block of the old File B result import, O-36, O-39, O-40, O-42; plan approved "Duyệt theo đề xuất", Q1–Q5 as recommended), PR #71, branch `phase-11/b5-import-operator-block`, commits `3286e7a` and `59fd2cc`; merged by the founder 2026-12-10 (origin `main` at `a046730`); Task Record `docs/tasks/2026-12-10-phase-11-b5-import-operator-block.md`:**
    - Migration `0045`: `service_authorizations` gains `grant_reason`, `revoke_reason`, `previous_authorization_id`; no re-activation, no extension of `valid_until`, grant and revocation facts frozen; every authorization write takes the shop's lock exclusively (trigger), the import takes it shared, and a trigger on `carrier_result_imports` re-checks.
@@ -367,8 +367,17 @@ Merged into `main` through PR #7 (`phase-11/counsel-round2`, 10 commits, +2117 l
      - ONE-30 is not built.
    **State of the R-13 chain (11.B.4–11.B.9) after 11.B.9b:** the code is complete, and **the R-13 switch stays off** (`R13_SWITCHED_ON = false`).
    - **Before turning it on**, the founder needs:
-     - a review of the TRN-06 gate (every ONE, ROL and STP row ✅, with several still "Partly executed" or 📝);
+     - the TRN-06 gate closed: **71 rows, 45 ✅ and 26 not yet ✅** (PC-5 narrowed on 2026-12-11, PR #80, origin `main` `6cd04ea`; ADR-016 amendment G-1 … G-4 in §3.6);
      - a separate decision.
+   - **The gate (founder decision 2026-12-11, option A):**
+     - The eight rows of the two X-1 roles (ROL-30 … ROL-34 and ROL-37 … ROL-39) are not part of it. They become the acceptance of those roles.
+     - Still in the gate: ONE-01 … ONE-30 (ONE-06 included), every STP row (STP-01 with the hold resolution), ROL-01 … ROL-29, ROL-35 and ROL-36 (the review found ROL-36 generic).
+     - Option B (ONE-06 to the deployment gate) was not chosen.
+     - The 26 open rows:
+       - ONE-06, 11, 13, 14, 16 … 26, 28, 29, 30;
+       - ROL-20, 21, 28, 36;
+       - STP-01, 05, 07, 08.
+     - ONE-21, STP-05, ROL-21 and STP-07 are executed but not ticked: two need only a check of the evidence, two need the recorded counts.
    - **Still to plan:**
      - the hold resolution (`shipment_hold_resolve`) with `read_evidence` and the durable hold design;
      - the `AWAITING_INDEPENDENT_RESOLVER` view (ONE-30) and the web screens for File B start, requests and resolutions;
