@@ -273,6 +273,69 @@ describe('carrier submission of approved items (8.2: APR-01/02/03/05, SHP-01..04
     expect(calls().create).toBe(before.create);
   });
 
+  const marks = async (approvalItemId: string) =>
+    (await admin.query<{ id: string; attempts: number; status: string; uncertain_at: Date | null; absence_verified_at: Date | null; duplicate_code_seen_at: Date | null }>('SELECT id, attempts, status, uncertain_at, absence_verified_at, duplicate_code_seen_at FROM carrier_batch_results WHERE approval_item_id = $1', [approvalItemId])).rows[0]!;
+
+  it('ONE-11 (R-12) a final rejection on a retried row comes only after the lookup verified the absence of the first attempt; before that the row is only looked up and nothing is sent', async () => {
+    const s = await approvedScenario();
+    // The first send answers 5xx (it may have created the order): only a lookup follows; with the lookup down nothing is sent.
+    await faults(['HTTP_5XX']);
+    expect(await submit(s.paid.id)).toMatchObject({ outcome: 'UNKNOWN_NEEDS_RECONCILIATION', errorCode: 'HTTP_503' });
+    await faults(['LOOKUP_UNAVAILABLE', 'REJECT']);
+    const before = calls();
+    expect(await submit(s.paid.id)).toMatchObject({ outcome: 'UNKNOWN_NEEDS_RECONCILIATION', errorCode: 'LOOKUP_UNAVAILABLE' });
+    expect(calls().create).toBe(before.create); // the rejection is queued, but no send reaches it
+    expect(await marks(s.paid.id)).toMatchObject({ status: 'UNKNOWN_NEEDS_RECONCILIATION', attempts: 1, absence_verified_at: null });
+    // The lookup verifies the absence (E-1 … E-5): FAILED_RETRYABLE, then the resend is rejected: final, with the evidence on the row.
+    expect(await submit(s.paid.id)).toMatchObject({ outcome: 'FAILED_RETRYABLE', errorCode: 'ABSENT_VERIFIED' });
+    expect(await submit(s.paid.id)).toMatchObject({ outcome: 'FAILED_FINAL', errorCode: 'SIM_REJECTED' });
+    const row = await marks(s.paid.id);
+    expect(row).toMatchObject({ status: 'FAILED_FINAL', attempts: 2, uncertain_at: expect.any(Date), absence_verified_at: expect.any(Date) });
+    const after = calls();
+    expect(await submit(s.paid.id)).toMatchObject({ outcome: 'FAILED_FINAL', alreadyDone: true });
+    expect(calls()).toEqual(after);
+    expect(await simOrders(clientOrderCode(world.a.id, s.paid.exportItemId))).toBe(0); // never a carrier order
+    // The database refuses the same end for a marked row without the verified absence.
+    const t = await approvedScenario();
+    await faults(['HTTP_5XX']);
+    expect(await submit(t.paid.id)).toMatchObject({ outcome: 'UNKNOWN_NEEDS_RECONCILIATION' });
+    const id = (await marks(t.paid.id)).id;
+    await expect(admin.query("UPDATE carrier_batch_results SET status = 'FAILED_FINAL' WHERE id = $1", [id])).rejects.toMatchObject({ code: '23514', constraint: 'carrier_batch_results_r12_backstop' }); // the check constraint of R-12
+  });
+
+  it('ONE-14 (R-12) every uncertain outcome marks the row at its first attempt (a timeout, a 5xx, a garbled answer, a duplicate code, an expired lease) and the mark is never cleared', async () => {
+    const s = await approvedScenario();
+    // attempts = 1 is not proof of a certain failure: each of these is marked on the first attempt.
+    await faults(['MALFORMED']);
+    expect(await submit(s.paid.id)).toMatchObject({ outcome: 'UNKNOWN_NEEDS_RECONCILIATION', errorCode: 'MALFORMED' });
+    expect(await marks(s.paid.id)).toMatchObject({ attempts: 1, uncertain_at: expect.any(Date), absence_verified_at: null });
+    const code = clientOrderCode(world.a.id, s.deposit.exportItemId);
+    await admin.query("INSERT INTO carrier_sim_orders (tenant_id, shipping_account_id, client_order_code, waybill, cod_amount, draft_hash) VALUES ($1, $2, $3, $4, 0, repeat('0', 64))", [world.a.id, account.id, code, `SIMX${randomUUID().slice(0, 8)}`]);
+    expect(await submit(s.deposit.id)).toMatchObject({ outcome: 'UNKNOWN_NEEDS_RECONCILIATION', errorCode: 'DUPLICATE_CLIENT_ORDER_CODE' });
+    expect(await marks(s.deposit.id)).toMatchObject({ attempts: 1, uncertain_at: expect.any(Date), duplicate_code_seen_at: expect.any(Date) });
+    // Never cleared: the mark survives the lookup, the resend and the success, unchanged.
+    const t = await approvedScenario();
+    await faults(['TIMEOUT_BEFORE_CREATE']);
+    expect(await submit(t.paid.id)).toMatchObject({ outcome: 'UNKNOWN_NEEDS_RECONCILIATION' });
+    const first = (await marks(t.paid.id)).uncertain_at!;
+    expect(await submit(t.paid.id)).toMatchObject({ outcome: 'FAILED_RETRYABLE', errorCode: 'ABSENT_VERIFIED' });
+    expect((await marks(t.paid.id)).uncertain_at).toEqual(first);
+    expect(await submit(t.paid.id)).toMatchObject({ outcome: 'SUCCEEDED' });
+    expect(await marks(t.paid.id)).toMatchObject({ status: 'SUCCEEDED', attempts: 2, uncertain_at: first });
+    await expect(admin.query('UPDATE carrier_batch_results SET uncertain_at = NULL WHERE approval_item_id = $1', [t.paid.id])).rejects.toMatchObject({ code: '23000', message: expect.stringContaining('uncertain_at is never cleared') });
+    // A create call that throws (a network error) is uncertain too: marked at its first attempt.
+    const u = await approvedScenario();
+    const adapter = sim();
+    const createOrder = adapter.createOrder.bind(adapter);
+    try {
+      Object.defineProperty(adapter, 'createOrder', { value: () => Promise.reject(new Error('socket hang up')), configurable: true });
+      expect(await submit(u.paid.id)).toMatchObject({ outcome: 'UNKNOWN_NEEDS_RECONCILIATION', errorCode: 'NETWORK' });
+    } finally {
+      Object.defineProperty(adapter, 'createOrder', { value: createOrder, configurable: true });
+    }
+    expect(await marks(u.paid.id)).toMatchObject({ attempts: 1, uncertain_at: expect.any(Date), absence_verified_at: null });
+  });
+
   it('11.B.8a R-12: a lease that expired while REQUESTING is an uncertain outcome: the row is marked and only looked up', async () => {
     const s = await approvedScenario();
     expect(await submit(s.paid.id)).toMatchObject({ outcome: 'SUCCEEDED' });
