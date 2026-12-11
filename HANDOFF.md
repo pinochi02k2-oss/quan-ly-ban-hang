@@ -367,17 +367,23 @@ Merged into `main` through PR #7 (`phase-11/counsel-round2`, 10 commits, +2117 l
      - ONE-30 is not built.
    **State of the R-13 chain (11.B.4–11.B.9) after 11.B.9b:** the code is complete, and **the R-13 switch stays off** (`R13_SWITCHED_ON = false`).
    - **Before turning it on**, the founder needs:
-     - the TRN-06 gate closed: **71 rows, 45 ✅ and 26 not yet ✅** (PC-5 narrowed on 2026-12-11, PR #80, origin `main` `6cd04ea`; ADR-016 amendment G-1 … G-4 in §3.6);
+     - the TRN-06 gate closed: **71 rows, 48 ✅ and 23 not yet ✅** (PC-5 narrowed on 2026-12-11, PR #80, origin `main` `6cd04ea`; ADR-016 amendment G-1 … G-4 in §3.6; evidence package 1 merged as PR #82, origin `main` `d703534`);
      - a separate decision.
    - **The gate (founder decision 2026-12-11, option A):**
      - The eight rows of the two X-1 roles (ROL-30 … ROL-34 and ROL-37 … ROL-39) are not part of it. They become the acceptance of those roles.
      - Still in the gate: ONE-01 … ONE-30 (ONE-06 included), every STP row (STP-01 with the hold resolution), ROL-01 … ROL-29, ROL-35 and ROL-36 (the review found ROL-36 generic).
      - Option B (ONE-06 to the deployment gate) was not chosen.
-     - The 26 open rows:
-       - ONE-06, 11, 13, 14, 16 … 26, 28, 29, 30;
-       - ROL-20, 21, 28, 36;
-       - STP-01, 05, 07, 08.
-     - ONE-21, STP-05, ROL-21 and STP-07 are executed but not ticked: two need only a check of the evidence, two need the recorded counts.
+     - The 23 open rows:
+       - ONE-06, 11, 13, 14, 16, 17, 18, 19, 20, 22, 23, 24, 25, 26, 28, 29, 30;
+       - ROL-20, 28, 36;
+       - STP-01, 05, 08.
+     - **Evidence package 1 (PR #82, tests and documents only, plan approved "Duyệt theo đề xuất", Q1–Q4):**
+       - ONE-21, ROL-21 and STP-07 are ✅.
+       - STP-05 stays "Partly executed": the hold resolution is not built.
+       - GitHub CI #413 and #414 passed, including the 50-run series.
+       - The overlap counts are sampled indications from `pg_stat_activity` (helper `sampleOverlap` in `support/concurrency.ts`), not exact begin-to-commit counts; the validity check is a lock wait seen.
+       - The "login in flight" of STP-07 is the consuming `UPDATE` held in a raw transaction; the reverse case uses the real login.
+       - The Sonnet review of the first version of the change said "Not ready"; the fixes are in the merged diff.
    - **Still to plan:**
      - the hold resolution (`shipment_hold_resolve`) with `read_evidence` and the durable hold design;
      - the `AWAITING_INDEPENDENT_RESOLVER` view (ONE-30) and the web screens for File B start, requests and resolutions;
