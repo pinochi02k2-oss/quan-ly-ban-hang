@@ -119,6 +119,10 @@
   4. `IDENTITY_UNVERIFIED` is reused for "an effective delegation exists", consistent with 11.B.5.
 - The fixes were not reviewed again.
 
+## GitHub CI (PR #73)
+- Run #377 (push of `cf4453a`) failed in `verify` at the step "Web API types match OpenAPI". The generated `apps/web/src/lib/api-types.ts` had not been regenerated for the new route; local `npm run ci` does not run this step.
+- Fix: `npm run api-types -w @lsc/web` regenerated the file (155 lines added, the new route only). It is committed separately after the founder's permission.
+
 ## Proposed follow-ups (for the founder; none done by the agent)
 1. 11.B.7: the result import completes placeholders and the late path (OD-7); decide whether an import into a NULL-channel version stays allowed once R-13 is on.
 2. Use-case tests for ONE-35 and ONE-45 (a version with a creator; a batch with several versions), and the decision-first order of ONE-48.
