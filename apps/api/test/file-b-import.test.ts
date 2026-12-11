@@ -86,6 +86,9 @@ describe('File B result import completes placeholders (11.B.7)', () => {
     await startFileB(s.versionId);
     const [paidRef, depositRef, unpaidRef] = [await refOf(s.versionId, s.orders.paid), await refOf(s.versionId, s.orders.deposit), await refOf(s.versionId, s.orders.unpaid)];
     const w1 = waybill();
+    const marksOf = async () => (await admin.query('SELECT uncertain_at, absence_verified_at FROM carrier_batch_results WHERE id = $1', [(await rowOf(s.versionId, s.orders.deposit)).id])).rows[0];
+    const marksBefore = await marksOf(); // a placeholder is marked uncertain by the start (R-12); never verified absent
+    expect(marksBefore).toEqual({ uncertain_at: expect.any(Date), absence_verified_at: null });
     const first = csv([[paidRef, w1], [unpaidRef, waybill()], ['ZZ-UNKNOWN', waybill()], [paidRef, waybill()]]);
     const r1 = await importFile(s.versionId, first);
     expect(r1.status, JSON.stringify(r1.body)).toBe(201);
@@ -94,6 +97,8 @@ describe('File B result import completes placeholders (11.B.7)', () => {
     expect(paid).toMatchObject({ status: 'SUCCEEDED', waybill: w1, completed_import_id: r1.body.id, exception_code: null });
     expect(paid.cod_accepted).toBe(paid.cod_sent);
     expect((await rowOf(s.versionId, s.orders.deposit)).status).toBe('MANUAL_SUBMITTING'); // absence is never ABSENT (W-2)
+    // Absence from a file records nothing: the marks are exactly what the start left, no verified absence.
+    expect(await marksOf()).toEqual(marksBefore);
     expect(await rowOf(s.versionId, s.orders.unpaid)).toBeUndefined(); // no row is ever created (OD-7 (1), (3))
     expect(await versionStatus(s.versionId)).toBe('SUBMITTING');
     expect(await succeededEvents(s.versionId)).toEqual([expect.objectContaining({ resultId: paid.id, orderId: s.orders.paid, late: false })]);
