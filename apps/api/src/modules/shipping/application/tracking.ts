@@ -184,9 +184,20 @@ export class CheckPostSubmissionChange {
   execute(actor: Actor, orderId: string): Promise<{ opened: number }> {
     return this.tx.inTenant(actor, async (t) => {
       const list = (await this.shipments.forOrder(t, orderId)).filter((s) => s.status !== 'CANCELLED' && s.status !== 'RETURNED');
-      if (list.length === 0) return { opened: 0 };
+      // O-07: every other live carrier row of the order counts too, with or without a shipment.
+      const rows = await this.shipments.liveRowsWithoutShipment(t, orderId);
+      if (list.length === 0 && rows.length === 0) return { opened: 0 };
       const live = await this.gate.liveFinalCod(t, actor, orderId);
       let opened = 0;
+      for (const r of rows) {
+        if (live === undefined || (live === r.codSent && (r.codAccepted === null || live === r.codAccepted))) continue;
+        const detail = { carrierCodSent: r.codSent, carrierCodAccepted: r.codAccepted, liveFinalCod: live, resultStatus: r.status };
+        if (await this.shipments.openResultException(t, { tenantId: actor.tenantId, resultId: r.id, orderId, detail, dedupeKey: `COD:${live}:${r.codSent}:${r.codAccepted ?? '-'}` })) {
+          opened++;
+          await this.audit.record(t, { tenantId: actor.tenantId, actorUserId: actor.userId, action: 'carrier.post_submission_change', entityType: 'carrier_result', entityId: r.id, data: detail });
+          await this.outbox.enqueue(t, actor.tenantId, 'carrier.exception_opened', { resultId: r.id, orderId, kind: 'POST_SUBMISSION_FINANCIAL_CHANGE' });
+        }
+      }
       for (const s of list) {
         if (live === undefined || live === s.codAmount) continue;
         const detail = { carrierCod: s.codAmount, liveFinalCod: live, shipmentStatus: s.status };
@@ -198,6 +209,39 @@ export class CheckPostSubmissionChange {
       }
       return { opened };
     });
+  }
+}
+
+/** CNF-20: after a policy activation, every order with a live carrier row is checked (each in its own transaction). */
+@Injectable()
+export class CheckPostSubmissionChangeForTenant {
+  constructor(
+    private readonly tx: TransactionRunner,
+    private readonly shipments: ShipmentRepository,
+    private readonly check: CheckPostSubmissionChange,
+  ) {}
+
+  /** Every order with a live row, in pages by order id. One failing order does not stop the others; the first error is thrown at the end. */
+  async execute(actor: Actor): Promise<{ orders: number; opened: number }> {
+    let after: string | null = null;
+    let orders = 0;
+    let opened = 0;
+    let failure: unknown;
+    for (;;) {
+      const page: string[] = await this.tx.inTenant(actor, (t) => this.shipments.ordersWithLiveRows(t, after, 200));
+      for (const id of page) {
+        try {
+          opened += (await this.check.execute(actor, id)).opened;
+        } catch (e) {
+          failure ??= e;
+        }
+      }
+      orders += page.length;
+      if (page.length < 200) break;
+      after = page[page.length - 1]!;
+    }
+    if (failure !== undefined) throw failure instanceof Error ? failure : new Error('a post-submission check failed', { cause: failure });
+    return { orders, opened };
   }
 }
 

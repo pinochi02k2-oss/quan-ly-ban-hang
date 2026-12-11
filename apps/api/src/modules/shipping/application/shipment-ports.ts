@@ -45,6 +45,13 @@ export interface ShipmentExceptionRow {
   resolvedAt: Date | null;
 }
 
+export interface LiveCarrierRow {
+  id: string;
+  status: string;
+  codSent: string;
+  codAccepted: string | null;
+}
+
 export abstract class ShipmentRepository {
   /** Undefined when the submission already has its shipment (idempotent). */
   abstract insert(tx: Tx, s: Omit<ShipmentRow, 'id' | 'status' | 'lastEventAt' | 'createdAt' | 'updatedAt'> & { tenantId: string }): Promise<string | undefined>;
@@ -62,6 +69,15 @@ export abstract class ShipmentRepository {
   abstract mapStatus(tx: Tx, profile: string, raw: string): Promise<ShipmentStatus | null>;
   /** False when an exception with that dedupe key already exists for the shipment. */
   abstract openException(tx: Tx, e: { tenantId: string; shipmentId: string; kind: ExceptionKind; detail: Record<string, unknown>; dedupeKey: string }): Promise<boolean>;
+  /**
+   * O-07: the live carrier rows of an order that no live shipment covers (REQUESTING, SUCCEEDED without a shipment,
+   * FAILED_RETRYABLE, UNKNOWN, MANUAL_RECONCILIATION, MANUAL_SUBMITTING), with the COD sent and the COD accepted.
+   */
+  abstract liveRowsWithoutShipment(tx: Tx, orderId: string): Promise<LiveCarrierRow[]>;
+  /** False when an exception with that dedupe key already exists for the row. */
+  abstract openResultException(tx: Tx, e: { tenantId: string; resultId: string; orderId: string; detail: Record<string, unknown>; dedupeKey: string }): Promise<boolean>;
+  /** The orders of the tenant that have a live carrier row, by order id after `after` (the check after a policy activation, CNF-20). */
+  abstract ordersWithLiveRows(tx: Tx, after: string | null, limit: number): Promise<string[]>;
   abstract exceptions(tx: Tx, p: { shipmentId?: string; status?: 'OPEN' | 'RESOLVED'; limit: number }): Promise<ShipmentExceptionRow[]>;
   abstract getException(tx: Tx, id: string, lock?: boolean): Promise<ShipmentExceptionRow | undefined>;
   abstract resolveException(tx: Tx, id: string, by: string, resolution: string): Promise<void>;

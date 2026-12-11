@@ -14,7 +14,7 @@ import { PgRemittanceRepository } from './infrastructure/pg-remittance.repositor
 import { RemittancesController } from './interface/http/remittances.controller';
 import { ImportBlockRepository, ResultImportRepository } from './application/result-import-ports';
 import { PgImportBlockRepository, PgResultImportRepository } from './infrastructure/pg-result-import.repository';
-import { CheckPostSubmissionChange, CreateShipment, IngestTrackingEvents, PollActiveShipments, ReadShipments, RefreshShipment, ResolveShipmentException } from './application/tracking';
+import { CheckPostSubmissionChange, CheckPostSubmissionChangeForTenant, CreateShipment, IngestTrackingEvents, PollActiveShipments, ReadShipments, RefreshShipment, ResolveShipmentException } from './application/tracking';
 import { PgShipmentRepository } from './infrastructure/pg-shipment.repository';
 import { FollowUpRepository, ListFollowUps, ResolveFollowUp, RunFollowUps, StopFollowUps } from './application/followup';
 import { PgFollowUpRepository } from './infrastructure/pg-followup.repository';
@@ -90,6 +90,7 @@ import { ShippingAccountsController } from './interface/http/shipping-accounts.c
     RefreshShipment,
     PollActiveShipments,
     CheckPostSubmissionChange,
+    CheckPostSubmissionChangeForTenant,
     RunDueLookups,
     ReadShipments,
     ResolveShipmentException,
