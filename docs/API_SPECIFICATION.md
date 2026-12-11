@@ -147,6 +147,29 @@ Since 11.B.7, while R-13 is on, `POST /export-versions/:id/carrier-results/impor
 
 Since 11.B.8b, `GET /export-versions/:id/submissions` also returns `unknownCount`: the rows whose outcome is not known yet. They are looked up on their schedule, and are never counted as not sent (ADR-016 OD-5). Each result row also carries `uncertainAt`, `absenceVerifiedAt`, `duplicateCodeSeenAt`, `lastSentAt`, `lookupsSinceSend` and `nextLookupAt`. `POST /export-versions/:id/dispatch/retry-failed` no longer picks an UNKNOWN row (founder decision 11.B.8b Q2).
 
+Since 11.B.9b (ADR-016 §3.5):
+
+**`POST /carrier-results/:id/reconciliation-requests`** (`shipments.dispatch`, Idempotency-Key) with `{reason}`.
+- Opens a reconciliation request for a row in MANUAL_RECONCILIATION or MANUAL_SUBMITTING. The requester never resolves it.
+- Answer: `201 {requestId, resultId, status: "OPEN"}`.
+- `409 RESULT_NOT_RESOLVABLE` / `REQUEST_ALREADY_OPEN`; `403 OPERATOR_NOT_ALLOWED`.
+
+**`POST /carrier-results/:id/resolution`** (Idempotency-Key): ResolveCarrierOutcome.
+- **Body:** `{requestId, challengeId, code, outcome, waybill?, codAccepted?, reason, evidence: {contentType, base64}}`.
+  - The step-up challenge is issued for action `carrier_outcome_resolve` on the carrier result.
+  - The evidence is PNG, JPEG or PDF, at most 2 MB, and its first bytes must match its type.
+- **Permission:** `carrier.reconciliation.resolve`, checked after the row is found, so another shop's id is 404.
+- **Outcomes:**
+  - `FOUND` (waybill and COD accepted) → SUCCEEDED and a shipment.
+  - `CONFIRMED_ABSENT` → FAILED_FINAL with `absence_verified_at`, only for an API row whose adapter carries a verified E-4 declaration (founder decision Q3).
+- **Answer:** `201 {resultId, resolutionId, requestId, outcome, status}`.
+- **Refusals:**
+  - `401 STEP_UP_REQUIRED`;
+  - `403 RESOLVER_ROLE_MISSING` / `RESOLVER_NOT_ELIGIBLE` / `SEPARATION_OF_DUTIES` / `OPERATOR_NOT_ALLOWED`;
+  - `409 ROLE_CONFLICT` / `NO_ELIGIBLE_RESOLVER` / `RESULT_NOT_RESOLVABLE` / `REQUEST_NOT_OPEN` / `ABSENCE_EVIDENCE_INSUFFICIENT` / `WAYBILL_IN_USE`;
+  - `400 EVIDENCE_SIZE` / `EVIDENCE_TYPE_MISMATCH` / `FOUND_NEEDS_WAYBILL_AND_COD` / `ABSENT_HAS_NO_WAYBILL`.
+  The refusals of the resolver are audited as `carrier.resolution_refused`.
+
 ### Shipping & tracking [P8]
 | Method | Path | P |
 |---|---|---|

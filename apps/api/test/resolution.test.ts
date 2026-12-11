@@ -1,0 +1,287 @@
+import { randomBytes, randomUUID } from 'node:crypto';
+import type pg from 'pg';
+import { z } from 'zod';
+import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { FileBStartRepository } from '../src/modules/shipping/application/file-b-start-ports';
+import { CarrierAdapters, type ShippingAccountRow } from '../src/modules/shipping/application/ports';
+import { SubmitApprovedItem } from '../src/modules/shipping/application/submit-approved-item';
+import { resolverRoleRefusal } from '../src/modules/shipping/domain/resolution';
+import type { SimulatedCarrier } from '../src/modules/shipping/infrastructure/simulated-carrier';
+import { addMember, createUser } from '../src/modules/tenancy/infrastructure/provisioning';
+import type { Tx } from '../src/shared/application/transaction';
+import { queryOne } from '../src/shared/infrastructure/db/sql';
+import { totp } from '../src/shared/infrastructure/security/totp';
+import { approvedScenario } from './support/flows';
+import { adminPool, bearer, createHarness, login, type Harness } from './support/harness';
+import { createWorld, type TestUser, type World } from './support/world';
+
+const PDF = Buffer.from('%PDF-1.4\n% evidence\n').toString('base64');
+
+/**
+ * Phase 11 step 11.B.9b (ADR-016 §3.5 R-13 MR2, O-13, O-17, O-21, O-25, X-6, W-2; amendment of 2026-12-07 A-5;
+ * founder decisions 11.B.9 Q3–Q6, evidence 2 MB): the reconciliation request route and ResolveCarrierOutcome.
+ * ONE-15, 23, 24, 26, 27, 28, 29, 49, 58; STP-01 (second action).
+ */
+describe('ResolveCarrierOutcome and reconciliation requests (11.B.9b)', () => {
+  let admin: pg.Pool;
+  let h: Harness;
+  let world: World;
+  let owner: string;
+  let staff: string;
+  let socialId: string;
+  let account: ShippingAccountRow;
+  /** The resolver: shop_manager + carrier_outcome_resolver, TOTP enrolled. */
+  let resolver: TestUser;
+  let resolverToken: string;
+
+  const makeMember = async (name: string, roleCodes: string[]): Promise<TestUser> => {
+    const sfx = randomBytes(3).toString('hex');
+    const password = `Pw-${randomBytes(9).toString('base64url')}`;
+    const email = `${name}.${sfx}@example.test`;
+    const id = await createUser(admin, { email, displayName: `${name} ${sfx}`, password });
+    return { id, email, password, membershipId: await addMember(admin, { tenantId: world.a.id, userId: id, roleCodes }) };
+  };
+  const grant = async (membershipId: string, role: string) => {
+    const g = await h.http().post(`/members/${membershipId}/dedicated-roles/grant`).set(bearer(owner)).send({ role, reason: 'đối soát' });
+    expect(g.status, JSON.stringify(g.body)).toBe(200);
+  };
+  const revoke = (membershipId: string, role: string) => h.http().post(`/members/${membershipId}/dedicated-roles/revoke`).set(bearer(owner)).send({ role, reason: 'đổi' }).then((r) => r);
+
+  beforeAll(async () => {
+    admin = adminPool();
+    world = await createWorld(admin, 'rsv');
+    h = await createHarness();
+    owner = (await login(h, world.a.owner, world.a.slug)).accessToken;
+    staff = (await login(h, world.a.staff, world.a.slug)).accessToken;
+    socialId = ((await h.http().post('/social-accounts').set(bearer(owner)).send({ platform: 'MANUAL', externalId: `m-${randomUUID().slice(0, 8)}`, displayName: 'Bán tay' })).body as { id: string }).id;
+    account = (
+      await h
+        .http()
+        .post('/shipping-accounts')
+        .set(bearer(owner))
+        .send({ carrierCode: 'GHN', displayName: 'GHN mô phỏng', simulated: true, pickup: { name: 'Kho', phone: '0901234567', addressLine: '12 Lê Lợi, kho 2', provinceCode: '01', wardCode: '00004' } })
+    ).body as ShippingAccountRow;
+    resolver = await makeMember('resolver', ['shop_manager']);
+    await grant(resolver.membershipId, 'carrier_outcome_resolver');
+    resolverToken = (await login(h, resolver, world.a.slug)).accessToken;
+  });
+  afterAll(async () => {
+    await h?.close();
+    await admin?.end();
+  });
+
+  const scenario = () => approvedScenario(h, admin, { tenantId: world.a.id, owner, staff, socialAccountId: socialId });
+  const sim = () => h.app.get(CarrierAdapters).for(account) as SimulatedCarrier;
+  const faults = (list: string[]) => h.http().post(`/shipping-accounts/${account.id}/simulator/faults`).set(bearer(owner)).send({ faults: list });
+  const submit = (approvalItemId: string) => h.app.get(SubmitApprovedItem).execute({ tenantId: world.a.id, userId: null }, { approvalItemId, shippingAccountId: account.id });
+  const withProof = async <T>(proof: { visibilityDelayMs: number } | null, work: () => Promise<T>): Promise<T> => {
+    const adapter = sim();
+    const declared = adapter.capabilities;
+    Object.defineProperty(adapter, 'capabilities', { value: { ...declared, absenceProof: proof }, configurable: true });
+    try {
+      return await work();
+    } finally {
+      Object.defineProperty(adapter, 'capabilities', { value: declared, configurable: true });
+    }
+  };
+  /** A row in MANUAL_RECONCILIATION with its system request (a lost answer, then an unverifiable ABSENT). */
+  const manualRow = async (approvalItemId: string) => {
+    await faults(['TIMEOUT_BEFORE_CREATE']);
+    expect(await submit(approvalItemId)).toMatchObject({ outcome: 'UNKNOWN_NEEDS_RECONCILIATION' });
+    expect(await withProof(null, () => submit(approvalItemId))).toMatchObject({ outcome: 'MANUAL_RECONCILIATION' });
+    const id = (await admin.query<{ id: string }>('SELECT id FROM carrier_batch_results WHERE approval_item_id = $1', [approvalItemId])).rows[0]!.id;
+    const requestId = (await admin.query<{ id: string }>("SELECT id FROM carrier_reconciliation_requests WHERE result_id = $1 AND status = 'OPEN'", [id])).rows[0]!.id;
+    return { id, requestId };
+  };
+  const challenge = async (token: string, resultId: string) => {
+    h.clock.advance(16 * 60_000);
+    const r = await h.http().post('/step-up/challenges').set(bearer(token)).send({ action: 'carrier_outcome_resolve', targetType: 'carrier_result', targetId: resultId });
+    expect(r.status, JSON.stringify(r.body)).toBe(201);
+    return r.body.challengeId as string;
+  };
+  const resolve = (token: string, resultId: string, body: Record<string, unknown>, key: string = randomUUID()) =>
+    h.http().post(`/carrier-results/${resultId}/resolution`).set(bearer(token)).set('Idempotency-Key', key).send(body).then((r) => r);
+  const fullResolve = async (user: TestUser, token: string, resultId: string, requestId: string, over: Record<string, unknown> = {}) => {
+    const challengeId = await challenge(token, resultId);
+    return resolve(token, resultId, { requestId, challengeId, code: totp(user.totpSecret!, h.clock.now()), outcome: 'FOUND', waybill: `GHN${randomBytes(5).toString('hex').toUpperCase()}`, codAccepted: '300000', reason: 'thấy trên cổng hãng', evidence: { contentType: 'application/pdf', base64: PDF }, ...over });
+  };
+  const rowOf = async (id: string) => (await admin.query('SELECT status, waybill, cod_accepted::text AS cod, resolution_id, absence_verified_at FROM carrier_batch_results WHERE id = $1', [id])).rows[0];
+  const refusals = async (id: string) => (await admin.query<{ data: Record<string, unknown> }>("SELECT data FROM audit_logs WHERE tenant_id = $1 AND action = 'carrier.resolution_refused' AND entity_id = $2 ORDER BY seq", [world.a.id, id])).rows.map((r) => r.data.reason);
+
+  it('ONE-15 / STP-01 FOUND: step-up, SUCCEEDED with the waybill, the request resolved, audited with the step, a shipment queued; a replay changes nothing', async () => {
+    const s = await scenario();
+    const { id, requestId } = await manualRow(s.deposit.id);
+    const challengeId = await challenge(resolverToken, id);
+    const body = { requestId, challengeId, code: totp(resolver.totpSecret!, h.clock.now()), outcome: 'FOUND', waybill: 'GHNFOUND0001', codAccepted: '1', reason: 'thấy trên cổng hãng', evidence: { contentType: 'application/pdf', base64: PDF } };
+    const key = randomUUID();
+    const r = await resolve(resolverToken, id, body, key);
+    expect(r.status, JSON.stringify(r.body)).toBe(201);
+    expect(r.body).toMatchObject({ resultId: id, requestId, outcome: 'FOUND', status: 'SUCCEEDED' });
+    expect(await rowOf(id)).toMatchObject({ status: 'SUCCEEDED', waybill: 'GHNFOUND0001', cod: '1', resolution_id: r.body.resolutionId });
+    expect((await admin.query('SELECT status, resolved_by FROM carrier_reconciliation_requests WHERE id = $1', [requestId])).rows[0]).toEqual({ status: 'RESOLVED', resolved_by: resolver.id });
+    const audit = (await admin.query("SELECT data FROM audit_logs WHERE tenant_id = $1 AND action = 'carrier.outcome_resolved' AND entity_id = $2", [world.a.id, id])).rows;
+    expect(audit).toEqual([{ data: expect.objectContaining({ outcome: 'FOUND', from: 'MANUAL_RECONCILIATION', stepUp: { method: 'totp', step: expect.any(Number) } }) }]);
+    expect((await admin.query("SELECT count(*)::int AS n FROM outbox_events WHERE tenant_id = $1 AND topic IN ('carrier.item_succeeded', 'carrier.cod_mismatch') AND payload->>'resultId' = $2", [world.a.id, id])).rows[0].n).toBe(2); // COD 1 ≠ 300000
+    const queued = (await admin.query("SELECT payload FROM outbox_events WHERE tenant_id = $1 AND topic = 'carrier.item_succeeded' AND payload->>'resultId' = $2", [world.a.id, id])).rows[0].payload;
+    expect(queued).toMatchObject({ orderId: s.orders.deposit, late: false }); // current and effective: no post-submission check
+    h.clock.advance(60_000);
+    const again = await resolve(resolverToken, id, body, key);
+    expect([again.status, again.body]).toEqual([201, r.body]);
+  });
+
+  it('STP-01 a wrong code: 401, the failure committed, nothing else; the evidence is checked first (type and size)', async () => {
+    const s = await scenario();
+    const { id, requestId } = await manualRow(s.deposit.id);
+    const challengeId = await challenge(resolverToken, id);
+    const base = { requestId, challengeId, outcome: 'FOUND', waybill: 'GHNX', codAccepted: '0', reason: 'x' };
+    expect((await resolve(resolverToken, id, { ...base, code: '000000', evidence: { contentType: 'image/png', base64: PDF } })).body.code).toBe('EVIDENCE_TYPE_MISMATCH');
+    const big = Buffer.concat([Buffer.from('%PDF-'), Buffer.alloc(2 * 1024 * 1024)]).toString('base64');
+    expect((await resolve(resolverToken, id, { ...base, code: '000000', evidence: { contentType: 'application/pdf', base64: big } })).status).toBe(400);
+    const r = await resolve(resolverToken, id, { ...base, code: '000000', evidence: { contentType: 'application/pdf', base64: PDF } });
+    expect([r.status, r.body.code]).toEqual([401, 'STEP_UP_REQUIRED']);
+    expect((await rowOf(id)).status).toBe('MANUAL_RECONCILIATION');
+  });
+
+  it('Q3 / W-2 CONFIRMED_ABSENT: refused without a verified E-4 declaration; with one, FAILED_FINAL with absence_verified_at', async () => {
+    const s = await scenario();
+    const { id, requestId } = await manualRow(s.deposit.id);
+    const absent = { outcome: 'CONFIRMED_ABSENT', waybill: undefined, codAccepted: undefined };
+    const r1 = await withProof(null, () => fullResolve(resolver, resolverToken, id, requestId, absent));
+    expect([r1.status, r1.body.code]).toEqual([409, 'ABSENCE_EVIDENCE_INSUFFICIENT']);
+    const r2 = await fullResolve(resolver, resolverToken, id, requestId, absent); // the simulator declares E-4
+    expect(r2.status, JSON.stringify(r2.body)).toBe(201);
+    expect(await rowOf(id)).toMatchObject({ status: 'FAILED_FINAL', absence_verified_at: expect.any(Date), waybill: null });
+  });
+
+  it('E-3 / E-4 a person records no ABSENT after the carrier said it holds the code, nor inside the visibility delay; a waybill already in use is refused', async () => {
+    const s = await scenario();
+    const { id, requestId } = await manualRow(s.deposit.id);
+    const absent = { outcome: 'CONFIRMED_ABSENT', waybill: undefined, codAccepted: undefined };
+    // The delay of a verified declaration has not passed since the last send.
+    expect((await withProof({ visibilityDelayMs: 24 * 3_600_000 }, () => fullResolve(resolver, resolverToken, id, requestId, absent))).body.code).toBe('ABSENCE_EVIDENCE_INSUFFICIENT');
+    // E-3: the carrier answered DUPLICATE_CLIENT_ORDER_CODE once for this row (recorded by 0048).
+    await admin.query('UPDATE carrier_batch_results SET duplicate_code_seen_at = now() WHERE id = $1', [id]);
+    expect((await fullResolve(resolver, resolverToken, id, requestId, absent)).body.code).toBe('ABSENCE_EVIDENCE_INSUFFICIENT');
+    // FOUND with a waybill another row already has.
+    const used = (await admin.query<{ w: string }>("SELECT waybill AS w FROM carrier_batch_results WHERE tenant_id = $1 AND carrier_code = 'GHN' AND waybill IS NOT NULL LIMIT 1", [world.a.id])).rows[0]!.w;
+    expect((await fullResolve(resolver, resolverToken, id, requestId, { waybill: used })).body.code).toBe('WAYBILL_IN_USE');
+    expect((await rowOf(id)).status).toBe('MANUAL_RECONCILIATION');
+  });
+
+  it('ONE-49 / X-6 only a manual row is resolved and requested; one open request per row', async () => {
+    const s = await scenario();
+    await faults(['TIMEOUT_BEFORE_CREATE']);
+    expect(await submit(s.deposit.id)).toMatchObject({ outcome: 'UNKNOWN_NEEDS_RECONCILIATION' });
+    const id = (await admin.query<{ id: string }>('SELECT id FROM carrier_batch_results WHERE approval_item_id = $1', [s.deposit.id])).rows[0]!.id;
+    const open = (resultId: string) => h.http().post(`/carrier-results/${resultId}/reconciliation-requests`).set(bearer(owner)).set('Idempotency-Key', randomUUID()).send({ reason: 'xem lại' }).then((r) => r);
+    expect((await open(id)).body.code).toBe('RESULT_NOT_RESOLVABLE');
+    expect((await fullResolve(resolver, resolverToken, id, randomUUID())).body.code).toBe('RESULT_NOT_RESOLVABLE');
+    const m = await manualRow(s.paid.id);
+    expect((await open(m.id)).body).toMatchObject({ code: 'REQUEST_ALREADY_OPEN' });
+    expect((await h.http().post(`/carrier-results/${randomUUID()}/reconciliation-requests`).set(bearer(owner)).set('Idempotency-Key', randomUUID()).send({ reason: 'x' })).status).toBe(404);
+  });
+
+  it('ONE-27 / ONE-28 the resolver who lost shop_manager is refused RESOLVER_NOT_ELIGIBLE, audited; the role is kept; the step not consumed', async () => {
+    const s = await scenario();
+    const { id, requestId } = await manualRow(s.deposit.id);
+    const manager = (await admin.query<{ id: string }>("SELECT id FROM roles WHERE tenant_id = $1 AND code = 'shop_manager'", [world.a.id])).rows[0]!.id;
+    await admin.query('DELETE FROM tenant_member_roles WHERE membership_id = $1 AND role_id = $2', [resolver.membershipId, manager]);
+    try {
+      const r = await fullResolve(resolver, resolverToken, id, requestId);
+      expect([r.status, r.body.code]).toEqual([403, 'RESOLVER_NOT_ELIGIBLE']);
+      expect(await refusals(id)).toEqual(['RESOLVER_NOT_ELIGIBLE']);
+      expect((await rowOf(id)).status).toBe('MANUAL_RECONCILIATION');
+      expect((await admin.query("SELECT 1 FROM tenant_member_roles mr JOIN roles r ON r.id = mr.role_id WHERE mr.membership_id = $1 AND r.code = 'carrier_outcome_resolver'", [resolver.membershipId])).rowCount).toBe(1);
+    } finally {
+      await admin.query('INSERT INTO tenant_member_roles (tenant_id, membership_id, role_id) VALUES ($1, $2, $3)', [world.a.id, resolver.membershipId, manager]);
+    }
+  });
+
+  it('ONE-23 / ONE-24 / ONE-26 a requester may not resolve: NO_ELIGIBLE_RESOLVER when nobody else could, SEPARATION_OF_DUTIES once someone could; another resolver proceeds', async () => {
+    const s = await scenario();
+    const { id } = await manualRow(s.deposit.id); // stays MANUAL_RECONCILIATION throughout: nothing here touches it
+    const v2 = await scenario();
+    const c = await admin.connect();
+    let requestId: string;
+    try {
+      // A FILE_B placeholder (written directly; the File B start is tested elsewhere), whose request the resolver opens:
+      // the resolver is then the requester and may not resolve it (O-13).
+      await c.query('BEGIN');
+      await c.query("SELECT set_config('app.user_id', $1, true)", [world.a.staff.id]);
+      await c.query("UPDATE order_export_versions SET submission_channel = 'FILE_B' WHERE id = $1", [v2.versionId]);
+      await c.query(
+        `INSERT INTO carrier_batch_results (tenant_id, approval_item_id, decision_id, version_id, export_item_id, order_id, carrier_code, client_order_code, status, cod_sent, source, is_simulated, created_by, uncertain_at)
+         SELECT ai.tenant_id, ai.id, ai.decision_id, ai.version_id, ai.export_item_id, ai.order_id, 'GHN', $2, 'MANUAL_SUBMITTING', e.final_cod, 'MANUAL_IMPORT', true, $3, now()
+           FROM approval_items ai JOIN order_export_items e ON e.id = ai.export_item_id WHERE ai.id = $1`,
+        [v2.paid.id, `LSC-FB-${randomUUID().slice(0, 8)}`, world.a.staff.id],
+      );
+      await c.query('COMMIT');
+      const placeholder = (await admin.query<{ id: string }>('SELECT id FROM carrier_batch_results WHERE approval_item_id = $1', [v2.paid.id])).rows[0]!.id;
+      const opened = await h.http().post(`/carrier-results/${placeholder}/reconciliation-requests`).set(bearer(resolverToken)).set('Idempotency-Key', randomUUID()).send({ reason: 'không có trong file' });
+      expect(opened.status, JSON.stringify(opened.body)).toBe(201);
+      requestId = opened.body.requestId as string;
+      const r1 = await fullResolve(resolver, resolverToken, placeholder, requestId, { codAccepted: '0' });
+      expect([r1.status, r1.body.code]).toEqual([409, 'NO_ELIGIBLE_RESOLVER']); // ONE-26: nobody independent
+      const second = await (async () => {
+        const u = await makeMember('resolver2', ['shop_manager']);
+        await grant(u.membershipId, 'carrier_outcome_resolver');
+        return { u, token: (await login(h, u, world.a.slug)).accessToken };
+      })();
+      const r2 = await fullResolve(resolver, resolverToken, placeholder, requestId, { codAccepted: '0' });
+      expect([r2.status, r2.body.code]).toEqual([403, 'SEPARATION_OF_DUTIES']);
+      expect(await refusals(placeholder)).toEqual(['NO_ELIGIBLE_RESOLVER', 'SEPARATION_OF_DUTIES']);
+      // W-2: the placeholder is never ABSENT; FOUND by the independent resolver completes it.
+      const cod = (await admin.query<{ c: string }>('SELECT cod_sent::text AS c FROM carrier_batch_results WHERE id = $1', [placeholder])).rows[0]!.c;
+      expect((await fullResolve(second.u, second.token, placeholder, requestId, { outcome: 'CONFIRMED_ABSENT', waybill: undefined, codAccepted: undefined })).body.code).toBe('ABSENCE_EVIDENCE_INSUFFICIENT');
+      const r3 = await fullResolve(second.u, second.token, placeholder, requestId, { codAccepted: cod });
+      expect(r3.status, JSON.stringify(r3.body)).toBe(201);
+      expect((await rowOf(placeholder)).status).toBe('SUCCEEDED');
+      expect(await revoke(second.u.membershipId, 'carrier_outcome_resolver')).toMatchObject({ status: 200 });
+    } finally {
+      c.release();
+    }
+    expect((await rowOf(id)).status).toBe('MANUAL_RECONCILIATION');
+  });
+
+  it('ONE-29 a revocation of the resolver role during a resolution waits for it (the role lock): the resolution commits, then the role is revoked', async () => {
+    const s = await scenario();
+    const { id, requestId } = await manualRow(s.deposit.id);
+    const repo = h.app.get(FileBStartRepository);
+    const original = repo.lockRolesShared.bind(repo);
+    let release!: () => void;
+    const gate = new Promise<void>((r) => (release = r));
+    let reached!: (pid: number) => void;
+    const pid = new Promise<number>((r) => (reached = r));
+    Object.defineProperty(repo, 'lockRolesShared', {
+      value: async (tx: Tx, tenantId: string) => {
+        await original(tx, tenantId);
+        reached((await queryOne(tx, z.object({ pid: z.number() }), 'SELECT pg_backend_pid() AS pid'))!.pid);
+        await gate;
+      },
+      configurable: true,
+    });
+    try {
+      const first = fullResolve(resolver, resolverToken, id, requestId, { codAccepted: '300000' });
+      const p = await pid;
+      const second = revoke(resolver.membershipId, 'carrier_outcome_resolver');
+      const deadline = Date.now() + 20_000;
+      while (!(await admin.query('SELECT 1 FROM pg_locks l WHERE NOT l.granted AND $1 = ANY (pg_blocking_pids(l.pid))', [p])).rowCount) {
+        if (Date.now() > deadline) throw new Error('the revocation did not wait');
+        await new Promise((r) => setImmediate(r));
+      }
+      release();
+      const [a, b] = await Promise.all([first, second]);
+      expect([a.status, b.status]).toEqual([201, 200]);
+    } finally {
+      Object.defineProperty(repo, 'lockRolesShared', { value: original, configurable: true });
+      await grant(resolver.membershipId, 'carrier_outcome_resolver');
+    }
+  });
+
+  it('the role conditions in order (O-21, A-3)', () => {
+    expect(resolverRoleRefusal(['shop_manager'])).toBe('RESOLVER_ROLE_MISSING');
+    expect(resolverRoleRefusal(['carrier_outcome_resolver', 'shop_manager', 'carrier_file_submitter'])).toBe('ROLE_CONFLICT');
+    expect(resolverRoleRefusal(['carrier_outcome_resolver', 'order_staff'])).toBe('RESOLVER_NOT_ELIGIBLE');
+    expect(resolverRoleRefusal(['carrier_outcome_resolver', 'shop_owner'])).toBeNull();
+  });
+});

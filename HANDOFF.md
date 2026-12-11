@@ -1,4 +1,4 @@
-# HANDOFF — LSC (2026-12-11, Phase 11 steps 11.B.1–11.B.8b merged; next 11.B.9)
+# HANDOFF — LSC (2026-12-11, Phase 11 steps 11.B.1–11.B.9a merged; next 11.B.9b)
 
 Multi-tenant livestream commerce platform for Vietnamese sellers. Not deployed; every external integration is a simulator. Details: `PROJECT_STATUS.md`, rules: `CLAUDE.md`.
 
@@ -315,7 +315,34 @@ Merged into `main` through PR #7 (`phase-11/counsel-round2`, 10 commits, +2117 l
      - GitHub CI #391 and #392 failed in e2e: E2E-06 still expected a 5xx resent at once, and E2E-05 followed. E2E-06 was rewritten to the new flow in `76ae829`, and #393 and #394 passed.
    - **Not built:** RT-1 (Q1).
    - **Next: 11.B.9** (`ResolveCarrierOutcome`, reconciliation requests, the hold resolution).
-   The three roles (11.B.2), the step-up storage (11.B.3), the channel (11.B.4), the import block (11.B.5), the placeholder foundation (11.B.6a), the File B start with the O-21 shared role lock (11.B.6b), the File B completion import (11.B.7), the R-12 rules (11.B.8a) and the lookup schedule (11.B.8b) exist; the other protected actions come in 11.B.9; the open decisions listed there still need the founder
+   **11.B.9 plan approved 2026-12-11 ("Duyệt theo đề xuất", Q1–Q7 as recommended):**
+   - Split into 9a (database) and 9b (use case and routes).
+   - The hold resolution (`shipment_hold_resolve`) and `read_evidence` are **not** in 11.B.9; they are a later step with its own plan (Q2, Q7).
+   - CONFIRMED_ABSENT only for API rows whose adapter declares a verified E-4 (Q3).
+   - Requests are opened by `shipments.dispatch` holders, not operators (Q4).
+   - Evidence is base64 in JSON, at most 5 MB, PNG, JPEG or PDF (Q5).
+   - The system request is opened by the use case (Q6).
+   **11.B.9a implemented, PR #77, branch `phase-11/b9a-resolution-schema`, commit `9f61aa3` (with the HANDOFF commit `f3d3eeb` of 8b); merged by the founder 2026-12-11 (origin `main` at `00e55ba`); Task Record `docs/tasks/2026-12-11-phase-11-b9a-resolution-schema.md`:**
+   - **Migration `0050`, table `carrier_reconciliation_requests`:**
+     - at most one open request per row;
+     - opened by the acting user for a MANUAL_RECONCILIATION or MANUAL_SUBMITTING row, or with no requester only in the transaction that moved the row to MANUAL_RECONCILIATION;
+     - resolved only by the acting user who wrote its resolution;
+     - facts immutable, no delete.
+   - **Migration `0050`, table `carrier_result_resolutions`:**
+     - append-only, one per row;
+     - FOUND (waybill and COD accepted) or CONFIRMED_ABSENT (API rows only);
+     - the resolver is the acting user and differs from the row's creator, the request's requester and every dispatch requester of the item.
+   - **Migration `0050`, column `carrier_batch_results.resolution_id`:**
+     - a row leaves MANUAL_RECONCILIATION only with a matching resolution (CONFIRMED_ABSENT needs `absence_verified_at`);
+     - a placeholder leaves MANUAL_SUBMITTING by the import or by a resolution, never both.
+   - **System requests:** `SubmitApprovedItem` opens the system request when a row enters MANUAL_RECONCILIATION (`carrier.reconciliation_requested`).
+   - **CI:**
+     - Local `npm run ci` exit 0 on the second run (db 283, API 791 passed / 6 skipped, web 6). The first run caught ONE-02, which had walked a row out of MANUAL_RECONCILIATION; the test was adapted.
+     - GitHub CI #397 and #398 passed the first time.
+     - Sonnet review "ready after fixes", addressed. The three MEDIUM fixes: the request close is tied to its resolution and actor; the request open is tied to its actor and the row's state; a test runs as `lsc_app`.
+   - **For 9b:** rows already in MANUAL_RECONCILIATION before 0050 have no request; a person opens one first.
+   - **Next: 11.B.9b.**
+   The three roles (11.B.2), the step-up storage (11.B.3), the channel (11.B.4), the import block (11.B.5), the placeholder foundation (11.B.6a), the File B start with the O-21 shared role lock (11.B.6b), the File B completion import (11.B.7), the R-12 rules (11.B.8a), the lookup schedule (11.B.8b) and the resolution schema (11.B.9a) exist; ResolveCarrierOutcome comes in 11.B.9b and the hold resolution later; the open decisions listed there still need the founder
 6. Phase 10 Part B: hosting, pen test, staging, counsel
 7. Phase 8.7: real carrier sandbox
 8. Merge phase branches into `main`: done for the phase branches 5 to 10 (PRs #1–#2 and later PRs; PR #7 carries the Phase 11 documents)
@@ -325,6 +352,6 @@ Merged into `main` through PR #7 (`phase-11/counsel-round2`, 10 commits, +2117 l
 ## Commands
 `npm install` · `npm run db:local` · `npm run db:provision-role` · `npm run db:reset-app-password` · `npm run db:migrate:status` · `npm run db:migrate` · `npm run db:verify-migrations` (Windows only, disposable PostgreSQL 16.16) · `npm run db:seed` · `npm run dev` · `npm run ci`
 
-**Warning (2026-12-10):** nothing is held any more (PR #65), so on a persistent database `db:migrate`, `db:seed` and `db:local` would apply `0040`, `0041` (PR #67, merged) `0042` (PR #68, merged) `0043` (PR #69, merged) `0044` (PR #70, merged) `0045` (PR #71, merged), `0046` (PR #72, merged), `0047` (PR #74, merged), `0048` (PR #75, merged) and `0049` (PR #76, merged). Neither is approved for `lsc_dev` or any persistent database (G-SCHEMA covers disposable databases only); the history below describes the time when `0040` was held.
+**Warning (2026-12-10):** nothing is held any more (PR #65), so on a persistent database `db:migrate`, `db:seed` and `db:local` would apply `0040`, `0041` (PR #67, merged) `0042` (PR #68, merged) `0043` (PR #69, merged) `0044` (PR #70, merged) `0045` (PR #71, merged), `0046` (PR #72, merged), `0047` (PR #74, merged), `0048` (PR #75, merged), `0049` (PR #76, merged) and `0050` (PR #77, merged). Neither is approved for `lsc_dev` or any persistent database (G-SCHEMA covers disposable databases only); the history below describes the time when `0040` was held.
 
 **Earlier warning:** since `55ec9b9`, `db:migrate` **refuses** while `0040` is pending: it applies nothing, whatever the database. `--stop-before-held` applies only the files before `0040`; it is not approval of `0040`. This protection is in the code, not a security boundary against `psql`, a restore or edited code, and `0040` is still **not approved** for any persistent database. Do not run `db:migrate` on `lsc_dev` (PostgreSQL 19) without founder approval: the runner's changes are untested there. Since `2b1fc0e` a new database also needs `npm run db:provision-role` first: without a compliant `lsc_app`, `db:migrate` refuses. `db:migrate:status` exits 0 also when part of its inspection failed: read its output, not its exit code.
