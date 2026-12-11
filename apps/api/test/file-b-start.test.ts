@@ -408,6 +408,25 @@ describe('StartFileBSubmission (11.B.6b)', () => {
     expect((await h.http().get('/orders').set(bearer(restrictedToken))).status).toBe(200);
   });
 
+  it('ONE-17 / ONE-20 downloading File B changes nothing: no channel, no row, no status change, only the download is audited; the version can still be started afterwards', async () => {
+    const s = await scenario();
+    const files = (await h.http().get(`/export-versions/${s.versionId}/files`).set(bearer(owner))).body.items as { id: string; kind: string }[];
+    const fileB = files.filter((f) => f.kind === 'CARRIER_IMPORT');
+    expect(fileB.length).toBeGreaterThan(0);
+    const audits = async (action: string) => (await admin.query('SELECT count(*)::int AS n FROM audit_logs WHERE tenant_id = $1 AND action = $2', [world.a.id, action])).rows[0].n as number;
+    const before = { downloaded: await audits('export.file_downloaded'), requested: await audits('shipping.submission_requested'), started: await audits('carrier.file_b_started') };
+    for (const f of fileB) {
+      const d = await h.http().get(`/export-files/${f.id}/download`).set(bearer(owner)).buffer(true);
+      expect(d.status).toBe(200);
+    }
+    await unchanged(s.versionId); // PARTIALLY_APPROVED, no channel, no carrier row
+    expect(await audits('export.file_downloaded')).toBe(before.downloaded + fileB.length);
+    expect([await audits('shipping.submission_requested'), await audits('carrier.file_b_started')]).toEqual([before.requested, before.started]);
+    // The download claimed nothing: the start still sets FILE_B.
+    expect((await go(starter, starterToken, s.versionId)).status).toBe(201);
+    expect(await version(s.versionId)).toEqual({ status: 'SUBMITTING', submission_channel: 'FILE_B' });
+  });
+
   it('STP-08 the acquisition order of a File B start: challenge row, users row (TOTP step), role lock (shared), batch and version, SoD, orders, carrier rows, audit last; no audit record before the step-up', async () => {
     const s = await scenario();
     const seen: string[] = [];
