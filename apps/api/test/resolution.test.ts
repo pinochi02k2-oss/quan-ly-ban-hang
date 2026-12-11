@@ -129,6 +129,42 @@ describe('ResolveCarrierOutcome and reconciliation requests (11.B.9b)', () => {
     expect([again.status, again.body]).toEqual([201, r.body]);
   });
 
+  it('STP-05 a replay with the same Idempotency-Key returns the first answer and writes nothing; a new key with the same challenge and code is refused 401 STEP_UP_REQUIRED', async () => {
+    const s = await scenario();
+    const { id, requestId } = await manualRow(s.deposit.id);
+    const challengeId = await challenge(resolverToken, id);
+    const body = { requestId, challengeId, code: totp(resolver.totpSecret!, h.clock.now()), outcome: 'FOUND', waybill: `GHN${randomBytes(5).toString('hex').toUpperCase()}`, codAccepted: '300000', reason: 'thấy trên cổng hãng', evidence: { contentType: 'application/pdf', base64: Buffer.from('%PDF-1.4 stp05').toString('base64') } };
+    const key = randomUUID();
+    const first = await resolve(resolverToken, id, body, key);
+    expect(first.status, JSON.stringify(first.body)).toBe(201);
+    const counts = async () =>
+      (
+        await admin.query(
+          `SELECT (SELECT count(*)::int FROM carrier_result_resolutions WHERE tenant_id = $1 AND result_id = $2) AS resolutions,
+                  (SELECT count(*)::int FROM audit_logs WHERE tenant_id = $1 AND entity_id = $2::text) AS audits,
+                  (SELECT count(*)::int FROM outbox_events WHERE tenant_id = $1 AND payload->>'resultId' = $2::text) AS events`,
+          [world.a.id, id],
+        )
+      ).rows[0];
+    const before = await counts();
+    const replay = await resolve(resolverToken, id, body, key);
+    expect([replay.status, replay.body]).toEqual([201, first.body]);
+    expect(await counts()).toEqual(before);
+    // A new key needs a new challenge and a new code. No time passes, so only consumption can refuse these:
+    // (1) the same challenge and code under a new key (the challenge is consumed, checked first);
+    const again = await resolve(resolverToken, id, body, randomUUID());
+    expect([again.status, again.body.code]).toEqual([401, 'STEP_UP_REQUIRED']);
+    // (2) a new challenge with the used code (the step is already used, recorded as such).
+    // (the `challenge` helper moves the clock, so the challenge is issued directly)
+    const issued = await h.http().post('/step-up/challenges').set(bearer(resolverToken)).send({ action: 'carrier_outcome_resolve', targetType: 'carrier_result', targetId: id });
+    expect(issued.status, JSON.stringify(issued.body)).toBe(201);
+    const c2 = issued.body.challengeId as string;
+    const sameCode = await resolve(resolverToken, id, { ...body, challengeId: c2 }, randomUUID());
+    expect([sameCode.status, sameCode.body.code]).toEqual([401, 'STEP_UP_REQUIRED']);
+    expect((await admin.query('SELECT reason_code FROM step_up_failed_verifications WHERE challenge_id = $1', [c2])).rows).toEqual([{ reason_code: 'STEP_ALREADY_USED' }]);
+    expect((await counts()).resolutions).toBe(before.resolutions);
+  });
+
   it('STP-01 a wrong code: 401, the failure committed, nothing else; the evidence is checked first (type and size)', async () => {
     const s = await scenario();
     const { id, requestId } = await manualRow(s.deposit.id);

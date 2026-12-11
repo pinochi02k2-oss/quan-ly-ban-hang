@@ -7,6 +7,7 @@ import { GrantMemberRole } from '../src/modules/identity/application/use-cases/d
 import { DEDICATED_ROLES } from '../src/modules/identity/domain/dedicated-roles';
 import { addMember, createUser } from '../src/modules/tenancy/infrastructure/provisioning';
 import type { AuthContext } from '../src/shared/domain/auth-context';
+import { sampleOverlap } from './support/concurrency';
 import { adminPool, bearer, createHarness, login, type Harness } from './support/harness';
 import { createWorld, type TestUser, type World } from './support/world';
 
@@ -359,8 +360,13 @@ describe('dedicated carrier roles (11.B.2: ROL-01..19, 21..27, 29, 35)', () => {
   it('ROL-21 two concurrent grants of two roles of the group to one member, 50 runs: exactly one succeeds, the other gets ROLE_CONFLICT; forced cases', async () => {
     const m = people.manager2!.membershipId;
     const tally = { [HOLD]: 0, [OUTCOME]: 0 };
+    let overlapped = 0;
+    let waitedRuns = 0;
     for (let n = 0; n < 50; n++) {
-      const [a, b] = await Promise.all([grant(tokens.owner!, m, HOLD), grant(tokens.owner!, m, OUTCOME)]);
+      const sampled = await sampleOverlap(admin, () => Promise.all([grant(tokens.owner!, m, HOLD), grant(tokens.owner!, m, OUTCOME)]));
+      const [a, b] = sampled.value;
+      if (sampled.overlapped) overlapped++;
+      if (sampled.waited) waitedRuns++;
       const statuses = [a.status, b.status].sort();
       expect(statuses, `run ${n + 1}`).toEqual([200, 409]);
       expect([a, b].find((x) => x.status === 409)!.body.code, `run ${n + 1}`).toBe('ROLE_CONFLICT');
@@ -369,7 +375,9 @@ describe('dedicated carrier roles (11.B.2: ROL-01..19, 21..27, 29, 35)', () => {
       tally[held[0] as typeof HOLD]++;
       await clear(m);
     }
-    console.log(`ROL-21: 50 runs, winner ${HOLD} ${tally[HOLD]} times, ${OUTCOME} ${tally[OUTCOME]} times`);
+    console.log(`ROL-21: 50 runs, winner ${HOLD} ${tally[HOLD]} times, ${OUTCOME} ${tally[OUTCOME]} times; sampled: two open transactions at the same instant in ${overlapped} runs, a lock wait seen in ${waitedRuns} runs`);
+    // A lock wait needs two transactions in conflict, so a series with none is not valid.
+    expect(waitedRuns, 'no run of the series was seen waiting on a lock').toBeGreaterThan(0);
     // Forced: each role first; the second grant gets ROLE_CONFLICT.
     for (const [first, second] of [
       [HOLD, OUTCOME],

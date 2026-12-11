@@ -490,3 +490,50 @@ export async function trackActivitiesSources(admin: pg.Pool) {
 export function report(scenario: string, data: Record<string, unknown>): void {
   console.log(`[${scenario}] ${JSON.stringify(data)}`);
 }
+
+/**
+ * What a concurrent pair of transactions looked like while it ran (the overlap counts of ROL-21 and STP-07).
+ * The database is sampled every few milliseconds while `run` is in flight: `overlapped` is true when two backends were
+ * seen in an open transaction at the same instant, `waited` when a backend was seen waiting on a lock. It is a sampled
+ * indication, not an exact count from begin to commit: a short transaction can be missed, and any other transaction of
+ * the same database in the window is counted too (the callers run nothing else concurrently). `waited` is the stronger
+ * of the two, because a lock wait needs two transactions in conflict. It does not classify the run; the caller counts.
+ */
+export async function sampleOverlap<T>(admin: pg.Pool, run: () => Promise<T>): Promise<{ value: T; overlapped: boolean; waited: boolean; samples: number }> {
+  let done = false;
+  let overlapped = false;
+  let waited = false;
+  let samples = 0;
+  const sampler = (async () => {
+    while (!done) {
+      const r = await admin.query<{ open_tx: number; waiting: number }>(
+        `SELECT count(*) FILTER (WHERE xact_start IS NOT NULL AND state IN ('active', 'idle in transaction'))::int AS open_tx,
+                count(*) FILTER (WHERE wait_event_type = 'Lock')::int AS waiting
+           FROM pg_stat_activity
+          WHERE datname = current_database() AND pid <> pg_backend_pid() AND backend_type = 'client backend'`,
+      );
+      samples++;
+      if (r.rows[0]!.open_tx >= 2) overlapped = true;
+      if (r.rows[0]!.waiting >= 1) waited = true;
+      await new Promise((resolve) => setTimeout(resolve, 1));
+    }
+  })();
+  try {
+    const value = await run();
+    return { value, overlapped, waited, samples };
+  } finally {
+    done = true;
+    await sampler;
+  }
+}
+
+/** Waits until some backend of the database waits on a lock (a forced case: the second transaction is blocked by the first). */
+export async function waitAnyLockWait(admin: pg.Pool, timeoutMs = 15_000): Promise<void> {
+  const until = Date.now() + timeoutMs;
+  while (Date.now() < until) {
+    const r = await admin.query("SELECT 1 FROM pg_stat_activity WHERE datname = current_database() AND wait_event_type = 'Lock' AND pid <> pg_backend_pid()");
+    if (r.rowCount) return;
+    await new Promise((resolve) => setTimeout(resolve, 10));
+  }
+  throw new NotReached('NOT REACHED: no backend ever waited on a lock');
+}

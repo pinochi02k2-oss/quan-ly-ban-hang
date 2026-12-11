@@ -7,6 +7,7 @@ import { addMember, createUser } from '../src/modules/tenancy/infrastructure/pro
 import type { AuthContext } from '../src/shared/domain/auth-context';
 import type { Permission } from '../src/shared/domain/permissions';
 import { totp } from '../src/shared/infrastructure/security/totp';
+import { sampleOverlap, waitAnyLockWait } from './support/concurrency';
 import { adminPool, bearer, createHarness, login, type Harness } from './support/harness';
 import { createWorld, type TestUser, type World } from './support/world';
 
@@ -68,9 +69,13 @@ describe('step-up TOTP (11.B.3: STP-02, 03, 04, 06, 07, 09)', () => {
     return { id: r.body.challengeId as string, targetId };
   };
   /** The test-only protected action: one audit record carrying the step-up proof, written after the step-up. */
-  const act = (c: { id: string; targetId: string }, totpCode: string, who: AuthContext = auth, fail = false) =>
+  const act = (c: { id: string; targetId: string }, totpCode: string, who: AuthContext = auth, fail = false, hold?: { entered: () => void; gate: Promise<void> }) =>
     h.app.get(StepUpVerifier).run(who, { action: ACTION, targetType: TARGET_TYPE, targetId: c.targetId, challengeId: c.id, code: totpCode }, async (t, proof: StepUpProof) => {
       await h.app.get(AuditLog).record(t, { tenantId: who.tenantId, actorUserId: who.userId, action: 'test.step_up_protected', entityType: 'carrier_result', entityId: c.targetId, data: { stepUp: proof } });
+      if (hold) {
+        hold.entered();
+        await hold.gate;
+      }
       if (fail) throw new Error('the protected mutation failed');
       return proof;
     });
@@ -210,43 +215,103 @@ describe('step-up TOTP (11.B.3: STP-02, 03, 04, 06, 07, 09)', () => {
     await expect(act(d, older)).rejects.toMatchObject(refused);
   });
 
-  it('STP-07 the same challenge twice at once, 50 runs: consumed once, never both; two challenges with the same code, 50 runs: one success; login × step-up forced both ways', async () => {
-    let bothSucceeded = 0;
-    for (let n = 0; n < 50; n++) {
-      freshWindow();
-      nextStep();
+  /** The password step of a login, so that the MFA step can be sent at a chosen moment. */
+  const loginStart = async () => {
+    const r = await h.http().post('/auth/login').send({ email: resolver.email, password: resolver.password, tenant: world.a.slug });
+    expect(r.status, JSON.stringify(r.body)).toBe(200);
+    return r.body.mfaToken as string;
+  };
+  const loginMfa = (mfaToken: string, k: string) => h.http().post('/auth/login/mfa').send({ mfaToken, code: k }).then((r) => r.status);  /** How a step-up ended: 'ok', 'refused' (401 STEP_UP_REQUIRED), or the unexpected error itself. */
+  const settled = (p: Promise<unknown>) => p.then(() => 'ok' as const, (e: unknown) => (typeof e === 'object' && e !== null && (e as { code?: string }).code === 'STEP_UP_REQUIRED' ? ('refused' as const) : (e as Error)));
+  /** How a login MFA step ended: 'ok' (200), 'refused' (401), or the unexpected status. */
+  const loginOutcome = (status: number) => (status === 200 ? ('ok' as const) : status === 401 ? ('refused' as const) : status);
+
+  it('STP-07 the same challenge twice at once, two challenges with one code, and a login with a step-up on one code, 50 runs each: one success and one exact refusal per run, never both; overlap sampled', async () => {
+    const series = async (name: string, once: () => Promise<unknown[]>) => {
+      let overlapped = 0;
+      let waitedRuns = 0;
+      for (let n = 0; n < 50; n++) {
+        freshWindow();
+        nextStep();
+        const sampled = await sampleOverlap(admin, once);
+        // Exactly one success, and the loser refused for the expected reason (401 / STEP_UP_REQUIRED): not a 429, a 500 or a deadlock.
+        expect([...sampled.value].map(String).sort(), `${name}, run ${n + 1}`).toEqual(['ok', 'refused']);
+        if (sampled.overlapped) overlapped++;
+        if (sampled.waited) waitedRuns++;
+      }
+      console.log(`STP-07 ${name}: 50 runs; sampled: two open transactions at the same instant in ${overlapped} runs, a lock wait seen in ${waitedRuns} runs`);
+      // A lock wait needs two transactions in conflict, so a series with none is not valid.
+      expect(waitedRuns, `${name}: no run of the series was seen waiting on a lock`).toBeGreaterThan(0);
+    };
+    await series('step-up x step-up, one challenge', async () => {
       const c = await newChallenge();
       const k = code();
-      const results = await Promise.allSettled([act(c, k), act(c, k)]);
-      const ok = results.filter((r) => r.status === 'fulfilled').length;
-      if (ok !== 1) bothSucceeded++;
-      expect(ok, `same challenge, run ${n + 1}`).toBe(1);
-    }
-    for (let n = 0; n < 50; n++) {
-      freshWindow();
-      nextStep();
+      return Promise.all([settled(act(c, k)), settled(act(c, k))]);
+    });
+    await series('step-up x step-up, two challenges', async () => {
       const a = await newChallenge();
       const b = await newChallenge();
       const k = code();
-      const results = await Promise.allSettled([act(a, k), act(b, k)]);
-      expect(results.filter((r) => r.status === 'fulfilled').length, `two challenges, run ${n + 1}`).toBe(1);
-    }
-    expect(bothSucceeded).toBe(0);
-    // Forced: login first, then step-up with the same code (refused); step-up first, then login (refused).
-    for (const first of ['login', 'step-up'] as const) {
-      freshWindow();
-      nextStep();
+      return Promise.all([settled(act(a, k)), settled(act(b, k))]);
+    });
+    await series('login x step-up', async () => {
+      const token = await loginStart();
       const c = await newChallenge();
       const k = code();
-      const start = await h.http().post('/auth/login').send({ email: resolver.email, password: resolver.password, tenant: world.a.slug });
-      const loginWith = () => h.http().post('/auth/login/mfa').send({ mfaToken: start.body.mfaToken, code: k });
-      if (first === 'login') {
-        expect((await loginWith()).status).toBe(200);
-        await expect(act(c, k)).rejects.toMatchObject(refused);
-      } else {
-        await act(c, k);
-        expect((await loginWith()).status).toBe(401);
+      return Promise.all([loginMfa(token, k).then(loginOutcome), settled(act(c, k))]);
+    });
+  }, 300_000);
+
+  it('STP-07 forced cases: step-up before step-up, login before step-up, step-up before login; the first rolls back (the second waits, then succeeds) or commits (the second waits, then is refused)', async () => {
+    const cases: [first: 'step-up' | 'login', second: 'step-up' | 'login'][] = [
+      ['step-up', 'step-up'],
+      ['login', 'step-up'],
+      ['step-up', 'login'],
+    ];
+    for (const [first, second] of cases) {
+      for (const finish of ['rollback', 'commit'] as const) {
+        const label = `${first} before ${second}, first ${finish}`;
+        freshWindow();
+        nextStep();
+        const c1 = await newChallenge();
+        const c2 = await newChallenge();
+        const mfaToken = second === 'login' ? await loginStart() : '';
+        const k = code();
+        let entered!: () => void;
+        const inside = new Promise<void>((resolve) => (entered = resolve));
+        let release!: () => void;
+        const gate = new Promise<void>((resolve) => (release = resolve));
+        const raw = first === 'login' ? await admin.connect() : null;
+        let firstDone: Promise<unknown> = Promise.resolve();
+        try {
+          if (first === 'step-up') {
+            firstDone = settled(act(c1, k, auth, finish === 'rollback', { entered, gate }));
+            await inside; // the step is consumed in an open transaction
+          } else {
+            // A login in flight: the same single UPDATE that consumes the step, in a transaction we hold open.
+            await raw!.query('BEGIN');
+            await raw!.query('UPDATE users SET totp_last_used_step = $2 WHERE id = $1 AND (totp_last_used_step IS NULL OR totp_last_used_step < $2)', [resolver.id, Math.floor(h.clock.now() / 30_000)]);
+          }
+          const secondDone = second === 'step-up' ? settled(act(c2, k)) : loginMfa(mfaToken, k).then(loginOutcome);
+          await waitAnyLockWait(admin); // the second is blocked by the first
+          if (first === 'step-up') release();
+          else await raw!.query(finish === 'rollback' ? 'ROLLBACK' : 'COMMIT');
+          const firstResult = await firstDone;
+          // The first ended as asked: committed, or rolled back by the failing mutation (not refused, not another error).
+          if (first === 'step-up') {
+            if (finish === 'commit') expect(firstResult, label).toBe('ok');
+            else expect(firstResult, label).toMatchObject({ message: 'the protected mutation failed' });
+          }
+          // The second waited, then: succeeded after a rollback, refused after a commit.
+          expect(await secondDone, label).toBe(finish === 'rollback' ? 'ok' : 'refused');
+        } finally {
+          release();
+          if (raw) {
+            await raw.query('ROLLBACK').catch(() => {});
+            raw.release();
+          }
+        }
       }
     }
-  }, 240_000);
+  }, 120_000);
 });

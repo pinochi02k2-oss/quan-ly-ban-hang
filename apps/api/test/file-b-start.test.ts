@@ -2,10 +2,16 @@ import { randomBytes, randomUUID } from 'node:crypto';
 import type pg from 'pg';
 import { z } from 'zod';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { OpenApprovalRequest } from '../src/modules/exports/application/approvals';
+import { GenerateExportFiles } from '../src/modules/exports/application/files';
 import { R13Switch } from '../src/modules/exports/application/r13-switch';
+import { CreateBatchForRun } from '../src/modules/exports/application/versions';
+import { ConsolidateLivestream } from '../src/modules/live/application/consolidation';
 import { MembersRepository } from '../src/modules/identity/application/ports';
 import { FileBStartRepository } from '../src/modules/shipping/application/file-b-start-ports';
-import type { ShippingAccountRow } from '../src/modules/shipping/application/ports';
+import { CarrierAdapters, type ShippingAccountRow } from '../src/modules/shipping/application/ports';
+import { SubmitApprovedItem } from '../src/modules/shipping/application/submit-approved-item';
+import type { SimulatedCarrier } from '../src/modules/shipping/infrastructure/simulated-carrier';
 import { starterRoleRefusal } from '../src/modules/shipping/domain/file-b-start';
 import { addMember, createUser } from '../src/modules/tenancy/infrastructure/provisioning';
 import type { Tx } from '../src/shared/application/transaction';
@@ -200,6 +206,57 @@ describe('StartFileBSubmission (11.B.6b)', () => {
     expect([r.status, r.body.code]).toEqual([409, 'ORDER_ALREADY_SUBMITTED']);
     expect(await version(s.versionId)).toEqual({ status: 'PARTIALLY_APPROVED', submission_channel: null });
     expect((await placeholders(s.versionId)).map((p) => p.status)).toEqual(['REQUESTING']);
+  });
+
+  it('ONE-21 after a File B start, an API submission of the same order through another batch is refused ORDER_ALREADY_SUBMITTED with zero carrier calls', async () => {
+    const s = await scenario();
+    // A second batch of the same livestream, approved before the start (as ONE-03 does for an API row).
+    const actor = { tenantId: world.a.id, userId: null };
+    const run = await h.app.get(ConsolidateLivestream).execute(actor, s.live, 'MANUAL');
+    const { batch } = await h.app.get(CreateBatchForRun).execute(actor, { runId: run.id, livestreamId: s.live });
+    const v2 = batch.currentVersionId!;
+    await h.app.get(GenerateExportFiles).execute(actor, v2);
+    await h.app.get(OpenApprovalRequest).execute(actor, v2);
+    const view = (await h.http().get(`/export-versions/${v2}`).set(bearer(owner))).body as { contentHash: string };
+    const d = await h.http().post(`/export-versions/${v2}/approval-decisions`).set(bearer(owner)).set('Idempotency-Key', randomUUID()).send({ decision: 'APPROVE_ALL', contentHashSeen: view.contentHash });
+    expect(d.status, JSON.stringify(d.body)).toBe(201);
+    const items = d.body.items as { id: string; orderId: string; outcome: string }[];
+    const other = items.find((i) => i.orderId === s.orders.paid)!;
+    expect(other.outcome).toBe('APPROVED');
+    // The File B start of version 1 writes MANUAL_SUBMITTING placeholders for its orders.
+    expect((await go(starter, starterToken, s.versionId)).status).toBe(201);
+    const sim = h.app.get(CarrierAdapters).for(account) as SimulatedCarrier;
+    const before = { ...sim.calls };
+    const out = await h.app.get(SubmitApprovedItem).execute(actor, { approvalItemId: other.id, shippingAccountId: account.id });
+    expect(out).toEqual({ outcome: 'REFUSED', reason: 'ORDER_ALREADY_SUBMITTED' });
+    expect({ ...sim.calls }).toEqual(before);
+    // The refusal is the live File B placeholder of the order, not a stale or unapproved item.
+    const refusal = (await admin.query<{ data: Record<string, unknown> }>("SELECT data FROM audit_logs WHERE tenant_id = $1 AND action = 'shipping.submission_refused' AND entity_id = $2", [world.a.id, other.id])).rows;
+    expect(refusal).toEqual([{ data: expect.objectContaining({ reason: 'ORDER_ALREADY_SUBMITTED', detectedBy: 'PRECHECK', liveSource: 'MANUAL_IMPORT', liveStatus: 'MANUAL_SUBMITTING', orderId: s.orders.paid }) }]);
+    // No row for the other version: the live placeholder of version 1 is the only live row of the order.
+    const live = (await admin.query("SELECT version_id, status FROM carrier_batch_results WHERE tenant_id = $1 AND order_id = $2 AND status <> 'FAILED_FINAL'", [world.a.id, s.orders.paid])).rows;
+    expect(live).toEqual([{ version_id: s.versionId, status: 'MANUAL_SUBMITTING' }]);
+  });
+
+  it('STP-05 a new Idempotency-Key needs a new challenge and a new code: the consumed challenge, and a new challenge with the used code, are both refused 401 STEP_UP_REQUIRED, nothing is written', async () => {
+    const s = await scenario();
+    fresh();
+    const body = { challengeId: await challenge(starterToken, s.versionId), code: totp(starter.totpSecret!, h.clock.now()), shippingAccountId: account.id };
+    expect((await start(starterToken, s.versionId, body, randomUUID())).status).toBe(201);
+    const rows = await placeholders(s.versionId);
+    // No time passes, so neither the challenge nor the code's step has expired: only consumption can refuse these.
+    // (1) The same challenge and code under a new key: the challenge is consumed (checked first).
+    const sameChallenge = await start(starterToken, s.versionId, body, randomUUID());
+    expect([sameChallenge.status, sameChallenge.body.code]).toEqual([401, 'STEP_UP_REQUIRED']);
+    // (2) A new challenge with the used code: the step is already used, and the failure is recorded as such.
+    const c2 = await challenge(starterToken, s.versionId);
+    const sameCode = await start(starterToken, s.versionId, { ...body, challengeId: c2 }, randomUUID());
+    expect([sameCode.status, sameCode.body.code]).toEqual([401, 'STEP_UP_REQUIRED']);
+    const failure = await admin.query('SELECT reason_code FROM step_up_failed_verifications WHERE challenge_id = $1', [c2]);
+    expect(failure.rows).toEqual([{ reason_code: 'STEP_ALREADY_USED' }]);
+    expect(await placeholders(s.versionId)).toEqual(rows);
+    // (3) A new challenge and a new code (the next step) are a new request, which proceeds to the version state.
+    expect((await go(starter, starterToken, s.versionId)).body.code).toBe('VERSION_NOT_DISPATCHABLE');
   });
 
   it('ONE-36 / ONE-38 / ONE-42 / ONE-46 a decider of the batch is refused SEPARATION_OF_DUTIES while someone else could start, NO_ELIGIBLE_SUBMITTER when nobody could; a non-decider proceeds', async () => {
