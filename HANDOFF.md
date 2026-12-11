@@ -367,15 +367,15 @@ Merged into `main` through PR #7 (`phase-11/counsel-round2`, 10 commits, +2117 l
      - ONE-30 is not built.
    **State of the R-13 chain (11.B.4–11.B.9) after 11.B.9b:** the code is complete, and **the R-13 switch stays off** (`R13_SWITCHED_ON = false`).
    - **Before turning it on**, the founder needs:
-     - the TRN-06 gate closed: **71 rows, 48 ✅ and 23 not yet ✅** (PC-5 narrowed on 2026-12-11, PR #80, origin `main` `6cd04ea`; ADR-016 amendment G-1 … G-4 in §3.6; evidence package 1 merged as PR #82, origin `main` `d703534`);
+     - the TRN-06 gate closed: **71 rows, 50 ✅ and 21 not yet ✅** (PC-5 narrowed on 2026-12-11, PR #80, origin `main` `6cd04ea`; ADR-016 amendment G-1 … G-4 in §3.6; evidence package 1 merged as PR #82, origin `main` `d703534`; package 2a merged as PR #84, origin `main` `a96c642`);
      - a separate decision.
    - **The gate (founder decision 2026-12-11, option A):**
      - The eight rows of the two X-1 roles (ROL-30 … ROL-34 and ROL-37 … ROL-39) are not part of it. They become the acceptance of those roles.
      - Still in the gate: ONE-01 … ONE-30 (ONE-06 included), every STP row (STP-01 with the hold resolution), ROL-01 … ROL-29, ROL-35 and ROL-36 (the review found ROL-36 generic).
      - Option B (ONE-06 to the deployment gate) was not chosen.
-     - The 23 open rows:
+     - The 21 open rows:
        - ONE-06, 11, 13, 14, 16, 17, 18, 19, 20, 22, 23, 24, 25, 26, 28, 29, 30;
-       - ROL-20, 28, 36;
+       - ROL-36;
        - STP-01, 05, 08.
      - **Evidence package 1 (PR #82, tests and documents only, plan approved "Duyệt theo đề xuất", Q1–Q4):**
        - ONE-21, ROL-21 and STP-07 are ✅.
@@ -384,7 +384,13 @@ Merged into `main` through PR #7 (`phase-11/counsel-round2`, 10 commits, +2117 l
        - The overlap counts are sampled indications from `pg_stat_activity` (helper `sampleOverlap` in `support/concurrency.ts`), not exact begin-to-commit counts; the validity check is a lock wait seen.
        - The "login in flight" of STP-07 is the consuming `UPDATE` held in a raw transaction; the reverse case uses the real login.
        - The Sonnet review of the first version of the change said "Not ready"; the fixes are in the merged diff.
+     - **Evidence package 2a (PR #84, tests and documents only, plan approved "Duyệt theo đề xuất", Q1–Q4):**
+       - ROL-20 and ROL-28 are ✅: a self-revocation waits for the shared role lock of a running `ResolveCarrierOutcome` or File B start, then the next call by that member is refused (the forced order uses the `lockRolesShared` hook and `pg_locks`, no sleeps).
+       - STP-08 stays "Partly executed": the acquisition order is shown for the File B start only; 20-run series of login, refresh, enrolment attempt and wrong code against a step-up show no deadlock.
+       - Found while planning: the R-10 S1 `FOR SHARE` lock on the order is **not implemented** in `SubmitApprovedItem`; ONE-18 (and ONE-13) need that code first. That is **package 2b**, to be planned separately (lock order of Round 27 and a deadlock analysis); not started.
+       - The GitHub CI of PR #84 was not read by this session; local CI passed (db 283, API 810 with 6 skipped, web 6).
    - **Still to plan:**
+     - package 2b (the order `FOR SHARE` lock of R-10 S1, then ONE-18 and ONE-13);
      - the hold resolution (`shipment_hold_resolve`) with `read_evidence` and the durable hold design;
      - the `AWAITING_INDEPENDENT_RESOLVER` view (ONE-30) and the web screens for File B start, requests and resolutions;
      - RT-1;
