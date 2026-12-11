@@ -96,6 +96,13 @@ export abstract class ExportRepository {
   /** R-13: sets the channel once (NULL → value); the 0044 trigger refuses a change or a mixed version. */
   abstract setSubmissionChannel(tx: Tx, versionId: string, channel: 'API' | 'FILE_B'): Promise<void>;
   abstract versionHasResultsOfSource(tx: Tx, versionId: string, source: 'API' | 'MANUAL_IMPORT'): Promise<boolean>;
+  /**
+   * NR-5 (11.B.6b): the inputs of the order money, locked in the rank order of Round 27 for the File B start. First the
+   * active and proposed `shipping_fee` and `payment_rules` policy rows (FOR SHARE: an activation waits for the start, or
+   * the start waits for it and then sees the new policy), then the orders by id (FOR UPDATE; payment verification and
+   * ledger writes lock the order row first). Held until the commit only.
+   */
+  abstract lockFreshnessInputs(tx: Tx, orderIds: readonly string[]): Promise<void>;
   abstract addEvent(tx: Tx, e: { tenantId: string; versionId: string; fromStatus: string | null; toStatus: string; reason: string; actorUserId: string | null }): Promise<void>;
   abstract eventsOf(tx: Tx, versionId: string): Promise<VersionEventRow[]>;
   /** Current versions in a live status, optionally only those of one livestream. */

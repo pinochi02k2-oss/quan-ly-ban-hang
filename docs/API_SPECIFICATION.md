@@ -131,6 +131,14 @@ Since 11.B.5 (O-42): `POST /service-authorizations` and `.../revoke` require `re
 
 Since 11.B.4 (R-13 switch, off today): when R-13 is on, `POST /export-versions/:id/dispatch` and `.../dispatch/retry-failed` answer `409 VERSION_CHANNEL_FILE_B` for a FILE_B version or one holding portal-imported rows, and `POST /export-versions/:id/carrier-results/import` answers `409 VERSION_CHANNEL_API` for an API version. While it is off nothing changes.
 
+Since 11.B.6b: `POST /export-versions/:id/file-b-start` (`batches.submit_file_b`, Idempotency-Key) with `{challengeId, code, shippingAccountId}` records that a person starts a manual File B submission (ADR-016 §3.4).
+- **Answer:** `201 {versionId, submissionChannel: "FILE_B", status: "SUBMITTING", carrierCode, placeholders}`.
+- **While the R-13 switch is off:** `409 FILE_B_START_NOT_ENABLED` for a version of the shop, `404` for any other id; nothing is written.
+- **Step-up:** the challenge is issued by `POST /step-up/challenges` for action `file_b_start` on the version; a wrong or used code answers `401 STEP_UP_REQUIRED`.
+- **Refusals of the starter (403):** `FILE_B_NOT_ELIGIBLE`, `SEPARATION_OF_DUTIES`, `OPERATOR_NOT_ALLOWED`, `IDENTITY_UNVERIFIED` (an effective `shipments.dispatch` delegation exists).
+- **Conflicts (409):** `ROLE_CONFLICT`, `NO_ELIGIBLE_SUBMITTER`, `STALE_VERSION`, `ORDER_ALREADY_SUBMITTED` (one live order refuses the whole start), `VERSION_NOT_CURRENT`, `NOT_APPROVED`, `APPROVAL_INVALIDATED`, `VERSION_CHANNEL_API`, `VERSION_NOT_DISPATCHABLE`, `SHIPPING_ACCOUNT_UNAVAILABLE`, `SIMULATED_DATA_TO_REAL_CARRIER`.
+- The refusals of the starter are audited as `carrier.file_b_start_refused`; nothing else is written and the TOTP step is not consumed. Downloading File B never sets the channel.
+
 ### Shipping & tracking [P8]
 | Method | Path | P |
 |---|---|---|

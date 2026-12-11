@@ -8,8 +8,19 @@ import { ApiProblems, ApiZodBody } from '../../../../shared/interface/openapi';
 import { parseInput } from '../../../../shared/interface/validation';
 import { DispatchVersion, ReadSubmissions } from '../../application/dispatch';
 import { ImportCarrierResults, ListResultImports } from '../../application/result-import';
+import { StartFileBSubmission } from '../../application/file-b-start';
 
 const dispatchBody = z.object({ shippingAccountId: z.uuid() }).strict();
+const fileBStartBody = z
+  .object({
+    /** The step-up challenge issued for `file_b_start` on this version (POST /step-up/challenges). */
+    challengeId: z.uuid(),
+    /** The TOTP code; checked on the server, never stored or logged. */
+    code: z.string().regex(/^\d{6}$/),
+    /** The shop's active account of the carrier whose portal receives File B. */
+    shippingAccountId: z.uuid(),
+  })
+  .strict();
 const importBody = z
   .object({
     /** The carrier whose portal produced the file (it does not need an account here). */
@@ -29,7 +40,29 @@ export class DispatchController {
     private readonly read: ReadSubmissions,
     private readonly importResults: ImportCarrierResults,
     private readonly listImports: ListResultImports,
+    private readonly fileBStart: StartFileBSubmission,
   ) {}
+
+  /**
+   * Records that a person starts a manual File B submission of this version (ADR-016 §3.4, R-13): step-up TOTP, the
+   * dedicated role, separation of duties; the version becomes SUBMITTING with channel FILE_B and one placeholder per
+   * approved item. 401 STEP_UP_REQUIRED; 403 FILE_B_NOT_ELIGIBLE / SEPARATION_OF_DUTIES / OPERATOR_NOT_ALLOWED /
+   * IDENTITY_UNVERIFIED; 409 FILE_B_START_NOT_ENABLED / ROLE_CONFLICT / NO_ELIGIBLE_SUBMITTER / STALE_VERSION /
+   * ORDER_ALREADY_SUBMITTED / VERSION_NOT_CURRENT / NOT_APPROVED / APPROVAL_INVALIDATED / VERSION_CHANNEL_API /
+   * VERSION_NOT_DISPATCHABLE / SHIPPING_ACCOUNT_UNAVAILABLE / SIMULATED_DATA_TO_REAL_CARRIER.
+   */
+  @Post('export-versions/:id/file-b-start')
+  @HttpCode(201)
+  @Idempotent()
+  @ApiZodBody(fileBStartBody)
+  @TenantResource('export_version', {
+    exampleBody: { challengeId: '00000000-0000-4000-8000-000000000000', code: '000000', shippingAccountId: '00000000-0000-4000-8000-000000000000' },
+    exampleHeaders: { 'Idempotency-Key': 'xt-probe-file-b-start' },
+  })
+  @RequirePermission('batches.submit_file_b')
+  startFileB(@Auth() auth: AuthContext, @Param('id', ParseUUIDPipe) id: string, @Body() body: unknown) {
+    return this.fileBStart.execute(auth, id, parseInput(fileBStartBody, body));
+  }
 
   /**
    * Submits every approved item of this version to the carrier of the shipping account (one queued job per

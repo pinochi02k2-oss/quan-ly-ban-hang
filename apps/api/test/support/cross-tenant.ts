@@ -12,6 +12,32 @@ export interface RouteInfo {
   scope?: TenantScopeMeta;
 }
 
+/**
+ * The probe calls every route as a fully privileged tenant A user, but no role template holds `batches.submit_file_b`
+ * (O-24): only the dedicated role `carrier_file_submitter` does. This fixture gives tenant A's owner a base role and that
+ * role, granted (as 0042 requires) by another owner of the shop: tenant A's admin, made an owner here. Call it before
+ * the owner logs in.
+ */
+export async function grantProbeDedicatedRoles(admin: pg.Pool, world: World): Promise<void> {
+  const c = await admin.connect();
+  try {
+    await c.query('BEGIN');
+    await c.query("SELECT set_config('app.user_id', $1, true)", [world.a.admin.id]);
+    const role = async (code: string) => (await c.query<{ id: string }>('SELECT id FROM roles WHERE tenant_id = $1 AND code = $2', [world.a.id, code])).rows[0]!.id;
+    const add = (membershipId: string, roleId: string, grantedBy: string | null) =>
+      c.query('INSERT INTO tenant_member_roles (tenant_id, membership_id, role_id, granted_by) VALUES ($1, $2, $3, $4) ON CONFLICT DO NOTHING', [world.a.id, membershipId, roleId, grantedBy]);
+    await add(world.a.admin.membershipId, await role('shop_owner'), null);
+    await add(world.a.owner.membershipId, await role('shop_manager'), null);
+    await add(world.a.owner.membershipId, await role('carrier_file_submitter'), world.a.admin.id);
+    await c.query('COMMIT');
+  } catch (e) {
+    await c.query('ROLLBACK');
+    throw e;
+  } finally {
+    c.release();
+  }
+}
+
 /** Reads the live route table from Nest metadata, so new endpoints are covered automatically. */
 export function listRoutes(app: INestApplication): RouteInfo[] {
   const discovery = app.get(DiscoveryService);
