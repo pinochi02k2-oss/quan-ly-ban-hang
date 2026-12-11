@@ -235,6 +235,11 @@ export class SubmissionGate {
     return { ok: true, facts: { ...f, row: frozenRow.parse(JSON.parse(this.pii.open(tenantId, 'export.row', f.rowEnc))) } };
   }
 
+  /** R-10 S1: see `ExportRepository.lockOrderShared`. */
+  lockOrderShared(tx: Tx, orderId: string): Promise<void> {
+    return this.exports.lockOrderShared(tx, orderId);
+  }
+
   /** Layer 2: does the order, computed now from live data, still equal what was approved? */
   async stillFresh(tx: Tx, actor: { tenantId: string; userId: string | null }, f: SubmissionFacts): Promise<boolean> {
     const live = await this.builder.buildOrder(tx, actor, f.orderId, f.versionId);

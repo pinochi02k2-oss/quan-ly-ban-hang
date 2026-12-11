@@ -391,11 +391,16 @@ No other `UPDATE orders`, `UPDATE order_items` or `INSERT INTO order_items` exis
 - Payment review with an unchanged COD: record the event and assess the risk separately. Where it is recorded, who assesses it and whether delivery is held are open.
 
 #### Payment against submission (R-10)
-- **Lock order of the submission transaction** (hypothesis, not proven: NR-6):
-  1. the carrier result row (`forExportItem … FOR UPDATE`, `submit-approved-item.ts:60`);
-  2. the order `FOR SHARE`;
+- **Lock order of the submission transaction** (amended 2026-12-11, 11.B.10; the earlier hypothesis put the carrier result row first):
+  1. the order `FOR SHARE` (`SubmissionGate.lockOrderShared`, taken as soon as the approval facts name the order);
+  2. the carrier result row (`forExportItem … FOR UPDATE`);
   3. `stillFresh`;
   4. the REQUESTING insert, then commit.
+  - **Why the order comes first:** it is the rank of Round 27 (orders by id, then carrier rows by id), which the File B start and the resolution already follow. A submission that took the carrier row first and the order second would invert that order against them.
+  - **Implemented in 11.B.10.** Before it, the API submission took no order lock at all: a payment, an edit or an import could change the order between `stillFresh` and the REQUESTING insert.
+  - **The statement import (11.B.10):** the auto-verifying path used to lock the payment first and reach the order only at the end (`saveSummary`). A line that may verify its payment now locks the order first, before `setMatch` points the item at the payment (that foreign key takes a share lock on the payment row). The other writers already locked the order first.
+  - The import also locks the order before inserting a payment it creates for a line (the insert takes a key share on the order row).
+  - **Not covered:** two statement imports that touch the same orders in a different line order; an import line that only proposes (it changes no money, and it was not shown whether it waits: `setMatch` and the end-of-import summary refresh still touch the payment and the order); a File B start against an API submission of the same version (unreachable today: the channel is claimed first and File B refuses `VERSION_CHANNEL_API` before it locks the orders).
 - **Payment writers:** all of them take `FOR UPDATE` on the order (after R-08). `FOR UPDATE` conflicts with `FOR SHARE`, so they wait until the REQUESTING row is committed. Order edits wait too.
 - **A payment after REQUESTING:**
   - The row ends SUCCEEDED: an exception (O-07).

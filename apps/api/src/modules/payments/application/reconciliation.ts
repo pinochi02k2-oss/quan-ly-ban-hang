@@ -75,6 +75,9 @@ export class ImportBankStatement {
           continue;
         }
         const m = await this.match(t, auth, runId, line, claimed);
+        // R-10 S1: a line that may verify its payment locks the order first, before the item points at the payment (the foreign
+        // key then takes a share lock on that payment row), the rank of every other payment writer; it waits for a submission.
+        if (m.status === 'PROPOSED' && m.matchRule === 'ORDER_REF' && m.transactionId && m.orderId && policy.value.autoMatchExactReference) await this.orders.getOrder(t, m.orderId, true);
         await this.recon.setMatch(t, itemId, m);
         if (m.transactionId) claimed.add(m.transactionId);
         if (m.status === 'PROPOSED') proposed++;
@@ -155,7 +158,9 @@ export class ImportBankStatement {
       if (order.status === 'CANCELLED') return { ...none, status: 'MISMATCH', note: 'ORDER_CANCELLED', orderId: order.id };
       const open = (await this.recon.openPaymentsForOrder(t, order.id)).filter((c) => c.amount.equals(line.amount) && !claimed.has(c.id));
       if (open.length >= 1) return { status: 'PROPOSED', matchRule: 'ORDER_REF', note: null, orderId: order.id, transactionId: open[0]!.id, createdTransaction: false };
-      const o = await this.orders.getOrder(t, order.id);
+      // The payment insert takes a key share on the order row; two imports doing that on the same order and then asking
+      // for FOR UPDATE would deadlock, so the order is locked first (11.B.10, review).
+      const o = await this.orders.getOrder(t, order.id, true);
       if (!o) return { ...none, status: 'MISMATCH', note: 'ORDER_REF_UNKNOWN' };
       const txId = await this.payments.insert(t, {
         tenantId: auth.tenantId,

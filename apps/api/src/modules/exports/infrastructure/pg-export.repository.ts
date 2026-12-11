@@ -209,6 +209,10 @@ export class PgExportRepository extends ExportRepository {
     await execute(tx, 'SELECT 1 FROM orders WHERE id = ANY($1::uuid[]) ORDER BY id FOR UPDATE', [[...orderIds]]);
   }
 
+  async lockOrderShared(tx: Tx, orderId: string): Promise<void> {
+    await execute(tx, 'SELECT 1 FROM orders WHERE id = $1 FOR SHARE', [orderId]);
+  }
+
   async setStatus(tx: Tx, versionId: string, s: VersionStatus): Promise<void> {
     await execute(tx, 'UPDATE order_export_versions SET status = $2 WHERE id = $1', [versionId, s]);
   }

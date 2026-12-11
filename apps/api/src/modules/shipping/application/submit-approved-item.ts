@@ -72,6 +72,9 @@ export class SubmitApprovedItem {
       const g = await this.gate.load(t, actor.tenantId, p.approvalItemId);
       const known = g.ok ? g.facts : g.facts;
       if (!known) return { kind: 'done', out: await this.refuse(t, actor, p.approvalItemId, 'NOT_FOUND') };
+      // R-10 S1 (Round 27: orders before carrier rows): held until the commit, so a payment, an edit or a statement
+      // import on this order waits until the REQUESTING row is written.
+      await this.gate.lockOrderShared(t, known.orderId);
       const account = await this.accounts.get(t, p.shippingAccountId);
       if (!account || account.status !== 'active') return { kind: 'done', out: await this.refuse(t, actor, p.approvalItemId, 'SHIPPING_ACCOUNT_UNAVAILABLE') };
       const adapter = this.adapters.for(account);
