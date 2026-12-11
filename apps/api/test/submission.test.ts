@@ -5,10 +5,16 @@ import { OpenApprovalRequest } from '../src/modules/exports/application/approval
 import { GenerateExportFiles } from '../src/modules/exports/application/files';
 import { CreateBatchForRun } from '../src/modules/exports/application/versions';
 import { ConsolidateLivestream } from '../src/modules/live/application/consolidation';
+import { SubmissionGate } from '../src/modules/exports/application/submission-gate';
+import { orderRef } from '../src/modules/payments/domain/vietqr';
+import { addMember, createUser } from '../src/modules/tenancy/infrastructure/provisioning';
 import { CarrierAdapters, type ShippingAccountRow } from '../src/modules/shipping/application/ports';
 import { SubmitApprovedItem } from '../src/modules/shipping/application/submit-approved-item';
 import { clientOrderCode } from '../src/modules/shipping/domain/carrier';
 import type { SimulatedCarrier } from '../src/modules/shipping/infrastructure/simulated-carrier';
+import { randomBytes } from 'node:crypto';
+import { z } from 'zod';
+import { queryOne } from '../src/shared/infrastructure/db/sql';
 import { adminPool, bearer, createHarness, login, type Harness } from './support/harness';
 import { createWorld, type World } from './support/world';
 
@@ -46,6 +52,7 @@ describe('carrier submission of approved items (8.2: APR-01/02/03/05, SHP-01..04
   });
 
   const actor = () => ({ tenantId: world.a.id, userId: null });
+  const adminToken = async () => (await login(h, world.a.admin, world.a.slug)).accessToken;
   const sim = () => h.app.get(CarrierAdapters).for(account) as SimulatedCarrier;
   const calls = () => ({ ...sim().calls });
   const submit = (approvalItemId: string) => h.app.get(SubmitApprovedItem).execute(actor(), { approvalItemId, shippingAccountId: account.id });
@@ -282,6 +289,117 @@ describe('carrier submission of approved items (8.2: APR-01/02/03/05, SHP-01..04
     expect(await submit(s.deposit.id)).toMatchObject({ outcome: 'FAILED_RETRYABLE', errorCode: 'ABSENT_VERIFIED' });
     expect([calls().create - before.create, calls().lookup - before.lookup]).toEqual([0, 1]);
     expect((await admin.query('SELECT uncertain_at, absence_verified_at FROM carrier_batch_results WHERE id = $1', [id])).rows[0]).toEqual({ uncertain_at: expect.any(Date), absence_verified_at: expect.any(Date) });
+  });
+
+  it('ONE-18 (R-10 S1) while a submission holds its order, a refund, an order edit and a new payment on that order wait for the REQUESTING row; nothing is lost; no deadlock', async () => {
+    const s = await approvedScenario();
+    const order = s.depositOrder;
+    const paid = (await admin.query<{ id: string }>("SELECT id FROM payment_transactions WHERE order_id = $1 AND status = 'VERIFIED' LIMIT 1", [order])).rows[0]!.id;
+    const version = ((await h.http().get(`/orders/${order}`).set(bearer(owner))).body as { version: number }).version;
+    const gate = h.app.get(SubmissionGate);
+    const original = gate.lockOrderShared.bind(gate);
+    let release!: () => void;
+    const hold = new Promise<void>((r) => (release = r));
+    let reached!: (pid: number) => void;
+    const pid = new Promise<number>((r) => (reached = r));
+    gate.lockOrderShared = async (tx, orderId) => {
+      await original(tx, orderId);
+      reached((await queryOne(tx, z.object({ pid: z.number() }), 'SELECT pg_backend_pid() AS pid'))!.pid);
+      await hold;
+    };
+    try {
+      const submitting = submit(s.deposit.id);
+      const holder = await pid;
+      const refunding = h.http().post(`/payments/${paid}/refunds`).set(bearer(owner)).set('Idempotency-Key', randomUUID()).send({ amount: '10000', method: 'BANK_TRANSFER', occurredAt: new Date().toISOString(), reason: 'Thiếu size' }).then((r) => r);
+      const editing = h.http().patch(`/orders/${order}`).set(bearer(owner)).set('If-Match', `"${version}"`).send({ notes: 'đổi trong lúc gửi' }).then((r) => r);
+      const paying = h.http().post(`/orders/${order}/payments`).set(bearer(staff)).set('Idempotency-Key', randomUUID()).send({ amount: '20000', method: 'BANK_TRANSFER', purpose: 'DEPOSIT', occurredAt: new Date().toISOString() }).then((r) => r);
+      // A waiter queued behind another waiter is blocked by that one, so the waiters of the holder are followed transitively;
+      // only backends that wait, directly or not, for the submission's transaction count.
+      const deadline = Date.now() + 20_000;
+      for (;;) {
+        const n = (
+          await admin.query<{ n: number }>(
+            'WITH RECURSIVE w AS (SELECT pid FROM pg_stat_activity WHERE $1 = ANY (pg_blocking_pids(pid)) UNION SELECT a.pid FROM pg_stat_activity a JOIN w ON w.pid = ANY (pg_blocking_pids(a.pid))) SELECT count(*)::int AS n FROM w',
+            [holder],
+          )
+        ).rows[0]!.n;
+        if (n >= 3) break;
+        if (Date.now() > deadline) throw new Error(`only ${n} waiters on the submission`);
+        await new Promise((r) => setImmediate(r));
+      }
+      expect((await admin.query('SELECT count(*)::int AS n FROM payment_transactions WHERE order_id = $1', [order])).rows[0].n, 'neither the refund nor the new payment is written yet').toBe(1);
+      expect((await admin.query('SELECT notes FROM orders WHERE id = $1', [order])).rows[0].notes ?? '').not.toContain('đổi trong lúc gửi');
+      release();
+      const [out, rf, edit, pay] = await Promise.all([submitting, refunding, editing, paying]);
+      expect(out, JSON.stringify(out)).toMatchObject({ outcome: 'SUCCEEDED' });
+      for (const r of [rf, edit, pay]) expect(r.status, JSON.stringify(r.body)).toBeLessThan(300);
+    } finally {
+      release();
+      gate.lockOrderShared = original;
+    }
+    // The submission was computed before any of the three: the COD sent is the one that was approved.
+    const sent = (await admin.query('SELECT cod_sent FROM carrier_batch_results WHERE approval_item_id = $1', [s.deposit.id])).rows[0].cod_sent;
+    expect(String(sent)).toBe(String((await admin.query('SELECT final_cod FROM order_export_items WHERE id = $1', [s.deposit.exportItemId])).rows[0].final_cod));
+  });
+
+  it('ONE-18 (R-10 S1, statement import) an auto-verifying statement import locks the order before the payment row: it waits for a held order and holds no payment lock meanwhile', async () => {
+    const proposed = await h.http().post('/policies/reconciliation/versions').set(bearer(await adminToken())).send({ value: { autoMatchExactReference: true, autoVerifyExactMatch: true }, reason: 'Theo quyết định của chủ shop' });
+    expect(proposed.status, JSON.stringify(proposed.body)).toBe(201);
+    expect((await h.http().post(`/policy-versions/${(proposed.body as { id: string }).id}/approve`).set(bearer(owner))).status).toBe(200);
+    const sfx = randomBytes(3).toString('hex');
+    const fin = { email: `fin.${sfx}@example.test`, password: `Pw-${randomBytes(9).toString('base64url')}`, displayName: `fin ${sfx}` } as const;
+    const finId = await createUser(admin, fin);
+    const finUser = { id: finId, ...fin, membershipId: await addMember(admin, { tenantId: world.a.id, userId: finId, roleCodes: ['order_staff', 'finance_reviewer'] }) };
+    const finToken = (await login(h, finUser, world.a.slug)).accessToken;
+    const customerId = ((await h.http().post('/customers').set(bearer(owner)).send({ displayName: 'Chị Ngọc' })).body as { id: string }).id;
+    const product = (await h.http().post('/products').set(bearer(owner)).send({ name: `Áo ${sfx}`, variants: [{ sku: `AO-${sfx}`, price: '500000', sellableQty: 5 }] })).body as { variants: { id: string }[] };
+    const order = ((await h.http().post('/orders').set(bearer(owner)).set('Idempotency-Key', randomUUID()).send({ customerId, items: [{ variantId: product.variants[0]!.id, quantity: 1 }] })).body as { id: string }).id;
+    const rec = await h.http().post(`/orders/${order}/payments`).set(bearer(staff)).set('Idempotency-Key', randomUUID()).send({ amount: '70000', method: 'BANK_TRANSFER', purpose: 'DEPOSIT', occurredAt: new Date().toISOString() });
+    expect(rec.status, JSON.stringify(rec.body)).toBe(201);
+    const txId = (rec.body as { transaction: { id: string } }).transaction.id;
+    const vn = new Date(Date.now() + 7 * 3_600_000);
+    const stamp = `${vn.getUTCDate()}/${vn.getUTCMonth() + 1}/${vn.getUTCFullYear()} ${String(vn.getUTCHours()).padStart(2, '0')}:${String(vn.getUTCMinutes()).padStart(2, '0')}`;
+    // Another transaction holds the order row (what a submission does), then the import runs.
+    const held = await admin.connect();
+    try {
+      await held.query('BEGIN');
+      await held.query('SELECT 1 FROM orders WHERE id = $1 FOR SHARE', [order]);
+      const holderPid = ((await held.query('SELECT pg_backend_pid() AS pid')).rows[0] as { pid: number }).pid;
+      const importing = h.http().post('/reconciliation/statements').set(bearer(finToken)).set('Idempotency-Key', randomUUID()).send({ format: 'GENERIC_CSV', filename: 'sao-ke.csv', content: `date,amount,description,reference\n${stamp},70000,CK LSC ${orderRef(order)} NGOC,FT${randomUUID().slice(0, 10)}` }).then((r) => r);
+      const deadline = Date.now() + 20_000;
+      while (!(await admin.query('SELECT 1 FROM pg_locks l WHERE NOT l.granted AND $1 = ANY (pg_blocking_pids(l.pid))', [holderPid])).rowCount) {
+        if (Date.now() > deadline) throw new Error('the import did not wait for the order');
+        await new Promise((r) => setImmediate(r));
+      }
+      // The payment row is not locked by the waiting import: order first, then payment.
+      const probe = await admin.connect();
+      try {
+        await probe.query('BEGIN');
+        await expect(probe.query('SELECT 1 FROM payment_transactions WHERE id = $1 FOR UPDATE NOWAIT', [txId])).resolves.toBeDefined();
+        await probe.query('ROLLBACK');
+      } finally {
+        probe.release();
+      }
+      await held.query('COMMIT');
+      const imp = await importing;
+      expect(imp.status, JSON.stringify(imp.body)).toBe(201);
+      expect((imp.body as { items: { status: string }[] }).items[0]).toMatchObject({ status: 'CONFIRMED' });
+    } finally {
+      await held.query('ROLLBACK').catch(() => undefined);
+      held.release();
+    }
+  });
+
+  it('ONE-13 (R-10, O-08) a payment verified after a retryable end refuses the retry STALE_ITEM: no second carrier order, the row stays live', async () => {
+    const s = await approvedScenario();
+    await faults(['HTTP_5XX']);
+    expect(await submit(s.deposit.id)).toMatchObject({ outcome: 'UNKNOWN_NEEDS_RECONCILIATION' });
+    expect(await submit(s.deposit.id)).toMatchObject({ outcome: 'FAILED_RETRYABLE', errorCode: 'ABSENT_VERIFIED' });
+    await pay(s.depositOrder, '30000', 'DEPOSIT'); // the COD of the order changes after the REQUESTING row
+    const before = calls();
+    expect(await submit(s.deposit.id)).toEqual({ outcome: 'REFUSED', reason: 'STALE_ITEM' });
+    expect(calls()).toEqual(before);
+    expect((await admin.query("SELECT status FROM carrier_batch_results WHERE approval_item_id = $1 AND status <> 'FAILED_FINAL'", [s.deposit.id])).rows.map((r) => r.status)).toEqual(['FAILED_RETRYABLE']);
   });
 
   it('every submission step is audited and the chain verifies', async () => {

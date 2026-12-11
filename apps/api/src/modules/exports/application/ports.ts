@@ -103,6 +103,13 @@ export abstract class ExportRepository {
    * ledger writes lock the order row first). Held until the commit only.
    */
   abstract lockFreshnessInputs(tx: Tx, orderIds: readonly string[]): Promise<void>;
+  /**
+   * R-10 S1 (11.B.10): the API submission holds its order FOR SHARE until the REQUESTING row is committed. Every order
+   * writer (payment verification, order edit, statement import) takes FOR UPDATE, which conflicts with it, so none of
+   * them slips in between the freshness check and the insert. Taken first, before the carrier-result row (Round 27 rank:
+   * orders before carrier rows, as in the File B start).
+   */
+  abstract lockOrderShared(tx: Tx, orderId: string): Promise<void>;
   abstract addEvent(tx: Tx, e: { tenantId: string; versionId: string; fromStatus: string | null; toStatus: string; reason: string; actorUserId: string | null }): Promise<void>;
   abstract eventsOf(tx: Tx, versionId: string): Promise<VersionEventRow[]>;
   /** Current versions in a live status, optionally only those of one livestream. */
