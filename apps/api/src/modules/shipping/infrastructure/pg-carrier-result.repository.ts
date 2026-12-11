@@ -201,6 +201,16 @@ export class PgCarrierResultRepository extends CarrierResultRepository {
     return rows.map((r) => r.id);
   }
 
+  async openReconciliationRequest(tx: Tx, r: { tenantId: string; resultId: string; requestedBy: string | null; reason: string }): Promise<boolean> {
+    const n = await execute(
+      tx,
+      `INSERT INTO carrier_reconciliation_requests (tenant_id, result_id, requested_by, reason) VALUES ($1, $2, $3, $4)
+       ON CONFLICT (tenant_id, result_id) WHERE status = 'OPEN' DO NOTHING`,
+      [r.tenantId, r.resultId, r.requestedBy, r.reason.slice(0, 500)],
+    );
+    return n === 1;
+  }
+
   async deferLookup(tx: Tx, id: string, until: Date): Promise<void> {
     await execute(tx, "UPDATE carrier_batch_results SET next_lookup_at = $2, lookup_lease_until = NULL WHERE id = $1 AND status = 'UNKNOWN_NEEDS_RECONCILIATION'", [id, until]);
   }
