@@ -98,6 +98,64 @@ describe('operator block of the File B result import (11.B.5: OPR-04, 06–18, T
     expect((await importAs(owner)).status).toBe(201);
   });
 
+  it('ONE-23 (O-19) an operator is never a resolver: the permission cannot be authorized as a scope, and an assigned operator is refused on the resolution route; nothing is written', async () => {
+    await unblock();
+    const bad = await grant(['carrier.reconciliation.resolve']);
+    expect([bad.status, bad.body.code], JSON.stringify(bad.body)).toEqual([400, 'SCOPE_NOT_DELEGABLE']); // the allow-list of delegable scopes
+    const g = await grant(['shipments.dispatch', 'batches.read', 'shipments.read']);
+    expect(g.status).toBe(201);
+    const assign = await h.http().post('/ops/assignments').set(bearer(adminToken)).send({ tenantId: world.a.id, operatorUserId: operator.id, operatorRole: 'ops_shop_manager', serviceAuthorizationId: g.body.id });
+    expect(assign.status, JSON.stringify(assign.body)).toBe(201);
+    // A real result of the shop (a File B placeholder written directly, with its open request), so a refusal is not a plain 404.
+    const sc = await approvedScenario(h, admin, { tenantId: world.a.id, owner, staff, socialAccountId: socialId });
+    const c = await admin.connect();
+    let resultId: string;
+    let requestId: string;
+    try {
+      await c.query('BEGIN');
+      await c.query("SELECT set_config('app.user_id', $1, true)", [world.a.staff.id]);
+      await c.query("UPDATE order_export_versions SET submission_channel = 'FILE_B' WHERE id = $1", [sc.versionId]);
+      resultId = (
+        await c.query(
+          `INSERT INTO carrier_batch_results (tenant_id, approval_item_id, decision_id, version_id, export_item_id, order_id, carrier_code, client_order_code, status, cod_sent, source, is_simulated, created_by, uncertain_at)
+           SELECT ai.tenant_id, ai.id, ai.decision_id, ai.version_id, ai.export_item_id, ai.order_id, 'GHN', $2, 'MANUAL_SUBMITTING', e.final_cod, 'MANUAL_IMPORT', true, $3, now()
+             FROM approval_items ai JOIN order_export_items e ON e.id = ai.export_item_id WHERE ai.id = $1 RETURNING id`,
+          [sc.paid.id, `LSC-FB-${randomUUID().slice(0, 8)}`, world.a.staff.id],
+        )
+      ).rows[0].id as string;
+      await c.query('COMMIT');
+    } finally {
+      c.release();
+    }
+    const rc = await admin.connect();
+    try {
+      await rc.query('BEGIN');
+      await rc.query("SELECT set_config('app.user_id', $1, true)", [world.a.owner.id]);
+      requestId = (await rc.query('INSERT INTO carrier_reconciliation_requests (tenant_id, result_id, requested_by, reason) VALUES ($1, $2, $3, $4) RETURNING id', [world.a.id, resultId, world.a.owner.id, 'không có trong file'])).rows[0].id as string;
+      await rc.query('COMMIT');
+    } finally {
+      rc.release();
+    }
+    const resolutions = async () => (await admin.query<{ n: number }>('SELECT count(*)::int AS n FROM carrier_result_resolutions WHERE tenant_id = $1', [world.a.id])).rows[0]!.n;
+    const before = await resolutions();
+    const challenge = await h.http().post('/step-up/challenges').set(bearer(operatorToken)).set('X-Tenant-Id', world.a.id).send({ action: 'carrier_outcome_resolve', targetType: 'carrier_result', targetId: resultId });
+    expect([challenge.status, challenge.body.code]).toEqual([403, 'OPERATOR_NOT_ALLOWED']); // the actor-kind guard of the step-up
+    const r = await h
+      .http()
+      .post(`/carrier-results/${resultId}/resolution`)
+      .set(bearer(operatorToken))
+      .set('X-Tenant-Id', world.a.id)
+      .set('Idempotency-Key', randomUUID())
+      .send({ requestId, challengeId: randomUUID(), code: '000000', outcome: 'FOUND', waybill: 'GHN0000', codAccepted: '0', reason: 'x', evidence: { contentType: 'application/pdf', base64: Buffer.from('%PDF-1.4 x').toString('base64') } });
+    // The permission is checked before the actor kind and an operator can never hold it (the scope is not delegable), so
+    // the route answers FORBIDDEN; the operator branch of the use case is defence in depth.
+    expect([r.status, r.body.code]).toEqual([403, 'FORBIDDEN']);
+    expect(await resolutions()).toBe(before);
+    // The same call by the shop owner (no resolver role) is refused the same way: the route is closed to any non-resolver.
+    const ownerTry = await h.http().post(`/carrier-results/${resultId}/resolution`).set(bearer(owner)).set('Idempotency-Key', randomUUID()).send({ requestId, challengeId: randomUUID(), code: '000000', outcome: 'FOUND', waybill: 'GHN0000', codAccepted: '0', reason: 'x', evidence: { contentType: 'application/pdf', base64: Buffer.from('%PDF-1.4 x').toString('base64') } });
+    expect([ownerTry.status, ownerTry.body.code]).toEqual([403, 'FORBIDDEN']);
+  });
+
   it('OPR-04 / OPR-06 / OPR-07 an operator holding shipments.dispatch (assignment ∩ authorization) is refused OPERATOR_NOT_ALLOWED; nothing is written but the audit', async () => {
     await unblock();
     const g = await grant(['shipments.dispatch', 'batches.read', 'shipments.read']);
