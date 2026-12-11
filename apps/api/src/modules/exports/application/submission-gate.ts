@@ -206,7 +206,7 @@ export class SubmissionGate {
    * has SUCCEEDED (a scheduled lookup found the last unknown one). `succeeded` holds the approval item ids that have.
    * Locks the version; changes nothing in any other status.
    */
-  async completeIfAllSucceeded(tx: Tx, actor: { tenantId: string; userId: string | null }, versionId: string, succeeded: ReadonlySet<string>): Promise<boolean> {
+  async completeIfAllSucceeded(tx: Tx, actor: { tenantId: string; userId: string | null }, versionId: string, succeeded: ReadonlySet<string>, reason = 'the last unknown item was found by a scheduled lookup'): Promise<boolean> {
     const v = await this.exports.getVersion(tx, versionId, true);
     if (!v || v.status !== 'PARTIALLY_SUBMITTED') return false;
     const d = await this.approvals.decisionForVersion(tx, v.id);
@@ -214,7 +214,7 @@ export class SubmissionGate {
     const approved = await this.approvals.approvedItemIds(tx, d.id);
     if (approved.length === 0 || !approved.every((id) => succeeded.has(id))) return false;
     await this.exports.setStatus(tx, v.id, 'SUBMITTED');
-    await this.exports.addEvent(tx, { tenantId: actor.tenantId, versionId: v.id, fromStatus: 'PARTIALLY_SUBMITTED', toStatus: 'SUBMITTED', reason: 'the last unknown item was found by a scheduled lookup', actorUserId: actor.userId });
+    await this.exports.addEvent(tx, { tenantId: actor.tenantId, versionId: v.id, fromStatus: 'PARTIALLY_SUBMITTED', toStatus: 'SUBMITTED', reason, actorUserId: actor.userId });
     return true;
   }
 
