@@ -1,4 +1,4 @@
-# HANDOFF — LSC (2026-12-11, Phase 11 steps 11.B.1–11.B.9a merged; next 11.B.9b)
+# HANDOFF — LSC (2026-12-11, Phase 11 steps 11.B.1–11.B.9b merged; the R-13 chain is code-complete, the switch stays off)
 
 Multi-tenant livestream commerce platform for Vietnamese sellers. Not deployed; every external integration is a simulator. Details: `PROJECT_STATUS.md`, rules: `CLAUDE.md`.
 
@@ -342,7 +342,40 @@ Merged into `main` through PR #7 (`phase-11/counsel-round2`, 10 commits, +2117 l
      - Sonnet review "ready after fixes", addressed. The three MEDIUM fixes: the request close is tied to its resolution and actor; the request open is tied to its actor and the row's state; a test runs as `lsc_app`.
    - **For 9b:** rows already in MANUAL_RECONCILIATION before 0050 have no request; a person opens one first.
    - **Next: 11.B.9b.**
-   The three roles (11.B.2), the step-up storage (11.B.3), the channel (11.B.4), the import block (11.B.5), the placeholder foundation (11.B.6a), the File B start with the O-21 shared role lock (11.B.6b), the File B completion import (11.B.7), the R-12 rules (11.B.8a), the lookup schedule (11.B.8b) and the resolution schema (11.B.9a) exist; ResolveCarrierOutcome comes in 11.B.9b and the hold resolution later; the open decisions listed there still need the founder
+   **11.B.9b implemented ("Bắt đầu 9b"; evidence at most 2 MB by the founder's answer, so the 3 MB body limit of SR-05 stays), PR #78, branch `phase-11/b9b-resolve-outcome`, commit `9f2780d` (with the HANDOFF commit `dac74ed` of 9a); merged by the founder 2026-12-11 (origin `main` at `dcf7aee`); Task Record `docs/tasks/2026-12-11-phase-11-b9b-resolve-outcome.md`:**
+   - **`POST /carrier-results/:id/reconciliation-requests`:** `shipments.dispatch`, never an operator; one open request per MANUAL_RECONCILIATION or MANUAL_SUBMITTING row.
+   - **`POST /carrier-results/:id/resolution` (`ResolveCarrierOutcome`):**
+     - Before anything: 404 for an unknown row, before the permission `carrier.reconciliation.resolve`.
+     - The evidence must be PNG, JPEG or PDF, at most 2 MB, with matching magic bytes.
+     - The checks, in order:
+       1. step-up `carrier_outcome_resolve`;
+       2. the role lock, shared;
+       3. the resolver role, no other carrier role, and `shop_owner` or `shop_manager` (O-21);
+       4. the version, then the row, then the request;
+       5. separation of duties, with `NO_ELIGIBLE_RESOLVER` when nobody independent remains.
+     - **CONFIRMED_ABSENT** only for an API row with a verified E-4 past its delay and no duplicate-code answer; never for a File B placeholder.
+     - **FOUND** with an unused waybill.
+     - The resolution then moves the row and settles the version. The outbox carries `late`, and the action is audited.
+     - Refusals roll back and are audited as `carrier.resolution_refused`.
+   - **CI:**
+     - Local `npm run ci` exit 0 twice (db 283, API 800 passed / 6 skipped, web 6).
+     - GitHub CI #401 and #402 passed the first time.
+     - Sonnet review "ready after fixes", addressed. The MEDIUM fixes: a person's ABSENT also needs E-3 and the E-4 delay; the outbox carries `late`.
+   - **Tests:** `resolution.test.ts` 9/9.
+     - Executed: ONE-15, 27, 49, 58.
+     - Partly executed: ONE-23, 24, 26, 28, 29 and STP-01.
+     - ONE-30 is not built.
+   **State of the R-13 chain (11.B.4–11.B.9) after 11.B.9b:** the code is complete, and **the R-13 switch stays off** (`R13_SWITCHED_ON = false`).
+   - **Before turning it on**, the founder needs:
+     - a review of the TRN-06 gate (every ONE, ROL and STP row ✅, with several still "Partly executed" or 📝);
+     - a separate decision.
+   - **Still to plan:**
+     - the hold resolution (`shipment_hold_resolve`) with `read_evidence` and the durable hold design;
+     - the `AWAITING_INDEPENDENT_RESOLVER` view (ONE-30) and the web screens for File B start, requests and resolutions;
+     - RT-1;
+     - the deployment wiring of `carrier.lookups_due` every 30 s.
+   - **Not done:** `PROJECT_STATUS.md` has not been updated for the 11.B chain.
+   The three roles (11.B.2), the step-up storage (11.B.3), the channel (11.B.4), the import block (11.B.5), the placeholder foundation (11.B.6a), the File B start with the O-21 shared role lock (11.B.6b), the File B completion import (11.B.7), the R-12 rules (11.B.8a), the lookup schedule (11.B.8b), the resolution schema (11.B.9a) and ResolveCarrierOutcome (11.B.9b) exist; the hold resolution comes later; the open decisions listed there still need the founder
 6. Phase 10 Part B: hosting, pen test, staging, counsel
 7. Phase 8.7: real carrier sandbox
 8. Merge phase branches into `main`: done for the phase branches 5 to 10 (PRs #1–#2 and later PRs; PR #7 carries the Phase 11 documents)
