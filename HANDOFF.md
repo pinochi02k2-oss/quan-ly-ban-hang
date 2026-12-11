@@ -367,14 +367,14 @@ Merged into `main` through PR #7 (`phase-11/counsel-round2`, 10 commits, +2117 l
      - ONE-30 is not built.
    **State of the R-13 chain (11.B.4–11.B.9) after 11.B.9b:** the code is complete, and **the R-13 switch stays off** (`R13_SWITCHED_ON = false`).
    - **Before turning it on**, the founder needs:
-     - the TRN-06 gate closed: **71 rows, 50 ✅ and 21 not yet ✅** (PC-5 narrowed on 2026-12-11, PR #80, origin `main` `6cd04ea`; ADR-016 amendment G-1 … G-4 in §3.6; evidence package 1 merged as PR #82, origin `main` `d703534`; package 2a merged as PR #84, origin `main` `a96c642`);
+     - the TRN-06 gate closed: **71 rows, 61 ✅ and 10 not yet ✅** (PC-5 narrowed on 2026-12-11, PR #80, origin `main` `6cd04ea`; ADR-016 amendment G-1 … G-4 in §3.6; evidence packages merged: 1 as PR #82 `d703534`, 2a as PR #84 `a96c642`, 2b as PR #85 `4b5fa8a`, 3a as PR #86 `147827d`, 3c as PR #87 `9049afb`, 3d as PR #88 `9398a71`);
      - a separate decision.
    - **The gate (founder decision 2026-12-11, option A):**
      - The eight rows of the two X-1 roles (ROL-30 … ROL-34 and ROL-37 … ROL-39) are not part of it. They become the acceptance of those roles.
      - Still in the gate: ONE-01 … ONE-30 (ONE-06 included), every STP row (STP-01 with the hold resolution), ROL-01 … ROL-29, ROL-35 and ROL-36 (the review found ROL-36 generic).
      - Option B (ONE-06 to the deployment gate) was not chosen.
-     - The 21 open rows:
-       - ONE-06, 11, 13, 14, 16, 17, 18, 19, 20, 22, 23, 24, 25, 26, 28, 29, 30;
+     - The 10 open rows:
+       - ONE-06, 13, 18, 22, 25, 30;
        - ROL-36;
        - STP-01, 05, 08.
      - **Evidence package 1 (PR #82, tests and documents only, plan approved "Duyệt theo đề xuất", Q1–Q4):**
@@ -389,9 +389,12 @@ Merged into `main` through PR #7 (`phase-11/counsel-round2`, 10 commits, +2117 l
        - STP-08 stays "Partly executed": the acquisition order is shown for the File B start only; 20-run series of login, refresh, enrolment attempt and wrong code against a step-up show no deadlock.
        - Found while planning: the R-10 S1 `FOR SHARE` lock on the order is **not implemented** in `SubmitApprovedItem`; ONE-18 (and ONE-13) need that code first. That is **package 2b**, to be planned separately (lock order of Round 27 and a deadlock analysis); not started.
        - The GitHub CI of PR #84 was not read by this session; local CI passed (db 283, API 810 with 6 skipped, web 6).
-   - **Still to plan:**
-     - package 2b (the order `FOR SHARE` lock of R-10 S1, then ONE-18 and ONE-13);
+     - **Package 2b (11.B.10, PR #85):** the R-10 S1 `FOR SHARE` lock on the order is now implemented in `SubmitApprovedItem` (`lockOrderShared`, before the item row, Round 27 order), and the statement import and the auto-match path lock the order first; ADR-016 R-10 lock order amended. ONE-18 and ONE-13 are "Partly executed" (a pending-payment verification cannot be held inside the window; the retry-refused path of O-08 is an open design).
+     - **Package 3a (PR #86):** ONE-11 and ONE-14 ✅ (R-12 backstop and the NETWORK mark). **Package 3c (PR #87):** ONE-16, 17, 19, 20 ✅; ONE-22 stays partial (E-1, E-2, E-5 not asserted one by one). **Package 3d (PR #88):** ONE-23, 24, 26, 28, 29 ✅ (operator refusal, separation of duties with the audited rule, both orders of revocation against a resolution). All tests and documents only; the GitHub CI of #84, #85, #87 and #88 was not read by this session (#86: one flaky `queue.test.ts` QUE-05 failure, passed on the push run). Local CI: db 283, API 819 passed with 6 skipped, web 6.
+   - **Still to plan (each needs a founder plan):**
+     - O-07 / ONE-25 (exceptions for rows without a shipment; storage and trigger design) and O-08 / the rest of ONE-13;
      - the hold resolution (`shipment_hold_resolve`) with `read_evidence` and the durable hold design;
+     - the restore drill (ONE-06), ROL-36 and the rest of STP-08 and ONE-18;
      - the `AWAITING_INDEPENDENT_RESOLVER` view (ONE-30) and the web screens for File B start, requests and resolutions;
      - RT-1;
      - the deployment wiring of `carrier.lookups_due` every 30 s.
