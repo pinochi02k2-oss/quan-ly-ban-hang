@@ -145,6 +145,8 @@ Since 11.B.7, while R-13 is on, `POST /export-versions/:id/carrier-results/impor
 - `409 CARRIER_CODE_MISMATCH` when `carrierCode` is not the carrier named at the File B start.
 - While R-13 is off, the import is unchanged.
 
+Since 11.B.8b, `GET /export-versions/:id/submissions` also returns `unknownCount`: the rows whose outcome is not known yet. They are looked up on their schedule, and are never counted as not sent (ADR-016 OD-5). Each result row also carries `uncertainAt`, `absenceVerifiedAt`, `duplicateCodeSeenAt`, `lastSentAt`, `lookupsSinceSend` and `nextLookupAt`. `POST /export-versions/:id/dispatch/retry-failed` no longer picks an UNKNOWN row (founder decision 11.B.8b Q2).
+
 ### Shipping & tracking [P8]
 | Method | Path | P |
 |---|---|---|

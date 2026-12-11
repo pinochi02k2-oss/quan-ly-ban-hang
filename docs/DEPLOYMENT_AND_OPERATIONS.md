@@ -101,6 +101,7 @@ The handlers exist and are tested. **The schedules are not wired yet.** BullMQ j
 | `followup.tick` | 15 min | `RunFollowUps` | — |
 | `privacy.retention` | daily, off-peak | `RunRetention` | — |
 | `audit.anchor` | hourly | `AnchorAuditHead` | `npm run audit:anchor -- [--tenant <slug>]` |
+| `carrier.lookups_due` | 30 s (founder decision 11.B.8b Q3) | `RunDueLookups`: due lookups of UNKNOWN carrier rows, never a send (ADR-016 N-3) | `npm run carrier:lookups -- [--tenant <slug>]` (founder decision 11.B.8b Q4). It compiles first; a cron every 30 s should run the built `dist/cli/carrier-lookups.js` under a non-overlapping lock (for example `flock`). Two runs at once are safe (SKIP LOCKED, the claim token), only wasteful. A REQUESTING row left by a crash is not UNKNOWN: this job does not claim it, and a dispatch or "retry failed" looks it up |
 
 ## 9. Incident runbooks
 Each runbook names its signal, its first actions and its exit. Every operator action listed here is audited.

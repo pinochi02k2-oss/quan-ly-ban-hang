@@ -9,8 +9,9 @@ import { DispatchRepository, type DispatchRow } from './dispatch-ports';
 import { CarrierAdapters, CarrierResultRepository, ShippingAccountRepository, type CarrierResultRow } from './ports';
 import { SubmitApprovedItem, type SubmitOutcome } from './submit-approved-item';
 
-/** Statuses a retry of "failed items only" picks up (APR-06): never SUCCEEDED, FAILED_FINAL, MANUAL_RECONCILIATION or MANUAL_SUBMITTING. */
-const RETRYABLE: readonly CarrierResultRow['status'][] = ['FAILED_RETRYABLE', 'UNKNOWN_NEEDS_RECONCILIATION', 'REQUESTING'];
+/** Statuses a retry of "failed items only" picks up (APR-06): never SUCCEEDED, FAILED_FINAL, MANUAL_RECONCILIATION or MANUAL_SUBMITTING;
+ * since 11.B.8b (founder decision Q2) never UNKNOWN either: an unknown row is only looked up, on its own schedule. */
+const RETRYABLE: readonly CarrierResultRow['status'][] = ['FAILED_RETRYABLE', 'REQUESTING'];
 /** Our own limit of tries per dispatch item before the round ends (then a person may retry the failed ones). */
 export const MAX_TRIES = 5;
 
@@ -125,7 +126,8 @@ export class ProcessDispatchItem {
     const actor = { tenantId, userId: pre.dispatch.requestedBy };
     const out: SubmitOutcome = await this.submit.execute(actor, { approvalItemId: pre.item.approvalItemId, shippingAccountId: pre.dispatch.shippingAccountId });
     const outcome = out.outcome === 'REFUSED' ? `REFUSED:${out.reason}` : out.outcome;
-    const unsettled = ['FAILED_RETRYABLE', 'UNKNOWN_NEEDS_RECONCILIATION', 'IN_PROGRESS', 'REQUESTING'].includes(out.outcome);
+    // NR-4 (11.B.8b): the round does not wait for an UNKNOWN item; it is looked up on its own schedule (RunDueLookups).
+    const unsettled = ['FAILED_RETRYABLE', 'IN_PROGRESS', 'REQUESTING'].includes(out.outcome);
     if (unsettled && pre.tries < MAX_TRIES) throw new RetryLaterError(outcome);
     return this.tx.inTenant({ tenantId }, async (t) => {
       await this.dispatches.markDone(t, pre.item.id, outcome);
@@ -141,12 +143,18 @@ export class ProcessDispatchItem {
     if (items.some((i) => i.status !== 'DONE')) return false;
     const succeeded = items.filter((i) => i.outcome === 'SUCCEEDED').length;
     await this.dispatches.complete(t, dispatchId, { succeeded, notSubmitted: items.length - succeeded });
-    // The version is SUBMITTED only when every approved item of the decision has a waybill.
+    // The version is SUBMITTED only when every approved item of the decision has a waybill. The version is locked
+    // before the results are read (11.B.8b): a scheduled lookup that finds the last unknown item either commits before
+    // this read, or its completion (completeIfAllSucceeded, which takes the same lock) runs after this round ended and
+    // sees PARTIALLY_SUBMITTED; never a version left PARTIALLY_SUBMITTED with every item SUCCEEDED.
+    await this.gate.versionState(t, d.versionId, true);
     const approved = await this.gate.approvedItemIds(t, d.decisionId);
     const ok = new Set((await this.results.listForVersion(t, d.versionId)).filter((r) => r.status === 'SUCCEEDED').map((r) => r.approvalItemId));
     const status = approved.every((id) => ok.has(id)) ? 'SUBMITTED' : 'PARTIALLY_SUBMITTED';
     await this.gate.finishSubmission(t, actor, d.versionId, status, `${succeeded}/${items.length} submitted in this round`);
-    await this.audit.record(t, { tenantId: actor.tenantId, actorUserId: actor.userId, action: 'shipping.dispatch_completed', entityType: 'carrier_dispatch', entityId: dispatchId, data: { versionId: d.versionId, status, succeeded, notSubmitted: items.length - succeeded } });
+    // OD-5 (11.B.8b): unknown items are neither submitted nor counted as not sent; they are reported apart.
+    const unknown = items.filter((i) => i.outcome === 'UNKNOWN_NEEDS_RECONCILIATION').length;
+    await this.audit.record(t, { tenantId: actor.tenantId, actorUserId: actor.userId, action: 'shipping.dispatch_completed', entityType: 'carrier_dispatch', entityId: dispatchId, data: { versionId: d.versionId, status, succeeded, notSubmitted: items.length - succeeded, unknownCount: unknown } });
     await this.outbox.enqueue(t, actor.tenantId, 'shipping.dispatch_completed', { dispatchId, versionId: d.versionId, status });
     return true;
   }
@@ -155,6 +163,8 @@ export class ProcessDispatchItem {
 export interface SubmissionsView {
   dispatches: (DispatchRow & { items: { approvalItemId: string; status: string; outcome: string | null; tries: number }[] })[];
   results: CarrierResultRow[];
+  /** OD-5 (11.B.8b): rows whose outcome is not known yet (looked up on their schedule); never counted as not sent. */
+  unknownCount: number;
 }
 
 @Injectable()
@@ -172,7 +182,8 @@ export class ReadSubmissions {
       const ds = await this.dispatches.ofVersion(t, versionId);
       const out = [];
       for (const d of ds) out.push({ ...d, items: (await this.dispatches.items(t, d.id)).map((i) => ({ approvalItemId: i.approvalItemId, status: i.status, outcome: i.outcome, tries: i.tries })) });
-      return { dispatches: out, results: await this.results.listForVersion(t, versionId) };
+      const results = await this.results.listForVersion(t, versionId);
+      return { dispatches: out, results, unknownCount: results.filter((r) => r.status === 'UNKNOWN_NEEDS_RECONCILIATION').length };
     });
   }
 }

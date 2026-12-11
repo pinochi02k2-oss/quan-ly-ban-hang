@@ -23,6 +23,7 @@ import { ShipmentsController } from './interface/http/shipments.controller';
 import { FollowUpsController } from './interface/http/followups.controller';
 import { CarrierAdapters, CarrierResultRepository, ShippingAccountRepository } from './application/ports';
 import { SubmitApprovedItem } from './application/submit-approved-item';
+import { RunDueLookups } from './application/lookups';
 import { DispatchVersion, ProcessDispatchItem, ReadSubmissions } from './application/dispatch';
 import { DispatchRepository } from './application/dispatch-ports';
 import { PgDispatchRepository } from './infrastructure/pg-dispatch.repository';
@@ -82,6 +83,7 @@ import { ShippingAccountsController } from './interface/http/shipping-accounts.c
     RefreshShipment,
     PollActiveShipments,
     CheckPostSubmissionChange,
+    RunDueLookups,
     ReadShipments,
     ResolveShipmentException,
     ImportCarrierResults,
@@ -89,6 +91,6 @@ import { ShippingAccountsController } from './interface/http/shipping-accounts.c
     ImportCodRemittance,
     ReadRemittances,
   ],
-  exports: [RunFollowUps, StopFollowUps, CarrierAdapters, ShippingAccountRepository, SubmitApprovedItem, ProcessDispatchItem, CreateShipment, PollActiveShipments, CheckPostSubmissionChange],
+  exports: [RunFollowUps, StopFollowUps, CarrierAdapters, ShippingAccountRepository, SubmitApprovedItem, ProcessDispatchItem, CreateShipment, PollActiveShipments, CheckPostSubmissionChange, RunDueLookups],
 })
 export class ShippingModule {}

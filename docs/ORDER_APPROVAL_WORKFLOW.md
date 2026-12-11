@@ -20,7 +20,7 @@
 ## 3. Lifecycle
 
 ### 3.1 Export batch version states
-`GENERATED` → `PENDING_APPROVAL` → (`APPROVED` | `PARTIALLY_APPROVED` | `REJECTED`) → `SUBMITTING` → (`SUBMITTED` | `PARTIALLY_SUBMITTED`)
+`GENERATED` → `PENDING_APPROVAL` → (`APPROVED` | `PARTIALLY_APPROVED` | `REJECTED`) → `SUBMITTING` → (`SUBMITTED` | `PARTIALLY_SUBMITTED`); since 11.B.8b (ADR-016 OD-5, migration 0049) `PARTIALLY_SUBMITTED` → `SUBMITTED` when a scheduled lookup finds the last unknown item, and a version with an unknown item is never `SUBMITTED`
 Side states: `STALE` (data changed) · `SUPERSEDED` (a newer version exists).
 
 ### 3.2 Steps
