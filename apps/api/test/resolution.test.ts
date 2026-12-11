@@ -314,6 +314,91 @@ describe('ResolveCarrierOutcome and reconciliation requests (11.B.9b)', () => {
     }
   });
 
+  /** Holds a running resolution right after it took the shared role lock; `release` lets it go on, `restore` removes the hook. */
+  const holdAtRoleLock = () => {
+    const repo = h.app.get(FileBStartRepository);
+    const original = repo.lockRolesShared.bind(repo);
+    let release!: () => void;
+    const gate = new Promise<void>((r) => (release = r));
+    let reached!: (pid: number) => void;
+    const pid = new Promise<number>((r) => (reached = r));
+    Object.defineProperty(repo, 'lockRolesShared', {
+      value: async (tx: Tx, tenantId: string) => {
+        await original(tx, tenantId);
+        reached((await queryOne(tx, z.object({ pid: z.number() }), 'SELECT pg_backend_pid() AS pid'))!.pid);
+        await gate;
+      },
+      configurable: true,
+    });
+    return { pid, release, restore: () => Object.defineProperty(repo, 'lockRolesShared', { value: original, configurable: true }) };
+  };
+  const waitBlockedBy = async (pid: number) => {
+    const deadline = Date.now() + 20_000;
+    while (!(await admin.query('SELECT 1 FROM pg_locks l WHERE NOT l.granted AND $1 = ANY (pg_blocking_pids(l.pid))', [pid])).rowCount) {
+      if (Date.now() > deadline) throw new Error('nothing waited on the resolution');
+      await new Promise((r) => setImmediate(r));
+    }
+  };
+  const selfRevoke = (token: string) => h.http().post('/me/dedicated-roles/revoke').set(bearer(token)).send({ role: 'carrier_outcome_resolver', reason: 'không còn phụ trách' }).then((r) => r);
+
+  it('ROL-20 the only independent resolver gives up their role during a resolution: the revocation waits, the resolution commits; the next call is refused and the other row stays MANUAL_RECONCILIATION', async () => {
+    const s = await scenario();
+    const first = await manualRow(s.deposit.id);
+    const other = await manualRow(s.paid.id);
+    const held = holdAtRoleLock();
+    try {
+      const holders = async () => (await admin.query("SELECT count(*)::int AS n FROM tenant_member_roles m JOIN roles r ON r.id = m.role_id WHERE m.tenant_id = $1 AND r.code = 'carrier_outcome_resolver'", [world.a.id])).rows[0].n;
+      expect(await holders(), 'the resolver is the only holder of the role in the shop').toBe(1);
+      const running = fullResolve(resolver, resolverToken, first.id, first.requestId, { codAccepted: '300000' });
+      const pid = await held.pid;
+      const revoking = selfRevoke(resolverToken);
+      await waitBlockedBy(pid);
+      held.release();
+      const [res, rev] = await Promise.all([running, revoking]);
+      expect([res.status, rev.status], JSON.stringify([res.body, rev.body])).toEqual([201, 200]);
+      expect((await rowOf(first.id)).status).toBe('SUCCEEDED');
+      // The next call by that member is refused already at the challenge (the permission is gone), and nobody eligible is
+      // left: the other row is untouched.
+      const again = await h.http().post('/step-up/challenges').set(bearer(resolverToken)).send({ action: 'carrier_outcome_resolve', targetType: 'carrier_result', targetId: other.id });
+      expect([again.status, again.body.code]).toEqual([403, 'FORBIDDEN']);
+      const direct = await resolve(resolverToken, other.id, { requestId: other.requestId, challengeId: randomUUID(), code: '000000', outcome: 'FOUND', waybill: 'GHN0000', codAccepted: '300000', reason: 'x', evidence: { contentType: 'application/pdf', base64: Buffer.from('%PDF-1.4 x').toString('base64') } });
+      expect(direct.status, JSON.stringify(direct.body)).toBe(403);
+      expect(await holders(), 'nobody eligible is left').toBe(0);
+      expect((await rowOf(other.id)).status).toBe('MANUAL_RECONCILIATION');
+      expect((await admin.query('SELECT status FROM carrier_reconciliation_requests WHERE id = $1', [other.requestId])).rows[0].status).toBe('OPEN');
+    } finally {
+      held.restore();
+      await grant(resolver.membershipId, 'carrier_outcome_resolver');
+    }
+  });
+
+  it('ROL-28 a member with the restricted token gives up their own role while a resolution holds the role lock: the revocation waits until it ends', async () => {
+    const s = await scenario();
+    const { id, requestId } = await manualRow(s.deposit.id);
+    // A shop_manager has privileged permissions, so a member without TOTP logs in with the restricted (enrolment) token.
+    const restricted = await makeMember('restricted', ['shop_manager']);
+    const first = await h.http().post('/auth/login').send({ email: restricted.email, password: restricted.password, tenant: world.a.slug });
+    expect(first.body.status, JSON.stringify(first.body)).toBe('mfa_enrollment_required');
+    const restrictedToken = first.body.accessToken as string;
+    await grant(restricted.membershipId, 'carrier_outcome_resolver');
+    expect((await h.http().get('/orders').set(bearer(restrictedToken))).body.code).toBe('MFA_ENROLLMENT_REQUIRED');
+    const held = holdAtRoleLock();
+    try {
+      const running = fullResolve(resolver, resolverToken, id, requestId, { codAccepted: '300000' });
+      const pid = await held.pid;
+      const revoking = selfRevoke(restrictedToken);
+      await waitBlockedBy(pid);
+      held.release();
+      const [res, rev] = await Promise.all([running, revoking]);
+      expect([res.status, rev.status], JSON.stringify([res.body, rev.body])).toEqual([201, 200]);
+      expect(rev.body).toMatchObject({ changed: true, member: { id: restricted.membershipId } });
+    } finally {
+      held.restore();
+    }
+    // Still restricted (no TOTP), but the dedicated role is gone.
+    expect((await admin.query("SELECT count(*)::int AS n FROM tenant_member_roles m JOIN roles r ON r.id = m.role_id WHERE m.membership_id = $1 AND r.code = 'carrier_outcome_resolver'", [restricted.membershipId])).rows[0].n).toBe(0);
+  });
+
   it('the role conditions in order (O-21, A-3)', () => {
     expect(resolverRoleRefusal(['shop_manager'])).toBe('RESOLVER_ROLE_MISSING');
     expect(resolverRoleRefusal(['carrier_outcome_resolver', 'shop_manager', 'carrier_file_submitter'])).toBe('ROLE_CONFLICT');
