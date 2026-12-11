@@ -235,8 +235,11 @@ test('E2E-04 a shop manager reviews the frozen snapshot, downloads File A with i
 });
 
 test('E2E-06 (Phase 8 gate) the approved batch is dispatched to the simulated carrier under injected faults: every approved order gets exactly one waybill', async ({ page }) => {
-  test.setTimeout(180_000);
-  // A 5xx and a lost answer after creation: the worker must retry the first and look the second up — never resend.
+  test.setTimeout(240_000);
+  // A 5xx and a lost answer after creation. Since Phase 11 (ADR-016 W-1, R-12, N-3; 11.B.8a/8b) both are possibly
+  // accepted: UNKNOWN, never resent at once; the round ends without waiting for them (PARTIALLY_SUBMITTED). The
+  // scheduled lookups then find the created order (SUCCEEDED) and a verified ABSENT for the other (FAILED_RETRYABLE),
+  // which "retry failed" sends again. Every approved order still gets exactly one waybill, with no duplicate.
   const f = await api.post(`shipping-accounts/${shippingAccountId}/simulator/faults`, { headers: builderAuth, data: { faults: ['HTTP_5XX', 'TIMEOUT_AFTER_CREATE'] } });
   expect(f.ok()).toBe(true);
   await enrollOrLogin(page, env('E2E_MANAGER_EMAIL'), env('E2E_MANAGER_PASSWORD'));
@@ -244,15 +247,35 @@ test('E2E-06 (Phase 8 gate) the approved batch is dispatched to the simulated ca
   const panel = page.getByTestId('dispatch-panel');
   await expect(panel.getByLabel('Tài khoản vận chuyển')).toContainText('(mô phỏng)');
   await panel.getByRole('button', { name: 'Gửi đơn sang hãng vận chuyển' }).click();
-  await expect
-    .poll(
-      async () => {
-        await page.reload();
-        return page.getByTestId('version-status').innerText();
-      },
-      { timeout: 150_000, intervals: [3000] },
-    )
-    .toBe('Đã gửi');
+  const statusAfterReload = async () => {
+    await page.reload();
+    return page.getByTestId('version-status').innerText();
+  };
+  await expect.poll(statusAfterReload, { timeout: 90_000, intervals: [3000] }).toBe('Gửi một phần');
+  // No scheduler runs in this environment (founder decision 11.B.8b Q4): the job is queued as the scheduler would.
+  const jobs = new pg.Client({ connectionString: env('DATABASE_ADMIN_URL') });
+  await jobs.connect();
+  try {
+    const tenantId = (await jobs.query<{ tenant_id: string }>('SELECT tenant_id FROM order_export_batches WHERE id = $1', [live.batchId])).rows[0]!.tenant_id;
+    const statuses = async () =>
+      (
+        await jobs.query<{ status: string }>('SELECT r.status FROM carrier_batch_results r JOIN order_export_batches b ON b.current_version_id = r.version_id WHERE b.id = $1 ORDER BY r.status', [live.batchId])
+      ).rows.map((x) => x.status);
+    await expect
+      .poll(
+        async () => {
+          await jobs.query("INSERT INTO outbox_events (tenant_id, topic, payload) VALUES ($1, 'carrier.lookups_due', '{}'::jsonb)", [tenantId]);
+          return statuses();
+        },
+        { timeout: 90_000, intervals: [5000] },
+      )
+      .toEqual(['FAILED_RETRYABLE', 'SUCCEEDED']);
+  } finally {
+    await jobs.end();
+  }
+  await page.reload();
+  await page.getByTestId('dispatch-panel').getByRole('button', { name: 'Gửi lại đơn lỗi' }).click();
+  await expect.poll(statusAfterReload, { timeout: 60_000, intervals: [3000] }).toBe('Đã gửi');
   const waybills = await page.getByTestId('review-table').getByTestId('waybill').allInnerTexts();
   expect(waybills).toHaveLength(2);
   expect(new Set(waybills).size).toBe(2);

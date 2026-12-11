@@ -115,6 +115,19 @@
 - **Stated, not changed:** the claim query sorts in memory (`NULLS FIRST`) on a small partial set; the `isolate` helper couples the tests of the file.
 - The fixes were not reviewed again.
 
+## GitHub CI (PR #76)
+- Runs #391 (push of `a7126ec`) and #392 (pull request) failed in the `e2e` job only. `verify` passed: db 283, API 791, web 6.
+- **E2E-06** (`apps/web/e2e/approval.spec.ts`) still expected the Phase 8 behaviour:
+  - a 5xx resent by the worker within the round;
+  - the round ending SUBMITTED.
+  Since 8a and 8b, both faults leave the items UNKNOWN, the round ends PARTIALLY_SUBMITTED, and only the scheduled lookups resolve them. No scheduler runs in the e2e environment.
+- **E2E-05** failed only as a consequence: the spec's `beforeAll` ran again after the failure, and its first login of an already-enrolled user returned `mfa_required`.
+- **Fix (test only; the assertion "exactly one waybill per approved order, no duplicate, every fault consumed" is unchanged):**
+  1. E2E-06 waits for "Gửi một phần".
+  2. It queues `carrier.lookups_due` the way the scheduler would, until the rows are SUCCEEDED (found) and FAILED_RETRYABLE (verified ABSENT).
+  3. It clicks "Gửi lại đơn lỗi" and waits for "Đã gửi".
+- Playwright is refused on Windows (ADR-018 D8.3), so this change is verified on GitHub CI only. It typechecks and lints locally.
+
 ## Proposed follow-ups (for the founder; none done by the agent)
 1. 11.B.9: ResolveCarrierOutcome (MANUAL_RECONCILIATION and MANUAL_SUBMITTING), reconciliation requests.
 2. Wiring the 30-second schedule at deployment (BullMQ `upsertSchedule` or a cron), with the other jobs of §8.
