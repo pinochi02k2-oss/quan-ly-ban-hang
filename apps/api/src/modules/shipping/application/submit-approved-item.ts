@@ -82,7 +82,14 @@ export class SubmitApprovedItem {
       if (existing?.status === 'REQUESTING' && existing.leaseActive) return { kind: 'done', out: { outcome: 'IN_PROGRESS', resultId: existing.id } };
 
       // A lost answer is looked up even if the approval was invalidated since: the order may already exist at the carrier.
-      if (existing && (existing.status === 'UNKNOWN_NEEDS_RECONCILIATION' || existing.status === 'REQUESTING')) {
+      // Z-6 (11.B.8a): a row with an uncertain send and no verified ABSENT is never resent, whatever its status; it is
+      // looked up instead. Limits, recorded in the 11.B.8a Task Record: a FAILED_RETRYABLE row written by the old rules
+      // carries no marker and is resent; and an uncertain send after a verified ABSENT keeps both timestamps, so this
+      // test alone would not see it (no path leads such a row back to FAILED_RETRYABLE today: Q4 sends it to manual).
+      const unverified = existing !== undefined && existing.uncertainAt !== null && existing.absenceVerifiedAt === null;
+      if (existing && (existing.status === 'UNKNOWN_NEEDS_RECONCILIATION' || existing.status === 'REQUESTING' || (existing.status === 'FAILED_RETRYABLE' && unverified))) {
+        // R-12: a lease that expired while REQUESTING is an uncertain outcome.
+        if (existing.status === 'REQUESTING') await this.results.markUncertain(t, existing.id);
         await this.results.lease(t, existing.id);
         return { kind: 'call', mode: 'LOOKUP', resultId: existing.id, clientOrderCode: existing.clientOrderCode, account, adapter };
       }
@@ -152,7 +159,9 @@ export class SubmitApprovedItem {
       if (plan.mode === 'CREATE') created = await plan.adapter.createOrder(ctx, plan.draft);
       else found = plan.adapter.capabilities.lookupByClientCode ? await plan.adapter.findByClientCode(ctx, plan.clientOrderCode) : undefined;
     } catch {
-      created = { kind: 'UNKNOWN', reason: 'NETWORK' };
+      // Y-2 (11.B.8a): a lookup that throws is a lookup error, kept UNKNOWN; a create that throws is a lost answer.
+      if (plan.mode === 'LOOKUP') found = { kind: 'UNAVAILABLE' };
+      else created = { kind: 'UNKNOWN', reason: 'NETWORK' };
     }
 
     return this.tx.inTenant(actor, async (t) => {
@@ -161,25 +170,69 @@ export class SubmitApprovedItem {
       const codSent = r.codSent;
       const success = async (waybill: string, codAccepted: string) =>
         this.finish(t, actor, r.id, { status: 'SUCCEEDED', waybill, codAccepted, errorCode: null, exceptionCode: codAccepted === codSent ? null : 'CARRIER_COD_MISMATCH' });
+      // R-12 (11.B.8a): every uncertain outcome marks the row (uncertain_at, never cleared); it is then only looked up.
+      const unknown = (errorCode: string) => this.finish(t, actor, r.id, { status: 'UNKNOWN_NEEDS_RECONCILIATION', errorCode, uncertain: true });
       if (plan.mode === 'LOOKUP') {
         if (!found) await this.finish(t, actor, r.id, { status: 'MANUAL_RECONCILIATION', errorCode: 'LOOKUP_NOT_SUPPORTED' });
         else if (found.kind === 'FOUND') await success(found.ref.waybill, found.codAccepted);
-        else if (found.kind === 'ABSENT') await this.finish(t, actor, r.id, { status: 'FAILED_RETRYABLE', errorCode: 'ABSENT_AFTER_UNKNOWN' });
-        else await this.finish(t, actor, r.id, { status: 'UNKNOWN_NEEDS_RECONCILIATION', errorCode: 'LOOKUP_UNAVAILABLE' });
+        else if (found.kind === 'ABSENT') await this.absent(t, actor, r, plan);
+        else await unknown('LOOKUP_UNAVAILABLE'); // Y-2: a lookup error keeps UNKNOWN, never a resend
       } else if (created) {
         if (created.kind === 'SUCCEEDED') await success(created.ref.waybill, created.codAccepted);
         // The carrier says it already has our code: never resend; find it instead.
-        else if (created.kind === 'REJECTED' && created.code === 'DUPLICATE_CLIENT_ORDER_CODE') await this.finish(t, actor, r.id, { status: 'UNKNOWN_NEEDS_RECONCILIATION', errorCode: created.code });
+        // It is remembered (duplicate_code_seen_at): a later ABSENT contradicts it and is never evidence (E-3).
+        else if (created.kind === 'REJECTED' && created.code === 'DUPLICATE_CLIENT_ORDER_CODE')
+          await this.finish(t, actor, r.id, { status: 'UNKNOWN_NEEDS_RECONCILIATION', errorCode: created.code, uncertain: true, duplicateSeen: true });
         else if (created.kind === 'REJECTED') await this.finish(t, actor, r.id, { status: 'FAILED_FINAL', errorCode: created.code });
-        else if (created.kind === 'FAILED') await this.finish(t, actor, r.id, { status: created.retryable ? 'FAILED_RETRYABLE' : 'FAILED_FINAL', errorCode: created.code });
-        else await this.finish(t, actor, r.id, { status: 'UNKNOWN_NEEDS_RECONCILIATION', errorCode: created.reason });
+        // W-1: only a failure the adapter proves happened before the request reached the carrier may be resent at once;
+        // any other retryable failure (a 5xx) is possibly accepted: UNKNOWN, marked, looked up.
+        else if (created.kind === 'FAILED' && created.retryable && plan.adapter.capabilities.preSendErrors.includes(created.code)) await this.finish(t, actor, r.id, { status: 'FAILED_RETRYABLE', errorCode: created.code });
+        else if (created.kind === 'FAILED' && created.retryable) await unknown(created.code);
+        else if (created.kind === 'FAILED') await this.finish(t, actor, r.id, { status: 'FAILED_FINAL', errorCode: created.code });
+        else await unknown(created.reason);
       }
       const after = await this.results.get(t, r.id);
       return view(after!, false);
     });
   }
 
-  private async finish(t: Tx, actor: Actor, id: string, r: { status: ResultStatus; waybill?: string; codAccepted?: string; errorCode?: string | null; exceptionCode?: string | null }): Promise<void> {
+  /**
+   * An explicit "no such order" (ADR-016 Y-1, Z-1, W-2). It is evidence of ABSENT only when E-1 … E-5 all hold:
+   * - E-1: the lookup went to the row's own account (the plan refuses SHIPPING_ACCOUNT_MISMATCH before) and carrier;
+   * - E-2: it asked for exactly the row's client order code;
+   * - E-3: the adapter answered ABSENT, not an error or an empty answer (those are UNAVAILABLE), and the carrier never
+   *   said it holds this code (a DUPLICATE_CLIENT_ORDER_CODE answer contradicts any later ABSENT);
+   * - E-4: the adapter carries a verified declaration with no visibility delay. A declaration with a delay is not
+   *   accepted yet: the time of the last send is not recorded (11.B.8b), so the delay cannot be measured;
+   * - E-5: the code is built from this export item only and is unique per shop (UNIQUE (tenant_id, client_order_code)).
+   * Then FAILED_RETRYABLE with `absence_verified_at`, and the evidence is audited. Otherwise MANUAL_RECONCILIATION,
+   * never a resend. A row whose absence was already verified once (a second uncertain send after a resend) cannot
+   * record new evidence (founder decision 11.B.8 Q4): MANUAL_RECONCILIATION.
+   */
+  private async absent(t: Tx, actor: Actor, r: CarrierResultRow, plan: Extract<Plan, { kind: 'call'; mode: 'LOOKUP' }>): Promise<void> {
+    const proof = plan.adapter.capabilities.absenceProof;
+    const e = {
+      e1: r.shippingAccountId === plan.account.id && r.carrierCode === plan.account.carrierCode,
+      e2: r.clientOrderCode === plan.clientOrderCode,
+      e3: r.duplicateCodeSeenAt === null,
+      e4: proof !== null && proof.visibilityDelayMs === 0,
+      e5: true,
+    };
+    const verified = e.e1 && e.e2 && e.e3 && e.e4 && e.e5;
+    const reason = !verified ? 'ABSENT_NOT_VERIFIED' : r.absenceVerifiedAt !== null ? 'ABSENCE_ALREADY_RECORDED' : null;
+    await this.audit.record(t, {
+      tenantId: actor.tenantId,
+      actorUserId: actor.userId,
+      action: 'shipping.absence_checked',
+      entityType: 'carrier_result',
+      entityId: r.id,
+      data: { carrier: plan.account.carrierCode, shippingAccountId: plan.account.id, clientOrderCode: plan.clientOrderCode, answer: 'ABSENT', criteria: e, simulated: plan.account.isSimulated, outcome: reason ?? 'ABSENT_VERIFIED' },
+    });
+    if (reason) await this.finish(t, actor, r.id, { status: 'MANUAL_RECONCILIATION', errorCode: reason });
+    else await this.finish(t, actor, r.id, { status: 'FAILED_RETRYABLE', errorCode: 'ABSENT_VERIFIED', absenceVerified: true });
+  }
+
+  private async finish(t: Tx, actor: Actor, id: string, r: { status: ResultStatus; waybill?: string; codAccepted?: string; errorCode?: string | null; exceptionCode?: string | null; uncertain?: boolean; absenceVerified?: boolean; duplicateSeen?: boolean }): Promise<void> {
     await this.results.record(t, id, r);
     const row = await this.results.get(t, id);
     if (!row) return;

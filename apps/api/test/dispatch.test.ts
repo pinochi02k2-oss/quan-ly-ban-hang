@@ -87,10 +87,12 @@ describe('dispatch of an approved version and retry of failed items only (8.3)',
 
   it('APR-06 a failing item ends the round PARTIALLY_SUBMITTED; retry-failed resubmits only that item; the succeeded one is never called again', async () => {
     const s = await scenario();
-    await faults(Array(MAX_TRIES).fill('HTTP_5XX')); // the first item fails on every try of the round
+    // Since 11.B.8a (W-1, R-12) a 5xx is possibly accepted: the item is UNKNOWN and only looked up; with the lookups
+    // down for the whole round it stays UNKNOWN, unsettled, and the round ends without it.
+    await faults(['HTTP_5XX', ...Array<string>(MAX_TRIES).fill('LOOKUP_UNAVAILABLE')]);
     const r = await dispatch(s.versionId);
     const outcomes = await drain(r.body.dispatchId as string);
-    expect(outcomes.sort()).toEqual(['FAILED_RETRYABLE', 'SUCCEEDED']);
+    expect(outcomes.sort()).toEqual(['SUCCEEDED', 'UNKNOWN_NEEDS_RECONCILIATION']);
     expect(await status(s.versionId)).toBe('PARTIALLY_SUBMITTED');
     const before = { ...sim().calls };
     const again = await retry(s.versionId);

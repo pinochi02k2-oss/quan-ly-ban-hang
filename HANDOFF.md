@@ -1,4 +1,4 @@
-# HANDOFF — LSC (2026-12-11, Phase 11 steps 11.B.1–11.B.6b merged; next 11.B.7)
+# HANDOFF — LSC (2026-12-11, Phase 11 steps 11.B.1–11.B.7 merged; next 11.B.8)
 
 Multi-tenant livestream commerce platform for Vietnamese sellers. Not deployed; every external integration is a simulator. Details: `PROJECT_STATUS.md`, rules: `CLAUDE.md`.
 
@@ -241,7 +241,29 @@ Merged into `main` through PR #7 (`phase-11/counsel-round2`, 10 commits, +2117 l
      - whether an import into a NULL-channel version stays allowed once R-13 is on.
    - Use-case tests of ONE-35 and ONE-45 are still to be written.
    - **Note:** local `npm run ci` does not run the web-types step. After a route change, run `npm run api-types -w @lsc/web`.
-   The three roles (11.B.2), the step-up storage (11.B.3), the channel (11.B.4), the import block (11.B.5), the placeholder foundation (11.B.6a) and the File B start with the O-21 shared role lock (11.B.6b) exist; the other protected actions come in 11.B.9; the open decisions listed there still need the founder
+   **11.B.7 implemented (File B result import completes placeholders, OD-7 option A; plan approved "Duyệt theo đề xuất", Q1–Q5 as recommended), PR #74, branch `phase-11/b7-file-b-import`, commit `9bc0de0` (with the HANDOFF commit `e3f4307` of 6b); merged by the founder 2026-12-11 (origin `main` at `0f646f6`); Task Record `docs/tasks/2026-12-11-phase-11-b7-file-b-import.md`:**
+   - **Migration `0047`:** `carrier_batch_results.completed_import_id`. A placeholder leaves `MANUAL_SUBMITTING` only with an import of its own version that holds a MATCHED line for the row and its waybill. The column is set once and never changed. The resolution path comes in 11.B.9.
+   - **Import while R-13 is on:**
+     - The channel is checked first: `VERSION_CHANNEL_API`, or `VERSION_CHANNEL_NOT_FILE_B` for a version with no channel (Q1: start File B first).
+     - A FILE_B version goes through the completion path. It has no current, effective or importable-status checks.
+     - The version and the placeholders are locked, and the same file is re-checked under the lock. The carrier must be the start's (`CARRIER_CODE_MISMATCH`).
+     - Each line completes its item's placeholder once and never creates a row; other lines are listed for review.
+     - Q2: the current version becomes SUBMITTED when no placeholder is left; other versions keep their status.
+     - The audit carries `path: FILE_B_COMPLETION` and `approvalEffective`.
+     - A late result's `carrier.item_succeeded` carries `late`, and the worker then runs the post-submission COD check.
+   - **While R-13 is off,** the import is unchanged.
+   - **Tests:**
+     - `file-b-import.test.ts` 5/5.
+     - ONE-15, 22, 73 and 74 are "Partly executed". Not built: an invalidated approval, and forced concurrent imports.
+   - **CI:**
+     - Local `npm run ci` exit 0 twice (db 283, API 771 passed / 6 skipped, web 6). OpenAPI and web types unchanged.
+     - GitHub CI #383 and #384 passed the first time.
+     - Sonnet review "ready after fixes", addressed. The MEDIUM fix: the import must hold the MATCHED line.
+   - **Open:**
+     - 11.B.8: the R-12 marking and lookups, with the UPDATE grant on `uncertain_at` and `absence_verified_at`.
+     - 11.B.9: `ResolveCarrierOutcome` and its path out of `MANUAL_SUBMITTING`.
+     - The OD-8 warning (Q4: a separate step).
+   The three roles (11.B.2), the step-up storage (11.B.3), the channel (11.B.4), the import block (11.B.5), the placeholder foundation (11.B.6a), the File B start with the O-21 shared role lock (11.B.6b) and the File B completion import (11.B.7) exist; the other protected actions come in 11.B.9; the open decisions listed there still need the founder
 6. Phase 10 Part B: hosting, pen test, staging, counsel
 7. Phase 8.7: real carrier sandbox
 8. Merge phase branches into `main`: done for the phase branches 5 to 10 (PRs #1–#2 and later PRs; PR #7 carries the Phase 11 documents)
@@ -251,6 +273,6 @@ Merged into `main` through PR #7 (`phase-11/counsel-round2`, 10 commits, +2117 l
 ## Commands
 `npm install` · `npm run db:local` · `npm run db:provision-role` · `npm run db:reset-app-password` · `npm run db:migrate:status` · `npm run db:migrate` · `npm run db:verify-migrations` (Windows only, disposable PostgreSQL 16.16) · `npm run db:seed` · `npm run dev` · `npm run ci`
 
-**Warning (2026-12-10):** nothing is held any more (PR #65), so on a persistent database `db:migrate`, `db:seed` and `db:local` would apply `0040`, `0041` (PR #67, merged) `0042` (PR #68, merged) `0043` (PR #69, merged) `0044` (PR #70, merged) `0045` (PR #71, merged) and `0046` (PR #72, merged). Neither is approved for `lsc_dev` or any persistent database (G-SCHEMA covers disposable databases only); the history below describes the time when `0040` was held.
+**Warning (2026-12-10):** nothing is held any more (PR #65), so on a persistent database `db:migrate`, `db:seed` and `db:local` would apply `0040`, `0041` (PR #67, merged) `0042` (PR #68, merged) `0043` (PR #69, merged) `0044` (PR #70, merged) `0045` (PR #71, merged), `0046` (PR #72, merged) and `0047` (PR #74, merged). Neither is approved for `lsc_dev` or any persistent database (G-SCHEMA covers disposable databases only); the history below describes the time when `0040` was held.
 
 **Earlier warning:** since `55ec9b9`, `db:migrate` **refuses** while `0040` is pending: it applies nothing, whatever the database. `--stop-before-held` applies only the files before `0040`; it is not approval of `0040`. This protection is in the code, not a security boundary against `psql`, a restore or edited code, and `0040` is still **not approved** for any persistent database. Do not run `db:migrate` on `lsc_dev` (PostgreSQL 19) without founder approval: the runner's changes are untested there. Since `2b1fc0e` a new database also needs `npm run db:provision-role` first: without a compliant `lsc_app`, `db:migrate` refuses. `db:migrate:status` exits 0 also when part of its inspection failed: read its output, not its exit code.

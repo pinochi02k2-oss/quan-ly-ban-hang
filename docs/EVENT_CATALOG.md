@@ -154,6 +154,7 @@ Sources: the AST scan of `audit.record` (88 distinct literal names, including fo
 | `shipping.submission_refused` | modules/shipping/application/submit-approved-item.ts | none found; for `reason` = `ORDER_ALREADY_SUBMITTED` (11.B.1) `data` also has orderId and detectedBy (`PRECHECK` with liveResultId, liveStatus, liveSource; or `UNIQUE_INDEX`, written in a fresh transaction, R-16) | INVENTORY |
 | `shipping.submission_requested` | modules/shipping/application/submit-approved-item.ts | none found | INVENTORY |
 | `shipping.submission_result` | modules/shipping/application/submit-approved-item.ts | none found | INVENTORY |
+| `shipping.absence_checked` | modules/shipping/application/submit-approved-item.ts | none found; `data`: carrier, shippingAccountId, clientOrderCode, answer `ABSENT`, criteria `{e1 … e5}`, simulated, outcome (`ABSENT_VERIFIED` / `ABSENT_NOT_VERIFIED` / `ABSENCE_ALREADY_RECORDED`); the evidence of every ABSENT lookup (ADR-016 Y-1, Z-1, 11.B.8a) | INVENTORY |
 
 ## 6. Event/Message Catalog (outbox topics) (30)
 Sources: the AST scan of `outbox.enqueue` (24 distinct literal names) plus 6 names that reach it through the helpers of the orders and payments modules. Consumer = a handler of that name in `apps/api/src/worker.ts`. **No schema registry exists**; the payload is an object built at the call site.

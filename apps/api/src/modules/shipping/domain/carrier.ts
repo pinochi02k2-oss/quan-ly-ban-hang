@@ -40,6 +40,19 @@ export interface CarrierCapabilities {
   codReadback: boolean;
   /** A carrier-supported way to ask the delivery hub to follow up a stalled shipment (9.5). */
   followUp: boolean;
+  /**
+   * E-4 (ADR-016 Y-1, Z-1, O-09; 11.B.8a): the adapter declares, verified for this carrier, that an explicit "no such
+   * order" answer to a lookup by client code proves the request was not accepted, once `visibilityDelayMs` has passed
+   * since the send. Null = no verified declaration: an ABSENT answer is not evidence and goes to MANUAL_RECONCILIATION.
+   * Only the simulator declares one (founder decision 11.B.8 Q2); no real carrier has a verified declaration today.
+   */
+  absenceProof: { visibilityDelayMs: number } | null;
+  /**
+   * W-1 (11.B.8a): the failure codes the adapter proves happened before the request could reach the carrier, so an
+   * immediate resend is safe. Every other failure is possibly accepted: UNKNOWN, marked, looked up. Empty for every
+   * adapter today (founder decision 11.B.8 Q3); an entry needs its own decision and its own test.
+   */
+  preSendErrors: readonly string[];
 }
 
 export interface DraftIssue {

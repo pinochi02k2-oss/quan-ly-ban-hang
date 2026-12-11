@@ -3,7 +3,7 @@ import { z } from 'zod';
 import { TransactionRunner, type Tx } from '../../../shared/application/transaction';
 import { execute, queryMany, queryOne } from '../../../shared/infrastructure/db/sql';
 import { CarrierAdapter, type CarrierContext, type RawTrackingEvent, type SimFaultKind } from '../application/ports';
-import { baseDraftIssues, draftHash, type CarrierCode, type CarrierCreateResult, type CarrierLookupResult, type CarrierOrderDraft, type DraftIssue } from '../domain/carrier';
+import { baseDraftIssues, draftHash, type CarrierCapabilities, type CarrierCode, type CarrierCreateResult, type CarrierLookupResult, type CarrierOrderDraft, type DraftIssue } from '../domain/carrier';
 
 /** The simulator's own limit, not a carrier rule (no carrier rule is claimed before 8.7). */
 const SIM_COD_MAX = 100_000_000n;
@@ -17,7 +17,8 @@ const SIM_COD_MAX = 100_000_000n;
  */
 export class SimulatedCarrier extends CarrierAdapter {
   readonly simulated = true;
-  readonly capabilities = { idempotencyKey: false, lookupByClientCode: true, cancel: false, label: false, webhook: true, codReadback: true, followUp: true };
+  // absenceProof: the simulator's "no such order" is exact and immediate (11.B.8 Q2; never bound in production, SIM-01).
+  readonly capabilities: CarrierCapabilities = { idempotencyKey: false, lookupByClientCode: true, cancel: false, label: false, webhook: true, codReadback: true, followUp: true, absenceProof: { visibilityDelayMs: 0 }, preSendErrors: [] };
   /** Calls received (tests assert "zero carrier calls" with these, like a spy). */
   readonly calls = { create: 0, lookup: 0 };
   /** Follow-up requests received (9.5); nothing leaves the process. */
