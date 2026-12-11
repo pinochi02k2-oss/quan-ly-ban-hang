@@ -314,4 +314,94 @@ describe('step-up TOTP (11.B.3: STP-02, 03, 04, 06, 07, 09)', () => {
       }
     }
   }, 120_000);
+
+  it('STP-08 a step-up concurrent with a login, a refresh, an enrolment attempt of the same user, and a wrong code (commit-then-refuse) concurrent with a login: no deadlock, each outcome as expected', async () => {
+    const failureCount = async () => (await admin.query<{ n: number }>('SELECT count(*)::int AS n FROM step_up_failed_verifications WHERE actor_user_id = $1', [resolver.id])).rows[0]!.n;
+    /** Runs a pair 20 times; `check` is given the two outcomes of each run. A deadlock or any 5xx fails the run. */
+    const series = async (name: string, prepare: () => Promise<() => Promise<[unknown, unknown]>>, check: (a: unknown, b: unknown, n: number) => void | Promise<void>) => {
+      let waitedRuns = 0;
+      for (let n = 0; n < 20; n++) {
+        freshWindow();
+        nextStep();
+        const pair = await prepare();
+        const sampled = await sampleOverlap(admin, pair);
+        const [a, b] = sampled.value;
+        for (const x of [a, b]) {
+          if (x instanceof Error) expect(x.message, `${name}, run ${n + 1}: an unexpected error (a deadlock is 40P01)`).not.toMatch(/deadlock|40P01/i);
+          if (typeof x === 'number') expect(x, `${name}, run ${n + 1}: a server error`).toBeLessThan(500);
+        }
+        await check(a, b, n);
+        if (sampled.waited) waitedRuns++;
+      }
+      console.log(`STP-08 ${name}: 20 runs, no deadlock; a lock wait seen in ${waitedRuns} runs`);
+    };
+
+    // (1) A login with the code of this step, a step-up with the code of the next step: the step-up always succeeds, the login either order.
+    await series(
+      'login x step-up, two codes',
+      async () => {
+        const token = await loginStart();
+        const c = await newChallenge();
+        const next = totp(resolver.totpSecret!, h.clock.now() + 30_000);
+        const now = code();
+        return () => Promise.all([loginMfa(token, now), settled(act(c, next))]);
+      },
+      (login, stepUp) => {
+        expect(stepUp).toBe('ok');
+        expect([200, 401]).toContain(login);
+      },
+    );
+
+    // (2) A refresh of the user's session and a step-up.
+    await series(
+      'refresh x step-up',
+      async () => {
+        const token = await loginStart();
+        nextStep();
+        const session = (await h.http().post('/auth/login/mfa').send({ mfaToken: token, code: code() })).body as { refreshToken: string };
+        nextStep();
+        const c = await newChallenge();
+        const k = code();
+        return () => Promise.all([h.http().post('/auth/refresh').send({ refreshToken: session.refreshToken }).then((r) => r.status), settled(act(c, k))]);
+      },
+      (refresh, stepUp) => {
+        expect(refresh).toBe(200);
+        expect(stepUp).toBe('ok');
+      },
+    );
+
+    // (3) An enrolment attempt of the same user (already enrolled: refused, never a lock cycle) and a step-up.
+    await series(
+      'enrolment x step-up',
+      async () => {
+        const c = await newChallenge();
+        const k = code();
+        return () => Promise.all([h.http().post('/auth/mfa/enroll').set(bearer(resolverToken)).then((r) => r.status), settled(act(c, k))]);
+      },
+      (enrol, stepUp) => {
+        expect(enrol, 'an enrolled user is refused, never re-enrolled').toBe(409);
+        expect(stepUp).toBe('ok');
+      },
+    );
+
+    // (4) A wrong code (the refusal is committed with its failure record) and a login of the same user with a valid code.
+    const before = await failureCount();
+    let runs = 0;
+    await series(
+      'wrong code x login',
+      async () => {
+        const token = await loginStart();
+        const c = await newChallenge();
+        const k = code();
+        const wrong = String((Number(k) + 1) % 1_000_000).padStart(6, '0');
+        return () => Promise.all([loginMfa(token, k), settled(act(c, wrong))]);
+      },
+      (login, stepUp) => {
+        runs++;
+        expect(login).toBe(200);
+        expect(stepUp).toBe('refused');
+      },
+    );
+    expect(await failureCount() - before, 'each wrong code left its committed failure record').toBe(runs);
+  }, 300_000);
 });

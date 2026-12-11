@@ -7,9 +7,11 @@ import { GenerateExportFiles } from '../src/modules/exports/application/files';
 import { R13Switch } from '../src/modules/exports/application/r13-switch';
 import { CreateBatchForRun } from '../src/modules/exports/application/versions';
 import { ConsolidateLivestream } from '../src/modules/live/application/consolidation';
-import { MembersRepository } from '../src/modules/identity/application/ports';
+import { AuditLog } from '../src/modules/audit/application/audit-log.port';
+import { IdentityRepository, MembersRepository, StepUpRepository } from '../src/modules/identity/application/ports';
+import { SubmissionGate } from '../src/modules/exports/application/submission-gate';
 import { FileBStartRepository } from '../src/modules/shipping/application/file-b-start-ports';
-import { CarrierAdapters, type ShippingAccountRow } from '../src/modules/shipping/application/ports';
+import { CarrierAdapters, CarrierResultRepository, type ShippingAccountRow } from '../src/modules/shipping/application/ports';
 import { SubmitApprovedItem } from '../src/modules/shipping/application/submit-approved-item';
 import type { SimulatedCarrier } from '../src/modules/shipping/infrastructure/simulated-carrier';
 import { starterRoleRefusal } from '../src/modules/shipping/domain/file-b-start';
@@ -352,6 +354,98 @@ describe('StartFileBSubmission (11.B.6b)', () => {
       held.restore();
       await grantRole(starter.membershipId, owner2);
     }
+  });
+
+  const selfRevoke = (token: string) => h.http().post('/me/dedicated-roles/revoke').set(bearer(token)).send({ role: 'carrier_file_submitter', reason: 'không còn phụ trách' }).then((r) => r);
+
+  it('ROL-20 the starter gives up their own role during their own start: the revocation waits for the start, which commits; the next call by that member is refused, nothing written', async () => {
+    const s = await scenario();
+    const held = holdAfter(h.app.get(FileBStartRepository), 'lockRolesShared');
+    try {
+      const first = go(starter, starterToken, s.versionId);
+      const pid = await held.pid;
+      const second = selfRevoke(starterToken);
+      await waitBlockedBy(pid);
+      held.release();
+      const [st, rv] = await Promise.all([first, second]);
+      expect([st.status, rv.status]).toEqual([201, 200]);
+      expect(rv.body).toMatchObject({ changed: true, member: { id: starter.membershipId } });
+      // The next call by that member is refused already at the challenge (the permission is gone), and a second version is untouched.
+      const s2 = await scenario();
+      fresh();
+      const again = await h.http().post('/step-up/challenges').set(bearer(starterToken)).send({ action: 'file_b_start', targetType: 'export_version', targetId: s2.versionId });
+      expect([again.status, again.body.code]).toEqual([403, 'FORBIDDEN']);
+      const direct = await start(starterToken, s2.versionId, { challengeId: randomUUID(), code: '000000', shippingAccountId: account.id });
+      expect(direct.status, JSON.stringify(direct.body)).toBe(403);
+      await unchanged(s2.versionId);
+    } finally {
+      held.restore();
+      await grantRole(starter.membershipId, owner2);
+    }
+  });
+
+  it('ROL-28 a member with the restricted token gives up their own role while a start holds the role lock: the revocation waits until the start ends', async () => {
+    const s = await scenario();
+    // No privileged role yet, so the login needs no TOTP; the grant below makes this same token restricted (ROL-26).
+    const restricted = await makeMember('restricted', ['order_staff']);
+    const restrictedToken = (await login(h, restricted, world.a.slug)).accessToken;
+    await grantRole(restricted.membershipId);
+    expect((await h.http().get('/orders').set(bearer(restrictedToken))).body.code).toBe('MFA_ENROLLMENT_REQUIRED');
+    const held = holdAfter(h.app.get(FileBStartRepository), 'lockRolesShared');
+    try {
+      const first = go(starter, starterToken, s.versionId);
+      const pid = await held.pid;
+      const second = selfRevoke(restrictedToken);
+      await waitBlockedBy(pid);
+      held.release();
+      const [st, rv] = await Promise.all([first, second]);
+      expect([st.status, rv.status]).toEqual([201, 200]);
+      expect(rv.body).toMatchObject({ changed: true, member: { id: restricted.membershipId } });
+    } finally {
+      held.restore();
+    }
+    // The token is no longer restricted: the role is gone.
+    expect((await h.http().get('/orders').set(bearer(restrictedToken))).status).toBe(200);
+  });
+
+  it('STP-08 the acquisition order of a File B start: challenge row, users row (TOTP step), role lock (shared), batch and version, SoD, orders, carrier rows, audit last; no audit record before the step-up', async () => {
+    const s = await scenario();
+    const seen: string[] = [];
+    const restores: (() => void)[] = [];
+    const spy = <T extends object>(obj: T, key: keyof T, name: string) => {
+      const original = (obj[key] as (...a: unknown[]) => Promise<unknown>).bind(obj);
+      (obj as Record<string, unknown>)[key as string] = async (...args: unknown[]) => {
+        seen.push(name);
+        return original(...args);
+      };
+      restores.push(() => ((obj as Record<string, unknown>)[key as string] = original));
+    };
+    // The challenge is issued first (its own request: it locks the `users` row only); the order below is that of the start.
+    fresh();
+    const challengeId = await challenge(starterToken, s.versionId);
+    spy(h.app.get(StepUpRepository), 'getForUpdate', 'challenge');
+    spy(h.app.get(StepUpRepository), 'lockActor', 'users');
+    spy(h.app.get(IdentityRepository), 'consumeTotpStep', 'totp-step');
+    spy(h.app.get(FileBStartRepository), 'lockRolesShared', 'role-lock');
+    spy(h.app.get(SubmissionGate), 'lockFileBTarget', 'batch-version-orders');
+    spy(h.app.get(FileBStartRepository), 'starterRefusal', 'sod');
+    spy(h.app.get(FileBStartRepository), 'liveRowsOfOrders', 'live-rows');
+    spy(h.app.get(CarrierResultRepository), 'insertPlaceholder', 'carrier-rows');
+    spy(h.app.get(AuditLog), 'record', 'audit');
+    try {
+      const r = await start(starterToken, s.versionId, { challengeId, code: totp(starter.totpSecret!, h.clock.now()), shippingAccountId: account.id });
+      expect(r.status, JSON.stringify(r.body)).toBe(201);
+    } finally {
+      for (const r of restores) r();
+    }
+    const first = (name: string) => seen.indexOf(name);
+    const order = ['challenge', 'users', 'totp-step', 'role-lock', 'batch-version-orders', 'sod', 'live-rows', 'carrier-rows', 'audit'];
+    for (const name of order) expect(first(name), `${name} was reached`).toBeGreaterThanOrEqual(0);
+    // Each layer is reached for the first time after the one before it; the audit record comes after the step-up and the carrier rows.
+    expect(order.map(first)).toEqual([...order.map(first)].sort((a, b) => a - b));
+    // No audit record is written before the step-up consumed the TOTP step, and the first one follows the carrier rows.
+    expect(first('audit')).toBeGreaterThan(first('totp-step'));
+    expect(seen.lastIndexOf('carrier-rows')).toBeLessThan(seen.lastIndexOf('audit'));
   });
 
   it('ONE-34 a start during a revocation of its File B role waits for it and then sees it: FILE_B_NOT_ELIGIBLE, nothing written', async () => {
