@@ -765,6 +765,24 @@ The founder chose option A and answered its four open points as recommended. Thi
 - **A-6 (§3.4). Step-up:** the hold resolution is a third protected action, `shipment_hold_resolve`, with the same step-up rules as the other two.
 - **A-7.** Grant, revoke and self-revocation (O-20, O-27, O-29, O-31, O-33, O-35, O-38) apply to all three dedicated roles.
 
+#### Amendment of 2026-12-11: scope of the PC-5 gate (Founder Decision)
+The founder reviewed the TRN-06 gate on 2026-12-11 and chose option A ("theo đề xuất của em", then "Duyệt theo đề xuất" to the plan). Where this section and PC-5 (§3.7) differ, **this section prevails**.
+- **G-1. The rows of the two X-1 roles leave the PC-5 gate:** ROL-30 … ROL-34 and ROL-37 … ROL-39 (`order_confirmer`, `order_change_approver`; X-1, Y-4, Z-3, Z-4, T-1, U-2).
+  - **Why:** these roles decide who confirms an order manually and who approves a change request. They create no submission channel, no carrier call and no waybill.
+  - **What stays without them:** while they are not built, confirmation keeps today's `orders.manage`. Switching R-13 on does not depend on them.
+  - **ROL-36 (Z-2) stays in the gate.** It is the audit of role changes made by the system (provisioning, seed, migration), and it covers the three carrier roles as well, so it is not an X-1 row. The plan listed nine rows; the review of 2026-12-11 found this one generic, so only **eight** rows leave the gate. This is stricter than the plan, never looser.
+- **G-2. What still gates R-13, unchanged:**
+  - ONE-01 … ONE-30, including ONE-06;
+  - every STP row, including STP-01 with the hold resolution (`shipment_hold_resolve`, A-6). The durable hold (HD-3) is what stops a second waybill after a late success, so it stays a condition;
+  - ROL-01 … ROL-29, ROL-35 and ROL-36;
+  - O-20 and O-22.
+- **G-3. Where the X-1 rows go:** they become the acceptance condition of the X-1 roles themselves, when those are built. Their text and status are unchanged. Nothing enforces this in code: the acceptance of Phase 11 must list these rows when it is written.
+- **G-4. Enforcement:** TRN-06 (`apps/api/test/submission-channel.test.ts`) leaves out exactly these eight rows and fails if the list of left-out rows changes. A further narrowing is a reviewed change with its own decision.
+- **Not changed:**
+  - `R13_SWITCHED_ON` stays `false`; nothing is switched on by this amendment.
+  - PC-1 … PC-4 are unchanged.
+  - Option B (moving ONE-06 to the deployment gate) was offered and not chosen.
+
 #### Two roles (O-15, O-24)
 - **Catalog:** two new system role templates, with exactly the permission named in O-15.
 - **Existing tenants:** the migration creates the two roles in every tenant, with **no** `tenant_member_roles` rows. No existing member gains anything (ROL-01).
@@ -875,7 +893,7 @@ Per import: PC-1, PC-2, PC-3 (X-3). PC-4 applies to testing, PC-5 to switching R
 - **PC-2.** For a version where API dispatch has started, a portal upload of its File B is not allowed (procedure). Once the index is live, an import row for an order with a live API row is refused and listed for review (ONE-12). For a version whose File B was uploaded to the portal, API dispatch must not be started (procedure). LSC cannot detect this until R-13.
 - **PC-3.** A tenant returned by the query does not import File B results until the operator block is deployed and OPR-04 … OPR-18 and TRN-05 pass. After the block ships, a shop with an effective authorization stays blocked (O-40). The pause is a written procedure: no code or database rule stops anyone today. It covers every importer of that tenant, shop staff included.
 - **PC-4.** Tests use only simulated carriers. A real carrier account is never used in the transition tests (ADR-010; `forbid_simulated_in_production` and the existing simulator guards).
-- **PC-5.** R-13 is switched on only after O-20, O-22 and the anti-duplicate tests (ONE-01 … ONE-30, ROL, STP) pass. Existing versions keep a NULL channel and their rows; nothing is converted.
+- **PC-5.** R-13 is switched on only after O-20, O-22 and the anti-duplicate tests (ONE-01 … ONE-30, ROL, STP) pass. Existing versions keep a NULL channel and their rows; nothing is converted. *Scope amended 2026-12-11 (§3.6, "Amendment of 2026-12-11: scope of the PC-5 gate"): the X-1 rows ROL-30 … ROL-34 and ROL-37 … ROL-39 are not part of this gate.*
 
 Read-only query for PC-3, to run before every import until the block ships:
 ```sql

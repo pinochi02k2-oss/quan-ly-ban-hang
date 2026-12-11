@@ -82,12 +82,18 @@ describe('submission channel and the R-13 switch (11.B.4: TRN-02, TRN-06, ONE-16
   it('TRN-06 R-13 is switched off by a code constant; it may only be turned on once every gate test of docs/TEST_STRATEGY.md is ✅', () => {
     // The provider starts from the constant; the gate check below decides whether the constant may be true.
     expect(h.app.get(R13Switch).on).toBe(R13_SWITCHED_ON);
-    // The gate list of PC-5: ONE-01 … ONE-30, every ROL and STP row. The check runs whatever the constant says, and it
-    // fails a commit that turns the switch on while any gate row is not ✅.
+    // The gate list of PC-5 (ADR-016, amendment of 2026-12-11): ONE-01 … ONE-30, every STP row and every ROL row except
+    // the eight rows of the two X-1 roles, which are the acceptance of those roles and not a condition of switching R-13
+    // on. The check runs whatever the constant says, and it fails a commit that turns the switch on while any gate row
+    // is not ✅.
     const doc = readFileSync(path.join(__dirname, '../../../docs/TEST_STRATEGY.md'), 'utf8');
     const rows = [...doc.matchAll(/^\| (ONE-\d{2}|ROL-\d{2}|STP-\d{2}) \|.*\| ([^|]*) \|$/gm)].map((m) => ({ id: m[1]!, status: m[2]!.trim() }));
-    const gate = rows.filter((r) => r.id.startsWith('ROL-') || r.id.startsWith('STP-') || Number(r.id.slice(4)) <= 30);
-    expect(gate.length).toBeGreaterThan(60);
+    const X1_ROWS_OUT_OF_GATE = ['ROL-30', 'ROL-31', 'ROL-32', 'ROL-33', 'ROL-34', 'ROL-37', 'ROL-38', 'ROL-39'];
+    const scoped = rows.filter((r) => r.id.startsWith('ROL-') || r.id.startsWith('STP-') || Number(r.id.slice(4)) <= 30);
+    // Exactly these eight rows are left out; any other narrowing needs its own decision and edits this list.
+    expect(scoped.filter((r) => X1_ROWS_OUT_OF_GATE.includes(r.id)).map((r) => r.id)).toEqual(X1_ROWS_OUT_OF_GATE);
+    const gate = scoped.filter((r) => !X1_ROWS_OUT_OF_GATE.includes(r.id));
+    expect(gate.length).toBeGreaterThanOrEqual(71);
     const open = gate.filter((r) => !r.status.startsWith('✅')).map((r) => r.id);
     if (R13_SWITCHED_ON) expect(open, 'gate tests not yet ✅').toEqual([]);
     else expect(open.length).toBeGreaterThan(0); // today the gate is not met, which is why the switch is off
