@@ -283,6 +283,10 @@ export class SubmitApprovedItem {
     if (!row) return;
     const data = { status: r.status, waybill: r.waybill ?? null, codSent: row.codSent, codAccepted: r.codAccepted ?? null, errorCode: r.errorCode ?? null, exceptionCode: r.exceptionCode ?? null, attempts: row.attempts };
     await this.audit.record(t, { tenantId: actor.tenantId, actorUserId: actor.userId, action: 'shipping.submission_result', entityType: 'carrier_result', entityId: id, data });
+    // 11.B.9a (ADR-016 O-13, founder decision Q6): a row entering MANUAL_RECONCILIATION gets a reconciliation request
+    // opened by the system (no requester), in the same transaction; ResolveCarrierOutcome answers it.
+    if (r.status === 'MANUAL_RECONCILIATION' && (await this.results.openReconciliationRequest(t, { tenantId: actor.tenantId, resultId: id, requestedBy: null, reason: r.errorCode || 'MANUAL_RECONCILIATION' })))
+      await this.audit.record(t, { tenantId: actor.tenantId, actorUserId: null, action: 'carrier.reconciliation_requested', entityType: 'carrier_result', entityId: id, data: { by: 'SYSTEM', reason: r.errorCode ?? null } });
     const payload = { resultId: id, versionId: row.versionId, exportItemId: row.exportItemId, status: r.status };
     if (r.status === 'SUCCEEDED') await this.outbox.enqueue(t, actor.tenantId, 'carrier.item_succeeded', payload);
     if (r.status === 'FAILED_FINAL' || r.status === 'FAILED_RETRYABLE') await this.outbox.enqueue(t, actor.tenantId, 'carrier.item_failed', payload);

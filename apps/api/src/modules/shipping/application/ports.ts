@@ -190,6 +190,11 @@ export abstract class CarrierResultRepository {
   abstract markSent(tx: Tx, id: string, at: Date): Promise<void>;
   /** 11.B.8b: claims up to `limit` UNKNOWN rows due for a lookup at `now` (SKIP LOCKED + a lease until `leaseUntil`). */
   abstract claimDueLookups(tx: Tx, now: Date, leaseUntil: Date, limit: number): Promise<string[]>;
+  /**
+   * 11.B.9a (Q6): opens the reconciliation request of a row unless one is open already (at most one open per row);
+   * `requestedBy` null = opened by the system when the row entered MANUAL_RECONCILIATION. Returns whether one was opened.
+   */
+  abstract openReconciliationRequest(tx: Tx, r: { tenantId: string; resultId: string; requestedBy: string | null; reason: string }): Promise<boolean>;
   /** 11.B.8b: a claimed row that could not be looked up now: released, next lookup at `until`. */
   abstract deferLookup(tx: Tx, id: string, until: Date): Promise<void>;
   abstract listForVersion(tx: Tx, versionId: string): Promise<CarrierResultRow[]>;

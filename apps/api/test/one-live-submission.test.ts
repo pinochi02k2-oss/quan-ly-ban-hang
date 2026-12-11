@@ -152,12 +152,20 @@ describe('one live carrier submission per order (11.B.1: ONE-01..05, ONE-08..10,
       const set = (status: string, extra = '') => c.query(`UPDATE carrier_batch_results SET status = '${status}'${extra} WHERE id = $1`, [firstId]);
       const seen: Record<string, string[]> = {};
       seen.REQUESTING = [await second('API'), await second('MANUAL_IMPORT')];
-      for (const status of ['FAILED_RETRYABLE', 'UNKNOWN_NEEDS_RECONCILIATION', 'MANUAL_RECONCILIATION']) {
+      for (const status of ['FAILED_RETRYABLE', 'UNKNOWN_NEEDS_RECONCILIATION']) {
         await set(status);
         seen[status] = [await second('API'), await second('MANUAL_IMPORT')];
       }
+      // MANUAL_RECONCILIATION last: since 0050 (11.B.9a) a row leaves it only through a resolution, so the walk goes
+      // through it on a second row of the same transaction instead of leaving it.
       await set('SUCCEEDED', `, waybill = 'SIMONE02${randomUUID().slice(0, 8)}', cod_accepted = cod_sent`);
       seen.SUCCEEDED = [await second('API'), await second('MANUAL_IMPORT')];
+      await c.query('ROLLBACK');
+      await c.query('BEGIN');
+      await insert(s.paid.id, 'LSC-FIRST-MR', 'API');
+      const mrId = (await c.query<{ id: string }>('SELECT id FROM carrier_batch_results WHERE approval_item_id = $1', [s.paid.id])).rows[0]!.id;
+      await c.query("UPDATE carrier_batch_results SET status = 'MANUAL_RECONCILIATION' WHERE id = $1", [mrId]);
+      seen.MANUAL_RECONCILIATION = [await second('API'), await second('MANUAL_IMPORT')];
       for (const status of Object.keys(seen)) expect(seen[status], status).toEqual([INDEX, INDEX]);
       await c.query('ROLLBACK');
 
