@@ -7,6 +7,7 @@ import { CreateBatchForRun } from '../src/modules/exports/application/versions';
 import { ConsolidateLivestream } from '../src/modules/live/application/consolidation';
 import { CarrierAdapters, type ShippingAccountRow } from '../src/modules/shipping/application/ports';
 import { SubmitApprovedItem } from '../src/modules/shipping/application/submit-approved-item';
+import { clientOrderCode } from '../src/modules/shipping/domain/carrier';
 import type { SimulatedCarrier } from '../src/modules/shipping/infrastructure/simulated-carrier';
 import { adminPool, bearer, createHarness, login, type Harness } from './support/harness';
 import { createWorld, type World } from './support/world';
@@ -156,7 +157,7 @@ describe('carrier submission of approved items (8.2: APR-01/02/03/05, SHP-01..04
     expect((await admin.query('SELECT count(*)::int AS n FROM carrier_batch_results WHERE version_id = $1', [s.versionId])).rows[0].n).toBe(0);
   });
 
-  it('SHP-01 a lost answer is looked up, never resent: created-then-timeout → found; timeout-before-create → absent → retried once; lookup outage → still unknown', async () => {
+  it('SHP-01 (changed by 11.B.8a, R-12) a lost answer is looked up, never resent: created-then-timeout → found; timeout-before-create → marked, ABSENT verified (E-1 … E-5) → retried once; lookup outage → still unknown', async () => {
     const s = await approvedScenario();
     await faults(['TIMEOUT_AFTER_CREATE']);
     const first = await submit(s.paid.id);
@@ -171,16 +172,21 @@ describe('carrier submission of approved items (8.2: APR-01/02/03/05, SHP-01..04
     await faults(['TIMEOUT_BEFORE_CREATE', 'LOOKUP_UNAVAILABLE']);
     expect(await submit(s.deposit.id)).toMatchObject({ outcome: 'UNKNOWN_NEEDS_RECONCILIATION' });
     expect(await submit(s.deposit.id)).toMatchObject({ outcome: 'UNKNOWN_NEEDS_RECONCILIATION', errorCode: 'LOOKUP_UNAVAILABLE' }); // no blind resend
-    expect(await submit(s.deposit.id)).toMatchObject({ outcome: 'FAILED_RETRYABLE', errorCode: 'ABSENT_AFTER_UNKNOWN' });
+    expect(await submit(s.deposit.id)).toMatchObject({ outcome: 'FAILED_RETRYABLE', errorCode: 'ABSENT_VERIFIED' }); // the simulator's verified E-4 (Q2)
+    const r12 = (await admin.query('SELECT uncertain_at, absence_verified_at FROM carrier_batch_results WHERE approval_item_id = $1', [s.deposit.id])).rows[0];
+    expect(r12).toEqual({ uncertain_at: expect.any(Date), absence_verified_at: expect.any(Date) });
     const done = await submit(s.deposit.id);
     expect(done).toMatchObject({ outcome: 'SUCCEEDED', codAccepted: '300000' });
     expect((await admin.query('SELECT attempts FROM carrier_batch_results WHERE approval_item_id = $1', [s.deposit.id])).rows[0].attempts).toBe(2);
   });
 
-  it('SHP-02 a 5xx is retried, a rejection is final; SHP-03 a garbled answer is resolved by lookup; SHP-04 a COD mismatch is flagged and alerted', async () => {
+  it('SHP-02 (changed by 11.B.8a, W-1) a 5xx is possibly accepted: UNKNOWN, marked, looked up (ABSENT verified) and only then resent; a rejection is final; SHP-03 a garbled answer is resolved by lookup; SHP-04 a COD mismatch is flagged and alerted', async () => {
     const s = await approvedScenario();
     await faults(['HTTP_5XX']);
-    expect(await submit(s.paid.id)).toMatchObject({ outcome: 'FAILED_RETRYABLE', errorCode: 'HTTP_503' });
+    expect(await submit(s.paid.id)).toMatchObject({ outcome: 'UNKNOWN_NEEDS_RECONCILIATION', errorCode: 'HTTP_503' });
+    const c5 = calls();
+    expect(await submit(s.paid.id)).toMatchObject({ outcome: 'FAILED_RETRYABLE', errorCode: 'ABSENT_VERIFIED' }); // a lookup, no send
+    expect([calls().create - c5.create, calls().lookup - c5.lookup]).toEqual([0, 1]);
     expect(await submit(s.paid.id)).toMatchObject({ outcome: 'SUCCEEDED' });
     await faults(['REJECT']);
     expect(await submit(s.deposit.id)).toMatchObject({ outcome: 'FAILED_FINAL', errorCode: 'SIM_REJECTED' });
@@ -195,6 +201,87 @@ describe('carrier submission of approved items (8.2: APR-01/02/03/05, SHP-01..04
     const mismatch = await submit(t.deposit.id);
     expect(mismatch).toMatchObject({ outcome: 'SUCCEEDED', codAccepted: '301000', exceptionCode: 'CARRIER_COD_MISMATCH' });
     expect((await admin.query("SELECT 1 FROM outbox_events WHERE tenant_id = $1 AND topic = 'carrier.cod_mismatch' AND payload->>'resultId' = $2", [world.a.id, (mismatch as { resultId: string }).resultId])).rowCount).toBe(1);
+  });
+
+  it('11.B.8a Y-1 / Z-1 / E-4: an ABSENT from an adapter without a verified declaration is not evidence: MANUAL_RECONCILIATION, never a resend; the check is audited with its criteria', async () => {
+    const s = await approvedScenario();
+    await faults(['TIMEOUT_BEFORE_CREATE']);
+    expect(await submit(s.paid.id)).toMatchObject({ outcome: 'UNKNOWN_NEEDS_RECONCILIATION', errorCode: 'TIMEOUT' });
+    const adapter = sim();
+    const declared = adapter.capabilities;
+    Object.defineProperty(adapter, 'capabilities', { value: { ...declared, absenceProof: null }, configurable: true });
+    try {
+      const before = calls();
+      expect(await submit(s.paid.id)).toMatchObject({ outcome: 'MANUAL_RECONCILIATION', errorCode: 'ABSENT_NOT_VERIFIED' });
+      expect(calls().create).toBe(before.create);
+      expect(await submit(s.paid.id)).toMatchObject({ outcome: 'MANUAL_RECONCILIATION', alreadyDone: true }); // nothing more, ever
+    } finally {
+      Object.defineProperty(adapter, 'capabilities', { value: declared, configurable: true });
+    }
+    const id = (await admin.query<{ id: string }>('SELECT id FROM carrier_batch_results WHERE approval_item_id = $1', [s.paid.id])).rows[0]!.id;
+    const check = (await admin.query("SELECT data FROM audit_logs WHERE tenant_id = $1 AND action = 'shipping.absence_checked' AND entity_id = $2", [world.a.id, id])).rows;
+    expect(check).toEqual([{ data: expect.objectContaining({ outcome: 'ABSENT_NOT_VERIFIED', criteria: { e1: true, e2: true, e3: true, e4: false, e5: true } }) }]);
+    expect((await admin.query('SELECT uncertain_at, absence_verified_at FROM carrier_batch_results WHERE id = $1', [id])).rows[0]).toEqual({ uncertain_at: expect.any(Date), absence_verified_at: null });
+  });
+
+  it('11.B.8a E-3 / E-4 / Y-2: an ABSENT after the carrier said it holds our code is no evidence; a declaration with a visibility delay is not accepted yet; a lookup that throws keeps UNKNOWN', async () => {
+    const s = await approvedScenario();
+    // The carrier already holds the code (as after a lost answer), so the send is refused as a duplicate.
+    const code = clientOrderCode(world.a.id, s.paid.exportItemId);
+    await admin.query("INSERT INTO carrier_sim_orders (tenant_id, shipping_account_id, client_order_code, waybill, cod_amount, draft_hash) VALUES ($1, $2, $3, $4, 0, repeat('0', 64))", [world.a.id, account.id, code, `SIMX${randomUUID().slice(0, 8)}`]);
+    expect(await submit(s.paid.id)).toMatchObject({ outcome: 'UNKNOWN_NEEDS_RECONCILIATION', errorCode: 'DUPLICATE_CLIENT_ORDER_CODE' });
+    await admin.query('DELETE FROM carrier_sim_orders WHERE client_order_code = $1', [code]); // the lookup now answers ABSENT
+    expect(await submit(s.paid.id)).toMatchObject({ outcome: 'MANUAL_RECONCILIATION', errorCode: 'ABSENT_NOT_VERIFIED' });
+    const id = (await admin.query<{ id: string }>('SELECT id FROM carrier_batch_results WHERE approval_item_id = $1', [s.paid.id])).rows[0]!.id;
+    expect((await admin.query("SELECT data FROM audit_logs WHERE tenant_id = $1 AND action = 'shipping.absence_checked' AND entity_id = $2", [world.a.id, id])).rows[0].data.criteria).toMatchObject({ e3: false, e4: true });
+    await expect(admin.query('UPDATE carrier_batch_results SET duplicate_code_seen_at = NULL WHERE id = $1', [id])).rejects.toMatchObject({ code: '23000' });
+
+    // A verified declaration with a visibility delay: the time of the last send is not recorded yet (8b), so no ABSENT.
+    await faults(['TIMEOUT_BEFORE_CREATE']);
+    expect(await submit(s.deposit.id)).toMatchObject({ outcome: 'UNKNOWN_NEEDS_RECONCILIATION' });
+    const adapter = sim();
+    const declared = adapter.capabilities;
+    const lookup = adapter.findByClientCode.bind(adapter);
+    try {
+      // Y-2: a lookup that throws is a lookup error: still UNKNOWN, nothing sent.
+      Object.defineProperty(adapter, 'findByClientCode', { value: () => Promise.reject(new Error('socket hang up')), configurable: true });
+      expect(await submit(s.deposit.id)).toMatchObject({ outcome: 'UNKNOWN_NEEDS_RECONCILIATION', errorCode: 'LOOKUP_UNAVAILABLE' });
+      Object.defineProperty(adapter, 'findByClientCode', { value: lookup, configurable: true });
+      Object.defineProperty(adapter, 'capabilities', { value: { ...declared, absenceProof: { visibilityDelayMs: 60_000 } }, configurable: true });
+      expect(await submit(s.deposit.id)).toMatchObject({ outcome: 'MANUAL_RECONCILIATION', errorCode: 'ABSENT_NOT_VERIFIED' });
+    } finally {
+      Object.defineProperty(adapter, 'findByClientCode', { value: lookup, configurable: true });
+      Object.defineProperty(adapter, 'capabilities', { value: declared, configurable: true });
+    }
+  });
+
+  it('11.B.8a Q4: a second uncertain send after a verified ABSENT cannot record new evidence: its ABSENT goes to MANUAL_RECONCILIATION, never FAILED_FINAL or a third send', async () => {
+    const s = await approvedScenario();
+    await faults(['TIMEOUT_BEFORE_CREATE', 'TIMEOUT_BEFORE_CREATE']);
+    expect(await submit(s.paid.id)).toMatchObject({ outcome: 'UNKNOWN_NEEDS_RECONCILIATION' });
+    expect(await submit(s.paid.id)).toMatchObject({ outcome: 'FAILED_RETRYABLE', errorCode: 'ABSENT_VERIFIED' });
+    expect(await submit(s.paid.id)).toMatchObject({ outcome: 'UNKNOWN_NEEDS_RECONCILIATION', errorCode: 'TIMEOUT' }); // the resend, lost again
+    const before = calls();
+    expect(await submit(s.paid.id)).toMatchObject({ outcome: 'MANUAL_RECONCILIATION', errorCode: 'ABSENCE_ALREADY_RECORDED' });
+    expect(calls().create).toBe(before.create);
+  });
+
+  it('11.B.8a R-12: a lease that expired while REQUESTING is an uncertain outcome: the row is marked and only looked up', async () => {
+    const s = await approvedScenario();
+    expect(await submit(s.paid.id)).toMatchObject({ outcome: 'SUCCEEDED' });
+    // A crash after the REQUESTING commit: the row of the deposit item, written directly, with an expired lease.
+    const id = (
+      await admin.query<{ id: string }>(
+        `INSERT INTO carrier_batch_results (tenant_id, approval_item_id, decision_id, version_id, export_item_id, order_id, shipping_account_id, carrier_code, client_order_code, status, cod_sent, lease_until, is_simulated)
+         SELECT ai.tenant_id, ai.id, ai.decision_id, ai.version_id, ai.export_item_id, ai.order_id, $2, a.carrier_code, $3, 'REQUESTING', e.final_cod, now() - interval '1 minute', true
+           FROM approval_items ai JOIN order_export_items e ON e.id = ai.export_item_id JOIN shipping_accounts a ON a.id = $2 WHERE ai.id = $1 RETURNING id`,
+        [s.deposit.id, account.id, `LSC-${world.a.id.replace(/-/g, '').slice(0, 8)}-${randomUUID().replace(/-/g, '').slice(0, 12)}`.toUpperCase()],
+      )
+    ).rows[0]!.id;
+    const before = calls();
+    expect(await submit(s.deposit.id)).toMatchObject({ outcome: 'FAILED_RETRYABLE', errorCode: 'ABSENT_VERIFIED' });
+    expect([calls().create - before.create, calls().lookup - before.lookup]).toEqual([0, 1]);
+    expect((await admin.query('SELECT uncertain_at, absence_verified_at FROM carrier_batch_results WHERE id = $1', [id])).rows[0]).toEqual({ uncertain_at: expect.any(Date), absence_verified_at: expect.any(Date) });
   });
 
   it('every submission step is audited and the chain verifies', async () => {

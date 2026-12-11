@@ -92,6 +92,20 @@ type CarrierCreateResult =
        - no lookup capability → MANUAL_RECONCILIATION.
 - **Guards:** a simulated version can only go to a simulated account. Every request, refusal and result is audited.
 - **Not yet:** retries are explicit re-runs. Batch dispatch, backoff and "retry failed only" come in 8.3.
+- **Changed in Phase 11 step 11.B.8a (ADR-016 R-12, W-1, Y-1, Z-1, Z-6; founder decisions 11.B.8 Q1–Q6):** the outcome rules above are replaced as follows, for every API submission, whether or not R-13 is on.
+  - **Marker:** the first uncertain outcome of any attempt sets `uncertain_at`, which is never cleared. Uncertain outcomes are a timeout, a network error, a malformed answer, a duplicate-code rejection, a possibly accepted failure, or a lease that expired while REQUESTING.
+  - **W-1:** a retryable FAILED (a 5xx) is possibly accepted. It goes to UNKNOWN_NEEDS_RECONCILIATION and is looked up, never resent at once. The exception is a code in the adapter's `preSendErrors`; that list is empty for every adapter. A non-retryable FAILED and an explicit rejection stay FAILED_FINAL.
+  - **ABSENT:** it is evidence only when E-1 … E-5 all hold:
+    - E-1, E-2: same account, carrier and client code;
+    - E-3: an explicit answer, and the carrier never answered DUPLICATE_CLIENT_ORDER_CODE for this row (`duplicate_code_seen_at`, 0048);
+    - E-4: the adapter's verified `absenceProof` with no visibility delay (a delay cannot be measured until 8b records the time of the last send);
+    - E-5: a client code unique per shop and built from the export item.
+    Then the row becomes FAILED_RETRYABLE with `absence_verified_at`, and the check is audited as `shipping.absence_checked` with its criteria. Otherwise it becomes MANUAL_RECONCILIATION (`ABSENT_NOT_VERIFIED`).
+    - Only the simulator declares `absenceProof`; no real carrier has a verified declaration.
+    - A row whose absence was verified once, then sent again and again uncertain, cannot record new evidence: its next ABSENT goes to MANUAL_RECONCILIATION (`ABSENCE_ALREADY_RECORDED`).
+  - **Z-6:** a row with an uncertain send and no verified absence is only looked up, never resent.
+  - **Unchanged:** a lookup error keeps UNKNOWN (also a lookup that throws, which earlier became MANUAL_RECONCILIATION); no lookup capability gives MANUAL_RECONCILIATION.
+  - **Not yet (11.B.8b):** the lookup schedule, the 24-hour threshold, the immediate resends of RT-1 and the OD-5 version mapping.
 
 ### Built in 8.3
 - **Dispatch:** `POST /export-versions/{id}/dispatch` (`shipments.dispatch`, Idempotency-Key, 202) works on the current version with an effective approving decision.

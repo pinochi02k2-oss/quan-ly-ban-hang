@@ -45,13 +45,16 @@ const row: z.ZodType<CarrierResultRow> = z.object({
   exceptionCode: z.string().nullable(),
   attempts: z.number().int(),
   leaseActive: z.boolean(),
+  uncertainAt: z.date().nullable(),
+  absenceVerifiedAt: z.date().nullable(),
+  duplicateCodeSeenAt: z.date().nullable(),
   createdAt: z.date(),
   updatedAt: z.date(),
 });
 const SELECT = `SELECT id, approval_item_id AS "approvalItemId", decision_id AS "decisionId", version_id AS "versionId", export_item_id AS "exportItemId", order_id AS "orderId",
   shipping_account_id AS "shippingAccountId", carrier_code AS "carrierCode", source, is_simulated AS "isSimulated", client_order_code AS "clientOrderCode", status, cod_sent::text AS "codSent",
   cod_accepted::text AS "codAccepted", waybill, last_error_code AS "lastErrorCode", exception_code AS "exceptionCode", attempts,
-  coalesce(lease_until > clock_timestamp(), false) AS "leaseActive", created_at AS "createdAt", updated_at AS "updatedAt" FROM carrier_batch_results`;
+  coalesce(lease_until > clock_timestamp(), false) AS "leaseActive", uncertain_at AS "uncertainAt", absence_verified_at AS "absenceVerifiedAt", duplicate_code_seen_at AS "duplicateCodeSeenAt", created_at AS "createdAt", updated_at AS "updatedAt" FROM carrier_batch_results`;
 
 @Injectable()
 export class PgCarrierResultRepository extends CarrierResultRepository {
@@ -142,14 +145,21 @@ export class PgCarrierResultRepository extends CarrierResultRepository {
     await execute(tx, `UPDATE carrier_batch_results SET lease_until = clock_timestamp() + ${LEASE}, updated_at = now() WHERE id = $1`, [id]);
   }
 
-  async record(tx: Tx, id: string, r: { status: ResultStatus; waybill?: string; codAccepted?: string; errorCode?: string | null; exceptionCode?: string | null }): Promise<void> {
+  async record(tx: Tx, id: string, r: { status: ResultStatus; waybill?: string; codAccepted?: string; errorCode?: string | null; exceptionCode?: string | null; uncertain?: boolean; absenceVerified?: boolean; duplicateSeen?: boolean }): Promise<void> {
     await execute(
       tx,
       `UPDATE carrier_batch_results SET status = $2, waybill = coalesce($3, waybill), cod_accepted = coalesce($4::numeric, cod_accepted),
-              last_error_code = $5, exception_code = coalesce($6, exception_code), lease_until = NULL, updated_at = now()
+              last_error_code = $5, exception_code = coalesce($6, exception_code), lease_until = NULL, updated_at = now(),
+              uncertain_at = CASE WHEN $7 THEN coalesce(uncertain_at, clock_timestamp()) ELSE uncertain_at END,
+              absence_verified_at = CASE WHEN $8 THEN coalesce(absence_verified_at, clock_timestamp()) ELSE absence_verified_at END,
+              duplicate_code_seen_at = CASE WHEN $9 THEN coalesce(duplicate_code_seen_at, clock_timestamp()) ELSE duplicate_code_seen_at END
         WHERE id = $1`,
-      [id, r.status, r.waybill ?? null, r.codAccepted ?? null, r.errorCode ?? null, r.exceptionCode ?? null],
+      [id, r.status, r.waybill ?? null, r.codAccepted ?? null, r.errorCode ?? null, r.exceptionCode ?? null, r.uncertain === true, r.absenceVerified === true, r.duplicateSeen === true],
     );
+  }
+
+  async markUncertain(tx: Tx, id: string): Promise<void> {
+    await execute(tx, 'UPDATE carrier_batch_results SET uncertain_at = clock_timestamp() WHERE id = $1 AND uncertain_at IS NULL', [id]);
   }
 
   listForVersion(tx: Tx, versionId: string): Promise<CarrierResultRow[]> {

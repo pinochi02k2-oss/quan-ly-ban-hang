@@ -95,6 +95,12 @@ export interface CarrierResultRow {
   exceptionCode: string | null;
   attempts: number;
   leaseActive: boolean;
+  /** R-12: the first uncertain outcome of any attempt; never cleared (0046). */
+  uncertainAt: Date | null;
+  /** R-12: a verified ABSENT (E-1 … E-5); set once, never moved (0046, founder decision 11.B.8 Q4). */
+  absenceVerifiedAt: Date | null;
+  /** The carrier said it holds our code (DUPLICATE_CLIENT_ORDER_CODE); a later ABSENT contradicts it (0048). */
+  duplicateCodeSeenAt: Date | null;
   createdAt: Date;
   updatedAt: Date;
 }
@@ -151,7 +157,10 @@ export abstract class CarrierResultRepository {
   abstract restart(tx: Tx, id: string): Promise<void>;
   /** Takes the lease for a reconciliation lookup (REQUESTING after a crash, or UNKNOWN). */
   abstract lease(tx: Tx, id: string): Promise<void>;
-  abstract record(tx: Tx, id: string, r: { status: ResultStatus; waybill?: string; codAccepted?: string; errorCode?: string | null; exceptionCode?: string | null }): Promise<void>;
+  /** `uncertain`: set `uncertain_at` if it is not set yet (R-12); `absenceVerified`: set `absence_verified_at` likewise. */
+  abstract record(tx: Tx, id: string, r: { status: ResultStatus; waybill?: string; codAccepted?: string; errorCode?: string | null; exceptionCode?: string | null; uncertain?: boolean; absenceVerified?: boolean; duplicateSeen?: boolean }): Promise<void>;
+  /** R-12: a REQUESTING row whose lease expired is an uncertain outcome; marks it before its lookup. */
+  abstract markUncertain(tx: Tx, id: string): Promise<void>;
   abstract listForVersion(tx: Tx, versionId: string): Promise<CarrierResultRow[]>;
 }
 
