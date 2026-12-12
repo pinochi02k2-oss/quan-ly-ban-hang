@@ -240,6 +240,11 @@ export class SubmissionGate {
     return this.exports.lockOrderShared(tx, orderId);
   }
 
+  /** 12b: see `ExportRepository.lockOrderExclusive`. */
+  lockOrderExclusive(tx: Tx, orderId: string): Promise<void> {
+    return this.exports.lockOrderExclusive(tx, orderId);
+  }
+
   /** Layer 2: does the order, computed now from live data, still equal what was approved? */
   async stillFresh(tx: Tx, actor: { tenantId: string; userId: string | null }, f: SubmissionFacts): Promise<boolean> {
     const live = await this.builder.buildOrder(tx, actor, f.orderId, f.versionId);

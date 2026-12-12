@@ -7,6 +7,7 @@ import { MarkStaleVersions } from '../../exports/application/versions';
 import { Outbox } from '../../outbox/application/outbox.port';
 import { clientOrderCode, type CarrierCreateResult, type CarrierLookupResult, type CarrierOrderDraft } from '../domain/carrier';
 import { LOOKUP_DEFER_MS, nextLookupAt, thresholdReached } from '../domain/lookup-schedule';
+import { OrderHoldRepository } from './order-hold-ports';
 import { CarrierAdapters, CarrierResultRepository, OrderAlreadySubmittedError, ShippingAccountRepository, type CarrierAdapter, type CarrierResultRow, type RecordOutcome, type ResultStatus, type ShippingAccountRow } from './ports';
 
 export interface Actor {
@@ -49,6 +50,7 @@ export class SubmitApprovedItem {
     private readonly audit: AuditLog,
     private readonly outbox: Outbox,
     private readonly clock: Clock,
+    private readonly holds: OrderHoldRepository,
   ) {}
 
   async execute(actor: Actor, p: { approvalItemId: string; shippingAccountId: string }): Promise<SubmitOutcome> {
@@ -75,6 +77,9 @@ export class SubmitApprovedItem {
       // R-10 S1 (Round 27: orders before carrier rows): held until the commit, so a payment, an edit or a statement
       // import on this order waits until the REQUESTING row is written.
       await this.gate.lockOrderShared(t, known.orderId);
+      // 12b (HD-3): the hold row is read right after the order lock (order, hold, then carrier rows: design §7); it is acted on
+      // only where something could be created or resent, below. A lookup is never blocked.
+      const hold = await this.holds.get(t, known.orderId);
       const account = await this.accounts.get(t, p.shippingAccountId);
       if (!account || account.status !== 'active') return { kind: 'done', out: await this.refuse(t, actor, p.approvalItemId, 'SHIPPING_ACCOUNT_UNAVAILABLE') };
       const adapter = this.adapters.for(account);
@@ -109,6 +114,9 @@ export class SubmitApprovedItem {
         const detail = { orderId: f.orderId, liveResultId: live.id, liveStatus: live.status, liveSource: live.source, detectedBy: 'PRECHECK' };
         return { kind: 'done', out: await this.refuse(t, actor, p.approvalItemId, 'ORDER_ALREADY_SUBMITTED', detail) };
       }
+      // 12b (HD-3): while the order's hold is OPEN nothing that could create a waybill runs, for any version and any
+      // carrier. Read at the top, after the order lock; the lookup branch above is not blocked.
+      if (hold?.state === 'OPEN') return { kind: 'done', out: await this.refuse(t, actor, p.approvalItemId, 'ORDER_HOLD_OPEN', { orderId: f.orderId, holdId: hold.id, caseNo: String(hold.caseNo) }) };
       const draft = toDraft(actor.tenantId, f, account);
       // Layer 2: nothing is created at the carrier for an order that changed after approval.
       if (!(await this.gate.stillFresh(t, actor, f))) {
