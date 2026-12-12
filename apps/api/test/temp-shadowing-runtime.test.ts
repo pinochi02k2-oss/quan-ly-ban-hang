@@ -692,7 +692,7 @@ describe('temporary-table shadowing of database functions (migration 0040)', () 
   }
 
   async function buildFixtures(): Promise<Fixtures> {
-    const world = await createWorld(admin, 'shd');
+    const world = await createWorld(admin, 'shd', { schemaBefore0054: true });
     for (const tenantId of [world.a.id, world.b.id]) {
       for (let i = 0; i < 2; i++) {
         await admin.query("INSERT INTO audit_logs (tenant_id, action, entity_type, data) VALUES ($1, 'shadow.setup', 'probe', jsonb_build_object('note', repeat('x', 200), 'vi', 'đơn hàng'))", [tenantId]);
