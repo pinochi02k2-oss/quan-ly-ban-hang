@@ -2,9 +2,13 @@ import { randomBytes, randomUUID } from 'node:crypto';
 import type pg from 'pg';
 import { z } from 'zod';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
-import { MembersRepository } from '../src/modules/identity/application/ports';
+import { AuditLog } from '../src/modules/audit/application/audit-log.port';
+import { ExportRepository } from '../src/modules/exports/application/ports';
+import { SubmissionGate } from '../src/modules/exports/application/submission-gate';
+import { IdentityRepository, MembersRepository, StepUpRepository } from '../src/modules/identity/application/ports';
 import { FileBStartRepository } from '../src/modules/shipping/application/file-b-start-ports';
-import { CarrierAdapters, type ShippingAccountRow } from '../src/modules/shipping/application/ports';
+import { CarrierAdapters, CarrierResultRepository, type ShippingAccountRow } from '../src/modules/shipping/application/ports';
+import { ResolutionRepository } from '../src/modules/shipping/application/resolution-ports';
 import { SubmitApprovedItem } from '../src/modules/shipping/application/submit-approved-item';
 import { resolverRoleRefusal } from '../src/modules/shipping/domain/resolution';
 import type { SimulatedCarrier } from '../src/modules/shipping/infrastructure/simulated-carrier';
@@ -14,6 +18,7 @@ import { queryOne } from '../src/shared/infrastructure/db/sql';
 import { totp } from '../src/shared/infrastructure/security/totp';
 import { approvedScenario } from './support/flows';
 import { adminPool, bearer, createHarness, login, type Harness } from './support/harness';
+import { recordCalls } from './support/call-order';
 import { createWorld, type TestUser, type World } from './support/world';
 
 const PDF = Buffer.from('%PDF-1.4\n% evidence\n').toString('base64');
@@ -279,6 +284,48 @@ describe('ResolveCarrierOutcome and reconciliation requests (11.B.9b)', () => {
       c.release();
     }
     expect((await rowOf(id)).status).toBe('MANUAL_RECONCILIATION');
+  });
+
+  it('STP-08 the acquisition order of ResolveCarrierOutcome (Round 27, BP): challenge row, users row, TOTP step, role lock (shared), version, result row, request, SoD, audit last; no exclusive role lock, no tenant_members row lock, no order lock, no policy head', async () => {
+    const s = await scenario();
+    const { id, requestId } = await manualRow(s.deposit.id);
+    const challengeId = await challenge(resolverToken, id);
+    const { seen, spy, restore } = recordCalls();
+    spy(h.app.get(StepUpRepository), 'getForUpdate', 'challenge');
+    spy(h.app.get(StepUpRepository), 'lockActor', 'users');
+    spy(h.app.get(IdentityRepository), 'consumeTotpStep', 'totp-step');
+    spy(h.app.get(FileBStartRepository), 'lockRolesShared', 'role-lock-shared');
+    spy(h.app.get(MembersRepository), 'lockRoleChanges', 'role-lock-exclusive');
+    spy(h.app.get(MembersRepository), 'lockMembership', 'tenant-members-row');
+    spy(h.app.get(SubmissionGate), 'lockOrderExclusive', 'order-exclusive');
+    spy(h.app.get(ExportRepository), 'lockOrderShared', 'order-shared');
+    spy(h.app.get(ExportRepository), 'lockFreshnessInputs', 'policy-head-and-orders');
+    spy(h.app.get(SubmissionGate), 'versionState', 'version', (a) => a[2] === true);
+    spy(h.app.get(CarrierResultRepository), 'get', 'result-row', (a) => a[2] === true);
+    spy(h.app.get(ResolutionRepository), 'getRequest', 'request', (a) => a[2] === true);
+    spy(h.app.get(ResolutionRepository), 'sodRefusal', 'sod');
+    spy(h.app.get(AuditLog), 'record', 'audit');
+    try {
+      const r = await resolve(resolverToken, id, { requestId, challengeId, code: totp(resolver.totpSecret!, h.clock.now()), outcome: 'FOUND', waybill: 'GHNSTP080001', codAccepted: '300000', reason: 'thấy trên cổng hãng', evidence: { contentType: 'application/pdf', base64: PDF } });
+      expect(r.status, JSON.stringify(r.body)).toBe(201);
+    } finally {
+      restore();
+    }
+    const order = ['challenge', 'users', 'totp-step', 'role-lock-shared', 'version', 'result-row', 'request', 'sod', 'audit'];
+    const first = (name: string) => seen.indexOf(name);
+    for (const name of order) expect(first(name), `${name} was reached (saw ${seen.join(', ')})`).toBeGreaterThanOrEqual(0);
+    expect(order.map(first)).toEqual([...order.map(first)].sort((a, b) => a - b));
+    // The shared role lock is taken once and never followed by an exclusive one (no upgrade); the ranks this action does not use are not taken.
+    expect(seen.filter((n) => n === 'role-lock-shared')).toHaveLength(1);
+    expect(seen).not.toContain('role-lock-exclusive');
+    expect(seen).not.toContain('tenant-members-row');
+    expect(seen).not.toContain('order-exclusive'); // BP rank 7 is skipped by this action, not violated
+    expect(seen).not.toContain('order-shared');
+    expect(seen).not.toContain('policy-head-and-orders');
+    // The first audit record follows the step-up and every row lock.
+    expect(first('audit')).toBeGreaterThan(first('totp-step'));
+    expect(first('audit')).toBeGreaterThan(seen.lastIndexOf('request'));
+    expect(first('audit')).toBeGreaterThan(seen.lastIndexOf('result-row'));
   });
 
   it('ONE-29 a revocation of the resolver role during a resolution waits for it (the role lock): the resolution commits, then the role is revoked', async () => {
