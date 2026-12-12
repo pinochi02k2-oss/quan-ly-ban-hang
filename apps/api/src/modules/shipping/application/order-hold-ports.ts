@@ -1,4 +1,5 @@
 import type { Tx } from '../../../shared/application/transaction';
+import type { HoldSodRule } from '../domain/hold-resolution';
 
 export interface OrderHoldRow {
   id: string;
@@ -33,7 +34,33 @@ export abstract class OrderHoldRepository {
   abstract reopen(tx: Tx, hold: OrderHoldRow): Promise<OrderHoldRow>;
   abstract addEvent(
     tx: Tx,
-    e: { tenantId: string; holdId: string; caseNo: number; kind: 'OPENED' | 'REOPENED' | 'EVIDENCE_ADDED'; actorUserId: string | null; reason: string | null; detail: Record<string, unknown>; evidenceStorageKey: string | null },
+    e: { tenantId: string; holdId: string; caseNo: number; kind: 'OPENED' | 'REOPENED' | 'EVIDENCE_ADDED' | 'RESOLVED'; actorUserId: string | null; reason: string | null; detail: Record<string, unknown>; evidenceStorageKey: string | null },
   ): Promise<string>;
   abstract liveRows(tx: Tx, orderId: string): Promise<HoldLiveRow[]>;
+  /** The order exists in this tenant (RLS): 404 for anything else, before any permission or role is looked at. */
+  abstract orderExists(tx: Tx, orderId: string): Promise<boolean>;
+  /** OPEN -> RESOLVED by `resolvedBy`; the database requires the RESOLVED event of this case by the same person to exist first (HD-5). */
+  abstract resolve(tx: Tx, hold: OrderHoldRow, resolvedBy: string): Promise<OrderHoldRow>;
+  /**
+   * H-3, A-5: why this person may not resolve the case, or null. The persons excluded are the creators of the order's carrier rows
+   * (File B starters included), the requesters of their reconciliation requests, the requesters of the dispatches that
+   * sent them, and everyone with an event on the case being resolved (the reporter).
+   */
+  abstract sodRefusal(tx: Tx, hold: OrderHoldRow, userId: string): Promise<HoldSodRule | null>;
+  /** Is there another active, enrolled member with the resolver role and a base role, not excluded, not on an operator assignment (O-25)? */
+  abstract anotherEligibleResolver(tx: Tx, hold: OrderHoldRow, exceptUserId: string): Promise<boolean>;
+  /** The events of the hold, oldest first, with the evidence reference of each. */
+  abstract events(tx: Tx, holdId: string): Promise<HoldEventRow[]>;
+  abstract rowOf(tx: Tx, orderId: string): Promise<(OrderHoldRow & { openedAt: Date; resolvedAt: Date | null; resolvedBy: string | null }) | undefined>;
+}
+
+export interface HoldEventRow {
+  id: string;
+  caseNo: number;
+  kind: 'OPENED' | 'REOPENED' | 'EVIDENCE_ADDED' | 'RESOLVED';
+  actorUserId: string | null;
+  reason: string | null;
+  detail: Record<string, unknown>;
+  evidenceStorageKey: string | null;
+  createdAt: Date;
 }
