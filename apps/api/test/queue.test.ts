@@ -168,10 +168,23 @@ describe.skipIf(!REDIS)('queues: outbox → BullMQ', () => {
     let runs = 0;
     worker({ 'test.que_rebuild': () => Promise.resolve(void runs++) });
     const relay = new OutboxRelay(db, d, { batchSize: 50 });
-    await waitFor(async () => {
-      await relay.runOnce();
-      return (await status(id)) === 'done';
-    });
+    // Diagnostic only (the cause of the CI flake is unproven): the backlog of due rows older than ours before the loop starts.
+    const backlog = (
+      await admin.query<{ n: number }>(
+        "SELECT count(*)::int AS n FROM outbox_events c WHERE ((c.status = 'pending' AND c.available_at <= now()) OR (c.status = 'processing' AND c.locked_until < now())) AND c.available_at < (SELECT available_at FROM outbox_events WHERE id = $1)",
+        [id],
+      )
+    ).rows[0]!.n;
+    try {
+      await waitFor(async () => {
+        await relay.runOnce();
+        return (await status(id)) === 'done';
+      });
+    } catch (e) {
+      const row = (await admin.query<{ status: string; locked_until: Date | null; attempts: number }>('SELECT status, locked_until, attempts FROM outbox_events WHERE id = $1', [id])).rows[0];
+      const counts = await d.queue('events').getJobCounts('waiting', 'active', 'delayed', 'failed', 'completed');
+      throw new Error(`QUE-05 timed out: row ${JSON.stringify(row)}, runs ${runs}, due older rows before the loop ${backlog}, queue ${JSON.stringify(counts)}`, { cause: e });
+    }
     expect(runs).toBe(1);
   });
 });
