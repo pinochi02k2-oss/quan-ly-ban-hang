@@ -2,7 +2,7 @@ import { Injectable } from '@nestjs/common';
 import { z } from 'zod';
 import type { Tx } from '../../../shared/application/transaction';
 import { execute, queryMany, queryOne } from '../../../shared/infrastructure/db/sql';
-import { CarrierResultRepository, OrderAlreadySubmittedError, type CarrierResultRow, type RecordOutcome } from '../application/ports';
+import { CarrierResultRepository, OrderAlreadySubmittedError, OrderHoldOpenError, type CarrierResultRow, type RecordOutcome } from '../application/ports';
 
 /** How long a REQUESTING row is protected from a concurrent reconciliation (one carrier call's worth). */
 const LEASE = "interval '2 minutes'";
@@ -15,12 +15,18 @@ function isOneLivePerOrder(err: unknown): boolean {
   return typeof err === 'object' && err !== null && 'code' in err && err.code === '23505' && 'constraint' in err && err.constraint === ONE_LIVE_PER_ORDER;
 }
 
-/** Runs an insert and turns a violation of the one-live-per-order index into OrderAlreadySubmittedError. */
+/** The trigger of migration 0052: no carrier row is created or restarted while the hold of the order is OPEN (HD-3). */
+function isOrderHoldOpen(err: unknown): boolean {
+  return typeof err === 'object' && err !== null && 'code' in err && err.code === '23000' && 'message' in err && typeof err.message === 'string' && err.message.startsWith('HD-3:');
+}
+
+/** Runs an insert and turns a violation of the one-live-per-order index into OrderAlreadySubmittedError, and the hold trigger into OrderHoldOpenError. */
 async function guardOneLive<T>(orderId: string, work: () => Promise<T>): Promise<T> {
   try {
     return await work();
   } catch (err) {
     if (isOneLivePerOrder(err)) throw new OrderAlreadySubmittedError(orderId);
+    if (isOrderHoldOpen(err)) throw new OrderHoldOpenError(orderId);
     throw err;
   }
 }

@@ -143,6 +143,14 @@ export class OrderAlreadySubmittedError extends Error {
   }
 }
 
+/** The database refused a carrier row because the hold of its order is OPEN (migration 0052, HD-3). */
+export class OrderHoldOpenError extends Error {
+  constructor(readonly orderId: string) {
+    super('ORDER_HOLD_OPEN');
+    this.name = 'OrderHoldOpenError';
+  }
+}
+
 export abstract class CarrierResultRepository {
   abstract forExportItem(tx: Tx, exportItemId: string, lock?: boolean): Promise<CarrierResultRow | undefined>;
   /** The order's live submission (not FAILED_FINAL, either source) of another export item, if any (ADR-016 D2.1). */

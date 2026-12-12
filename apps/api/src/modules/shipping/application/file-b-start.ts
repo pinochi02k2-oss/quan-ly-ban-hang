@@ -9,7 +9,7 @@ import { StepUpVerifier } from '../../identity/application/use-cases/step-up';
 import { clientOrderCode } from '../domain/carrier';
 import { starterRoleRefusal, type FileBStartRefusal } from '../domain/file-b-start';
 import { FileBStartRepository } from './file-b-start-ports';
-import { CarrierResultRepository, OrderAlreadySubmittedError, ShippingAccountRepository } from './ports';
+import { CarrierResultRepository, OrderAlreadySubmittedError, OrderHoldOpenError, ShippingAccountRepository } from './ports';
 import { ImportBlockRepository } from './result-import-ports';
 
 export interface FileBStartInput {
@@ -146,6 +146,8 @@ export class StartFileBSubmission {
       if (e instanceof StarterRefused) return this.refuse(auth, versionId, e);
       // An API row of one of the orders committed between the check and the insert: the index refused it (Q5).
       if (e instanceof OrderAlreadySubmittedError) throw conflict('ORDER_ALREADY_SUBMITTED', { orderId: e.orderId });
+      // The hold of an order is OPEN (12c, HD-3): the trigger refused the placeholder; nothing was recorded.
+      if (e instanceof OrderHoldOpenError) throw conflict('ORDER_HOLD_OPEN', { orderId: e.orderId });
       throw e;
     }
   }

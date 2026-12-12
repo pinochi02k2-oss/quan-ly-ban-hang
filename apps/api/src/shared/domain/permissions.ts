@@ -31,6 +31,8 @@ export const PERMISSIONS = [
   'carrier.reconciliation.resolve',
   'shipments.reconciliation.resolve',
   'shipments.reconciliation.read_evidence',
+  // Reports a late carrier success and opens the order hold (ADR-016 amendment of 2026-12-12, H-1; migration 0053). Ordinary roles shop_owner and shop_manager.
+  'shipments.reconciliation.report_late_success',
 ] as const;
 
 export type Permission = (typeof PERMISSIONS)[number];

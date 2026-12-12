@@ -37,6 +37,7 @@ describe('migration 0042: the dedicated carrier roles reach existing tenants and
            FROM tenant_members m
            LEFT JOIN tenant_member_roles mr ON mr.tenant_id = m.tenant_id AND mr.membership_id = m.id
            LEFT JOIN role_permissions rp ON rp.tenant_id = mr.tenant_id AND rp.role_id = mr.role_id
+            AND rp.permission_code <> 'shipments.reconciliation.report_late_success' -- 0053 (12c) deliberately adds it to shop_owner and shop_manager; it is not part of what 0042 may change
           GROUP BY m.id ORDER BY m.id`,
       )
     ).rows;
@@ -80,9 +81,20 @@ describe('migration 0042: the dedicated carrier roles reach existing tenants and
     await tenant([['shop_manager', 'order_staff'], ['finance_reviewer']]);
     const before = await effective();
     expect(before.length).toBeGreaterThanOrEqual(8);
-    // 0042, then exactly the later files of the repository at this commit (0043 to 0052, 11.B.3 to 12b); update with each new file.
-    expect(await migrateWithRunLock(url, { stopBeforeHeld: false })).toEqual([NAME_0042, '0043_step_up_challenges.sql', '0044_submission_channel.sql', '0045_import_operator_block.sql', '0046_file_b_placeholder_rows.sql', '0047_file_b_completion.sql', '0048_r12_marker_grant.sql', '0049_lookup_schedule.sql', '0050_carrier_resolutions.sql', '0051_carrier_result_exceptions.sql', '0052_order_holds.sql']);
+    // 0042, then exactly the later files of the repository at this commit (0043 to 0053, 11.B.3 to 12c); update with each new file.
+    expect(await migrateWithRunLock(url, { stopBeforeHeld: false })).toEqual([NAME_0042, '0043_step_up_challenges.sql', '0044_submission_channel.sql', '0045_import_operator_block.sql', '0046_file_b_placeholder_rows.sql', '0047_file_b_completion.sql', '0048_r12_marker_grant.sql', '0049_lookup_schedule.sql', '0050_carrier_resolutions.sql', '0051_carrier_result_exceptions.sql', '0052_order_holds.sql', '0053_report_late_success_permission.sql']);
     expect(await effective()).toEqual(before);
+    // 0053 (12c) on the tenants that already existed: the report permission is on exactly their shop_owner and shop_manager system roles.
+    const holders = (
+      await db.query<{ code: string; n: number }>(
+        "SELECT r.code, count(*)::int AS n FROM role_permissions rp JOIN roles r ON r.tenant_id = rp.tenant_id AND r.id = rp.role_id WHERE rp.permission_code = 'shipments.reconciliation.report_late_success' AND r.is_system GROUP BY r.code ORDER BY r.code",
+      )
+    ).rows;
+    const tenantCount = (await db.query<{ n: number }>('SELECT count(*)::int AS n FROM tenants')).rows[0]!.n;
+    expect(holders).toEqual([
+      { code: 'shop_manager', n: tenantCount },
+      { code: 'shop_owner', n: tenantCount },
+    ]);
     const perTenant = (
       await db.query<{ tenant_id: string; codes: string[]; members: number }>(
         `SELECT t.id AS tenant_id, array_agg(r.code ORDER BY r.code) AS codes,

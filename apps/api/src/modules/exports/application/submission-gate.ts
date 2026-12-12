@@ -241,7 +241,7 @@ export class SubmissionGate {
   }
 
   /** 12b: see `ExportRepository.lockOrderExclusive`. */
-  lockOrderExclusive(tx: Tx, orderId: string): Promise<void> {
+  lockOrderExclusive(tx: Tx, orderId: string): Promise<boolean> {
     return this.exports.lockOrderExclusive(tx, orderId);
   }
 

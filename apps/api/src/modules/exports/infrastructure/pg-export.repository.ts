@@ -213,8 +213,9 @@ export class PgExportRepository extends ExportRepository {
     await execute(tx, 'SELECT 1 FROM orders WHERE id = $1 FOR SHARE', [orderId]);
   }
 
-  async lockOrderExclusive(tx: Tx, orderId: string): Promise<void> {
-    await execute(tx, 'SELECT 1 FROM orders WHERE id = $1 FOR UPDATE', [orderId]);
+  /** True when the order exists in this tenant (RLS) and is now locked. */
+  async lockOrderExclusive(tx: Tx, orderId: string): Promise<boolean> {
+    return (await queryOne(tx, z.object({ one: z.number() }), 'SELECT 1 AS one FROM orders WHERE id = $1 FOR UPDATE', [orderId])) !== undefined;
   }
 
   async setStatus(tx: Tx, versionId: string, s: VersionStatus): Promise<void> {
