@@ -24,7 +24,7 @@ import { RunFollowUps, StopFollowUps } from './modules/shipping/application/foll
 import { RunRetention } from './modules/privacy/application/privacy';
 import { AnchorAuditHead } from './modules/audit/application/use-cases/audit-queries';
 import { ProcessDispatchItem } from './modules/shipping/application/dispatch';
-import { CheckPostSubmissionChange, CreateShipment, PollActiveShipments } from './modules/shipping/application/tracking';
+import { CheckPostSubmissionChange, CheckPostSubmissionChangeForTenant, CreateShipment, PollActiveShipments } from './modules/shipping/application/tracking';
 import { RunDueLookups } from './modules/shipping/application/lookups';
 import { TransactionRunner } from './shared/application/transaction';
 
@@ -68,6 +68,8 @@ function buildHandlers(app: INestApplicationContext): OutboxHandlers {
     'policy.activated': async (event) => {
       await app.get(RefreshOrderSummaries).execute(event.tenantId);
       await app.get(MarkStaleVersions).execute({ tenantId: event.tenantId, userId: null }, { all: true }, 'policy activated');
+      // O-07, CNF-20: an order already at the carrier whose COD the new policy changes needs a person.
+      await app.get(CheckPostSubmissionChangeForTenant).execute({ tenantId: event.tenantId, userId: null });
     },
     // 7.1: consolidation of the livestream's orders (FR-LIVE-3); idempotent per livestream.
     'livestream.ended': async (event) => {
@@ -104,6 +106,8 @@ function buildHandlers(app: INestApplicationContext): OutboxHandlers {
     },
     'carrier.item_failed': () => Promise.resolve(),
     'carrier.cod_mismatch': () => Promise.resolve(),
+    // 11.B.11 (O-07): an exception opened on a carrier result row; notification consumers come with the web screens.
+    'carrier.exception_opened': () => Promise.resolve(),
     // 8.3: one job per dispatched item; unsettled outcomes throw and are retried by the outbox with backoff.
     'carrier.submit_item': async (event) => {
       await app.get(ProcessDispatchItem).execute(event.tenantId, z.object({ dispatchItemId: z.uuid() }).parse(event.payload).dispatchItemId);
