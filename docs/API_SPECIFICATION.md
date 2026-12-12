@@ -155,6 +155,8 @@ Since 11.B.9b (ADR-016 §3.5):
 
 **`GET /orders/:id/hold`** (`shipments.reconciliation.read_evidence`): the hold (`state`, `caseNo`, `openedAt`, `resolvedAt`, `resolvedBy`) and its `events` (`kind`, `actorUserId`, `reason`, `detail`, `hasEvidence`); no file bytes. 404 without a hold.
 
+**`GET /carrier-results/:id/resolution-status`** (`shipments.dispatch`, checked after the row is found; ONE-30, O-25): `{resultId, status, openRequest: {id, requestedBy, reason, createdAt} | null, awaitingIndependentResolver}`. `awaitingIndependentResolver` is true for a row in MANUAL_RECONCILIATION or MANUAL_SUBMITTING when no active, TOTP-enrolled member with the resolver role and a base role is outside the persons the separation of duties excludes; the server then logs a warning. Read only; no evidence or storage key. 404 for another shop's row.
+
 **`POST /carrier-results/:id/reconciliation-requests`** (`shipments.dispatch`, Idempotency-Key) with `{reason}`.
 - Opens a reconciliation request for a row in MANUAL_RECONCILIATION or MANUAL_SUBMITTING. The requester never resolves it.
 - Answer: `201 {requestId, resultId, status: "OPEN"}`.

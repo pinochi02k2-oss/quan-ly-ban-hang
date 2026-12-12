@@ -1,4 +1,4 @@
-import { Body, Controller, HttpCode, Param, ParseUUIDPipe, Post } from '@nestjs/common';
+import { Body, Controller, Get, HttpCode, Param, ParseUUIDPipe, Post } from '@nestjs/common';
 import { ApiTags } from '@nestjs/swagger';
 import { z } from 'zod';
 import type { AuthContext } from '../../../../shared/domain/auth-context';
@@ -6,7 +6,7 @@ import { Auth, RequirePermission, TenantResource } from '../../../../shared/inte
 import { Idempotent } from '../../../../shared/interface/idempotency.interceptor';
 import { ApiProblems, ApiZodBody } from '../../../../shared/interface/openapi';
 import { parseInput } from '../../../../shared/interface/validation';
-import { OpenReconciliationRequest, ResolveCarrierOutcome } from '../../application/resolution';
+import { OpenReconciliationRequest, ReadResolutionStatus, ResolveCarrierOutcome } from '../../application/resolution';
 
 const requestBody = z.object({ reason: z.string().trim().min(1).max(500) }).strict();
 const resolveBody = z
@@ -34,6 +34,7 @@ export class ResolutionsController {
   constructor(
     private readonly open: OpenReconciliationRequest,
     private readonly resolve: ResolveCarrierOutcome,
+    private readonly status: ReadResolutionStatus,
   ) {}
 
   /**
@@ -68,5 +69,16 @@ export class ResolutionsController {
   })
   resolution(@Auth() auth: AuthContext, @Param('id', ParseUUIDPipe) id: string, @Body() body: unknown) {
     return this.resolve.execute(auth, id, parseInput(resolveBody, body));
+  }
+
+  /**
+   * The state of a manual row's resolution (ONE-30, O-25): its status, the open reconciliation request, and
+   * `awaitingIndependentResolver` (true when nobody could resolve it now). `shipments.dispatch` is checked after the row
+   * is found (another shop's id is 404). No evidence and no storage key are returned.
+   */
+  @Get('carrier-results/:id/resolution-status')
+  @TenantResource('carrier_result')
+  resolutionStatus(@Auth() auth: AuthContext, @Param('id', ParseUUIDPipe) id: string) {
+    return this.status.execute(auth, id);
   }
 }
