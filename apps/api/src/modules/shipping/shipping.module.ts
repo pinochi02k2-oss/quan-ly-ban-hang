@@ -35,7 +35,7 @@ import { IdentityModule } from '../identity/identity.module';
 import { StartFileBSubmission } from './application/file-b-start';
 import { FileBStartRepository } from './application/file-b-start-ports';
 import { PgFileBStartRepository } from './infrastructure/pg-file-b-start.repository';
-import { OpenReconciliationRequest, ResolveCarrierOutcome } from './application/resolution';
+import { OpenReconciliationRequest, ReadResolutionStatus, ResolveCarrierOutcome } from './application/resolution';
 import { ResolutionRepository } from './application/resolution-ports';
 import { PgResolutionRepository } from './infrastructure/pg-resolution.repository';
 import { ResolutionsController } from './interface/http/resolutions.controller';
@@ -72,6 +72,7 @@ import { ShippingAccountsController } from './interface/http/shipping-accounts.c
     { provide: ResolutionRepository, useClass: PgResolutionRepository },
     OpenReconciliationRequest,
     ResolveCarrierOutcome,
+    ReadResolutionStatus,
     StartFileBSubmission,
     { provide: RemittanceRepository, useClass: PgRemittanceRepository },
     {

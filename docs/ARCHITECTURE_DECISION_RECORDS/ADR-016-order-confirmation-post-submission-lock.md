@@ -735,7 +735,7 @@ One use per time step:
 
 #### No independent resolver (O-25)
 - **Unchanged:** O-17 and ONE-26. The row stays `MANUAL_RECONCILIATION`, the order stays carrier-locked, and nothing is retried, resent or unlocked.
-- **Operator view:** the case is shown as `AWAITING_INDEPENDENT_RESOLVER` and logged as a known operational limit.
+- **Operator view:** the case is shown as `AWAITING_INDEPENDENT_RESOLVER` and logged as a known operational limit. (Built in 13a: `GET /carrier-results/:id/resolution-status`, read only, `awaitingIndependentResolver`, a warn log when true.)
 - **Future work:** the controlled exception process is a separate, future ADR, not part of Phase 11. Neither operator permissions nor any cross-tenant path may be used for it.
 
 ### 3.6 Roles and permissions

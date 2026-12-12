@@ -1,5 +1,5 @@
 import { createHash } from 'node:crypto';
-import { Injectable } from '@nestjs/common';
+import { Injectable, Logger } from '@nestjs/common';
 import type { AuthContext } from '../../../shared/domain/auth-context';
 import { Clock } from '../../../shared/application/clock';
 import { AppError, conflict, forbidden, invalid, notFound } from '../../../shared/application/errors';
@@ -248,5 +248,63 @@ export class ResolveCarrierOutcome {
       }),
     );
     throw REFUSAL_STATUS[r.reason] === 'forbidden' ? forbidden(r.reason) : new AppError('CONFLICT', r.reason);
+  }
+}
+
+export interface ResolutionStatus {
+  resultId: string;
+  status: string;
+  openRequest: { id: string; requestedBy: string | null; reason: string; createdAt: Date } | null;
+  /**
+   * ONE-30, O-25: the row is manual (MANUAL_RECONCILIATION or MANUAL_SUBMITTING) and nobody could resolve it now: no active
+   * member with the resolver role, a base role and TOTP is outside the persons the separation of duties excludes. Nothing is
+   * retried, resent or unlocked; the case waits for someone independent.
+   */
+  awaitingIndependentResolver: boolean;
+}
+
+/**
+ * The state of a manual carrier row's resolution (ADR-016 §3.5 O-25: "the case is shown as AWAITING_INDEPENDENT_RESOLVER
+ * and logged as a known operational limit"; Phase 11 step 13a). Read only, no lock. The permission `shipments.dispatch`
+ * is checked after the row is found, so another shop's id is 404 for anyone. It returns no evidence and no storage key.
+ */
+@Injectable()
+export class ReadResolutionStatus {
+  private readonly log = new Logger(ReadResolutionStatus.name);
+  /** A waiting case is logged at most once per ten minutes per row and process: a screen that polls must not flood the log. */
+  private readonly lastLogged = new Map<string, number>();
+
+  constructor(
+    private readonly tx: TransactionRunner,
+    private readonly results: CarrierResultRepository,
+    private readonly resolutions: ResolutionRepository,
+  ) {}
+
+  async execute(auth: AuthContext, resultId: string): Promise<ResolutionStatus> {
+    const view = await this.tx.inTenant(auth, async (t) => {
+      const row = await this.results.get(t, resultId);
+      if (!row) return undefined;
+      if (!auth.permissions.has('shipments.dispatch')) throw forbidden();
+      const open = RESOLVABLE.has(row.status) ? await this.resolutions.openRequestOf(t, resultId) : undefined;
+      const awaiting = RESOLVABLE.has(row.status) && !(await this.resolutions.anotherEligibleResolver(t, resultId, open?.id ?? null, null));
+      return {
+        resultId,
+        status: row.status,
+        openRequest: open ? { id: open.id, requestedBy: open.requestedBy, reason: open.reason, createdAt: open.createdAt } : null,
+        awaitingIndependentResolver: awaiting,
+      };
+    });
+    if (!view) throw notFound();
+    if (view.awaitingIndependentResolver && this.shouldLog(resultId)) this.log.warn(`AWAITING_INDEPENDENT_RESOLVER: carrier result ${resultId} of tenant ${auth.tenantId} has no independent resolver (a known operational limit, O-25)`);
+    return view;
+  }
+
+  private shouldLog(resultId: string): boolean {
+    const now = Date.now();
+    if (this.lastLogged.size > 1000) this.lastLogged.clear();
+    const last = this.lastLogged.get(resultId);
+    if (last !== undefined && now - last < 10 * 60_000) return false;
+    this.lastLogged.set(resultId, now);
+    return true;
   }
 }
