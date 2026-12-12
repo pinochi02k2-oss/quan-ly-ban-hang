@@ -6,6 +6,8 @@ import { AuditModule } from '../audit/audit.module';
 import { ExportsModule } from '../exports/exports.module';
 import { OutboxModule } from '../outbox/outbox.module';
 import { ConnectShippingAccount, DisableShippingAccount, ListShippingAccounts, PushSimulatorTracking, QueueSimulatorFaults } from './application/accounts';
+import { OpenOrderHold } from './application/order-hold';
+import { OrderHoldRepository } from './application/order-hold-ports';
 import { ShipmentRepository } from './application/shipment-ports';
 import { ImportCarrierResults, ListResultImports } from './application/result-import';
 import { ImportCodRemittance, ReadRemittances } from './application/remittance';
@@ -15,6 +17,7 @@ import { RemittancesController } from './interface/http/remittances.controller';
 import { ImportBlockRepository, ResultImportRepository } from './application/result-import-ports';
 import { PgImportBlockRepository, PgResultImportRepository } from './infrastructure/pg-result-import.repository';
 import { CheckPostSubmissionChange, CheckPostSubmissionChangeForTenant, CreateShipment, IngestTrackingEvents, PollActiveShipments, ReadShipments, RefreshShipment, ResolveShipmentException } from './application/tracking';
+import { PgOrderHoldRepository } from './infrastructure/pg-order-hold.repository';
 import { PgShipmentRepository } from './infrastructure/pg-shipment.repository';
 import { FollowUpRepository, ListFollowUps, ResolveFollowUp, RunFollowUps, StopFollowUps } from './application/followup';
 import { PgFollowUpRepository } from './infrastructure/pg-followup.repository';
@@ -50,6 +53,8 @@ import { ShippingAccountsController } from './interface/http/shipping-accounts.c
     { provide: CarrierResultRepository, useClass: PgCarrierResultRepository },
     { provide: DispatchRepository, useClass: PgDispatchRepository },
     { provide: ShipmentRepository, useClass: PgShipmentRepository },
+    { provide: OrderHoldRepository, useClass: PgOrderHoldRepository },
+    OpenOrderHold,
     { provide: FollowUpRepository, useClass: PgFollowUpRepository },
     RunFollowUps,
     StopFollowUps,

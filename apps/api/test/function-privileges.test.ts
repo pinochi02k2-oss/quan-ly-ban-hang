@@ -47,6 +47,8 @@ const NOT_APP_EXECUTABLE = [
   'public.carrier_result_resolutions_guard()',
   'public.carrier_batch_results_file_b_guard()',
   'public.carrier_batch_results_guard()',
+  'public.carrier_batch_results_hold_guard()',
+  'public.order_holds_guard()',
   'public.carrier_batch_results_placeholder_guard()',
   'public.carrier_result_imports_operator_block()',
   'public.customers_erasure_final()',

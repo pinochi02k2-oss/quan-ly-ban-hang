@@ -963,7 +963,7 @@ describe('temporary-table shadowing of database functions (migration 0040)', () 
   });
 
   it('SHD-02 0040 changes no trigger binding', () => {
-    // "After" is everything pending, so later migrations may add triggers (0042, 0043, 0045 and 0046 add three each, 0044 eight, 0047 and 0048 one each, 0050 six). Every binding that
+    // "After" is everything pending, so later migrations may add triggers (0042, 0043, 0045 and 0046 add three each, 0044 eight, 0047 and 0048 one each, 0050 six, 0052 six). Every binding that
     // existed before is unchanged, and the only new ones are those named here: a new one must be added on purpose.
     const key = (t: unknown) => JSON.stringify(t);
     const before = new Set(catalogs.before.triggers.map(key));
@@ -980,6 +980,8 @@ describe('temporary-table shadowing of database functions (migration 0040)', () 
       'carrier_batch_results_completion_guard', // 0047
       'carrier_batch_results_duplicate_seen_guard', // 0048
       'carrier_batch_results_file_b_guard', // 0046
+      'carrier_batch_results_hold_insert_guard', // 0052
+      'carrier_batch_results_hold_restart_guard', // 0052
       'carrier_batch_results_placeholder_guard', // 0046
       'carrier_reconciliation_requests_guard', // 0050
       'carrier_reconciliation_requests_no_truncate', // 0050
@@ -990,6 +992,10 @@ describe('temporary-table shadowing of database functions (migration 0040)', () 
       'carrier_result_resolutions_no_truncate', // 0050
       'order_export_versions_channel_guard', // 0044
       'order_export_versions_file_b_guard', // 0046
+      'order_hold_events_append_only', // 0052
+      'order_hold_events_no_truncate', // 0052
+      'order_holds_guard', // 0052
+      'order_holds_no_truncate', // 0052
       'role_permissions_dedicated_guard', // 0042
       'roles_dedicated_guard', // 0042
       'service_authorizations_guard', // 0045

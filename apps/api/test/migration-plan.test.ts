@@ -18,7 +18,7 @@ import {
 const MIGRATIONS = join(__dirname, '../../../packages/db/migrations');
 const HELD_0040 = '0040_function_relation_qualification.sql';
 /** The files after 0040, oldest first (11.B.1 to 11.B.9a). */
-const AFTER_0040 = ['0041_one_live_submission_per_order.sql', '0042_dedicated_carrier_roles.sql', '0043_step_up_challenges.sql', '0044_submission_channel.sql', '0045_import_operator_block.sql', '0046_file_b_placeholder_rows.sql', '0047_file_b_completion.sql', '0048_r12_marker_grant.sql', '0049_lookup_schedule.sql', '0050_carrier_resolutions.sql', '0051_carrier_result_exceptions.sql'];
+const AFTER_0040 = ['0041_one_live_submission_per_order.sql', '0042_dedicated_carrier_roles.sql', '0043_step_up_challenges.sql', '0044_submission_channel.sql', '0045_import_operator_block.sql', '0046_file_b_placeholder_rows.sql', '0047_file_b_completion.sql', '0048_r12_marker_grant.sql', '0049_lookup_schedule.sql', '0050_carrier_resolutions.sql', '0051_carrier_result_exceptions.sql', '0052_order_holds.sql'];
 
 const bytes = (text: string) => new TextEncoder().encode(text);
 const sha = (data: Uint8Array) => createHash('sha256').update(data).digest('hex');
@@ -159,16 +159,16 @@ describe("the repository's own migrations", () => {
     delete process.env.LSC_APPLY_HELD;
   });
 
-  it('are 0001 to 0051, pass every file check, and hold nothing since 2026-12-10', () => {
-    expect(repository()).toHaveLength(51);
+  it('are 0001 to 0052, pass every file check, and hold nothing since 2026-12-10', () => {
+    expect(repository()).toHaveLength(52);
     expect(HELD_MIGRATIONS).toEqual([]);
-    expect(names(planRepositoryMigrations(repository(), EMPTY))).toHaveLength(51);
+    expect(names(planRepositoryMigrations(repository(), EMPTY))).toHaveLength(52);
   });
 
-  it('MIG-18 / MIG-19 an empty database gets 0001 to 0051; one at 0039 gets 0040 and the later files; one at 0040 gets the later files; one at 0051 gets nothing', () => {
+  it('MIG-18 / MIG-19 an empty database gets 0001 to 0052; one at 0039 gets 0040 and the later files; one at 0040 gets the later files; one at 0052 gets nothing', () => {
     expect(names(planRepositoryMigrations(repository(), upTo(39)))).toEqual([HELD_0040, ...AFTER_0040]);
     expect(names(planRepositoryMigrations(repository(), upTo(40)))).toEqual(AFTER_0040);
-    expect(planRepositoryMigrations(repository(), upTo(51))).toEqual({ status: 'apply', apply: [] });
+    expect(planRepositoryMigrations(repository(), upTo(52))).toEqual({ status: 'apply', apply: [] });
   });
 
   it('MIG-20 stop-before with nothing held is an ordinary plan', () => {
@@ -200,7 +200,7 @@ describe('the guard on the repository, with 0040 held again through extraHeld', 
 
   it('a database that records 0040 is rejected, also with a later file', () => {
     expect(codes(planRepositoryMigrations(repository(), upTo(40), HOLD_0040))).toEqual(['HELD_RECORDED']);
-    const later = [...repository(), file('0052_later.sql')];
+    const later = [...repository(), file('0053_later.sql')];
     expect(codes(planRepositoryMigrations(later, upTo(40), { ...HOLD_0040, stopBeforeHeld: true }))).toEqual(['HELD_RECORDED']);
   });
 

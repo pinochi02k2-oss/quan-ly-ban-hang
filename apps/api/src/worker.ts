@@ -108,6 +108,8 @@ function buildHandlers(app: INestApplicationContext): OutboxHandlers {
     'carrier.cod_mismatch': () => Promise.resolve(),
     // 11.B.11 (O-07): an exception opened on a carrier result row; notification consumers come with the web screens.
     'carrier.exception_opened': () => Promise.resolve(),
+    // 12b: a hold was opened on an order; the notification and the work list come with the web screens.
+    'order.hold_opened': () => Promise.resolve(),
     // 8.3: one job per dispatched item; unsettled outcomes throw and are retried by the outbox with backoff.
     'carrier.submit_item': async (event) => {
       await app.get(ProcessDispatchItem).execute(event.tenantId, z.object({ dispatchItemId: z.uuid() }).parse(event.payload).dispatchItemId);
