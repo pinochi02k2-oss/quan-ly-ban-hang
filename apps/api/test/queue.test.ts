@@ -1,6 +1,6 @@
 import { randomBytes } from 'node:crypto';
 import type { Worker } from 'bullmq';
-import type pg from 'pg';
+import pg from 'pg';
 import { z } from 'zod';
 import { afterAll, afterEach, beforeAll, describe, expect, it } from 'vitest';
 import { PgAuditLog } from '../src/modules/audit/infrastructure/pg-audit-log';
@@ -17,7 +17,8 @@ import { OutboxRelay, type OutboxHandlers } from '../src/modules/outbox/infrastr
 import { PgOutbox } from '../src/modules/outbox/infrastructure/pg-outbox';
 import { Db } from '../src/shared/infrastructure/db/db';
 import { queryMany, queryOne } from '../src/shared/infrastructure/db/sql';
-import { adminPool, testConfig } from './support/harness';
+import { testConfig } from './support/harness';
+import { createIsolatedDatabase, type IsolatedDatabase } from './support/isolated-database';
 import { createWorld, type World } from './support/world';
 
 /**
@@ -35,6 +36,10 @@ async function waitFor(cond: () => Promise<boolean>, timeoutMs = 15_000): Promis
 }
 
 describe.skipIf(!REDIS)('queues: outbox → BullMQ', () => {
+  // A database of its own (like outbox.test.ts): outbox_claim() takes any tenant's due events, and the shared database holds
+  // thousands of rows other files never complete; the workers here have no handler for their topics, so each one failed and was
+  // retried ahead of our event (CI run #446: 3104 older due rows, 2781 failed jobs, QUE-05 timed out).
+  let isolated: IsolatedDatabase | undefined;
   let admin: pg.Pool;
   let db: Db;
   let world: World;
@@ -69,8 +74,9 @@ describe.skipIf(!REDIS)('queues: outbox → BullMQ', () => {
   };
 
   beforeAll(async () => {
-    admin = adminPool();
-    db = new Db(testConfig());
+    isolated = await createIsolatedDatabase('queue');
+    admin = new pg.Pool({ connectionString: isolated.adminUrl, max: 4 });
+    db = new Db({ ...testConfig(), DATABASE_URL: isolated.appUrl });
     world = await createWorld(admin, 'que');
   });
   afterEach(async () => {
@@ -78,8 +84,15 @@ describe.skipIf(!REDIS)('queues: outbox → BullMQ', () => {
     await Promise.all(dispatchers.splice(0).map((d) => d.close()));
   });
   afterAll(async () => {
-    await db?.onModuleDestroy();
-    await admin?.end();
+    try {
+      await db?.onModuleDestroy();
+    } finally {
+      try {
+        await admin?.end();
+      } finally {
+        await isolated?.drop();
+      }
+    }
   });
   const fresh = () => {
     settings = { connection: redisConnection(REDIS!), prefix: `lsc-test-${randomBytes(4).toString('hex')}`, attempts: 2, backoffMs: 50 };
