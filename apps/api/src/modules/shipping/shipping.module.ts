@@ -39,6 +39,8 @@ import { OpenReconciliationRequest, ResolveCarrierOutcome } from './application/
 import { ResolutionRepository } from './application/resolution-ports';
 import { PgResolutionRepository } from './infrastructure/pg-resolution.repository';
 import { ResolutionsController } from './interface/http/resolutions.controller';
+import { OrderHoldsController } from './interface/http/order-holds.controller';
+import { ReportLateSuccess } from './application/report-late-success';
 import { PgCarrierResultRepository } from './infrastructure/pg-carrier-result.repository';
 import { BoundCarrierAdapters } from './infrastructure/carrier-adapters';
 import { PgShippingAccountRepository } from './infrastructure/pg-shipping.repository';
@@ -47,7 +49,7 @@ import { ShippingAccountsController } from './interface/http/shipping-accounts.c
 /** Shipping (Phase 8): accounts and the carrier port (8.1); submission of approved items (8.2). Every bound adapter is declared in the registry (ADR-010). */
 @Module({
   imports: [AuditModule, OutboxModule, ExportsModule, PoliciesModule, IdentityModule],
-  controllers: [ShippingAccountsController, DispatchController, ShipmentsController, RemittancesController, FollowUpsController, ResolutionsController],
+  controllers: [ShippingAccountsController, DispatchController, ShipmentsController, RemittancesController, FollowUpsController, ResolutionsController, OrderHoldsController],
   providers: [
     { provide: ShippingAccountRepository, useClass: PgShippingAccountRepository },
     { provide: CarrierResultRepository, useClass: PgCarrierResultRepository },
@@ -55,6 +57,7 @@ import { ShippingAccountsController } from './interface/http/shipping-accounts.c
     { provide: ShipmentRepository, useClass: PgShipmentRepository },
     { provide: OrderHoldRepository, useClass: PgOrderHoldRepository },
     OpenOrderHold,
+    ReportLateSuccess,
     { provide: FollowUpRepository, useClass: PgFollowUpRepository },
     RunFollowUps,
     StopFollowUps,

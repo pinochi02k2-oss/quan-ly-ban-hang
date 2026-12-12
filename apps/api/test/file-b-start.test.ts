@@ -196,6 +196,16 @@ describe('StartFileBSubmission (11.B.6b)', () => {
     expect(starterRoleRefusal(['carrier_file_submitter', 'shop_manager'])).toBeNull();
   });
 
+  it('HOLD-13 (12c) an order whose hold is OPEN refuses the whole start (ORDER_HOLD_OPEN, not a database error); nothing is written', async () => {
+    const s = await scenario();
+    const reported = await h.http().post(`/orders/${s.orders.paid}/hold-reports`).set(bearer(owner)).set('Idempotency-Key', randomUUID()).send({ carrierCode: 'GHN', waybill: 'GHN-LATE-FB', reason: 'khách báo có hai vận đơn' });
+    expect(reported.status, JSON.stringify(reported.body)).toBe(201);
+    const r = await go(starter, starterToken, s.versionId);
+    expect([r.status, r.body.code]).toEqual([409, 'ORDER_HOLD_OPEN']);
+    expect(await version(s.versionId)).toEqual({ status: 'PARTIALLY_APPROVED', submission_channel: null });
+    expect(await placeholders(s.versionId)).toEqual([]);
+  });
+
   it('ONE-21 / Q5 an order with a live carrier row refuses the whole start (ORDER_ALREADY_SUBMITTED); nothing is written', async () => {
     const s = await scenario();
     await admin.query(

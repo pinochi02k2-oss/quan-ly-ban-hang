@@ -149,6 +149,8 @@ Since 11.B.8b, `GET /export-versions/:id/submissions` also returns `unknownCount
 
 Since 11.B.9b (ADR-016 §3.5):
 
+**`POST /orders/:id/hold-reports`** (`shipments.reconciliation.report_late_success`, Idempotency-Key; shop_owner and shop_manager; ADR-016 amendment of 2026-12-12, H-1) with `{carrierCode, waybill, reason}`. Reports a carrier waybill created for an order LSC had already submitted and opens the order hold: 201 `{holdId, caseNo, event, inFlight}`; a second report of an open hold is more evidence of the same case. While the hold is OPEN the order is refused `ORDER_HOLD_OPEN` (409) on dispatch, retry, File B start and import. 403 without the permission; 404 for another shop's order. The hold cannot be released until the resolution (12d).
+
 **`POST /carrier-results/:id/reconciliation-requests`** (`shipments.dispatch`, Idempotency-Key) with `{reason}`.
 - Opens a reconciliation request for a row in MANUAL_RECONCILIATION or MANUAL_SUBMITTING. The requester never resolves it.
 - Answer: `201 {requestId, resultId, status: "OPEN"}`.

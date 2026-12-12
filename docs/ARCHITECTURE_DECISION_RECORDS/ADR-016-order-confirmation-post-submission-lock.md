@@ -782,11 +782,20 @@ The founder reviewed the TRN-06 gate on 2026-12-11 and chose option A ("theo đ�
   - ROL-01 … ROL-29, ROL-35 and ROL-36;
   - O-20 and O-22.
 - **G-3. Where the X-1 rows go:** they become the acceptance condition of the X-1 roles themselves, when those are built. Their text and status are unchanged. Nothing enforces this in code: the acceptance of Phase 11 must list these rows when it is written.
+
 - **G-4. Enforcement:** TRN-06 (`apps/api/test/submission-channel.test.ts`) leaves out exactly these eight rows and fails if the list of left-out rows changes. A further narrowing is a reviewed change with its own decision.
 - **Not changed:**
   - `R13_SWITCHED_ON` stays `false`; nothing is switched on by this amendment.
   - PC-1 … PC-4 are unchanged.
   - Option B (moving ONE-06 to the deployment gate) was offered and not chosen.
+
+#### Amendment of 2026-12-12: reporting a late carrier success (Founder Decision, step 12c)
+The founder accepted on 2026-12-12 (`docs/phase-11/HOLD_DESIGN_12A.md` §8a, then "Duyệt theo đề xuất" to the 12c plan) that a person reports a late success and that this needs a new permission. Where this section and an earlier clause differ, **this section prevails**.
+- **H-1. The permission `shipments.reconciliation.report_late_success`** (privileged). It opens the durable order hold (`order_holds`, migration 0052) through `POST /orders/:id/hold-reports`. It is held by the ordinary roles `shop_owner` and `shop_manager` (templates and the existing tenants, migration 0053). It is **not** a dedicated permission: it is in none of the three dedicated roles, and A-2 (the four dedicated permissions) is unchanged.
+- **H-2. No step-up for the report.** Reporting only stops submission; it moves no money and creates no waybill. The hold resolution (`shipment_hold_resolve`, A-6) keeps its step-up.
+- **H-3. Separation of duties (adds to A-5).** The person who opened a hold (the actor of an OPENED, REOPENED or EVIDENCE_ADDED event of the case) may not resolve that hold. The resolver conditions of A-5 stay as written. Enforced by the resolution use case (12d); not built in 12c.
+- **H-4. What a hold stops.** While a hold is OPEN, `SubmitApprovedItem` refuses `ORDER_HOLD_OPEN`, and the database refuses a new carrier row (API, imported or File B placeholder) and a restart into REQUESTING (HD-3). A File B start or an import that meets a held order is refused as a whole with the same code. Lookups, resolutions and the completion of an existing placeholder are not blocked.
+- **H-5. Honest limit.** Until the hold resolution (12d) exists a hold cannot be released by the application; the route is built and tested but must not be given to real users before 12d. The R-13 switch stays off.
 
 #### Two roles (O-15, O-24)
 - **Catalog:** two new system role templates, with exactly the permission named in O-15.

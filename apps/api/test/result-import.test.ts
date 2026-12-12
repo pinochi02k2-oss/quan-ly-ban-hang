@@ -131,6 +131,17 @@ describe('manual import of carrier results (8.5, EXP-12)', () => {
     expect((await h.http().get(`/export-versions/${randomUUID()}/carrier-results/imports`).set(bearer(owner))).status).toBe(404);
   });
 
+  it('HOLD-14 (12c) a file with a line for an order whose hold is OPEN is refused as a whole (ORDER_HOLD_OPEN); nothing is recorded', async () => {
+    const s = await scenario();
+    const reported = await h.http().post(`/orders/${s.orders.paid}/hold-reports`).set(bearer(owner)).set('Idempotency-Key', randomUUID()).send({ carrierCode: 'VTP', waybill: 'VTP-LATE', reason: 'khách báo có hai vận đơn' });
+    expect(reported.status, JSON.stringify(reported.body)).toBe(201);
+    const csv = `Ma don hang,Ma van don\n${s.refs.paid},VTPH${randomUUID().replace(/-/g, '').slice(0, 10)}`;
+    const refused = await importCsv(s.versionId, csv);
+    expect([refused.status, refused.body.code]).toEqual([409, 'ORDER_HOLD_OPEN']);
+    expect((await admin.query('SELECT 1 FROM carrier_batch_results WHERE version_id = $1', [s.versionId])).rowCount).toBe(0);
+    expect(await status(s.versionId)).toBe('PARTIALLY_APPROVED');
+  });
+
   it('a version that is not approved, or whose approval was invalidated, accepts no portal results', async () => {
     const s = await scenario();
     await s.pay(s.orders.deposit, '100000', 'DEPOSIT');

@@ -1,4 +1,5 @@
 import { Injectable } from '@nestjs/common';
+import { notFound } from '../../../shared/application/errors';
 import { TransactionRunner } from '../../../shared/application/transaction';
 import { AuditLog } from '../../audit/application/audit-log.port';
 import { SubmissionGate } from '../../exports/application/submission-gate';
@@ -46,7 +47,7 @@ export class OpenOrderHold {
 
   execute(actor: Actor, input: OpenOrderHoldInput): Promise<OpenOrderHoldResult> {
     return this.tx.inTenant(actor, async (t) => {
-      await this.gate.lockOrderExclusive(t, input.orderId);
+      if (!(await this.gate.lockOrderExclusive(t, input.orderId))) throw notFound(); // not in this tenant (RLS) or not there
       const current = await this.holds.get(t, input.orderId, 'UPDATE');
       const live = await this.holds.liveRows(t, input.orderId);
       const inFlight = live.map((r) => ({ resultId: r.id, status: r.status, waybill: r.waybill, carrierCode: r.carrierCode }));

@@ -111,7 +111,7 @@ export abstract class ExportRepository {
    */
   abstract lockOrderShared(tx: Tx, orderId: string): Promise<void>;
   /** The opener of an order hold (12b): conflicts with the FOR SHARE every submission holds, so the two never interleave. */
-  abstract lockOrderExclusive(tx: Tx, orderId: string): Promise<void>;
+  abstract lockOrderExclusive(tx: Tx, orderId: string): Promise<boolean>;
   abstract addEvent(tx: Tx, e: { tenantId: string; versionId: string; fromStatus: string | null; toStatus: string; reason: string; actorUserId: string | null }): Promise<void>;
   abstract eventsOf(tx: Tx, versionId: string): Promise<VersionEventRow[]>;
   /** Current versions in a live status, optionally only those of one livestream. */
