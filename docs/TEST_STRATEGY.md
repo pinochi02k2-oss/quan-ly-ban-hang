@@ -321,7 +321,7 @@ Also executed in Phase 5 (all ✅ CI #4): OPS-09 (assignment rules), OPS-10 (ope
 | QUE-02 | DLQ after max attempts; audited manual replay | ✅ CI #4 2026-11-27 |
 | QUE-03 | Job re-establishes the tenant context; a payload for tenant B can't touch A | ✅ CI #4 2026-11-27 |
 | QUE-04 | Scheduled job runs once per schedule under multiple workers | ✅ CI #4 2026-11-27 |
-| QUE-05 | Redis loss → jobs rebuilt from the outbox | ✅ CI #4 2026-11-27 |
+| QUE-05 | Redis loss → jobs rebuilt from the outbox | ✅ CI #4 2026-11-27; since 2026-12-12 the whole file runs on a database of its own (run #446 showed 3104 foreign due rows and 2781 failed jobs on the shared one); not run locally (no Redis), GitHub CI only; the isolated form is not yet proven there |
 
 ### 2.5 Ingestion, orders, export, shipping, automation
 | ID | Test | Phase |
