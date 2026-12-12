@@ -14,14 +14,14 @@
 - Docs: TEST_STRATEGY (HOLD-15 … 21, STP-05 ✅, STP-01 note), SECURITY_AND_PRIVACY, API_SPECIFICATION, HOLD_DESIGN_12A §6 note.
 
 ## Limits (stated, not hidden)
-- **STP-01 stays "Partly executed":** "without a code" and "a member with `totp_enabled` but no code" are `400` by the body schema for all three actions, and no test of a `401` for them exists for any action. The row's wording needs a founder decision (accept 400, or ask for a 401 from the verifier).
+- **STP-01 (founder decision of 2026-12-12, "Chấp nhận 400"):** a request without a code is `400` by the body schema for all three actions; the row text now says so and the row is ✅. Limit stated in the row: expired and unknown-challenge cases are shown at route level for the hold only.
 - HOLD-18 shows the reporter and the dispatch requester by tests; the creator and the reconciliation requester are in the same query (`sodRefusal`, `anotherEligibleResolver`) without a test of their own.
 - HOLD-21 is one observed wait, not a stress run of resolution against report or submission.
 - Reading a stored evidence file is not built: only whether one exists. Keeping the late waybill instead of LSC's own is not built.
 - The routes must not be given to real users yet; the R-13 switch stays off. No `HANDOFF.md` edit without a yes.
 
 ## Gate
-- STP-05 ✅. TRN-06: 71 rows, 63 ✅, 8 open (ONE-06, 13, 18, 22, 30, ROL-36, STP-01, STP-08).
+- STP-05 ✅ and STP-01 ✅. TRN-06: 71 rows, 64 ✅, 7 open (ONE-06, 13, 18, 22, 30, ROL-36, STP-08).
 
 ## Local CI
 - `npm run ci` exit 0 (db 283, API 853 passed with 6 skipped, web 6), run again after the review fixes (see the end of this record). The first run failed two cross-tenant tests: `GET /orders/:id/hold` checked the permission before the order lookup (403 for another shop's order); the permission is now checked after the order is found, as in the other resolution routes.
