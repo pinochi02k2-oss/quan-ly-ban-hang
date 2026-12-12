@@ -2,7 +2,7 @@
  * Development seed: two tenants and one user per system role. Passwords are generated and written
  * to <repo>/.seed-credentials.local.json (git-ignored) — never printed or committed.
  */
-import { randomBytes } from 'node:crypto';
+import { randomBytes, randomUUID } from 'node:crypto';
 import { writeFileSync } from 'node:fs';
 import path from 'node:path';
 import { Client } from 'pg';
@@ -23,6 +23,7 @@ async function main() {
     const existing = await client.query('SELECT 1 FROM tenants WHERE slug = ANY($1)', [TENANTS.map((t) => t.slug)]);
     if (existing.rowCount) throw new Error('Seed tenants already exist. Drop and re-create the dev database to re-seed.');
     await client.query('BEGIN');
+    const runId = randomUUID();
     for (const t of TENANTS) {
       const mk = async (role: string) => {
         const email = `${role.replace(/_/g, '-')}@${t.slug}.example.test`;
@@ -32,7 +33,7 @@ async function main() {
         return userId;
       };
       const tenantId = await provisionTenant(client, { slug: t.slug, name: t.name, ownerUserId: await mk('shop_owner') });
-      for (const role of t.staff) await addMember(client, { tenantId, userId: await mk(role), roleCodes: [role] });
+      for (const role of t.staff) await addMember(client, { tenantId, userId: await mk(role), roleCodes: [role], change: { principal: 'system:seed', reasonCode: 'SEED', source: `seed:${runId}` } });
     }
     await client.query('COMMIT');
   } catch (err) {

@@ -22,7 +22,15 @@ export async function provisionTenant(db: Queryable, t: { slug: string; name: st
   return rows[0]!.id;
 }
 
-export async function addMember(db: Queryable, m: { tenantId: string; userId: string; roleCodes: string[] }): Promise<string> {
+/** Z-2 (ADR-016 §3.6, ROL-36): who changed the roles, and why. Fixed principals and reason codes; `source` names the run. */
+export interface SystemRoleChange {
+  principal: 'system:provisioning' | 'system:seed';
+  reasonCode: 'PLATFORM_MEMBER_ADDED' | 'SEED';
+  source: string;
+}
+
+export async function addMember(db: Queryable, m: { tenantId: string; userId: string; roleCodes: string[]; change?: SystemRoleChange; schemaBefore0054?: boolean }): Promise<string> {
+  const change: SystemRoleChange = m.change ?? { principal: 'system:provisioning', reasonCode: 'PLATFORM_MEMBER_ADDED', source: 'platform:add-member' };
   const { rows } = await db.query<{ id: string }>(
     'INSERT INTO tenant_members (tenant_id, user_id) VALUES ($1, $2) RETURNING id',
     [m.tenantId, m.userId],
@@ -39,5 +47,11 @@ export async function addMember(db: Queryable, m: { tenantId: string; userId: st
      VALUES ($1, NULL, 'membership.created', 'membership', $2, $3)`,
     [m.tenantId, membershipId, JSON.stringify({ roles: m.roleCodes, via: 'platform' })],
   );
+  // Since 0054 every system role change is audited through the helper (ROL-36, Z-2) and a database without it is refused, never
+  // skipped in silence. `schemaBefore0054` is for the migration tests, which build an older schema on purpose (nothing before 0054 is
+  // audited this way: not back-filled); the older event above is all they get.
+  if (!m.schemaBefore0054) {
+    await db.query('SELECT system_role_change_audit($1, $2, $3, $4, $5, $6, $7)', [m.tenantId, membershipId, change.principal, change.reasonCode, change.source, [], m.roleCodes]);
+  }
   return membershipId;
 }

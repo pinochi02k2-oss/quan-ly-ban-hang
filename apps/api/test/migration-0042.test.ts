@@ -62,7 +62,7 @@ describe('migration 0042: the dedicated carrier roles reach existing tenants and
     const id = await provisionTenant(db, { slug: `m42-${sfx}`, name: `m42 ${sfx}`, ownerUserId: owner });
     for (const [n, r] of roles.entries()) {
       const user = await createUser(db, { email: `m${n}.${sfx}@example.test`, displayName: 'm', password: 'Pw-x-123456' });
-      await addMember(db, { tenantId: id, userId: user, roleCodes: r });
+      await addMember(db, { tenantId: id, userId: user, roleCodes: r, schemaBefore0054: true });
     }
     return id;
   };
@@ -81,8 +81,8 @@ describe('migration 0042: the dedicated carrier roles reach existing tenants and
     await tenant([['shop_manager', 'order_staff'], ['finance_reviewer']]);
     const before = await effective();
     expect(before.length).toBeGreaterThanOrEqual(8);
-    // 0042, then exactly the later files of the repository at this commit (0043 to 0053, 11.B.3 to 12c); update with each new file.
-    expect(await migrateWithRunLock(url, { stopBeforeHeld: false })).toEqual([NAME_0042, '0043_step_up_challenges.sql', '0044_submission_channel.sql', '0045_import_operator_block.sql', '0046_file_b_placeholder_rows.sql', '0047_file_b_completion.sql', '0048_r12_marker_grant.sql', '0049_lookup_schedule.sql', '0050_carrier_resolutions.sql', '0051_carrier_result_exceptions.sql', '0052_order_holds.sql', '0053_report_late_success_permission.sql']);
+    // 0042, then exactly the later files of the repository at this commit (0043 to 0054, 11.B.3 to ROL-36); update with each new file.
+    expect(await migrateWithRunLock(url, { stopBeforeHeld: false })).toEqual([NAME_0042, '0043_step_up_challenges.sql', '0044_submission_channel.sql', '0045_import_operator_block.sql', '0046_file_b_placeholder_rows.sql', '0047_file_b_completion.sql', '0048_r12_marker_grant.sql', '0049_lookup_schedule.sql', '0050_carrier_resolutions.sql', '0051_carrier_result_exceptions.sql', '0052_order_holds.sql', '0053_report_late_success_permission.sql', '0054_system_role_change_audit.sql']);
     expect(await effective()).toEqual(before);
     // 0053 (12c) on the tenants that already existed: the report permission is on exactly their shop_owner and shop_manager system roles.
     const holders = (

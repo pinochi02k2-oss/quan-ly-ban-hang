@@ -35,15 +35,15 @@ async function makeUser(admin: pg.Pool, name: string, sfx: string): Promise<Omit
   return { id, email, password };
 }
 
-async function makeTenant(admin: pg.Pool, prefix: string, sfx: string): Promise<TestTenant> {
+async function makeTenant(admin: pg.Pool, prefix: string, sfx: string, schemaBefore0054 = false): Promise<TestTenant> {
   const slug = `${prefix}-${sfx}`;
   const ownerU = await makeUser(admin, `owner-${prefix}`, sfx);
   const id = await provisionTenant(admin, { slug, name: `Tenant ${slug}`, ownerUserId: ownerU.id });
   const ownerMid = (await admin.query('SELECT id FROM tenant_members WHERE tenant_id = $1 AND user_id = $2', [id, ownerU.id])).rows[0].id;
   const staffU = await makeUser(admin, `staff-${prefix}`, sfx);
-  const staffMid = await addMember(admin, { tenantId: id, userId: staffU.id, roleCodes: ['order_staff'] });
+  const staffMid = await addMember(admin, { tenantId: id, userId: staffU.id, roleCodes: ['order_staff'], schemaBefore0054 });
   const adminU = await makeUser(admin, `admin-${prefix}`, sfx);
-  const adminMid = await addMember(admin, { tenantId: id, userId: adminU.id, roleCodes: ['shop_admin'] });
+  const adminMid = await addMember(admin, { tenantId: id, userId: adminU.id, roleCodes: ['shop_admin'], schemaBefore0054 });
   return {
     id,
     slug,
@@ -53,10 +53,10 @@ async function makeTenant(admin: pg.Pool, prefix: string, sfx: string): Promise<
   };
 }
 
-export async function createWorld(admin: pg.Pool, label: string): Promise<World> {
+export async function createWorld(admin: pg.Pool, label: string, opts: { schemaBefore0054?: boolean } = {}): Promise<World> {
   const sfx = `${label}-${randomBytes(3).toString('hex')}`;
-  const a = await makeTenant(admin, 'a', sfx);
-  const b = await makeTenant(admin, 'b', sfx);
+  const a = await makeTenant(admin, 'a', sfx, opts.schemaBefore0054);
+  const b = await makeTenant(admin, 'b', sfx, opts.schemaBefore0054);
   const bRoles = (await admin.query<{ id: string }>('SELECT id FROM roles WHERE tenant_id = $1', [b.id])).rows.map((r) => r.id);
   const bAuthorization = (
     await admin.query<{ id: string }>(
