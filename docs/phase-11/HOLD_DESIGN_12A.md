@@ -1,6 +1,6 @@
 # Durable reconciliation hold: design for 12b and 12c (package 12a)
 
-Status: **Proposed**, for founder acceptance. Design only: no migration, no code, no test was added by this package.
+Status: **Proposed**; the founder accepted the recommendations of §8 points 1, 4, 5 and 7 on 2026-12-12 ("Duyệt theo đề xuất"): see §8a. Names and the rest stay proposals until 12b. Design only: no migration, no code, no test was added by this package.
 Date: 2026-12-12. Source of the requirement: `ADR-016_T6_TF1_OPTIONS.md` §AX (decision Y4, acceptance conditions HD-1 … HD-8), ADR-016 amendment of 2026-12-07 (A-5, A-6: the hold resolution `shipment_hold_resolve`), TEST_STRATEGY rows STP-01 and STP-05 (the second rows of the gate that need it).
 
 **Marking.** Only Q1–Q4 below are founder decisions. Everything else in this document (names, positions of checks, trigger scope, the absence-of-row form of CLEAR, event and audit names, who may open a hold) is a **proposal** and is listed in §8 where it needs a decision.
@@ -114,6 +114,13 @@ Round 27 order: challenge, users, role lock, tenant_members, batch/version, poli
 7. **`CLEAR` as the absence of a row** departs from HD-1's wording; recommended, not decided.
 8. **Web:** the work list of open holds and the evidence screen come after 12c. **ONE-30** is separate.
 9. **Names** of tables, columns, events, audit actions and permissions in this document are proposals.
+
+## 8a. Founder decisions of 2026-12-12 on §8 (recommendations accepted as written)
+- Point 4: a person reports the late success (candidate A); opening a hold needs a **new permission**, added by an ADR-016 amendment in 12b (name proposed there; not `shipments.reconciliation.*`). Candidates B and C come later.
+- Point 5: the INSERT trigger also refuses a new File B placeholder and a new imported row while the hold is `OPEN`.
+- Point 7: `CLEAR` is the absence of a row.
+- Point 1: a merge of an order with an `OPEN` hold is refused.
+- Not decided yet: the exact permission name and role, and whether the report may be made by the starter or requester of the duplicate (separation of duties for the opener): to be proposed in the 12b plan.
 
 ## 9. Tests to write in 12b and 12c (HD and STP rows)
 
