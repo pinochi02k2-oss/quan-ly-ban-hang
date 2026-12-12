@@ -1,14 +1,24 @@
 import { randomBytes, randomUUID } from 'node:crypto';
 import type pg from 'pg';
+import { z } from 'zod';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { AuditLog } from '../src/modules/audit/application/audit-log.port';
+import { ExportRepository } from '../src/modules/exports/application/ports';
+import { SubmissionGate } from '../src/modules/exports/application/submission-gate';
+import { IdentityRepository, MembersRepository, StepUpRepository } from '../src/modules/identity/application/ports';
+import { FileBStartRepository } from '../src/modules/shipping/application/file-b-start-ports';
+import { OrderHoldRepository } from '../src/modules/shipping/application/order-hold-ports';
 import { type ShippingAccountRow } from '../src/modules/shipping/application/ports';
 import { MAX_TRIES, ProcessDispatchItem, RetryLaterError } from '../src/modules/shipping/application/dispatch';
 import { SubmitApprovedItem } from '../src/modules/shipping/application/submit-approved-item';
 import { holdResolverRoleRefusal } from '../src/modules/shipping/domain/hold-resolution';
 import { addMember, createUser } from '../src/modules/tenancy/infrastructure/provisioning';
+import type { Tx } from '../src/shared/application/transaction';
+import { queryOne } from '../src/shared/infrastructure/db/sql';
 import { totp } from '../src/shared/infrastructure/security/totp';
 import { approvedScenario } from './support/flows';
 import { adminPool, bearer, createHarness, login, type Harness } from './support/harness';
+import { recordCalls } from './support/call-order';
 import { createWorld, type TestUser, type World } from './support/world';
 
 const PDF = Buffer.from('%PDF-1.4\n% evidence\n').toString('base64');
@@ -302,6 +312,85 @@ describe('POST /orders/:id/hold-resolution and GET /orders/:id/hold (12d)', () =
       holder.release();
     }
     expect((await holdOf(s.orders.deposit))!.state).toBe('RESOLVED');
+  });
+
+  it('STP-08 the acquisition order of ResolveHold (Round 27, BP): challenge row, users row, TOTP step, role lock (shared), order (exclusive), hold row, SoD, audit last; no exclusive role lock, no tenant_members row lock, no policy head', async () => {
+    const s = await scenario();
+    await report(s.orders.deposit);
+    const challengeId = await challenge(resolverToken, s.orders.deposit);
+    const { seen, spy, restore } = recordCalls();
+    spy(h.app.get(StepUpRepository), 'getForUpdate', 'challenge');
+    spy(h.app.get(StepUpRepository), 'lockActor', 'users');
+    spy(h.app.get(IdentityRepository), 'consumeTotpStep', 'totp-step');
+    spy(h.app.get(FileBStartRepository), 'lockRolesShared', 'role-lock-shared');
+    spy(h.app.get(MembersRepository), 'lockRoleChanges', 'role-lock-exclusive');
+    spy(h.app.get(MembersRepository), 'lockMembership', 'tenant-members-row');
+    spy(h.app.get(ExportRepository), 'lockFreshnessInputs', 'policy-head-and-orders');
+    spy(h.app.get(SubmissionGate), 'lockOrderExclusive', 'order');
+    spy(h.app.get(OrderHoldRepository), 'get', 'hold-row', (a) => a[2] === 'UPDATE');
+    spy(h.app.get(OrderHoldRepository), 'sodRefusal', 'sod');
+    spy(h.app.get(AuditLog), 'record', 'audit');
+    try {
+      const r = await resolve(resolverToken, s.orders.deposit, { challengeId, code: totp(resolver.totpSecret!, h.clock.now()), decision: 'NO_DUPLICATE', reason: 'báo nhầm', evidence: { contentType: 'application/pdf', base64: PDF } });
+      expect(r.status, JSON.stringify(r.body)).toBe(201);
+    } finally {
+      restore();
+    }
+    const order = ['challenge', 'users', 'totp-step', 'role-lock-shared', 'order', 'hold-row', 'sod', 'audit'];
+    const first = (name: string) => seen.indexOf(name);
+    for (const name of order) expect(first(name), `${name} was reached (saw ${seen.join(', ')})`).toBeGreaterThanOrEqual(0);
+    expect(order.map(first)).toEqual([...order.map(first)].sort((a, b) => a - b));
+    expect(seen.filter((n) => n === 'role-lock-shared')).toHaveLength(1);
+    expect(seen).not.toContain('role-lock-exclusive'); // no upgrade of the shared role lock
+    expect(seen).not.toContain('tenant-members-row'); // BP rank 4 (role changes only)
+    expect(seen).not.toContain('policy-head-and-orders'); // the policy head belongs to the File B start only
+    expect(first('audit')).toBeGreaterThan(first('totp-step'));
+    expect(first('audit')).toBeGreaterThan(seen.lastIndexOf('hold-row'));
+  });
+
+  it('STP-08 a revocation of the hold resolver role while a hold resolution holds the shared role lock waits for it, no deadlock; the resolution commits, then the role is gone and the next call is refused', async () => {
+    const s = await scenario();
+    await report(s.orders.deposit);
+    const second = await secondResolver();
+    const challengeId = await challenge(second.token, s.orders.deposit);
+    const repo = h.app.get(FileBStartRepository);
+    const original = repo.lockRolesShared.bind(repo);
+    let release!: () => void;
+    const gate = new Promise<void>((r) => (release = r));
+    let reached!: (pid: number) => void;
+    const pid = new Promise<number>((r) => (reached = r));
+    Object.defineProperty(repo, 'lockRolesShared', {
+      value: async (tx: Tx, tenantId: string) => {
+        await original(tx, tenantId);
+        reached((await queryOne(tx, z.object({ pid: z.number() }), 'SELECT pg_backend_pid() AS pid'))!.pid);
+        await gate;
+      },
+      configurable: true,
+      writable: true,
+    });
+    try {
+      const resolving = resolve(second.token, s.orders.deposit, { challengeId, code: totp(second.u.totpSecret!, h.clock.now()), decision: 'NO_DUPLICATE', reason: 'báo nhầm', evidence: { contentType: 'application/pdf', base64: PDF } });
+      const p = await Promise.race([pid, resolving.then((r) => Promise.reject(new Error(`the resolution ended before the role lock: ${r.status} ${JSON.stringify(r.body)}`)))]);
+      const revoking = revoke(second.u.membershipId, 'carrier_reconciliation_resolver');
+      const deadline = Date.now() + 20_000;
+      while (!(await admin.query('SELECT 1 FROM pg_locks l WHERE NOT l.granted AND $1 = ANY (pg_blocking_pids(l.pid))', [p])).rowCount) {
+        if (Date.now() > deadline) throw new Error('the revocation did not wait for the resolution');
+        await new Promise((r) => setImmediate(r));
+      }
+      expect((await holdOf(s.orders.deposit))!.state).toBe('OPEN'); // nothing committed while both wait
+      release();
+      const [a, b] = await Promise.all([resolving, revoking]);
+      expect([a.status, b.status], JSON.stringify([a.body, b.body])).toEqual([201, 200]);
+    } finally {
+      release(); // never leave the transaction parked on the gate if an assertion threw
+      Object.defineProperty(repo, 'lockRolesShared', { value: original, configurable: true, writable: true });
+    }
+    expect((await holdOf(s.orders.deposit))!.state).toBe('RESOLVED');
+    // The role is gone: the member can no longer even ask for a step-up challenge for another hold (403 FORBIDDEN).
+    const s2 = await scenario();
+    await report(s2.orders.deposit);
+    const again = await h.http().post('/step-up/challenges').set(bearer(second.token)).send({ action: ACTION, targetType: 'order', targetId: s2.orders.deposit });
+    expect([again.status, again.body.code]).toEqual([403, 'FORBIDDEN']);
   });
 
   it('HOLD-20 the pure rules: the role conditions in order (O-21, A-3)', () => {
