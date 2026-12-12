@@ -110,6 +110,7 @@ function buildHandlers(app: INestApplicationContext): OutboxHandlers {
     'carrier.exception_opened': () => Promise.resolve(),
     // 12b: a hold was opened on an order; the notification and the work list come with the web screens.
     'order.hold_opened': () => Promise.resolve(),
+    'order.hold_resolved': () => Promise.resolve(),
     // 8.3: one job per dispatched item; unsettled outcomes throw and are retried by the outbox with backoff.
     'carrier.submit_item': async (event) => {
       await app.get(ProcessDispatchItem).execute(event.tenantId, z.object({ dispatchItemId: z.uuid() }).parse(event.payload).dispatchItemId);

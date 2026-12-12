@@ -151,6 +151,10 @@ Since 11.B.9b (ADR-016 §3.5):
 
 **`POST /orders/:id/hold-reports`** (`shipments.reconciliation.report_late_success`, Idempotency-Key; shop_owner and shop_manager; ADR-016 amendment of 2026-12-12, H-1) with `{carrierCode, waybill, reason}`. Reports a carrier waybill created for an order LSC had already submitted and opens the order hold: 201 `{holdId, caseNo, event, inFlight}`; a second report of an open hold is more evidence of the same case. While the hold is OPEN the order is refused `ORDER_HOLD_OPEN` (409) on dispatch, retry, File B start and import. 403 without the permission; 404 for another shop's order. The hold cannot be released until the resolution (12d).
 
+**`POST /orders/:id/hold-resolution`** (`shipments.reconciliation.resolve`, Idempotency-Key, step-up `shipment_hold_resolve` with `targetType: "order"`; role `carrier_reconciliation_resolver`; ADR-016 amendment of 2026-12-12, H-6) with `{challengeId, code, decision: "EXTRA_WAYBILL_CANCELLED" | "NO_DUPLICATE", reason, evidence: {contentType, base64}}` (evidence PNG, JPEG or PDF up to 2 MB). Releases an OPEN hold: 201 `{orderId, holdId, caseNo, decision, state: "RESOLVED"}`. 401 `STEP_UP_REQUIRED`; 403 `RESOLVER_ROLE_MISSING` / `RESOLVER_NOT_ELIGIBLE` / `SEPARATION_OF_DUTIES` / `OPERATOR_NOT_ALLOWED`; 409 `ROLE_CONFLICT` / `NO_ELIGIBLE_RESOLVER` / `HOLD_NOT_OPEN`; 400 `EVIDENCE_SIZE` / `EVIDENCE_TYPE_MISMATCH`; 404 for another shop's order.
+
+**`GET /orders/:id/hold`** (`shipments.reconciliation.read_evidence`): the hold (`state`, `caseNo`, `openedAt`, `resolvedAt`, `resolvedBy`) and its `events` (`kind`, `actorUserId`, `reason`, `detail`, `hasEvidence`); no file bytes. 404 without a hold.
+
 **`POST /carrier-results/:id/reconciliation-requests`** (`shipments.dispatch`, Idempotency-Key) with `{reason}`.
 - Opens a reconciliation request for a row in MANUAL_RECONCILIATION or MANUAL_SUBMITTING. The requester never resolves it.
 - Answer: `201 {requestId, resultId, status: "OPEN"}`.

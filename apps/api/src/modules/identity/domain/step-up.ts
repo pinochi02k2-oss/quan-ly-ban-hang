@@ -16,7 +16,7 @@ export interface ProtectedAction {
 export const PROTECTED_ACTIONS: readonly ProtectedAction[] = Object.freeze([
   { action: 'file_b_start', permission: 'batches.submit_file_b', targetType: 'export_version' },
   { action: 'carrier_outcome_resolve', permission: 'carrier.reconciliation.resolve', targetType: 'carrier_result' },
-  { action: 'shipment_hold_resolve', permission: 'shipments.reconciliation.resolve', targetType: 'shipment' },
+  { action: 'shipment_hold_resolve', permission: 'shipments.reconciliation.resolve', targetType: 'order' },
 ]);
 
 export function protectedAction(action: string): ProtectedAction | undefined {

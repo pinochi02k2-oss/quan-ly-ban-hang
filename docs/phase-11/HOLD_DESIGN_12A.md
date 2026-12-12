@@ -87,7 +87,9 @@ In-flight case (HD-6): a submission that was already sent before the hold exists
 - The trigger function is a new function: it must be added to the inventory of `function-privileges.test.ts` (not executable by the application role directly, 0039-style) and to the temp-shadowing list; the table needs its RLS classification.
 - A negative control (HD-8): a mutation test removes the check and the trigger and each test of §9 must then fail; the same tests run against the code before 12b are expected to fail for the missing behaviour.
 
-## 6. The resolution (12c, outline only)
+## 6. The resolution (outline; built in 12d, see ADR-016 amendment of 2026-12-12, H-6)
+
+> Built in 12d: the step-up target type is `order` (not `shipment`), the decisions are `EXTRA_WAYBILL_CANCELLED` and `NO_DUPLICATE`, and `GET /orders/:id/hold` shows the hold and its events. The text below is the original outline.
 
 `ResolveHold` (permission `shipments.reconciliation.resolve`, role `carrier_reconciliation_resolver`, protected action `shipment_hold_resolve`): the same conditions as `ResolveCarrierOutcome` (A-5: the resolver differs from the File B starter, the dispatch requesters, the result's creator and the reconciliation requester; O-21 re-check of the role under the shared role lock; O-17 eligibility; step-up TOTP with the challenge bound to the order). Input: the decision (which waybill stays, whether the other must be cancelled at the carrier by a person), a reason and evidence (a stored file, 2 MB, as in 11.B.9). Writes: the `RESOLVED` event, the hold update, the audit and an outbox event, in one transaction. `shipments.reconciliation.read_evidence` gives read access to the evidence. Idempotency-Key replay and the new-key rule are the same as STP-05 for the other two actions.
 

@@ -20,7 +20,7 @@ const REQUEST = `SELECT id, result_id AS "resultId", requested_by AS "requestedB
   resolved_at AS "resolvedAt", resolved_by AS "resolvedBy", resolution_id AS "resolutionId" FROM carrier_reconciliation_requests`;
 
 /** A membership holds one of the role codes in `$n`. */
-const holds = (codes: string) =>
+export const holds = (codes: string) =>
   `EXISTS (SELECT 1 FROM tenant_member_roles mr JOIN roles ro ON ro.tenant_id = mr.tenant_id AND ro.id = mr.role_id WHERE mr.membership_id = m.id AND ro.code = ANY(${codes}))`;
 
 /** The persons the separation of duties excludes for a row and request (0050 trigger, O-13, A-5). */
