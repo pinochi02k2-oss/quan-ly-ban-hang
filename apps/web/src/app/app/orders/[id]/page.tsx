@@ -2,6 +2,7 @@ import Link from 'next/link';
 import { fillPath, formatVnd, label, PAYMENT_STATUS_LABEL, vnTime } from '../../../../lib/format';
 import { HOLD_EVENT_LABEL, holdSummary, ORDER_STATUS_LABEL } from '../../../../lib/holds';
 import { api } from '../../../../lib/session';
+import { HoldResolutionForm } from './hold-resolution-form';
 
 interface OrderBody {
   id: string;
@@ -118,6 +119,7 @@ export default async function OrderPage({ params }: { params: Promise<{ id: stri
               </li>
             ))}
           </ol>
+          {hold.body.state === 'OPEN' && <HoldResolutionForm orderId={o.id} />}
         </section>
       )}
     </>
