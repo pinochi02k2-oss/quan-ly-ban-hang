@@ -1,0 +1,125 @@
+import Link from 'next/link';
+import { fillPath, formatVnd, label, PAYMENT_STATUS_LABEL, vnTime } from '../../../../lib/format';
+import { HOLD_EVENT_LABEL, holdSummary, ORDER_STATUS_LABEL } from '../../../../lib/holds';
+import { api } from '../../../../lib/session';
+
+interface OrderBody {
+  id: string;
+  status: string;
+  shipTo: object | null;
+  shippingFee: string;
+  orderDiscount: string;
+  warnings: string[];
+  items: { id: string; sku: string; productName: string; quantity: number; unitPrice: string; lineDiscount: string; status: string }[];
+  financial: { merchandiseTotal: string; netVerifiedPaid: string; outstandingMerchandise: string; finalCod: string; paymentStatus: string; blocksSubmission: boolean };
+  createdAt: string;
+}
+interface HoldBody {
+  state: string;
+  caseNo: number;
+  openedAt: string;
+  resolvedAt: string | null;
+  events: { id: string; caseNo: number; kind: string; reason: string | null; hasEvidence: boolean; createdAt: string }[];
+}
+
+export const dynamic = 'force-dynamic';
+
+const WARNING_LABEL: Readonly<Record<string, string>> = { STOCK_SHORTAGE: 'Thiếu tồn kho', ADDRESS_MISSING: 'Thiếu địa chỉ', NO_ITEMS: 'Đơn không có dòng hàng' };
+
+/**
+ * One order with its hold (11.B, read only). The delivery address is not shown here, only whether there is one. The hold and its
+ * events come from the API, which checks `shipments.reconciliation.read_evidence` itself; a refusal is shown as a refusal. No file of
+ * evidence is served by the API, so none is offered.
+ */
+export default async function OrderPage({ params }: { params: Promise<{ id: string }> }) {
+  const { id } = await params;
+  const [order, hold] = await Promise.all([api<OrderBody>(fillPath('/api/v1/orders/{id}', { id })), api<HoldBody>(fillPath('/api/v1/orders/{id}/hold', { id }))]);
+  if (order.status === 403) return <p role="alert" data-testid="page-forbidden">Bạn không có quyền xem đơn hàng.</p>;
+  if (order.status === 404 || order.status === 400) return <p role="alert" data-testid="order-not-found">Không tìm thấy đơn hàng.</p>;
+  if (order.status !== 200) return <p role="alert">Không tải được dữ liệu (mã {order.status}).</p>;
+  const o = order.body;
+  return (
+    <>
+      <p>
+        <Link href="/app/orders">← Đơn hàng</Link>
+      </p>
+      <h1>
+        Đơn <code>{o.id}</code>
+      </h1>
+      <p>
+        <span className="badge">{label(ORDER_STATUS_LABEL, o.status)}</span> · Thanh toán: {label(PAYMENT_STATUS_LABEL, o.financial.paymentStatus)} · Địa chỉ giao: {o.shipTo ? 'đã có' : 'chưa có'} · Tạo lúc {vnTime(o.createdAt)}
+      </p>
+      {o.warnings.length > 0 && (
+        <p role="status" className="blocked" data-testid="order-warnings">
+          {o.warnings.map((w) => label(WARNING_LABEL, w)).join(' · ')}
+        </p>
+      )}
+
+      <h2>Dòng hàng</h2>
+      <div className="table-wrap">
+        <table data-testid="order-items">
+          <thead>
+            <tr>
+              <th>Sản phẩm</th>
+              <th>SL</th>
+              <th>Đơn giá</th>
+              <th>Giảm</th>
+            </tr>
+          </thead>
+          <tbody>
+            {o.items.map((i) => (
+              <tr key={i.id}>
+                <td>
+                  {i.productName} <span className="muted">({i.sku})</span>
+                </td>
+                <td>{i.quantity}</td>
+                <td>{formatVnd(i.unitPrice)}</td>
+                <td>{formatVnd(i.lineDiscount)}</td>
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      </div>
+
+      <h2>Tiền</h2>
+      <dl className="totals" data-testid="order-money">
+        <dt>Tiền hàng</dt>
+        <dd>{formatVnd(o.financial.merchandiseTotal)}</dd>
+        <dt>Đã thanh toán (đã xác minh)</dt>
+        <dd>{formatVnd(o.financial.netVerifiedPaid)}</dd>
+        <dt>Còn thiếu tiền hàng</dt>
+        <dd>{formatVnd(o.financial.outstandingMerchandise)}</dd>
+        <dt>COD cuối</dt>
+        <dd>{formatVnd(o.financial.finalCod)}</dd>
+      </dl>
+      {o.financial.blocksSubmission && <p className="muted">Đơn này đang bị chặn gửi hãng vận chuyển.</p>}
+
+      <h2>Hold đơn</h2>
+      {hold.status === 404 ? (
+        <p data-testid="hold-none">Đơn này chưa có hold.</p>
+      ) : hold.status === 403 ? (
+        <p role="status" data-testid="hold-forbidden">
+          Bạn không có quyền xem hold của đơn.
+        </p>
+      ) : hold.status !== 200 ? (
+        <p role="alert">Không tải được hold (mã {hold.status}).</p>
+      ) : (
+        <section className="card" data-testid="hold-panel" aria-label="Hold của đơn">
+          <p>
+            <span className={hold.body.state === 'OPEN' ? 'badge blocked' : 'badge'}>{holdSummary(hold.body.state, hold.body.caseNo)}</span> · mở lúc {vnTime(hold.body.openedAt)}
+            {hold.body.resolvedAt && <> · giải quyết lúc {vnTime(hold.body.resolvedAt)}</>}
+          </p>
+          <ol className="history" data-testid="hold-events">
+            {hold.body.events.map((e) => (
+              <li key={e.id}>
+                <strong>{label(HOLD_EVENT_LABEL, e.kind)}</strong> · ca {e.caseNo} · <span className="muted">{vnTime(e.createdAt)}</span>
+                {e.reason && <> — {e.reason}</>}
+                {e.hasEvidence && <> <span className="badge">có bằng chứng</span></>}
+              </li>
+            ))}
+          </ol>
+        </section>
+      )}
+    </>
+  );
+}
