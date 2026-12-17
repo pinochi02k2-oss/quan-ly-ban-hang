@@ -1,6 +1,6 @@
 # O-08 plan: closing a FAILED_RETRYABLE row whose retry is refused `STALE_ITEM`
 
-Status: **proposal, 2026-12-17. Nothing is built.** It needs the founder's decision because O-08 is an open design item of the accepted ADR-016 (§3.2, table of open items), and an answer changes the rule for when a carrier row may become FAILED_FINAL. Written by an agent; the first review in a separate context found the trigger too narrow, which this text corrects (see the Task Record).
+Status: **option A approved by the founder on 2026-12-17 ("duyệt phương án A"), with `APPROVAL_INVALIDATED` added to the triggers the same day; built in `phase-11/o08-close-stale-retry` (ADR-016 amendment of 2026-12-17, C-1 … C-4).** Original status: proposal, 2026-12-17. It needs the founder's decision because O-08 is an open design item of the accepted ADR-016 (§3.2, table of open items), and an answer changes the rule for when a carrier row may become FAILED_FINAL. Written by an agent; the first review in a separate context found the trigger too narrow, which this text corrects (see the Task Record).
 
 ## 1. The problem (what the code does today)
 1. A row is FAILED_RETRYABLE when the send failed and **no earlier send may have been accepted** (W-1), or when an uncertain send was later proven absent (R-12, `absence_verified_at`).

@@ -3,7 +3,7 @@ import type pg from 'pg';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { OpenApprovalRequest } from '../src/modules/exports/application/approvals';
 import { GenerateExportFiles } from '../src/modules/exports/application/files';
-import { CreateBatchForRun } from '../src/modules/exports/application/versions';
+import { CreateBatchForRun, MarkStaleVersions } from '../src/modules/exports/application/versions';
 import { ConsolidateLivestream } from '../src/modules/live/application/consolidation';
 import { SubmissionGate } from '../src/modules/exports/application/submission-gate';
 import { orderRef } from '../src/modules/payments/domain/vietqr';
@@ -453,16 +453,89 @@ describe('carrier submission of approved items (8.2: APR-01/02/03/05, SHP-01..04
     }
   });
 
-  it('ONE-13 (R-10, O-08) a payment verified after a retryable end refuses the retry STALE_ITEM: no second carrier order, the row stays live', async () => {
+  const closedAudits = async (resultId: string) => (await admin.query("SELECT data FROM audit_logs WHERE tenant_id = $1 AND action = 'shipping.retry_closed_stale' AND entity_id = $2", [world.a.id, resultId])).rows;
+  const liveRows = async (orderId: string) => (await admin.query("SELECT count(*)::int AS n FROM carrier_batch_results WHERE order_id = $1 AND status <> 'FAILED_FINAL'", [orderId])).rows[0].n as number;
+
+  it('ONE-13 (R-10, O-08) a payment verified after a retryable end refuses the retry STALE_ITEM: no second carrier order, and the row (absence verified, no later send) is closed FAILED_FINAL STALE_AFTER_FAILURE, audited once, the order is free', async () => {
     const s = await approvedScenario();
     await faults(['HTTP_5XX']);
     expect(await submit(s.deposit.id)).toMatchObject({ outcome: 'UNKNOWN_NEEDS_RECONCILIATION' });
     expect(await submit(s.deposit.id)).toMatchObject({ outcome: 'FAILED_RETRYABLE', errorCode: 'ABSENT_VERIFIED' });
     await pay(s.depositOrder, '30000', 'DEPOSIT'); // the COD of the order changes after the REQUESTING row
+    const id = (await admin.query<{ id: string }>('SELECT id FROM carrier_batch_results WHERE approval_item_id = $1', [s.deposit.id])).rows[0]!.id;
     const before = calls();
     expect(await submit(s.deposit.id)).toEqual({ outcome: 'REFUSED', reason: 'STALE_ITEM' });
     expect(calls()).toEqual(before);
-    expect((await admin.query("SELECT status FROM carrier_batch_results WHERE approval_item_id = $1 AND status <> 'FAILED_FINAL'", [s.deposit.id])).rows.map((r) => r.status)).toEqual(['FAILED_RETRYABLE']);
+    expect((await admin.query('SELECT status, last_error_code FROM carrier_batch_results WHERE id = $1', [id])).rows).toEqual([{ status: 'FAILED_FINAL', last_error_code: 'STALE_AFTER_FAILURE' }]);
+    expect(await liveRows(s.depositOrder)).toBe(0);
+    expect(await closedAudits(id)).toEqual([{ data: expect.objectContaining({ reason: 'STALE_ITEM', basis: 'ABSENCE_VERIFIED_NO_LATER_SEND', approvalItemId: s.deposit.id }) }]);
+    expect(await submit(s.deposit.id)).toMatchObject({ outcome: 'FAILED_FINAL', alreadyDone: true }); // a second retry changes nothing
+    expect(calls()).toEqual(before);
+    expect(await closedAudits(id)).toHaveLength(1);
+  });
+
+  it('ONE-13 / O-08 after the recheck marked the version STALE the retry is refused APPROVAL_INVALIDATED (the common case) and the row is closed the same way; a row whose send after its verification may have reached the carrier is not closed', async () => {
+    const s = await approvedScenario();
+    await faults(['HTTP_5XX']);
+    expect(await submit(s.deposit.id)).toMatchObject({ outcome: 'UNKNOWN_NEEDS_RECONCILIATION' });
+    expect(await submit(s.deposit.id)).toMatchObject({ outcome: 'FAILED_RETRYABLE', errorCode: 'ABSENT_VERIFIED' });
+    const id = (await admin.query<{ id: string }>('SELECT id FROM carrier_batch_results WHERE approval_item_id = $1', [s.deposit.id])).rows[0]!.id;
+
+    // A send after the verification (made here by moving last_sent_at): the evidence no longer covers the row, it stays live.
+    await admin.query("UPDATE carrier_batch_results SET last_sent_at = absence_verified_at + interval '1 minute' WHERE id = $1", [id]);
+    await pay(s.depositOrder, '30000', 'DEPOSIT');
+    await h.app.get(MarkStaleVersions).execute(actor(), { orderId: s.depositOrder }, 'payment verified');
+    const before = calls();
+    const refused = await submit(s.deposit.id);
+    expect(refused).toMatchObject({ outcome: 'REFUSED' });
+    expect(refused).toEqual({ outcome: 'REFUSED', reason: 'APPROVAL_INVALIDATED' });
+    expect((await admin.query('SELECT status FROM carrier_batch_results WHERE id = $1', [id])).rows[0].status).toBe('FAILED_RETRYABLE');
+    expect(await closedAudits(id)).toHaveLength(0);
+
+    // The evidence covers the row again (no send after the verification): the same refusal now closes it.
+    await admin.query("UPDATE carrier_batch_results SET last_sent_at = absence_verified_at - interval '1 minute' WHERE id = $1", [id]);
+    expect(await submit(s.deposit.id)).toEqual(refused);
+    expect(calls()).toEqual(before);
+    expect((await admin.query('SELECT status, last_error_code FROM carrier_batch_results WHERE id = $1', [id])).rows).toEqual([{ status: 'FAILED_FINAL', last_error_code: 'STALE_AFTER_FAILURE' }]);
+    expect(await liveRows(s.depositOrder)).toBe(0);
+    expect(await closedAudits(id)).toEqual([{ data: expect.objectContaining({ reason: (refused as { reason: string }).reason }) }]);
+  });
+
+  it('ONE-13 / O-08 pre-send failures (W-1): a row that only ever failed before reaching the carrier is closed (NEVER_UNCERTAIN); a verified row whose later send failed pre-send is closed too (ABSENCE_VERIFIED_LATER_SEND_PRE_SEND)', async () => {
+    const adapter = sim();
+    const declared = adapter.capabilities;
+    Object.defineProperty(adapter, 'capabilities', { value: { ...declared, preSendErrors: ['HTTP_503'] }, configurable: true });
+    try {
+      const s = await approvedScenario();
+      // Never uncertain: the only send failed with a declared pre-send error.
+      await faults(['HTTP_5XX']);
+      expect(await submit(s.deposit.id)).toMatchObject({ outcome: 'FAILED_RETRYABLE', errorCode: 'HTTP_503' });
+      const a = (await admin.query('SELECT id, uncertain_at FROM carrier_batch_results WHERE approval_item_id = $1', [s.deposit.id])).rows[0];
+      expect(a.uncertain_at).toBeNull();
+      await pay(s.depositOrder, '30000', 'DEPOSIT');
+      const before = calls();
+      expect(await submit(s.deposit.id)).toEqual({ outcome: 'REFUSED', reason: 'STALE_ITEM' });
+      expect(calls()).toEqual(before);
+      expect((await admin.query('SELECT status, last_error_code FROM carrier_batch_results WHERE id = $1', [a.id])).rows).toEqual([{ status: 'FAILED_FINAL', last_error_code: 'STALE_AFTER_FAILURE' }]);
+      expect(await closedAudits(a.id)).toEqual([{ data: expect.objectContaining({ basis: 'NEVER_UNCERTAIN' }) }]);
+
+      // Verified absent, then resent, and that send failed pre-send: closed.
+      const t2 = await approvedScenario();
+      await faults(['TIMEOUT_BEFORE_CREATE']);
+      expect(await submit(t2.deposit.id)).toMatchObject({ outcome: 'UNKNOWN_NEEDS_RECONCILIATION' });
+      expect(await submit(t2.deposit.id)).toMatchObject({ outcome: 'FAILED_RETRYABLE', errorCode: 'ABSENT_VERIFIED' });
+      h.clock.advance(60_000); // the test clock is fixed: the resend must come after the verification
+      await faults(['HTTP_5XX']);
+      expect(await submit(t2.deposit.id)).toMatchObject({ outcome: 'FAILED_RETRYABLE', errorCode: 'HTTP_503' }); // the resend, failed before the carrier
+      const b = (await admin.query('SELECT id, last_sent_at > absence_verified_at AS later FROM carrier_batch_results WHERE approval_item_id = $1', [t2.deposit.id])).rows[0];
+      expect(b.later).toBe(true);
+      await pay(t2.depositOrder, '30000', 'DEPOSIT');
+      expect(await submit(t2.deposit.id)).toEqual({ outcome: 'REFUSED', reason: 'STALE_ITEM' });
+      expect(await closedAudits(b.id)).toEqual([{ data: expect.objectContaining({ basis: 'ABSENCE_VERIFIED_LATER_SEND_PRE_SEND' }) }]);
+      expect(await liveRows(t2.depositOrder)).toBe(0);
+    } finally {
+      Object.defineProperty(adapter, 'capabilities', { value: declared, configurable: true });
+    }
   });
 
   it('every submission step is audited and the chain verifies', async () => {

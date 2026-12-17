@@ -105,7 +105,11 @@ export class SubmitApprovedItem {
         return { kind: 'call', mode: 'LOOKUP', resultId: existing.id, clientOrderCode: existing.clientOrderCode, account, adapter, from: existing.status };
       }
       // Layer 1: anything new needs a valid approval.
-      if (!g.ok) return { kind: 'done', out: await this.refuse(t, actor, p.approvalItemId, g.refusal) };
+      if (!g.ok) {
+        // O-08: an item that can no longer be sent (its approval was invalidated, or its version is no longer current or submittable) closes its own failed row (founder decision 2026-12-17 added APPROVAL_INVALIDATED, the common case after a recheck).
+        if ((g.refusal === 'APPROVAL_INVALIDATED' || g.refusal === 'VERSION_NOT_CURRENT' || g.refusal === 'VERSION_NOT_SUBMITTABLE') && hold?.state !== 'OPEN') await this.closeFailedRetry(t, actor, existing, adapter.capabilities.preSendErrors, p.approvalItemId, g.refusal);
+        return { kind: 'done', out: await this.refuse(t, actor, p.approvalItemId, g.refusal) };
+      }
       const f = g.facts;
       // ADR-016 D2.3: the order already has a live submission through another export item (another version or batch,
       // or a portal import). Nothing is sent; that live row keeps its own path (an unknown one is only looked up, SHP-01).
@@ -121,6 +125,7 @@ export class SubmitApprovedItem {
       // Layer 2: nothing is created at the carrier for an order that changed after approval.
       if (!(await this.gate.stillFresh(t, actor, f))) {
         markStale(f.orderId);
+        await this.closeFailedRetry(t, actor, existing, adapter.capabilities.preSendErrors, p.approvalItemId, 'STALE_ITEM'); // the hold was checked above
         return { kind: 'done', out: await this.refuse(t, actor, p.approvalItemId, 'STALE_ITEM') };
       }
       let id: string;
@@ -302,6 +307,33 @@ export class SubmitApprovedItem {
     if (r.status === 'SUCCEEDED') await this.outbox.enqueue(t, actor.tenantId, 'carrier.item_succeeded', payload);
     if (r.status === 'FAILED_FINAL' || r.status === 'FAILED_RETRYABLE') await this.outbox.enqueue(t, actor.tenantId, 'carrier.item_failed', payload);
     if (r.exceptionCode === 'CARRIER_COD_MISMATCH') await this.outbox.enqueue(t, actor.tenantId, 'carrier.cod_mismatch', { ...payload, codSent: row.codSent, codAccepted: r.codAccepted ?? null });
+  }
+
+  /**
+   * O-08 (ADR-016, founder decision 2026-12-17, option A): a FAILED_RETRYABLE row whose item can no longer be sent (STALE_ITEM, APPROVAL_INVALIDATED,
+   * VERSION_NOT_CURRENT, VERSION_NOT_SUBMITTABLE) stays live and locks the order for ever. It is closed FAILED_FINAL
+   * (`STALE_AFTER_FAILURE`) when nothing can exist at the carrier: the row was never marked uncertain (its only failures were
+   * pre-send errors, W-1), or its absence was verified (E-1 … E-5) and either no send came after that verification or the later
+   * send failed with an error the adapter declares pre-send (it never reached the carrier, W-1). An uncertain row without verified
+   * absence, a verified row whose later send may have reached the carrier, and every other status are left as they are. Runs under the order share lock and the row lock the plan already holds.
+   * Nothing is sent; the caller still answers REFUSED with the original reason.
+   */
+  private async closeFailedRetry(t: Tx, actor: Actor, row: CarrierResultRow | undefined, preSendErrors: readonly string[], approvalItemId: string, reason: string): Promise<void> {
+    if (!row || row.status !== 'FAILED_RETRYABLE') return;
+    const neverUncertain = row.uncertainAt === null;
+    const noLaterSend = row.lastSentAt === null || (row.absenceVerifiedAt !== null && row.lastSentAt.getTime() <= row.absenceVerifiedAt.getTime());
+    const laterSendPreSend = row.lastErrorCode !== null && preSendErrors.includes(row.lastErrorCode);
+    const verified = row.absenceVerifiedAt !== null && (noLaterSend || laterSendPreSend);
+    if (!neverUncertain && !verified) return;
+    await this.finish(t, actor, row.id, { status: 'FAILED_FINAL', errorCode: 'STALE_AFTER_FAILURE', at: new Date(this.clock.now()) });
+    await this.audit.record(t, {
+      tenantId: actor.tenantId,
+      actorUserId: actor.userId,
+      action: 'shipping.retry_closed_stale',
+      entityType: 'carrier_result',
+      entityId: row.id,
+      data: { approvalItemId, orderId: row.orderId, reason, basis: neverUncertain ? 'NEVER_UNCERTAIN' : noLaterSend ? 'ABSENCE_VERIFIED_NO_LATER_SEND' : 'ABSENCE_VERIFIED_LATER_SEND_PRE_SEND' },
+    });
   }
 
   private async refuse(t: Tx, actor: Actor, approvalItemId: string, reason: string, detail: Record<string, string> = {}): Promise<SubmitOutcome> {
