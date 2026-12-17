@@ -126,6 +126,25 @@ export class PgOrderHoldRepository extends OrderHoldRepository {
     );
   }
 
+  eventOfOrder(tx: Tx, orderId: string, eventId: string) {
+    return queryOne(
+      tx,
+      z.object({
+        id: z.string(),
+        caseNo: z.number(),
+        kind: z.enum(['OPENED', 'REOPENED', 'EVIDENCE_ADDED', 'RESOLVED']),
+        actorUserId: z.string().nullable(),
+        reason: z.string().nullable(),
+        detail: z.record(z.string(), z.unknown()),
+        evidenceStorageKey: z.string().nullable(),
+        createdAt: z.date(),
+      }),
+      `SELECT e.id, e.case_no AS "caseNo", e.kind, e.actor_user_id AS "actorUserId", e.reason, e.detail, e.evidence_storage_key AS "evidenceStorageKey", e.created_at AS "createdAt"
+         FROM order_hold_events e JOIN order_holds h ON h.id = e.hold_id WHERE h.order_id = $1 AND e.id = $2`,
+      [orderId, eventId],
+    );
+  }
+
   rowOf(tx: Tx, orderId: string) {
     return queryOne(
       tx,

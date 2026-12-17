@@ -3,7 +3,7 @@ import type pg from 'pg';
 import { z } from 'zod';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { AuditLog } from '../src/modules/audit/application/audit-log.port';
-import { ExportRepository } from '../src/modules/exports/application/ports';
+import { ExportRepository, FileStore } from '../src/modules/exports/application/ports';
 import { SubmissionGate } from '../src/modules/exports/application/submission-gate';
 import { IdentityRepository, MembersRepository, StepUpRepository } from '../src/modules/identity/application/ports';
 import { FileBStartRepository } from '../src/modules/shipping/application/file-b-start-ports';
@@ -285,6 +285,53 @@ describe('POST /orders/:id/hold-resolution and GET /orders/:id/hold (12d)', () =
     ]);
     expect(r.body.events[0].detail).toMatchObject({ evidence: { waybill: 'GHN-READ-1' } });
     expect(JSON.stringify(r.body)).not.toMatch(/order-holds\/|storage/i);
+  });
+
+  it('HOLD-22 GET /orders/:id/hold/events/:eventId/evidence: the stored file with its digest, attachment and no-store, every read audited; read_evidence needed; an event without a file, another shop, another order and an unknown event are 404; a damaged stored file is a 500, never served', async () => {
+    const s = await scenario();
+    await report(s.orders.deposit, owner, 'GHN-EVID-1');
+    expect((await fullResolve(resolver, resolverToken, s.orders.deposit)).status).toBe(201);
+    const view = await h.http().get(`/orders/${s.orders.deposit}/hold`).set(bearer(resolverToken));
+    const events = view.body.events as { id: string; kind: string; hasEvidence: boolean }[];
+    const opened = events.find((e) => e.kind === 'OPENED')!;
+    const resolved = events.find((e) => e.kind === 'RESOLVED')!;
+    const url = (order: string, ev: string) => `/orders/${order}/hold/events/${ev}/evidence`;
+    const ok = await h.http().get(url(s.orders.deposit, resolved.id)).set(bearer(resolverToken)).buffer(true).parse((res, cb) => {
+      const chunks: Buffer[] = [];
+      res.on('data', (c: Buffer) => chunks.push(c));
+      res.on('end', () => cb(null, Buffer.concat(chunks)));
+    });
+    expect(ok.status).toBe(200);
+    expect(ok.headers['content-type']).toMatch(/^application\/pdf/);
+    expect(ok.headers['content-disposition']).toMatch(/^attachment; filename="hold-1-[0-9a-f]{12}\.pdf"$/);
+    expect(ok.headers['cache-control']).toBe('no-store');
+    expect(ok.headers['x-content-type-options']).toBe('nosniff');
+    expect(ok.headers['x-content-sha256']).toMatch(/^[0-9a-f]{64}$/);
+    expect(Buffer.isBuffer(ok.body) && ok.body.equals(Buffer.from(PDF, 'base64'))).toBe(true);
+    const audit = (await admin.query("SELECT actor_user_id, data FROM audit_logs WHERE tenant_id = $1 AND action = 'order.hold_evidence_read' AND entity_id = $2::text", [world.a.id, s.orders.deposit])).rows;
+    expect(audit).toEqual([{ actor_user_id: resolver.id, data: { eventId: resolved.id, caseNo: 1, evidenceSha256: ok.headers['x-content-sha256'] } }]);
+
+    expect((await h.http().get(url(s.orders.deposit, resolved.id)).set(bearer(owner))).status).toBe(403); // shop_owner lacks read_evidence
+    expect((await h.http().get(url(s.orders.deposit, opened.id)).set(bearer(resolverToken))).status).toBe(404); // no file on this event
+    expect((await h.http().get(url(s.orders.deposit, resolved.id)).set(bearer(ownerB))).status).toBe(404);
+    expect((await h.http().get(url(s.orders.deposit, randomUUID())).set(bearer(resolverToken))).status).toBe(404);
+    const holdless = await scenario();
+    expect((await h.http().get(url(holdless.orders.deposit, resolved.id)).set(bearer(resolverToken))).status).toBe(404); // an order without a hold
+    const other = await scenario();
+    await report(other.orders.deposit, owner, 'GHN-EVID-2');
+    expect((await h.http().get(url(other.orders.deposit, resolved.id)).set(bearer(resolverToken))).status).toBe(404); // an event of another order's hold
+    expect(await count("SELECT count(*)::int AS n FROM audit_logs WHERE tenant_id = $1 AND action = 'order.hold_evidence_read'", [world.a.id])).toBe(1); // refusals are not reads
+
+    // The file store answers other bytes than the digest in the key (a damaged store): never served.
+    const store = h.app.get(FileStore);
+    const real = store.get.bind(store);
+    store.get = async () => Buffer.from('%PDF-1.4 tampered');
+    try {
+      expect((await h.http().get(url(s.orders.deposit, resolved.id)).set(bearer(resolverToken))).status).toBe(500);
+    } finally {
+      store.get = real;
+    }
+    expect((await h.http().get(url(s.orders.deposit, resolved.id)).set(bearer(resolverToken))).status).toBe(200);
   });
 
   it('HOLD-21 the resolution takes the order lock FOR UPDATE (Round 27): while another transaction holds the order row it waits, then commits', async () => {

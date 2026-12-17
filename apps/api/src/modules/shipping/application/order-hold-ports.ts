@@ -51,6 +51,8 @@ export abstract class OrderHoldRepository {
   abstract anotherEligibleResolver(tx: Tx, hold: OrderHoldRow, exceptUserId: string): Promise<boolean>;
   /** The events of the hold, oldest first, with the evidence reference of each. */
   abstract events(tx: Tx, holdId: string): Promise<HoldEventRow[]>;
+  /** One event of this order's hold (null evidence key when it has no file); undefined when the order has no hold or the event is of another hold. */
+  abstract eventOfOrder(tx: Tx, orderId: string, eventId: string): Promise<HoldEventRow | undefined>;
   abstract rowOf(tx: Tx, orderId: string): Promise<(OrderHoldRow & { openedAt: Date; resolvedAt: Date | null; resolvedBy: string | null }) | undefined>;
 }
 

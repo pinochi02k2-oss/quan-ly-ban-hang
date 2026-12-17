@@ -1,4 +1,5 @@
-import { Body, Controller, Get, HttpCode, Param, ParseUUIDPipe, Post } from '@nestjs/common';
+import { Body, Controller, Get, HttpCode, Param, ParseUUIDPipe, Post, Res, StreamableFile } from '@nestjs/common';
+import type { Response } from 'express';
 import { ApiTags } from '@nestjs/swagger';
 import { z } from 'zod';
 import type { AuthContext } from '../../../../shared/domain/auth-context';
@@ -7,7 +8,7 @@ import { Idempotent } from '../../../../shared/interface/idempotency.interceptor
 import { ApiProblems, ApiZodBody } from '../../../../shared/interface/openapi';
 import { parseInput } from '../../../../shared/interface/validation';
 import { HOLD_DECISIONS } from '../../domain/hold-resolution';
-import { ReadOrderHold, ResolveHold } from '../../application/hold-resolution';
+import { ReadHoldEvidence, ReadOrderHold, ResolveHold } from '../../application/hold-resolution';
 import { ReportLateSuccess } from '../../application/report-late-success';
 
 const reportBody = z
@@ -39,6 +40,7 @@ export class OrderHoldsController {
     private readonly report: ReportLateSuccess,
     private readonly resolve: ResolveHold,
     private readonly read: ReadOrderHold,
+    private readonly readEvidence: ReadHoldEvidence,
   ) {}
 
   /**
@@ -82,5 +84,16 @@ export class OrderHoldsController {
   @TenantResource('order')
   hold(@Auth() auth: AuthContext, @Param('id', ParseUUIDPipe) id: string) {
     return this.read.execute(auth, id);
+  }
+
+  /** The stored evidence file of one event of the hold (attachment, `no-store`); `read_evidence`, every read audited. 404 for an event without a file. */
+  @Get('orders/:id/hold/events/:eventId/evidence')
+  @TenantResource('order')
+  async evidence(@Auth() auth: AuthContext, @Param('id', ParseUUIDPipe) id: string, @Param('eventId', ParseUUIDPipe) eventId: string, @Res({ passthrough: true }) res: Response) {
+    const f = await this.readEvidence.execute(auth, id, eventId);
+    res.setHeader('X-Content-SHA256', f.sha256);
+    res.setHeader('Cache-Control', 'no-store');
+    res.setHeader('X-Content-Type-Options', 'nosniff');
+    return new StreamableFile(f.bytes, { type: f.contentType, disposition: `attachment; filename="${f.filename}"`, length: f.bytes.length });
   }
 }
