@@ -1,0 +1,40 @@
+# Decisions and actions that are the founder's (not code)
+
+Prepared 2026-12-17 from `PROJECT_STATUS.md` ("Founder actions outstanding"), `docs/DEPLOYMENT_AND_OPERATIONS.md` §10, `HANDOFF.md` and the work of 2026-12-12 to 2026-12-17. It decides nothing; each line says what is needed, why it blocks, and what the agent can prepare. Nothing here has been done.
+
+## A. Needed before any real data or a first deployment (all outside the repository)
+| # | Decision or action | Blocks | The agent can prepare |
+|---|---|---|---|
+| A1 | **Hosting** (after legal advice): managed PostgreSQL with point-in-time recovery, Redis, object storage, secret manager | every item below; also gives the real KMS (ADR-014) and the write-once audit anchor store (ADR-015) | a comparison of options against the requirements in DEPLOYMENT_AND_OPERATIONS §10; nothing is chosen or bought by the agent |
+| A2 | **Vietnamese counsel** sign-off: privacy notice, consent wording, retention periods, cross-border transfer | any real customer data | the drafts already in `docs/` and the list of open questions |
+| A3 | **External penetration test vendor** | production | the scope document (internal review SR-01.. is done, `PHASE_10_REPORT.md`) |
+| A4 | **Staging environment** (E2E, load, chaos and restore jobs run there) | A5, the restore drill (ONE-06), the first real carrier test | the job definitions already in CI |
+| A5 | **Independent human review of migration `0040`** (founder decision 2026-12-10: required before any database with real data) | any database with real data | the review pack in `docs/evidence/` (not committed) |
+
+## B. Carrier and money (closing 8.7)
+| # | Decision or action | Blocks |
+|---|---|---|
+| B1 | Choose the first carrier (GHN or GHTK) | everything real about shipping |
+| B2 | Provide a **sandbox account** and send its File B sample, a portal result file and a COD remittance statement | the real adapter; also whether a verified absence-lookup declaration (E-4) can exist for that carrier, which decides whether a person may ever record "absent" for it (W-2) |
+| B3 | Sample bank statements; check the VietQR code in three banking apps; (optional) Meta Business Verification | pilot payments |
+| B4 | Check the administrative dataset against Decision 19/2025 | address validation |
+
+## C. Product decisions still open
+Plans and prices; whether the order limit is soft or hard; the AI provider; the messaging channel.
+
+## D. Phase 11 decisions that arose from this work
+| # | Decision | Notes |
+|---|---|---|
+| D1 | **Turn on the R-13 switch** (`R13_SWITCHED_ON`, code constant, currently `false`) | Until it is on, File B start answers 409 `FILE_B_START_NOT_ENABLED` and the web screen says so. The gate TRN-06 has 71 rows, 67 done, 4 open (ONE-06, ONE-13, ONE-18, ONE-22); the founder decides whether the open rows must close first. Turning it on is also a change to the production behaviour of imports (API and File B channels are exclusive). |
+| D2 | **Who runs the `carrier.lookups_due` job and with which credentials** | The CLI needs `DATABASE_ADMIN_URL` (a superuser connection string) only to list the shops. Either keep it on a dedicated locked-down host, or ask for a change so the CLI lists shops without the admin role (a code change). Section 8.1 of DEPLOYMENT_AND_OPERATIONS is the guide; nothing is installed. |
+| D3 | **ONE-06, the restore drill**: needs a populated copy of a database | Blocked by A4 (a real or realistic data set) and by the founder's earlier deferral of the drill (decision of 2026-12-10, "restore drill deferred"). |
+| D4 | **ONE-13 and ONE-18** depend on **O-08** (what closes a FAILED_RETRYABLE row of a version that went stale; "known consequence, by design") | Needs the founder's rule for O-08, then a plan. |
+| D5 | **Hold decisions not built**: "keep the late waybill" (needs a carrier row to be created or changed, a later package) and a list screen of open holds and results awaiting reconciliation | Each needs a founder plan. |
+| D6 | **QUE-05** needs three consecutive green GitHub runs of the queue suite | The founder opens and merges the PRs; Docker is not used locally. |
+| D7 | **Merge order** of the pushed branches (the founder merges): W1 `phase-11/web-orders-view`, W2 `phase-11/web-roles-ui`, W3 `phase-11/web-hold-resolution`, W4 `phase-11/web-carrier-outcome`, W5 `phase-11/web-file-b`, W6 `phase-11/web-report-late`, then `docs/handoff-web-w1-w6`, `phase-11/gate-one22-e-rules`, `phase-11/hold-evidence-read`, `docs/lookups-due-schedule`, then this list's branch | Each branch is stacked on the one before. `orders/[id]/*` and `batches/[id]/page.tsx` files were staged by the founder by hand (the guard hook blocks `[id]` paths). |
+
+## E. Not decisions, but things nobody has done
+- No scheduler, alerting, feature flags or tenant-provisioning CLI exists (DEPLOYMENT_AND_OPERATIONS §10 "Wiring").
+- Export files live in PostgreSQL (no object store); notifications are in-app only.
+- No third-party integration has been exercised against a sandbox.
+- Local-only files (`.env`, `.local/`, seed credentials) are not in git and are not backed up (backup of 2026-11-30 excludes them).
