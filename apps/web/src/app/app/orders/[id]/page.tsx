@@ -1,7 +1,8 @@
 import Link from 'next/link';
 import { fillPath, formatVnd, label, PAYMENT_STATUS_LABEL, vnTime } from '../../../../lib/format';
 import { HOLD_EVENT_LABEL, holdSummary, ORDER_STATUS_LABEL } from '../../../../lib/holds';
-import { api } from '../../../../lib/session';
+import { api, type Me } from '../../../../lib/session';
+import { ReportLateWaybillForm } from '../report-late-waybill-form';
 import { HoldResolutionForm } from './hold-resolution-form';
 
 interface OrderBody {
@@ -34,11 +35,12 @@ const WARNING_LABEL: Readonly<Record<string, string>> = { STOCK_SHORTAGE: 'Thi�
  */
 export default async function OrderPage({ params }: { params: Promise<{ id: string }> }) {
   const { id } = await params;
-  const [order, hold] = await Promise.all([api<OrderBody>(fillPath('/api/v1/orders/{id}', { id })), api<HoldBody>(fillPath('/api/v1/orders/{id}/hold', { id }))]);
+  const [order, hold, me] = await Promise.all([api<OrderBody>(fillPath('/api/v1/orders/{id}', { id })), api<HoldBody>(fillPath('/api/v1/orders/{id}/hold', { id })), api<Me>('/api/v1/me')]);
   if (order.status === 403) return <p role="alert" data-testid="page-forbidden">Bạn không có quyền xem đơn hàng.</p>;
   if (order.status === 404 || order.status === 400) return <p role="alert" data-testid="order-not-found">Không tìm thấy đơn hàng.</p>;
   if (order.status !== 200) return <p role="alert">Không tải được dữ liệu (mã {order.status}).</p>;
   const o = order.body;
+  const canReportLate = me.status === 200 && me.body.permissions.includes('shipments.reconciliation.report_late_success');
   return (
     <>
       <p>
@@ -122,6 +124,7 @@ export default async function OrderPage({ params }: { params: Promise<{ id: stri
           {hold.body.state === 'OPEN' && <HoldResolutionForm orderId={o.id} />}
         </section>
       )}
+      {canReportLate && <ReportLateWaybillForm orderId={o.id} />}
     </>
   );
 }
