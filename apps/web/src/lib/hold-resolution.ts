@@ -8,20 +8,7 @@ export const HOLD_DECISION_LABEL: Readonly<Record<string, string>> = {
 };
 export const HOLD_DECISIONS: readonly string[] = Object.keys(HOLD_DECISION_LABEL);
 
-export const EVIDENCE_TYPES = ['image/png', 'image/jpeg', 'application/pdf'] as const;
-/** The API accepts 2 MB of evidence (as base64, at most 2.8 million characters). */
-export const EVIDENCE_MAX_BYTES = 2 * 1024 * 1024;
-
-export type EvidenceCheck = { ok: true } | { ok: false; code: 'EVIDENCE_TYPE' | 'EVIDENCE_SIZE' | 'EVIDENCE_EMPTY' };
-
-export function checkEvidence(file: { type: string; size: number }): EvidenceCheck {
-  if (!(EVIDENCE_TYPES as readonly string[]).includes(file.type)) return { ok: false, code: 'EVIDENCE_TYPE' };
-  if (file.size <= 0) return { ok: false, code: 'EVIDENCE_EMPTY' };
-  if (file.size > EVIDENCE_MAX_BYTES) return { ok: false, code: 'EVIDENCE_SIZE' };
-  return { ok: true };
-}
-
-export const isTotpCode = (s: string): boolean => /^\d{6}$/.test(s);
+export { checkEvidence, EVIDENCE_MAX_BYTES, EVIDENCE_TYPES, isTotpCode, type EvidenceCheck } from './evidence';
 
 export const HOLD_RESOLUTION_ERROR_TEXT: Readonly<Record<string, string>> = {
   EVIDENCE_TYPE: 'Bằng chứng phải là ảnh PNG, JPEG hoặc tệp PDF.',
