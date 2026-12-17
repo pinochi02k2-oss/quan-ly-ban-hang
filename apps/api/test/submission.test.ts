@@ -470,4 +470,45 @@ describe('carrier submission of approved items (8.2: APR-01/02/03/05, SHP-01..04
     expect(acts).toEqual(['shipping.submission_refused', 'shipping.submission_requested', 'shipping.submission_result']);
     expect((await admin.query('SELECT * FROM audit_verify_chain($1)', [world.a.id])).rows[0].ok).toBe(true);
   });
+
+  it('ONE-22 / 11.B.8 E-1, E-2, E-5: an uncertain row is never looked up through another account; the verified ABSENT is audited with the row\'s own account, carrier and client code; the code is built from one export item and is unique per shop', async () => {
+    const s = await approvedScenario();
+    await faults(['TIMEOUT_BEFORE_CREATE']);
+    expect(await submit(s.paid.id)).toMatchObject({ outcome: 'UNKNOWN_NEEDS_RECONCILIATION' });
+
+    // E-1: another account of the same carrier is refused before any call; the row is untouched. (This creates a second GHN account in the shared world; this is the last test of the file.)
+    const other = (
+      await h
+        .http()
+        .post('/shipping-accounts')
+        .set(bearer(owner))
+        .send({ carrierCode: 'GHN', displayName: 'GHN khác', simulated: true, pickup: { name: 'Kho', phone: '0901234567', addressLine: '12 Lê Lợi, kho 2', provinceCode: '01', wardCode: '00004' } })
+    ).body as ShippingAccountRow;
+    const otherSim = h.app.get(CarrierAdapters).for(other) as SimulatedCarrier;
+    const mine = calls();
+    const theirs = { ...otherSim.calls };
+    expect(await h.app.get(SubmitApprovedItem).execute(actor(), { approvalItemId: s.paid.id, shippingAccountId: other.id })).toEqual({ outcome: 'REFUSED', reason: 'SHIPPING_ACCOUNT_MISMATCH' });
+    expect(calls()).toEqual(mine);
+    expect({ ...otherSim.calls }).toEqual(theirs);
+    const row = (await admin.query('SELECT id, status, absence_verified_at, shipping_account_id, client_order_code FROM carrier_batch_results WHERE approval_item_id = $1', [s.paid.id])).rows[0];
+    expect(row).toMatchObject({ status: 'UNKNOWN_NEEDS_RECONCILIATION', absence_verified_at: null, shipping_account_id: account.id });
+
+    // E-1, E-2, E-5 on the verified ABSENT of the row's own account: the audit names the account, the carrier and the exact code of the row.
+    expect(await submit(s.paid.id)).toMatchObject({ outcome: 'FAILED_RETRYABLE', errorCode: 'ABSENT_VERIFIED' });
+    const check = (await admin.query("SELECT data FROM audit_logs WHERE tenant_id = $1 AND action = 'shipping.absence_checked' AND entity_id = $2", [world.a.id, row.id])).rows;
+    expect(check).toHaveLength(1);
+    expect(check[0].data).toMatchObject({ outcome: 'ABSENT_VERIFIED', criteria: { e1: true, e2: true, e3: true, e4: true, e5: true }, shippingAccountId: account.id, carrier: 'GHN', clientOrderCode: row.client_order_code });
+    expect(row.client_order_code).toBe(clientOrderCode(world.a.id, s.paid.exportItemId));
+
+    // E-5: one code per export item (stable), and the database refuses a second row with a code already used in the shop.
+    expect(clientOrderCode(world.a.id, s.paid.exportItemId)).not.toBe(clientOrderCode(world.a.id, s.deposit.exportItemId));
+    await expect(
+      admin.query(
+        `INSERT INTO carrier_batch_results (tenant_id, approval_item_id, decision_id, version_id, export_item_id, order_id, shipping_account_id, carrier_code, client_order_code, status, cod_sent, is_simulated)
+         SELECT ai.tenant_id, ai.id, ai.decision_id, ai.version_id, ai.export_item_id, ai.order_id, $2, 'GHN', $3, 'REQUESTING', e.final_cod, true
+           FROM approval_items ai JOIN order_export_items e ON e.id = ai.export_item_id WHERE ai.id = $1`,
+        [s.deposit.id, account.id, row.client_order_code],
+      ),
+    ).rejects.toMatchObject({ code: '23505', constraint: expect.stringContaining('client_order_code') });
+  });
 });
