@@ -1,6 +1,7 @@
 import { randomUUID } from 'node:crypto';
 import type pg from 'pg';
-import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { afterAll, beforeAll, describe, expect, inject, it } from 'vitest';
+import { PREFLIGHT_O08_CHECKS, preflightO08 } from '@lsc/db';
 import { OpenApprovalRequest } from '../src/modules/exports/application/approvals';
 import { GenerateExportFiles } from '../src/modules/exports/application/files';
 import { CreateBatchForRun, MarkStaleVersions } from '../src/modules/exports/application/versions';
@@ -750,6 +751,43 @@ describe('carrier submission of approved items (8.2: APR-01/02/03/05, SHP-01..04
     expect(ex).toEqual([{ result_id: row.id, kind: 'POST_SUBMISSION_FINANCIAL_CHANGE', status: 'OPEN' }]);
     expect(await submit(s.deposit.id)).toMatchObject({ outcome: 'SUCCEEDED', alreadyDone: true }); // never a second carrier order
     expect(calls().create - before.create).toBe(1);
+  });
+
+  it('O-08 C-4 db:preflight-o08 counts a legacy FAILED_RETRYABLE row (no uncertain marker, created before migration 0048) as blocking, reads only, and stops counting it once the row is no longer such a row', async () => {
+    const url = inject('adminUrl');
+    const o1 = async () => (await preflightO08(url)).checks.find((c) => c.id === 'O1')!.count;
+    const s = await approvedScenario();
+    await faults(['HTTP_5XX']);
+    expect(await submit(s.deposit.id)).toMatchObject({ outcome: 'UNKNOWN_NEEDS_RECONCILIATION' });
+    expect(await submit(s.deposit.id)).toMatchObject({ outcome: 'FAILED_RETRYABLE', errorCode: 'ABSENT_VERIFIED' });
+    const id = (await admin.query<{ id: string }>('SELECT id FROM carrier_batch_results WHERE approval_item_id = $1', [s.deposit.id])).rows[0]!.id;
+    const before = await o1();
+    // A row as the old rules wrote it: no marker, created before migration 0046 (made here by a superuser with the triggers off).
+    const force = async (sql: string) => {
+      const c = await admin.connect();
+      try {
+        await c.query('BEGIN');
+        await c.query("SET LOCAL session_replication_role = 'replica'");
+        await c.query(sql, [id]);
+        await c.query('COMMIT');
+      } finally {
+        c.release();
+      }
+    };
+    await force("UPDATE carrier_batch_results SET uncertain_at = NULL, absence_verified_at = NULL, created_at = '2000-01-01' WHERE id = $1");
+    try {
+      const r = await preflightO08(url);
+      expect(r.checks.find((c) => c.id === 'O1')!.count).toBe(before + 1);
+      expect(r.passes).toBe(false);
+      expect(r.checks.map((c) => [c.id, c.blocking])).toEqual([['O1', true], ['O2', false]]);
+      // The cutoff is migration 0048 (the application writes the marker only since its grant), not 0046 (the columns). A disposable
+      // database applies every migration in one transaction, so no row can be dated between the two here; the query is checked instead.
+      expect(PREFLIGHT_O08_CHECKS.find((x) => x.id === 'O1')!.sql).toContain("'0048_r12_marker_grant.sql'");
+    } finally {
+      await force("UPDATE carrier_batch_results SET uncertain_at = now(), absence_verified_at = now(), created_at = now() WHERE id = $1");
+    }
+    expect(await o1()).toBe(before);
+    expect((await admin.query('SELECT status FROM carrier_batch_results WHERE id = $1', [id])).rows[0].status).toBe('FAILED_RETRYABLE'); // read only: nothing else changed
   });
 
   it('every submission step is audited and the chain verifies', async () => {
