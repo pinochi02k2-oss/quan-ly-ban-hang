@@ -96,7 +96,8 @@ describe('submission channel and the R-13 switch (11.B.4: TRN-02, TRN-06, ONE-16
     expect(gate.length).toBeGreaterThanOrEqual(71);
     const open = gate.filter((r) => !r.status.startsWith('✅')).map((r) => r.id);
     if (R13_SWITCHED_ON) expect(open, 'gate tests not yet ✅').toEqual([]);
-    else expect(open.length).toBeGreaterThan(0); // today the gate is not met, which is why the switch is off
+    // With the switch off nothing more is required. Since 2026-12-18 every gate row is ✅ (several with limits), but a
+    // met gate does not turn the switch on: that is the founder's decision (FOUNDER_DECISIONS_NON_CODE D1).
   });
 
   it('TRN-02 with R-13 off, a dispatch and an import change no version channel, and the transition import still works', async () => {
