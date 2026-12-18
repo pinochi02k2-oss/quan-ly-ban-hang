@@ -41,6 +41,8 @@ COPY apps/web apps/web
 COPY packages/db packages/db
 RUN npm run build -w @lsc/api
 RUN LSC_NEXT_STANDALONE=1 npm run build -w @lsc/web
+# Empty directories for the writable mounts of a read-only container (see the VOLUME lines below).
+RUN mkdir -p /out/empty
 
 # ---- production dependencies of the API and the migration runner --------------------------------------------------
 FROM ${NODE_IMAGE} AS api-deps
@@ -67,6 +69,10 @@ COPY packages/db/src packages/db/src
 COPY packages/db/migrations packages/db/migrations
 COPY packages/db/data packages/db/data
 WORKDIR /app/apps/api
+# With a read-only root file system (ECS readonlyRootFilesystem), /tmp is a task volume. ECS gives a volume the owner
+# and mode of the directory declared here, so it is owned by nonroot (65532) and writable by the process.
+COPY --from=build --chown=nonroot:nonroot /out/empty /tmp
+VOLUME ["/tmp"]
 USER nonroot
 EXPOSE 3000
 CMD ["--enable-source-maps", "dist/main.js"]
@@ -78,6 +84,10 @@ WORKDIR /app
 COPY --from=build /src/apps/web/.next/standalone ./
 COPY --from=build /src/apps/web/.next/static apps/web/.next/static
 WORKDIR /app/apps/web
+# Writable mounts of a read-only container, owned by nonroot (see the api target): /tmp and the Next.js cache.
+COPY --from=build --chown=nonroot:nonroot /out/empty /tmp
+COPY --from=build --chown=nonroot:nonroot /out/empty /app/apps/web/.next/cache
+VOLUME ["/tmp", "/app/apps/web/.next/cache"]
 USER nonroot
 EXPOSE 3001
 CMD ["server.js"]

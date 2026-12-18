@@ -1,6 +1,6 @@
 # Staging environment: options for the founder (A4)
 
-Prepared on 2026-12-18 for FOUNDER_DECISIONS_NON_CODE A4. **Founder decision of the same day: option A (AWS Singapore), HTTPS through CloudFront's default address.** Nothing has been bought or created. Creating any cloud account, spending money and deploying are founder steps (CLAUDE.md). The prices are rough, from public pages as of December 2026. Check them in the provider's own calculator or ask for a quote before deciding.
+Prepared on 2026-12-18 for FOUNDER_DECISIONS_NON_CODE A4. **Founder decision of the same day: option A (AWS Singapore), HTTPS through CloudFront's default address.** Nothing has been bought or created. **Second decision of the same day: PostgreSQL 16 on its own EC2 instance instead of RDS.** ADR-018 requires a real superuser to provision `lsc_app` and to migrate, and RDS has none; backups are WAL archiving and nightly base backups to S3 (`infra/staging/data.tf`, `docs/STAGING_RUNBOOK.md`). Creating any cloud account, spending money and deploying are founder steps (CLAUDE.md). The prices are rough, from public pages as of December 2026. Check them in the provider's own calculator or ask for a quote before deciding.
 
 ## What staging is for here
 Steps, in the order the founder decided on 2026-12-18:

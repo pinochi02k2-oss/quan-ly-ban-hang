@@ -144,6 +144,26 @@ jobs:
           test "$code" = 200
       - name: Image sizes
         run: docker image ls --format '{{.Repository}}:{{.Tag}} {{.Size}}' | grep -E '^lsc-(api|web):ci'
+      - name: "Smoke: the api image holds production packages only (no web, test or build packages)"
+        run: |
+          docker run --rm --read-only lsc-api:ci -e "
+            const bad = ['next', 'react', 'vitest', '@playwright/test', 'typescript', '@nestjs/testing', 'exceljs'].filter((m) => {
+              try { require.resolve(m + '/package.json'); return true; } catch { return false; }
+            });
+            console.log(bad.length ? 'unexpected packages: ' + bad.join(', ') : 'production packages only');
+            process.exit(bad.length ? 1 : 0);
+          "
+      # The staging infrastructure (infra/staging): format and validation only. No backend, no credential, no plan or
+      # apply; `init -backend=false` downloads the providers named in versions.tf from the OpenTofu registry.
+      - uses: opentofu/setup-opentofu@a1320f892987e89d278cc92dc5adc984fb93aca4 # v2.0.2
+        with:
+          tofu_version: 1.13.12
+          tofu_wrapper: false
+      - name: "Infrastructure: tofu fmt and validate (no credentials)"
+        run: |
+          tofu -chdir=infra/staging fmt -check -diff -recursive
+          tofu -chdir=infra/staging init -backend=false -input=false
+          tofu -chdir=infra/staging validate
 
   # Phase 10.2: NFR-2 (50 comments/s, p95 < 300 ms, zero loss) and NFR-3 (File A/B for 2,000 orders < 60 s).
   # A shared runner gives a regression baseline, not production capacity; the figures go to the job summary.
