@@ -7,6 +7,7 @@ Founder (2026-12-18, "viết test còn thiếu"): the last open part of ONE-22. 
 - `ResolveCarrierOutcome.requireAbsenceEvidence`: computes the five criteria as the system lookup does (E-1: the row's account exists, is the row's, and is of the row's carrier; E-2: the row's client code is `clientOrderCode(tenant, export item)`; E-3; E-4; E-5 recorded true, enforced by the database), refuses `ABSENCE_EVIDENCE_INSUFFICIENT` with the criteria when any fails (now through `ResolverRefused`, so the refusal is audited as `carrier.resolution_refused` with the criteria; before, this refusal was thrown as a plain conflict and left no audit record), and returns them for the audit (`absence` in `carrier.outcome_resolved`).
 - `resolution.test.ts`: one test (accepted with the audit; E-1 refused; E-2 refused; E-5 database refusal). The negative rows are produced by a superuser with triggers off, because the facts are immutable and no code path produces them.
 - TEST_STRATEGY ONE-22 row.
+- `PROJECT_STATUS.md`: the tracker row now names the work of PR #103, #104 and this PR (a gap HANDOFF listed under "Not done").
 
 ## Local CI
 - `npx vitest run test/resolution.test.ts -t ONE-22`: 1 passed. Mutations: E-1 or E-2 forced true makes it fail (source restored).
