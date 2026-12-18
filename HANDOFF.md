@@ -1,4 +1,4 @@
-# HANDOFF — LSC (2026-12-18, Phase 11 steps 11.B.1–11.B.11, the durable order hold (12b–12d), ROL-36, STP-08, web screens W1–W7, O-08, the ONE-13/18/22 work and `db:preflight-o08` merged; ONE-06 restore drill run locally; gate TRN-06 71 of 71 with limits; the R-13 switch stays off by founder decision until the drill runs on staging)
+# HANDOFF — LSC (2026-12-18, Phase 11 steps 11.B.1–11.B.11, the durable order hold (12b–12d), ROL-36, STP-08, web screens W1–W7, O-08, the ONE-13/18/22 work and `db:preflight-o08` merged; ONE-06 restore drill run locally; gate TRN-06 71 of 71 with limits; the R-13 switch stays off by founder decision until the drill runs on staging; staging on AWS Singapore written (images, OpenTofu, runbook), not yet applied)
 
 Multi-tenant livestream commerce platform for Vietnamese sellers. Not deployed; every external integration is a simulator. Details: `PROJECT_STATUS.md`, rules: `CLAUDE.md`.
 
@@ -449,12 +449,50 @@ Merged into `main` through PR #7 (`phase-11/counsel-round2`, 10 commits, +2117 l
        - **D1:** the R-13 switch **stays off** until ONE-06 has also run on staging.
        - **D2:** `carrier.lookups_due` will run on a dedicated, locked-down host with `DATABASE_ADMIN_URL` from the secret store. `DEPLOYMENT_AND_OPERATIONS.md` §8.1 has the host checklist. Nothing is installed.
      - Local `npm run ci`: db 283, API 884 passed with 6 skipped, web 29.
+   - **PR #110 (merge `a5eb873`, 2026-12-18):** this file, for PR #108 and #109.
+   - **Staging, step 1 of the founder's order of 2026-12-18** ("làm theo thứ tự từ 1 tới 4": staging, ONE-06 on staging, R-13, the D2 host). The code is written and checked on CI. **Nothing has been applied or created on AWS.**
+     - **Founder decisions of 2026-12-18** (`docs/STAGING_OPTIONS.md`, FOUNDER_DECISIONS A4):
+       - AWS Singapore;
+       - HTTPS on CloudFront's default address (no own domain);
+       - **PostgreSQL 16 self-run on EC2 instead of RDS**, because ADR-018 provisioning and `migrate()` require a real superuser (`NOT_SUPERUSER`) and RDS has none;
+       - images and `tofu validate` checked on CI only. Local Docker is refused by the hook (G-DOCKER), and Windows Application Control blocks `tofu.exe`.
+     - **PR #111 (merge `7b17a59`), commit `b886965`:**
+       - The `Dockerfile` has two targets. `api` holds the API, worker, CLIs and the migration runner; `web` is the Next.js standalone server, built only when `LSC_NEXT_STANDALONE=1`. Both are distroless and non-root, with base images pinned by digest.
+       - New CI job `images`: it builds both images and smoke-tests them. No push, no secret, no database (CIH-12).
+       - CIH-02 now expects five jobs. `docs/AI_AGENT_BLUEPRINT.md` still says "four jobs"; it is left for the founder.
+     - **PR #112 (merge `25d6545`), commit `281a9a8`:**
+       - `infra/staging` (OpenTofu, AWS provider 6.75) builds:
+         - a VPC with an S3 gateway endpoint;
+         - the PostgreSQL EC2 host: TLS, data checksums, WAL archiving and a nightly base backup to S3; the superuser password is made on the host and put in Secrets Manager;
+         - ElastiCache Redis with TLS; ECR; empty secrets;
+         - ECS Fargate `api`, `worker` and `web`, plus a `oneoff` task definition, all with a read-only file system; the API is reached only through Service Connect;
+         - an internal ALB behind a CloudFront VPC origin;
+         - an optional D2 jobs host (off by default).
+       - New CI steps:
+         - a check that the API image holds production packages only;
+         - `tofu fmt`, `init -backend=false` and `validate`. CI run #519 passed with "The configuration is valid".
+       - `docs/STAGING_RUNBOOK.md` lists the founder's steps in AWS CloudShell:
+         1. account and budget;
+         2. apply with zero tasks;
+         3. images;
+         4. secret values;
+         5. provision-role, then migrate, then admin units. Migrating this first persistent database needs an explicit G-SCHEMA go-ahead.
+         6. start the services;
+         7. the jobs host.
+         
+         It also covers pausing and removing, and a point-in-time restore procedure, which is **untested**.
+       - **Staging limits:** `sslmode=no-verify`; HTTP inside AWS between CloudFront and the internal ALB; tasks in public subnets for egress; the database host is patched by hand.
+     - Task Records: `docs/tasks/2026-12-18-staging-1a-images.md` and `docs/tasks/2026-12-18-staging-1b-opentofu.md`.
+   - **Next (in the founder's order):**
+     1. The founder creates the AWS account and runs the runbook.
+     2. The ONE-06 drill on staging with a realistic made-up data set. The data generator still has to be written.
+     3. The R-13 switch decision.
+     4. Turning on the D2 jobs host (`jobs_host_enabled`).
    - **Still to plan (each needs a founder plan):**
-     - staging (FOUNDER_DECISIONS A4), then the ONE-06 drill there with a realistic data set, then the R-13 switch;
      - a list of open holds and of results awaiting reconciliation (no list route exists);
      - "keep the late waybill" as a hold decision;
      - RT-1;
-     - installing the `carrier.lookups_due` host (D2, part of the deployment).
+     - the first shop and user on staging, an image scan and SBOM, and a CI job that pushes images (OIDC). Each needs its own decision.
    - **Not done:** `db:preflight-o08` has been run only on disposable test databases, never on a persistent one.
    The three roles (11.B.2), the step-up storage (11.B.3), the channel (11.B.4), the import block (11.B.5), the placeholder foundation (11.B.6a), the File B start with the O-21 shared role lock (11.B.6b), the File B completion import (11.B.7), the R-12 rules (11.B.8a), the lookup schedule (11.B.8b), the resolution schema (11.B.9a) and ResolveCarrierOutcome (11.B.9b) exist; the hold resolution (12d) exists; the open decisions listed there still need the founder
 6. Phase 10 Part B: hosting, pen test, staging, counsel
