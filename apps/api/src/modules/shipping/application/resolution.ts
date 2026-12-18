@@ -9,6 +9,7 @@ import { FileStore } from '../../exports/application/ports';
 import { SubmissionGate } from '../../exports/application/submission-gate';
 import { StepUpVerifier } from '../../identity/application/use-cases/step-up';
 import { Outbox } from '../../outbox/application/outbox.port';
+import { clientOrderCode } from '../domain/carrier';
 import { EVIDENCE_MAX_BYTES, EVIDENCE_TYPES, evidenceMatchesType, resolverRoleRefusal, type EvidenceType, type ResolverRefusal } from '../domain/resolution';
 import { FileBStartRepository } from './file-b-start-ports';
 import { CarrierAdapters, CarrierResultRepository, ShippingAccountRepository } from './ports';
@@ -72,19 +73,23 @@ export interface OutcomeResolved {
   status: 'SUCCEEDED' | 'FAILED_FINAL';
 }
 
-const REFUSAL_STATUS: Record<ResolverRefusal, 'forbidden' | 'conflict'> = {
+/** The refusals of this use case: the resolver's, plus an ABSENT whose evidence does not meet E-1 … E-5 (audited like them). */
+type OutcomeRefusal = ResolverRefusal | 'ABSENCE_EVIDENCE_INSUFFICIENT';
+
+const REFUSAL_STATUS: Record<OutcomeRefusal, 'forbidden' | 'conflict'> = {
   OPERATOR_NOT_ALLOWED: 'forbidden',
   RESOLVER_ROLE_MISSING: 'forbidden',
   ROLE_CONFLICT: 'conflict',
   RESOLVER_NOT_ELIGIBLE: 'forbidden',
   SEPARATION_OF_DUTIES: 'forbidden',
   NO_ELIGIBLE_RESOLVER: 'conflict',
+  ABSENCE_EVIDENCE_INSUFFICIENT: 'conflict',
 };
 
 /** Thrown inside the action's transaction so that it rolls back (the TOTP step is not consumed); audited after. */
 class ResolverRefused extends Error {
   constructor(
-    readonly reason: ResolverRefusal,
+    readonly reason: OutcomeRefusal,
     readonly detail: Record<string, unknown> = {},
   ) {
     super(reason);
@@ -157,7 +162,7 @@ export class ResolveCarrierOutcome {
           const other = await this.resolutions.anotherEligibleResolver(t, resultId, request.id, auth.userId);
           throw new ResolverRefused(other ? 'SEPARATION_OF_DUTIES' : 'NO_ELIGIBLE_RESOLVER', { rule: sod });
         }
-        if (input.outcome === 'CONFIRMED_ABSENT') await this.requireAbsenceEvidence(t, row);
+        const absence = input.outcome === 'CONFIRMED_ABSENT' ? await this.requireAbsenceEvidence(t, auth.tenantId, row) : null;
         if (input.outcome === 'FOUND' && (await this.results.waybillInUse(t, row.carrierCode, input.waybill!))) throw conflict('WAYBILL_IN_USE');
 
         const key = `t/${auth.tenantId}/carrier-resolutions/${resultId}/${sha}.${EVIDENCE_TYPES[input.evidence.contentType]}`;
@@ -193,7 +198,7 @@ export class ResolveCarrierOutcome {
           action: 'carrier.outcome_resolved',
           entityType: 'carrier_result',
           entityId: resultId,
-          data: { resolutionId, requestId: request.id, outcome: input.outcome, from: row.status, waybill: found ? input.waybill : null, evidenceSha256: sha, stepUp: proof },
+          data: { resolutionId, requestId: request.id, outcome: input.outcome, from: row.status, waybill: found ? input.waybill : null, evidenceSha256: sha, stepUp: proof, ...(absence ? { absence } : {}) },
         });
         return { resultId, resolutionId, requestId: request.id, outcome: input.outcome, status: found ? ('SUCCEEDED' as const) : ('FAILED_FINAL' as const) };
       });
@@ -207,15 +212,33 @@ export class ResolveCarrierOutcome {
   }
 
   /**
-   * Q3, W-2, E-1 … E-5: a person records ABSENT only for an API row (E-1, E-2, E-5 hold by construction, as in 11.B.8a)
-   * whose adapter carries a verified E-4 declaration whose visibility delay has passed since the last send, and which
-   * the carrier never said it holds (E-3: no DUPLICATE_CLIENT_ORDER_CODE answer). Otherwise the case stays manual.
+   * Q3, W-2, E-1 … E-5: a person records ABSENT only for an API row, under the same criteria as the system's lookup (11.B.8a):
+   * - E-1: the row's own shipping account, of the row's carrier (the person checked that account; the account must still be of it);
+   * - E-2: the row's client order code is the one built from its export item, the code that was sent;
+   * - E-3: the carrier never said it holds the code (no DUPLICATE_CLIENT_ORDER_CODE answer);
+   * - E-4: the adapter carries a verified declaration whose visibility delay has passed since the last send;
+   * - E-5: the code belongs to this item only (UNIQUE (tenant_id, client_order_code) in the database).
+   * Otherwise the case stays manual and the refusal is audited with the criteria (`carrier.resolution_refused`). On success the
+   * criteria are returned for the audit record, with the account, carrier and code. E-2 relies on the code format of
+   * `clientOrderCode`: changing that format would make every older row fail E-2 here.
    */
-  private async requireAbsenceEvidence(t: Tx, row: { source: string; shippingAccountId: string | null; duplicateCodeSeenAt: Date | null; lastSentAt: Date | null }): Promise<void> {
+  private async requireAbsenceEvidence(
+    t: Tx,
+    tenantId: string,
+    row: { source: string; shippingAccountId: string | null; carrierCode: string; clientOrderCode: string; exportItemId: string; duplicateCodeSeenAt: Date | null; lastSentAt: Date | null },
+  ): Promise<{ criteria: Record<'e1' | 'e2' | 'e3' | 'e4' | 'e5', boolean>; shippingAccountId: string | null; carrier: string; clientOrderCode: string }> {
     const account = row.source === 'API' && row.shippingAccountId ? await this.accounts.get(t, row.shippingAccountId) : undefined;
     const proof = account ? this.adapters.for(account)?.capabilities.absenceProof : undefined;
     const delayPassed = proof !== undefined && proof !== null && (proof.visibilityDelayMs === 0 || (row.lastSentAt !== null && this.clock.now() - row.lastSentAt.getTime() >= proof.visibilityDelayMs));
-    if (!delayPassed || row.duplicateCodeSeenAt !== null) throw conflict('ABSENCE_EVIDENCE_INSUFFICIENT');
+    const criteria = {
+      e1: account !== undefined && account.id === row.shippingAccountId && account.carrierCode === row.carrierCode,
+      e2: row.clientOrderCode === clientOrderCode(tenantId, row.exportItemId),
+      e3: row.duplicateCodeSeenAt === null,
+      e4: delayPassed,
+      e5: true,
+    };
+    if (!Object.values(criteria).every(Boolean)) throw new ResolverRefused('ABSENCE_EVIDENCE_INSUFFICIENT', { criteria });
+    return { criteria, shippingAccountId: row.shippingAccountId, carrier: row.carrierCode, clientOrderCode: row.clientOrderCode };
   }
 
   /**
@@ -247,6 +270,7 @@ export class ResolveCarrierOutcome {
         data: { reason: r.reason, actorKind: auth.actor.kind, ...r.detail },
       }),
     );
+    if (r.reason === 'ABSENCE_EVIDENCE_INSUFFICIENT') throw conflict(r.reason, { criteria: r.detail.criteria }); // which criterion failed: five booleans
     throw REFUSAL_STATUS[r.reason] === 'forbidden' ? forbidden(r.reason) : new AppError('CONFLICT', r.reason);
   }
 }
