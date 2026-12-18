@@ -24,3 +24,13 @@ export function holdSummary(state: string, caseNo: number): string {
 
 /** A short, readable form of an id for a table; the full id stays in the link and the title. */
 export const shortId = (id: string): string => id.slice(0, 8);
+
+const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+
+/** Both ids must be UUIDs; the BFF route checks them again. */
+export const isUuid = (s: string | null | undefined): s is string => typeof s === 'string' && UUID.test(s);
+
+/** The BFF link that downloads the evidence file of one hold event (the API checks the permission and audits each read). */
+export function holdEvidenceHref(orderId: string, eventId: string): string {
+  return `/bff/hold-evidence?${new URLSearchParams({ order: orderId, event: eventId }).toString()}`;
+}

@@ -1,6 +1,6 @@
 import Link from 'next/link';
 import { fillPath, formatVnd, label, PAYMENT_STATUS_LABEL, vnTime } from '../../../../lib/format';
-import { HOLD_EVENT_LABEL, holdSummary, ORDER_STATUS_LABEL } from '../../../../lib/holds';
+import { HOLD_EVENT_LABEL, holdEvidenceHref, holdSummary, ORDER_STATUS_LABEL } from '../../../../lib/holds';
 import { api, type Me } from '../../../../lib/session';
 import { ReportLateWaybillForm } from '../report-late-waybill-form';
 import { HoldResolutionForm } from './hold-resolution-form';
@@ -30,8 +30,8 @@ const WARNING_LABEL: Readonly<Record<string, string>> = { STOCK_SHORTAGE: 'Thi�
 
 /**
  * One order with its hold (11.B, read only). The delivery address is not shown here, only whether there is one. The hold and its
- * events come from the API, which checks `shipments.reconciliation.read_evidence` itself; a refusal is shown as a refusal. No file of
- * evidence is served by the API, so none is offered.
+ * events come from the API, which checks `shipments.reconciliation.read_evidence` itself; a refusal is shown as a refusal. An event with a
+ * stored file links to the BFF download (the API checks the permission again and audits each read).
  */
 export default async function OrderPage({ params }: { params: Promise<{ id: string }> }) {
   const { id } = await params;
@@ -117,7 +117,14 @@ export default async function OrderPage({ params }: { params: Promise<{ id: stri
               <li key={e.id}>
                 <strong>{label(HOLD_EVENT_LABEL, e.kind)}</strong> · ca {e.caseNo} · <span className="muted">{vnTime(e.createdAt)}</span>
                 {e.reason && <> — {e.reason}</>}
-                {e.hasEvidence && <> <span className="badge">có bằng chứng</span></>}
+                {e.hasEvidence && (
+                  <>
+                    {' '}
+                    <a href={holdEvidenceHref(o.id, e.id)} data-testid={`hold-evidence-${e.id}`} aria-label={`Tải bằng chứng của sự kiện ca ${e.caseNo}`}>
+                      Tải bằng chứng
+                    </a>
+                  </>
+                )}
               </li>
             ))}
           </ol>
