@@ -195,6 +195,59 @@ describe('ResolveCarrierOutcome and reconciliation requests (11.B.9b)', () => {
     expect(await rowOf(id)).toMatchObject({ status: 'FAILED_FINAL', absence_verified_at: expect.any(Date), waybill: null });
   });
 
+  const refusalData = async (id: string) => (await admin.query<{ data: Record<string, unknown> }>("SELECT data FROM audit_logs WHERE tenant_id = $1 AND action = 'carrier.resolution_refused' AND entity_id = $2 ORDER BY seq", [world.a.id, id])).rows.map((x) => x.data);
+  /** Changes a submission fact of a row as a superuser with the triggers off (they keep the facts immutable): a scenario no code path produces. */
+  const forceFact = async (id: string, set: string, values: unknown[]) => {
+    const c = await admin.connect();
+    try {
+      await c.query('BEGIN');
+      await c.query("SET LOCAL session_replication_role = 'replica'");
+      await c.query(`UPDATE carrier_batch_results SET ${set} WHERE id = $1`, [id, ...values]);
+      await c.query('COMMIT');
+    } catch (e) {
+      await c.query('ROLLBACK');
+      throw e;
+    } finally {
+      c.release();
+    }
+  };
+
+  it('ONE-22 / W-2 E-1, E-2, E-5 for a person: CONFIRMED_ABSENT is audited with all five criteria, the row\'s account, carrier and client code; a row whose account is no longer of its carrier (E-1) or whose code is not its item\'s (E-2) is refused, audited with the criteria, and stays manual; the database index refuses a duplicate code (E-5)', async () => {
+    const absent = { outcome: 'CONFIRMED_ABSENT', waybill: undefined, codAccepted: undefined };
+    // Accepted: the audit carries the criteria.
+    const s = await scenario();
+    const ok = await manualRow(s.deposit.id);
+    const facts = (await admin.query<{ shipping_account_id: string; carrier_code: string; client_order_code: string }>('SELECT shipping_account_id, carrier_code, client_order_code FROM carrier_batch_results WHERE id = $1', [ok.id])).rows[0]!;
+    expect((await fullResolve(resolver, resolverToken, ok.id, ok.requestId, absent)).status).toBe(201);
+    const audit = (await admin.query("SELECT data FROM audit_logs WHERE tenant_id = $1 AND action = 'carrier.outcome_resolved' AND entity_id = $2", [world.a.id, ok.id])).rows;
+    expect(audit).toEqual([
+      { data: expect.objectContaining({ outcome: 'CONFIRMED_ABSENT', absence: { criteria: { e1: true, e2: true, e3: true, e4: true, e5: true }, shippingAccountId: facts.shipping_account_id, carrier: facts.carrier_code, clientOrderCode: facts.client_order_code } }) },
+    ]);
+
+    // E-1: the row names a carrier its account is not of.
+    const t1 = await scenario();
+    const e1 = await manualRow(t1.deposit.id);
+    await forceFact(e1.id, 'carrier_code = $2', ['GHTK']);
+    const r1 = await fullResolve(resolver, resolverToken, e1.id, e1.requestId, absent);
+    expect([r1.status, r1.body.code]).toEqual([409, 'ABSENCE_EVIDENCE_INSUFFICIENT']);
+    expect(r1.body.meta.criteria).toMatchObject({ e1: false, e2: true });
+    expect((await refusalData(e1.id)).at(-1)).toMatchObject({ reason: 'ABSENCE_EVIDENCE_INSUFFICIENT', criteria: { e1: false } });
+    expect((await rowOf(e1.id)).status).toBe('MANUAL_RECONCILIATION');
+
+    // E-2: the row's client order code is not the one built from its export item.
+    const t2 = await scenario();
+    const e2 = await manualRow(t2.deposit.id);
+    await forceFact(e2.id, 'client_order_code = $2', [`LSC-FORGED-${randomUUID().slice(0, 8)}`]);
+    const r2 = await fullResolve(resolver, resolverToken, e2.id, e2.requestId, absent);
+    expect([r2.status, r2.body.code]).toEqual([409, 'ABSENCE_EVIDENCE_INSUFFICIENT']);
+    expect(r2.body.meta.criteria).toMatchObject({ e1: true, e2: false });
+    expect((await refusalData(e2.id)).at(-1)).toMatchObject({ reason: 'ABSENCE_EVIDENCE_INSUFFICIENT', criteria: { e2: false } });
+    expect((await rowOf(e2.id)).status).toBe('MANUAL_RECONCILIATION');
+
+    // E-5 is the database's unique index (the use case records it as true): a second row with a code already used in the shop is refused.
+    await expect(forceFact(e2.id, 'client_order_code = $2', [facts.client_order_code])).rejects.toMatchObject({ code: '23505' });
+  });
+
   it('E-3 / E-4 a person records no ABSENT after the carrier said it holds the code, nor inside the visibility delay; a waybill already in use is refused', async () => {
     const s = await scenario();
     const { id, requestId } = await manualRow(s.deposit.id);
