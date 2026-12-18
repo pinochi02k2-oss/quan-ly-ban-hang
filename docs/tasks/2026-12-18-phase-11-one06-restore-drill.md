@@ -55,3 +55,7 @@ Sonnet: "Ready after fixes". What was fixed:
 - The copy was made with TEMPLATE, not with `pg_dump`/`pg_restore`.
 - One machine; the timings are not asserted.
 - The R-13 switch stays off. Turning it on is the founder's decision (D1).
+
+## Founder decisions recorded in the same PR (2026-12-18)
+- **D1, R-13:** "Giữ tắt". The switch stays off until the ONE-06 drill has also run on staging. Recorded in `FOUNDER_DECISIONS_NON_CODE.md` D1 and `PROJECT_STATUS.md`; no code change.
+- **D2, `carrier.lookups_due`:** "Máy riêng + quyền admin (khuyên dùng)", chosen from three options. The other two were rejected: a scheduler role (new ADR) and a `SECURITY DEFINER` shop list. Recorded in D2. `DEPLOYMENT_AND_OPERATIONS.md` §8.1 gained a checklist for the scheduler host. Nothing is installed; installing it is part of the deployment and needs its own go-ahead.
