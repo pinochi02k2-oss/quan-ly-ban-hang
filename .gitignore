@@ -14,3 +14,14 @@ test-results/
 reports/
 .stryker-tmp/
 apps/api/load-results.json
+# OpenTofu (infra/): provider cache, state and local variable files never go into the repository.
+.terraform/
+*.tfstate
+*.tfstate.*
+*.tfvars
+!*.tfvars.example
+.terraform.tfstate.lock.info
+*.plan
+*.tfplan
+crash.log
+crash.*.log
