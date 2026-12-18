@@ -557,6 +557,41 @@ describe('carrier submission of approved items (8.2: APR-01/02/03/05, SHP-01..04
     }
   });
 
+  // The item's foreign key to the order is checked before the one to the payment (constraint creation order in 0018), so setMatch
+  // takes the order's key share first and waits there; the payment is not touched while the import waits. This test guards that.
+  it('ONE-18 (R-10, amount and time) a line without an order reference waits for its candidate order before it touches the payment: a writer holding the order and then asking for the payment does not deadlock with the import', async () => {
+    const finToken = await autoVerifyImporter();
+    const customerId = ((await h.http().post('/customers').set(bearer(owner)).send({ displayName: 'Cô Lan' })).body as { id: string }).id;
+    const sfx = randomBytes(3).toString('hex');
+    const product = (await h.http().post('/products').set(bearer(owner)).send({ name: `Váy ${sfx}`, variants: [{ sku: `VY-${sfx}`, price: '400000', sellableQty: 5 }] })).body as { variants: { id: string }[] };
+    const order = ((await h.http().post('/orders').set(bearer(owner)).set('Idempotency-Key', randomUUID()).send({ customerId, items: [{ variantId: product.variants[0]!.id, quantity: 1 }] })).body as { id: string }).id;
+    const amount = String(70_007 + Math.floor(Math.random() * 9_000)); // an amount no other open payment has
+    const txId = await pendingPayment(order, amount);
+    const line = `${vnStamp()},${amount},CK chuyen khoan khong ghi ma,FT${randomUUID().replace(/-/g, '').slice(0, 10)}`;
+    // A payment writer: it holds the order, and asks for the payment only once the import is waiting.
+    const writer = await admin.connect();
+    try {
+      await writer.query('BEGIN');
+      await writer.query('SELECT 1 FROM orders WHERE id = $1 FOR UPDATE', [order]);
+      const writerPid = ((await writer.query('SELECT pg_backend_pid() AS pid')).rows[0] as { pid: number }).pid;
+      const importing = importStatement(finToken, [line]);
+      const deadline = Date.now() + 20_000;
+      while (!(await admin.query('SELECT 1 FROM pg_stat_activity WHERE $1 = ANY (pg_blocking_pids(pid))', [writerPid])).rowCount) {
+        if (Date.now() > deadline) throw new Error('the import did not wait for the order');
+        await new Promise((r) => setImmediate(r));
+      }
+      await writer.query("SET LOCAL lock_timeout = '5s'");
+      await expect(writer.query('SELECT 1 FROM payment_transactions WHERE id = $1 FOR UPDATE', [txId])).resolves.toBeDefined(); // no key share of the import is in the way
+      await writer.query('COMMIT');
+      const imp = await importing;
+      expect(imp.status, JSON.stringify(imp.body)).toBe(201);
+      expect((imp.body as { items: { status: string; matchRule: string | null; transactionId: string | null }[] }).items[0]).toMatchObject({ status: 'PROPOSED', matchRule: 'AMOUNT_TIME', transactionId: txId });
+    } finally {
+      await writer.query('ROLLBACK').catch(() => undefined);
+      writer.release();
+    }
+  });
+
   const closedAudits = async (resultId: string) => (await admin.query("SELECT data FROM audit_logs WHERE tenant_id = $1 AND action = 'shipping.retry_closed_stale' AND entity_id = $2", [world.a.id, resultId])).rows;
   const liveRows = async (orderId: string) => (await admin.query("SELECT count(*)::int AS n FROM carrier_batch_results WHERE order_id = $1 AND status <> 'FAILED_FINAL'", [orderId])).rows[0].n as number;
 
