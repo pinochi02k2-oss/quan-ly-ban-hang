@@ -103,6 +103,48 @@ jobs:
           path: apps/web/playwright-report
           retention-days: 7
 
+  # Staging container images (Dockerfile; founder decision 2026-12-18: staging on AWS Singapore, images checked on CI
+  # only, docs/STAGING_OPTIONS.md). Built and smoke-tested here, never pushed: this workflow has no registry or cloud
+  # credential. No database is started and no migration runs; the smoke checks need none.
+  images:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    needs: verify
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: Build the api image (API, worker, CLIs, migration runner)
+        run: docker build --target api -t lsc-api:ci .
+      - name: Build the web image
+        run: docker build --target web -t lsc-web:ci .
+      - name: "Smoke: the compiled API boots with production dependencies only (OpenAPI drift check)"
+        # The CLI resolves the committed OpenAPI file four levels up from dist/cli, so the docs are mounted read-only.
+        run: docker run --rm --read-only -v "$PWD/docs:/app/docs:ro" lsc-api:ci dist/cli/openapi.js --check
+      - name: "Smoke: each other entry point loads all its modules, then refuses for lack of configuration"
+        # Run with no environment: each must fail with its own configuration message, which it reaches only after every
+        # module it requires has loaded (a missing production dependency fails earlier, with another message).
+        run: |
+          expect_refusal() {
+            set +e
+            out=$(docker run --rm --read-only lsc-api:ci "$1" 2>&1)
+            rc=$?
+            set -e
+            echo "== $1 (exit $rc)"; echo "$out" | tail -5
+            test "$rc" -ne 0
+            echo "$out" | grep -q "$2"
+          }
+          expect_refusal ../../packages/db/src/cli/migrate.ts 'must be set (see'
+          expect_refusal dist/worker.js 'Invalid configuration'
+          expect_refusal dist/cli/carrier-lookups.js 'is required to list the tenants'
+      - name: "Smoke: the standalone web server answers /login"
+        run: |
+          docker run -d --rm --read-only --tmpfs /tmp --tmpfs /app/apps/web/.next/cache --name lsc-web -p 3001:3001 lsc-web:ci
+          trap 'docker logs lsc-web 2>&1 | tail -20; docker stop lsc-web >/dev/null 2>&1 || true' EXIT
+          for i in $(seq 1 30); do curl -fsS -o /dev/null http://localhost:3001/login && break; sleep 1; done
+          code=$(curl -sS -o /dev/null -w '%{http_code}' http://localhost:3001/login)
+          test "$code" = 200
+      - name: Image sizes
+        run: docker image ls --format '{{.Repository}}:{{.Tag}} {{.Size}}' | grep -E '^lsc-(api|web):ci'
+
   # Phase 10.2: NFR-2 (50 comments/s, p95 < 300 ms, zero loss) and NFR-3 (File A/B for 2,000 orders < 60 s).
   # A shared runner gives a regression baseline, not production capacity; the figures go to the job summary.
   load:

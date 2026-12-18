@@ -29,12 +29,16 @@ Secrets: secret manager + KMS · Observability: OTel collector → logs/metrics/
 
 **Current state:**
 - Steps 2–4 are not built: there is no staging environment and no deployment.
-- Step 1 runs on every push to GitHub Actions (`.github/workflows/ci.yml`), in four jobs:
+- Step 1 runs on every push to GitHub Actions (`.github/workflows/ci.yml`), in five jobs:
   - **verify:** secret scan, dependency audit, lint, architecture rules, typecheck, OpenAPI drift, API and web unit and integration tests, web build;
   - **e2e:** Playwright against the built API and web;
+  - **images** (added 2026-12-18 for staging on AWS Singapore, `docs/STAGING_OPTIONS.md`):
+    - It builds the two targets of the `Dockerfile`: `api` (API, worker, CLIs and the migration runner) and `web` (the Next.js standalone server). Both are distroless and run as non-root.
+    - Smoke checks: the compiled API boots for the OpenAPI drift check. The worker, `carrier-lookups` and the migration runner load every module, then refuse for lack of configuration. The web server answers `/login`.
+    - No push, no registry login, no secret, no database (CIH-12).
   - **load:** NFR-2/3, failure recovery (FAIL-01/02) and the restore drill (BKP-01);
   - **mutation:** Stryker on the financial calculator (≥ 90 %).
-- Image build and scan arrive with the hosting.
+- Not yet: an image scan and an SBOM, and pushing to a registry, which comes with the staging deployment.
 
 ## 4. Observability
 - **Logs:** pino JSON with `requestId`, `tenantId`, `actorId`, `module`, `useCase`. PII is redacted. Retention 30 days hot, 1 year cold.
