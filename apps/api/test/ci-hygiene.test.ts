@@ -49,12 +49,22 @@ describe('the workflow of the CI', () => {
     expect(found).toEqual([]);
   });
 
-  it('CIH-02 has the four jobs it had, and no other', () => {
+  it('CIH-02 has the four jobs it had and the images job (founder decision 2026-12-18), and no other', () => {
     // The jobs are the keys with two spaces of indentation below `jobs:`; the keys of a job are deeper.
     const lines = CI.split('\n');
     const afterJobs = lines.slice(lines.findIndex((line) => line === 'jobs:') + 1);
     const jobs = afterJobs.filter((line) => /^ {2}[a-z][a-z0-9-]*:$/.test(line)).map((line) => line.trim().slice(0, -1));
-    expect(jobs).toEqual(['verify', 'e2e', 'load', 'mutation']);
+    expect(jobs).toEqual(['verify', 'e2e', 'images', 'load', 'mutation']);
+  });
+
+  it('CIH-12 builds the staging images without a service, a secret, a registry login or a push, within 20 minutes', () => {
+    const images = jobBlock('images');
+    expect(images).not.toMatch(/^\s{4}services:/m);
+    expect(images).not.toMatch(/secrets\./);
+    expect(images).not.toMatch(/docker (login|push)|buildx .*--push|\baws\b|\becr\b/i);
+    expect(images.match(/timeout-minutes:\s*(\d+)/)?.[1]).toBe('20');
+    expect(images).toMatch(/docker build --target api/);
+    expect(images).toMatch(/docker build --target web/);
   });
 
   it('CIH-03 runs the end-to-end tests through the script and through nothing else, and starts no service in that job or in the load job', () => {
@@ -84,7 +94,7 @@ describe('the workflow of the CI', () => {
     const verify = jobBlock('verify');
     expect(verify).toMatch(/^\s{4}permissions:\s*\n\s{6}contents: read\s*\n\s{6}pull-requests: read\s*$/m);
     expect(CI_CODE).not.toMatch(/:\s*write\b/);
-    for (const name of ['e2e', 'load', 'mutation']) expect(jobBlock(name)).not.toMatch(/pull-requests/);
+    for (const name of ['e2e', 'images', 'load', 'mutation']) expect(jobBlock(name)).not.toMatch(/pull-requests/);
   });
 
   it('CIH-10 gives the step that installs Chromium its own timeout, shorter than the job', () => {

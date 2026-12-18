@@ -1,0 +1,24 @@
+# Only what the Dockerfile copies is needed; keep secrets and local state out of the build context.
+**/node_modules
+**/dist
+**/.next
+**/*.tsbuildinfo
+**/coverage
+**/reports
+**/.stryker-tmp
+.git
+.github
+.claude
+.local
+**/.env
+**/.env.*
+!**/.env.example
+**/.seed-credentials*
+**/*.local.json
+**/*.pem
+**/*.key
+docs
+infra
+apps/web/e2e
+**/test
+**/*.test.ts
