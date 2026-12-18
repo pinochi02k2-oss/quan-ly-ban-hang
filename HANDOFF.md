@@ -1,4 +1,4 @@
-# HANDOFF — LSC (2026-12-12, Phase 11 steps 11.B.1–11.B.11 and the durable order hold (12b–12d: open, report, resolve) merged; the R-13 chain is code-complete, the switch stays off)
+# HANDOFF — LSC (2026-12-17, Phase 11 steps 11.B.1–11.B.11, the durable order hold (12b–12d), ROL-36 and STP-08 merged; six web screens (W1–W6) pushed and not yet merged; the R-13 chain is code-complete, the switch stays off)
 
 Multi-tenant livestream commerce platform for Vietnamese sellers. Not deployed; every external integration is a simulator. Details: `PROJECT_STATUS.md`, rules: `CLAUDE.md`.
 
@@ -397,15 +397,27 @@ Merged into `main` through PR #7 (`phase-11/counsel-round2`, 10 commits, +2117 l
      - **QUE-05 flake (PRs #92 and #94, 2026-12-12):** the diagnostics of #92 showed, in run #446, 3104 older due outbox rows and 2781 failed jobs on the shared test database (the file's workers have no handler for foreign topics). `queue.test.ts` (QUE-01..05) now runs on its own database like `outbox.test.ts`. Not run locally (no Redis); counts as fixed only after three consecutive green GitHub runs of the queue suite (one so far).
      - **12c (PR #96, merge `fc02830`, commits `a5b7ee3` and `d2d8399`):** the permission `shipments.reconciliation.report_late_success` (migration `0053`, `shop_owner` and `shop_manager`, in no dedicated role; ADR-016 amendment of 2026-12-12, H-1 … H-5), `POST /orders/:id/hold-reports` (`ReportLateSuccess` → `OpenOrderHold`, no step-up, 404 for an order outside the tenant), and the hold trigger's error mapped to `409 ORDER_HOLD_OPEN` on the File B start and the import. HOLD-09 … 14 (`order-hold-report.test.ts`, HOLD-13 in `file-b-start.test.ts`, HOLD-14 in `result-import.test.ts`). The first GitHub run failed on the CI step "Web API types match OpenAPI" (`apps/web/src/lib/api-types.ts` was not regenerated); a route change needs both `docs/api/openapi.json` and that file.
      - **12d (PR #97, merge `da6d8ac`, commits `c9f79e2` and `8a52b82`):** the hold resolution. `POST /orders/:id/hold-resolution` (`ResolveHold`): the role `carrier_reconciliation_resolver`, the step-up `shipment_hold_resolve` whose target type is now `order` (ADR-016 H-6), a decision (`EXTRA_WAYBILL_CANCELLED` or `NO_DUPLICATE`, neither creates or changes a carrier row), a reason and a stored evidence file (2 MB); lock order step-up, role lock shared, order `FOR UPDATE`, hold `FOR UPDATE`. Separation of duties: A-5 over every carrier row of the order plus H-3 (nobody with an event on the case), `409 NO_ELIGIBLE_RESOLVER` when nobody else could (O-25). `GET /orders/:id/hold` (`read_evidence`, the permission checked after the order is found) shows the hold and its events without file bytes. No migration. HOLD-15 … 21 (`order-hold-resolution.test.ts`, 7 tests). **STP-01 and STP-05 are ✅** (founder decision of 2026-12-12: a request without a code is `400`). Gate: **71 rows, 64 ✅, 7 open** (ONE-06, 13, 18, 22, 30, ROL-36, STP-08). Local CI: db 283, API 853 passed with 6 skipped, web 6. Limits: the dispatch-requester and reconciliation-requester branches of the separation query have no test of their own; the lock wait of HOLD-21 is one observation; reading a stored evidence file and "keep the late waybill" are not built. The two routes are not for real users and the R-13 switch stays off.
+   - **After 12d (2026-12-12 to 2026-12-17; founder delegation of 2026-12-12: plans, reviews and local CI are done by agents, the founder opens and merges PRs; hard stops stay: deploy, real accounts, the R-13 switch, merges, ADRs, this file):**
+     - **ROL-36 (PR #100, merge `01a4ba1`, commit `9937a76`):** migration `0054` `system_role_change_audit()`; the system principals `system:provisioning`, `system:seed`, `system:migration`; a NULL guard; `addMember` has a test-only `schemaBefore0054` option. ✅.
+     - **STP-08 (PR #101, merge `47b9bb0`, commit `c6c4b97`):** the lock order of `ResolveCarrierOutcome` and `ResolveHold` is observed with spies (`test/support/call-order.ts`). ✅ with limits stated in `docs/TEST_STRATEGY.md`. **Gate now 71 rows, 67 ✅, 4 open: ONE-06, ONE-13, ONE-18, ONE-22.**
+     - **`PROJECT_STATUS.md` brought up to date for 11.B (PR #102, merge `ae245f5`).**
+     - **Web screens, stacked branches (apps/web only; no API, migration or OpenAPI change; each has a Task Record `docs/tasks/2026-12-17-phase-11-web-w*.md`, a Sonnet review fixed, local `npm run ci` exit 0: db 283, API 867 passed with 6 skipped; shown by hand on a throwaway database). Merge in this order:**
+       1. W1 `phase-11/web-orders-view` (`6c75aeb`): orders list and order page with the hold (read only), web 10.
+       2. W2 `phase-11/web-roles-ui` (`1a6a42d`): grant and revoke the three dedicated roles on the members page, web 13.
+       3. W3 `phase-11/web-hold-resolution` (`1cfc1ae`): resolve an open hold with step-up and evidence, web 17.
+       4. W4 `phase-11/web-carrier-outcome` (`e828235`): manual carrier rows on the batch page, open a reconciliation request and resolve it (FOUND with waybill and COD, or CONFIRMED_ABSENT), web 21.
+       5. W5 `phase-11/web-file-b` (`c069513`): File B start (the API refuses with `FILE_B_START_NOT_ENABLED` while the switch is off) and the result-file import with the list of imports, web 25.
+       6. W6 `phase-11/web-report-late` (`bff5a25`): report a late waybill from the order page, web 28.
+       Limits: no browser end-to-end test; a successful File B start cannot be shown while the switch is off; refusals were mostly not driven by hand; the hold evidence file is still not readable. The hook ADR-021 refuses `git add` for a path with `[id]`, so the founder staged `orders/[id]/*` and `batches/[id]/page.tsx` by hand each time.
    - **Still to plan (each needs a founder plan):**
      - O-08 / the rest of ONE-13;
-     - the restore drill (ONE-06), ROL-36 and the rest of STP-08 and ONE-18 (ONE-18 and ONE-13 also depend on O-08);
-     - the `AWAITING_INDEPENDENT_RESOLVER` view (ONE-30) and the web screens for File B start, requests, resolutions and holds;
+     - the restore drill (ONE-06) and the rest of ONE-18 and ONE-22 (ONE-18 and ONE-13 also depend on O-08);
+     - the `AWAITING_INDEPENDENT_RESOLVER` view (ONE-30; the batch page now shows it for manual rows) and a list of open holds and of results awaiting reconciliation (no list route exists);
      - reading a stored hold evidence file, and "keep the late waybill" as a hold decision;
      - RT-1;
      - the deployment wiring of `carrier.lookups_due` every 30 s;
      - the founder's decision about the R-13 switch.
-   - **Not done:** `PROJECT_STATUS.md` has not been updated for the 11.B chain.
+   - **Not done:** nothing of the 11.B chain is missing from `PROJECT_STATUS.md` as of PR #102; the web screens W1–W6 are not in it until they merge.
    The three roles (11.B.2), the step-up storage (11.B.3), the channel (11.B.4), the import block (11.B.5), the placeholder foundation (11.B.6a), the File B start with the O-21 shared role lock (11.B.6b), the File B completion import (11.B.7), the R-12 rules (11.B.8a), the lookup schedule (11.B.8b), the resolution schema (11.B.9a) and ResolveCarrierOutcome (11.B.9b) exist; the hold resolution (12d) exists; the open decisions listed there still need the founder
 6. Phase 10 Part B: hosting, pen test, staging, counsel
 7. Phase 8.7: real carrier sandbox

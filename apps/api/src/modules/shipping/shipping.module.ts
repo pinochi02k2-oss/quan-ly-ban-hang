@@ -41,7 +41,7 @@ import { PgResolutionRepository } from './infrastructure/pg-resolution.repositor
 import { ResolutionsController } from './interface/http/resolutions.controller';
 import { OrderHoldsController } from './interface/http/order-holds.controller';
 import { ReportLateSuccess } from './application/report-late-success';
-import { ReadOrderHold, ResolveHold } from './application/hold-resolution';
+import { ReadHoldEvidence, ReadOrderHold, ResolveHold } from './application/hold-resolution';
 import { PgCarrierResultRepository } from './infrastructure/pg-carrier-result.repository';
 import { BoundCarrierAdapters } from './infrastructure/carrier-adapters';
 import { PgShippingAccountRepository } from './infrastructure/pg-shipping.repository';
@@ -61,6 +61,7 @@ import { ShippingAccountsController } from './interface/http/shipping-accounts.c
     ReportLateSuccess,
     ResolveHold,
     ReadOrderHold,
+    ReadHoldEvidence,
     { provide: FollowUpRepository, useClass: PgFollowUpRepository },
     RunFollowUps,
     StopFollowUps,

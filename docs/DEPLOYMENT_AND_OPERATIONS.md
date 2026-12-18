@@ -93,7 +93,7 @@ Secrets: secret manager + KMS · Observability: OTel collector → logs/metrics/
 | Concurrent webhooks on one livestream | Serialized by the livestream lock (taken before the insert) | WHK-02 |
 
 ## 8. Scheduled jobs
-The handlers exist and are tested. **The schedules are not wired yet.** BullMQ job schedulers (`upsertSchedule`) are a deployment task, and one of the preconditions for production (§10).
+The handlers exist and are tested. **The schedules are not wired yet** (for `carrier.lookups_due` see §8.1). BullMQ job schedulers (`upsertSchedule`) are a deployment task, and one of the preconditions for production (§10).
 
 | Topic (per shop) | Proposed interval | Use case | Manual equivalent |
 |---|---|---|---|
@@ -102,6 +102,30 @@ The handlers exist and are tested. **The schedules are not wired yet.** BullMQ j
 | `privacy.retention` | daily, off-peak | `RunRetention` | — |
 | `audit.anchor` | hourly | `AnchorAuditHead` | `npm run audit:anchor -- [--tenant <slug>]` |
 | `carrier.lookups_due` | 30 s (founder decision 11.B.8b Q3) | `RunDueLookups`: due lookups of UNKNOWN carrier rows, never a send (ADR-016 N-3) | `npm run carrier:lookups -- [--tenant <slug>]` (founder decision 11.B.8b Q4). It compiles first; a cron every 30 s should run the built `dist/cli/carrier-lookups.js` under a non-overlapping lock (for example `flock`). Two runs at once are safe (SKIP LOCKED, the claim token), only wasteful. A REQUESTING row left by a crash is not UNKNOWN: this job does not claim it, and a dispatch or "retry failed" looks it up |
+
+### 8.1 Wiring `carrier.lookups_due` (configuration only; nothing here has been run against a real environment)
+Status: the use case (`RunDueLookups`) and the schedule rules are built and tested (11.B.8b); the CLI wrapper `carrier-lookups.ts` has no test of its own. **No scheduler is installed anywhere.** Until one is, an UNKNOWN carrier row is looked up only when someone calls the dispatch again or runs the CLI by hand, and the 24-hour threshold (NR-2, `LOOKUP_THRESHOLD_MS`) is never reached by itself. This section is for whoever deploys; it does not change code.
+
+**What runs.** `npm run carrier:lookups -- [--tenant <slug>]` (built form, run from `apps/api` after `npm run build -w @lsc/api`: `node --env-file-if-exists=../../.env dist/cli/carrier-lookups.js`; `--env-file-if-exists` ignores a missing file silently, so a wrong working directory shows up only as "Invalid configuration" at start). For each shop it runs `RunDueLookups`: it claims at most 50 due UNKNOWN rows (`LOOKUPS_PER_RUN`), looks each up, never sends. A failure before the per-shop loop (no `DATABASE_ADMIN_URL`, no shop) prints a plain error and exits 1; otherwise one JSON line per shop on stdout (`claimed`, `outcomes`, `versionsSubmitted`); a failing shop is a JSON line with `error` on stderr and the exit code is 1, the other shops still run.
+
+**Interval and overlap.** Every 30 s (`LOOKUP_JOB_INTERVAL_MS`, founder decision 11.B.8b Q3). Each row is claimed with SKIP LOCKED and a 2-minute lease, so two overlapping runs, or a run and a dispatch, never look up the same row at once; a lease lapses by itself if a run dies. Overlap is therefore safe, but run one at a time anyway to avoid piling up processes.
+
+**Needs.** The CLI starts the whole application context, so it needs the **full application environment** of the API (`loadConfig`: `DATABASE_URL` with the app role `lsc_app`, `JWT_SECRET`, `TOTP_ENCRYPTION_KEY`, `PII_ENCRYPTION_KEY`, `PII_HMAC_KEY`, `CREDENTIAL_ENCRYPTION_KEY`, and in production `REDIS_URL` and, with `KMS_PROVIDER=local`, `DATA_KEKS`), plus **`DATABASE_ADMIN_URL`**: the CLI lists the shops with the admin connection, so the scheduler host holds a superuser connection string. That is a deployment decision for the founder (keep it on a dedicated, locked-down host with its secret in the secret store, or have a later change list the shops without the admin role). Do not put any of these values in a crontab line or in a log; cron has a minimal `PATH` and starts in `$HOME`, so its lines need an absolute `node` path, `cd <repo>/apps/api &&` and `--env-file=<secret file>` (or a wrapper script that does so).
+
+**Examples (choose one; adapt paths).**
+- systemd (a 30-second period is not possible with cron): a `lsc-carrier-lookups.service` (`Type=oneshot`, `WorkingDirectory=<repo>/apps/api`, `EnvironmentFile=<secret file, mode 0600>`, `ExecStart=/usr/bin/node dist/cli/carrier-lookups.js`) and a `lsc-carrier-lookups.timer` (`OnBootSec=1min`, `OnUnitActiveSec=30s`, `AccuracySec=1s`). systemd does not start a oneshot service again while it is still running, which gives the non-overlap.
+- cron with a lock: two lines, one of them delayed by 30 s: `* * * * * cd <repo>/apps/api && flock -n /run/lsc-lookups.lock /usr/bin/node --env-file=<secret file> dist/cli/carrier-lookups.js` and the same line with `sleep 30;` in front.
+- Windows Task Scheduler: one task, repeat every 1 minute (its minimum) with "do not start a new instance"; the finest period is then 60 s, which is slower than the decision (the schedule slots start at 30 s, so the first lookups are late by up to a minute). Prefer Linux for production.
+
+**Signals to watch (no alert exists yet; each is a task for the monitoring work).**
+- The unit failed or exit code 1 (a shop errored); the `error` lines on stderr.
+- No run for more than 2 minutes (the timer stopped).
+- `outcomes.ERROR` greater than 0 repeatedly: a row whose lookup keeps failing; it is deferred one hour (`LOOKUP_DEFER_MS`) and the rows behind it continue.
+- Rows in `UNKNOWN_NEEDS_RECONCILIATION` older than 24 hours, or any `MANUAL_RECONCILIATION` row: a person must resolve them (`ResolveCarrierOutcome`; the batch page lists manual rows).
+
+**Turning it off.** Stop the timer or remove the cron lines. Nothing else changes: rows stay UNKNOWN and no resend happens (Z-6). The R-13 switch (`R13_SWITCHED_ON`) is independent of this job and stays off.
+
+**Before relying on it.** Run `npm run carrier:lookups -- --tenant <slug>` once by hand against a staging shop and read the JSON line; run the timer for a day on staging with the simulator and check the signals above; only then enable it in production. Wiring it in production needs the founder's go-ahead (deployment).
 
 ## 9. Incident runbooks
 Each runbook names its signal, its first actions and its exit. Every operator action listed here is audited.

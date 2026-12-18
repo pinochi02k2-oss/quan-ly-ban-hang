@@ -68,8 +68,25 @@ export class ImportBankStatement {
       let autoMatched = 0;
       let autoVerified = 0;
       let duplicate = 0;
-      for (const line of parsed.lines) {
+      // R-10 (ONE-18, two imports): every lock is taken in one global order, so two imports of statements that name the same lines or
+      // the same orders in a different order wait for each other instead of deadlocking. First the items, in line-key order (the
+      // unique index on line_key makes a second import wait on a key the first one inserted); then every order a line names by its
+      // reference, by id, FOR UPDATE, before any payment row is touched (order before payment, the rank of every payment writer).
+      // The lines are then matched in file order, as before.
+      const itemOf = new Map<StatementLine, string>();
+      for (const line of [...parsed.lines].sort((x, y) => (x.lineKey < y.lineKey ? -1 : x.lineKey > y.lineKey ? 1 : 0))) {
         const itemId = await this.recon.insertItem(t, { tenantId: auth.tenantId, runId, ...line });
+        if (itemId) itemOf.set(line, itemId);
+      }
+      const named = new Set<string>();
+      for (const line of parsed.lines) {
+        const ref = itemOf.has(line) ? findOrderRef(line.description) : null;
+        const found = ref ? await this.recon.ordersByRef(t, ref) : [];
+        if (found.length === 1) named.add(found[0]!.id);
+      }
+      for (const orderId of [...named].sort()) await this.orders.getOrder(t, orderId, true);
+      for (const line of parsed.lines) {
+        const itemId = itemOf.get(line);
         if (!itemId) {
           duplicate++;
           continue;

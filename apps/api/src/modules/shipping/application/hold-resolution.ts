@@ -189,3 +189,47 @@ export class ReadOrderHold {
     return view;
   }
 }
+
+export interface HoldEvidenceFile {
+  bytes: Buffer;
+  contentType: EvidenceType;
+  sha256: string;
+  filename: string;
+}
+
+const TYPE_OF_EXTENSION: Record<string, EvidenceType> = { png: 'image/png', jpg: 'image/jpeg', pdf: 'application/pdf' };
+
+/**
+ * The stored evidence file of one hold event (`shipments.reconciliation.read_evidence`, checked after the order is found; another
+ * shop's order is 404 for anyone). The bytes are re-hashed against the digest in the storage key and against their declared type, and
+ * every read is audited (`order.hold_evidence_read`, who and which event; no byte and no storage key). 404 for an event without a file.
+ */
+@Injectable()
+export class ReadHoldEvidence {
+  constructor(
+    private readonly tx: TransactionRunner,
+    private readonly holds: OrderHoldRepository,
+    private readonly files: FileStore,
+    private readonly audit: AuditLog,
+  ) {}
+
+  async execute(auth: AuthContext, orderId: string, eventId: string): Promise<HoldEvidenceFile> {
+    const out = await this.tx.inTenant(auth, async (t): Promise<HoldEvidenceFile | undefined> => {
+      if (!(await this.holds.orderExists(t, orderId))) return undefined;
+      if (!auth.permissions.has('shipments.reconciliation.read_evidence')) throw forbidden();
+      const event = await this.holds.eventOfOrder(t, orderId, eventId);
+      const key = event?.evidenceStorageKey;
+      if (!event || !key) return undefined;
+      const m = /\/(\d+)-([0-9a-f]{64})\.(png|jpg|pdf)$/.exec(key);
+      const bytes = await this.files.get(t, key);
+      if (!m || !bytes) throw new Error(`HOLD_EVIDENCE_UNAVAILABLE (event ${eventId})`);
+      const contentType = TYPE_OF_EXTENSION[m[3]!]!;
+      const sha256 = createHash('sha256').update(bytes).digest('hex');
+      if (sha256 !== m[2] || !evidenceMatchesType(bytes, contentType)) throw new Error(`HOLD_EVIDENCE_CORRUPT (event ${eventId})`); // not audited; the error log carries the event
+      await this.audit.record(t, { tenantId: auth.tenantId, actorUserId: auth.userId, action: 'order.hold_evidence_read', entityType: 'order', entityId: orderId, data: { eventId, caseNo: event.caseNo, evidenceSha256: sha256 } });
+      return { bytes, contentType, sha256, filename: `hold-${event.caseNo}-${sha256.slice(0, 12)}.${m[3]}` };
+    });
+    if (!out) throw notFound();
+    return out;
+  }
+}

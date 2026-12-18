@@ -1,3 +1,4 @@
+import { randomUUID } from 'node:crypto';
 import { RequestMethod, type INestApplication } from '@nestjs/common';
 import { METHOD_METADATA, PATH_METADATA } from '@nestjs/common/constants';
 import { DiscoveryService, MetadataScanner } from '@nestjs/core';
@@ -104,7 +105,8 @@ export async function crossTenantViolations(h: Harness, world: World, tokenA: st
       }
       for (const foreignId of world.bEntities[scope.entity]) {
         const before = await bAuditCount();
-        const res = await call(h, r.method, r.path.replace(':id', foreignId), tokenA, scope.exampleBody, scope.exampleHeaders);
+        const res = await call(h, r.method, // Other path parameters (a child resource of the foreign order) get random UUIDs: the parent order is checked first, so 404 is still required.
+        r.path.replace(':id', foreignId).replace(/:[A-Za-z]+/g, () => randomUUID()), tokenA, scope.exampleBody, scope.exampleHeaders);
         if (res.status !== 404) violations.push(`${label}: tenant B ${scope.entity} ${foreignId} returned ${res.status}, expected 404`);
         const leaks = leaked(res.text);
         if (leaks.length) violations.push(`${label}: response leaked tenant B identifiers ${leaks.join(', ')}`);

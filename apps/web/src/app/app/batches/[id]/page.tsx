@@ -2,11 +2,23 @@ import Link from 'next/link';
 import { fillPath, formatVnd, label, VERSION_STATUS_LABEL, vnTime } from '../../../../lib/format';
 import { api, type Me } from '../../../../lib/session';
 import { DispatchPanel } from './dispatch-panel';
+import { isManualResult } from '../../../../lib/carrier-outcome';
+import { CarrierResolutionPanel, type ManualResult } from '../carrier-resolution-panel';
+import { FileBPanel, type ImportSummary } from '../file-b-panel';
 import { ReviewTable, type ReviewItem } from './review-table';
 
+const MANUAL_STATUS_LABEL: Readonly<Record<string, string>> = { MANUAL_RECONCILIATION: 'Cần đối soát thủ công', MANUAL_SUBMITTING: 'Đang nộp thủ công (File B)' };
+
 interface SubmissionsBody {
-  results: { exportItemId: string; status: string; waybill: string | null; lastErrorCode: string | null }[];
+  results: { id: string; exportItemId: string; clientOrderCode: string; carrierCode: string; status: string; waybill: string | null; lastErrorCode: string | null }[];
   dispatches: { kind: string; itemCount: number; succeededCount: number | null; completedAt: string | null; createdAt: string }[];
+}
+interface ResolutionStatusBody {
+  openRequest: { id: string; reason: string } | null;
+  awaitingIndependentResolver: boolean;
+}
+interface ImportsBody {
+  items: { id: string; filename: string; carrierCode: string; rowCount: number; matchedCount: number; reviewCount: number; createdAt: string; rows: { lineNo: number; orderRef: string; outcome: string; detail: string | null }[] }[];
 }
 interface AccountsBody {
   items: { id: string; carrierCode: string; displayName: string; isSimulated: boolean; status: string }[];
@@ -80,9 +92,27 @@ export default async function BatchPage({ params }: { params: Promise<{ id: stri
   const outcomes = new Map(approval.body.items.map((i) => [i.exportItemId, i]));
   const items: ReviewItem[] = v.items.map((i) => ({ ...i, outcome: outcomes.get(i.id)?.outcome ?? null, outcomeReason: outcomes.get(i.id)?.reason ?? null, shipping: shipped.get(i.id) ?? null }));
   const canDispatch = perms.includes('shipments.dispatch') && approval.body.decision?.effectiveState === 'EFFECTIVE';
+  const imports = subs ? await api<ImportsBody>(fillPath('/api/v1/export-versions/{id}/carrier-results/imports', { id: versionId })) : null;
+  const importSummaries: ImportSummary[] = (imports?.status === 200 ? imports.body.items : []).map((i) => ({ id: i.id, filename: i.filename, carrierCode: i.carrierCode, rowCount: i.rowCount, matchedCount: i.matchedCount, reviewCount: i.reviewCount, createdAt: i.createdAt, review: i.rows.filter((r) => r.outcome !== 'MATCHED').slice(0, 50).map((r) => ({ lineNo: r.lineNo, orderRef: r.orderRef, outcome: r.outcome, detail: r.detail })) }));
+  const fileBAccounts = (accounts?.status === 200 ? accounts.body.items : []).filter((a) => a.status === 'active' && (!v.isSimulated || a.isSimulated)).map((a) => ({ id: a.id, carrierCode: a.carrierCode, label: `${a.carrierCode} — ${a.displayName}${a.isSimulated ? ' (mô phỏng)' : ''}` }));
+  const fileBStatuses = ['APPROVED', 'PARTIALLY_APPROVED', 'PARTIALLY_SUBMITTED', 'SUBMITTING'];
   const activeAccounts = (accounts?.status === 200 ? accounts.body.items : [])
     .filter((a) => a.status === 'active' && (!v.isSimulated || a.isSimulated))
     .map((a) => ({ id: a.id, label: `${a.carrierCode} — ${a.displayName}${a.isSimulated ? ' (mô phỏng)' : ''}` }));
+  // Manual rows (11.B): shown with their reconciliation request. At most 20 are read, one status call each; the API checks every permission.
+  const manualRows: ManualResult[] = [];
+  let manualUnread = 0;
+  if (subs?.status === 200 && perms.includes('shipments.dispatch')) {
+    const allManual = subs.body.results.filter((r) => isManualResult(r.status));
+    const manual = allManual.slice(0, 20);
+    manualUnread = allManual.length - manual.length;
+    const statuses = await Promise.all(manual.map((r) => api<ResolutionStatusBody>(fillPath('/api/v1/carrier-results/{id}/resolution-status', { id: r.id }))));
+    manual.forEach((r, n) => {
+      const st = statuses[n]!;
+      if (st.status !== 200) manualUnread += 1;
+      else manualRows.push({ id: r.id, clientOrderCode: r.clientOrderCode, carrierCode: r.carrierCode, statusLabel: MANUAL_STATUS_LABEL[r.status] ?? r.status, openRequest: st.body.openRequest, awaitingIndependentResolver: st.body.awaitingIndependentResolver });
+    });
+  }
   const canDecide = me.status === 200 && me.body.permissions.includes('batches.approve') && v.status === 'PENDING_APPROVAL' && approval.body.request?.status === 'OPEN';
   const d = approval.body.decision;
 
@@ -161,6 +191,25 @@ export default async function BatchPage({ params }: { params: Promise<{ id: stri
       {canDispatch && (v.status === 'APPROVED' || v.status === 'PARTIALLY_APPROVED') && <DispatchPanel versionId={v.id} mode="initial" accounts={activeAccounts} />}
       {canDispatch && v.status === 'PARTIALLY_SUBMITTED' && <DispatchPanel versionId={v.id} mode="retry" accounts={[]} />}
       {v.status === 'SUBMITTING' && <p data-testid="submitting">Đang gửi đơn sang hãng vận chuyển… (tải lại trang để cập nhật)</p>}
+
+      {subs && fileBStatuses.includes(v.status) && (perms.includes('batches.submit_file_b') || perms.includes('shipments.dispatch') || importSummaries.length > 0) && (
+        <FileBPanel versionId={v.id} accounts={fileBAccounts} canStart={perms.includes('batches.submit_file_b') && ['APPROVED', 'PARTIALLY_APPROVED'].includes(v.status)} canImport={perms.includes('shipments.dispatch')} imports={importSummaries} />
+      )}
+      {manualUnread > 0 && (
+        <p role="alert" className="error" data-testid="manual-unread">
+          {manualUnread} dòng cần đối soát thủ công chưa hiển thị được (quá 20 dòng hoặc không tải được trạng thái). Tải lại trang để thử lại.
+        </p>
+      )}
+      {manualRows.length > 0 && (
+        <section data-testid="manual-rows" aria-label="Dòng cần đối soát thủ công">
+          <h2>Cần đối soát thủ công ({manualRows.length})</h2>
+          <ul className="notifications">
+            {manualRows.map((r) => (
+              <CarrierResolutionPanel key={r.id} row={r} canRequest={true} canResolve={perms.includes('carrier.reconciliation.resolve')} />
+            ))}
+          </ul>
+        </section>
+      )}
 
       <h2>Đơn hàng</h2>
       <ReviewTable versionId={v.id} contentHash={v.contentHash} items={items} canDecide={canDecide} />
