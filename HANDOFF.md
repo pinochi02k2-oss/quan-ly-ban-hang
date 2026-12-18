@@ -1,4 +1,4 @@
-# HANDOFF — LSC (2026-12-18, Phase 11 steps 11.B.1–11.B.11, the durable order hold (12b–12d), ROL-36, STP-08, web screens W1–W7, O-08, the ONE-13/18/22 work and `db:preflight-o08` merged; gate TRN-06 70 of 71 (only ONE-06 open); the R-13 switch stays off)
+# HANDOFF — LSC (2026-12-18, Phase 11 steps 11.B.1–11.B.11, the durable order hold (12b–12d), ROL-36, STP-08, web screens W1–W7, O-08, the ONE-13/18/22 work and `db:preflight-o08` merged; ONE-06 restore drill run locally; gate TRN-06 71 of 71 with limits; the R-13 switch stays off by founder decision until the drill runs on staging)
 
 Multi-tenant livestream commerce platform for Vietnamese sellers. Not deployed; every external integration is a simulator. Details: `PROJECT_STATUS.md`, rules: `CLAUDE.md`.
 
@@ -436,13 +436,25 @@ Merged into `main` through PR #7 (`phase-11/counsel-round2`, 10 commits, +2117 l
      - It reads `DATABASE_ADMIN_URL`. Running it against any real database is the founder's step.
      - `DEPLOYMENT_AND_OPERATIONS.md` §10 lists it with `db:preflight-0041` as data checks before a database with real data is used. New row O08-PF1 in `TEST_STRATEGY.md`.
      - Local `npm run ci`: db 283, API 879 passed with 6 skipped, web 29.
+   - **PR #108 (merge `701da2e`, 2026-12-18):** this file, for PR #105, #106 and #107.
+   - **PR #109 (merge `0f612be`, 2026-12-18), commits `5206fc6`, `4ec5d72`, `2aefde7`:**
+     - **ONE-06 is ✅ with limits. Gate TRN-06: 71 rows, all ✅ (several with limits).** The founder chose to run the drill locally with made-up data instead of on staging.
+       - New `apps/api/test/restore-drill-one06.test.ts`: a database at 0040 holds 4 tenants and 10,000 orders, with every trigger and foreign key on.
+       - 1,000 of those orders have a FAILED_FINAL row and a live row each, the case the partial index is for.
+       - The database is copied with `CREATE DATABASE … TEMPLATE`. On the copy, 0041 and then the later migrations apply; the index and the FK are valid; a second live row is refused; the rows are unchanged; `db:preflight-o08` reports the 1,000 legacy FAILED_RETRYABLE rows.
+       - A regression through the API (APR-05) also runs on the copy. The test was mutation-checked.
+       - **Limits:** no staging, no real data, no `pg_dump`/`pg_restore` (they are not in the embedded binaries; BKP-01 covers them in CI).
+     - `submission-channel.test.ts` (TRN-06) lost its "switch off ⇒ a gate row is open" branch. The safety half stays: switch on ⇒ every gate row is ✅.
+     - **Founder decisions of 2026-12-18:**
+       - **D1:** the R-13 switch **stays off** until ONE-06 has also run on staging.
+       - **D2:** `carrier.lookups_due` will run on a dedicated, locked-down host with `DATABASE_ADMIN_URL` from the secret store. `DEPLOYMENT_AND_OPERATIONS.md` §8.1 has the host checklist. Nothing is installed.
+     - Local `npm run ci`: db 283, API 884 passed with 6 skipped, web 29.
    - **Still to plan (each needs a founder plan):**
-     - the restore drill (ONE-06);
+     - staging (FOUNDER_DECISIONS A4), then the ONE-06 drill there with a realistic data set, then the R-13 switch;
      - a list of open holds and of results awaiting reconciliation (no list route exists);
      - "keep the late waybill" as a hold decision;
      - RT-1;
-     - who runs `carrier.lookups_due` and with which credentials (FOUNDER_DECISIONS D2), then its deployment wiring;
-     - the founder's decision about the R-13 switch.
+     - installing the `carrier.lookups_due` host (D2, part of the deployment).
    - **Not done:** `db:preflight-o08` has been run only on disposable test databases, never on a persistent one.
    The three roles (11.B.2), the step-up storage (11.B.3), the channel (11.B.4), the import block (11.B.5), the placeholder foundation (11.B.6a), the File B start with the O-21 shared role lock (11.B.6b), the File B completion import (11.B.7), the R-12 rules (11.B.8a), the lookup schedule (11.B.8b), the resolution schema (11.B.9a) and ResolveCarrierOutcome (11.B.9b) exist; the hold resolution (12d) exists; the open decisions listed there still need the founder
 6. Phase 10 Part B: hosting, pen test, staging, counsel
