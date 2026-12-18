@@ -1,4 +1,4 @@
-# HANDOFF — LSC (2026-12-17, Phase 11 steps 11.B.1–11.B.11, the durable order hold (12b–12d), ROL-36 and STP-08 merged; six web screens (W1–W6) pushed and not yet merged; the R-13 chain is code-complete, the switch stays off)
+# HANDOFF — LSC (2026-12-18, Phase 11 steps 11.B.1–11.B.11, the durable order hold (12b–12d), ROL-36, STP-08, web screens W1–W7, O-08 and the ONE-13/18/22 work merged; gate TRN-06 69 of 71; the R-13 switch stays off)
 
 Multi-tenant livestream commerce platform for Vietnamese sellers. Not deployed; every external integration is a simulator. Details: `PROJECT_STATUS.md`, rules: `CLAUDE.md`.
 
@@ -408,16 +408,28 @@ Merged into `main` through PR #7 (`phase-11/counsel-round2`, 10 commits, +2117 l
        4. W4 `phase-11/web-carrier-outcome` (`e828235`): manual carrier rows on the batch page, open a reconciliation request and resolve it (FOUND with waybill and COD, or CONFIRMED_ABSENT), web 21.
        5. W5 `phase-11/web-file-b` (`c069513`): File B start (the API refuses with `FILE_B_START_NOT_ENABLED` while the switch is off) and the result-file import with the list of imports, web 25.
        6. W6 `phase-11/web-report-late` (`bff5a25`): report a late waybill from the order page, web 28.
-       Limits: no browser end-to-end test; a successful File B start cannot be shown while the switch is off; refusals were mostly not driven by hand; the hold evidence file is still not readable. The hook ADR-021 refuses `git add` for a path with `[id]`, so the founder staged `orders/[id]/*` and `batches/[id]/page.tsx` by hand each time.
+       Limits: no browser end-to-end test; a successful File B start cannot be shown while the switch is off; refusals were mostly not driven by hand. The hook ADR-021 refuses `git add` for a path with `[id]`, so the founder staged `orders/[id]/*` and `batches/[id]/page.tsx` by hand each time.
+   - **PR #103 (merge `48cb45e`, 2026-12-18; GitHub CI 4/4 green on run #494; the founder clicked the merge, auto mode refused the agent's click):** all of the above web branches W1–W6 plus, in order:
+     - this file's update for ROL-36, STP-08 and W1–W6 (`fb05fd4`);
+     - ONE-22: the E-1 refusal through another account and the absence-check audit as guards (`3d0d2a6`);
+     - `GET /orders/:id/hold/events/:eventId/evidence`: the stored hold evidence file, `read_evidence`, re-hashed against the key digest, every read audited (`order.hold_evidence_read`), HOLD-22 (`e186380`);
+     - `docs/DEPLOYMENT_AND_OPERATIONS.md` §8.1: configuration guide for `carrier.lookups_due`; nothing installed; the CLI needs `DATABASE_ADMIN_URL` because `lsc_app` cannot list shops (RLS `tenant_self`) (`332f6f1`);
+     - `docs/FOUNDER_DECISIONS_NON_CODE.md`: the decisions that are the founder's (`777919f`, `590cc01`);
+     - **O-08** (`docs/phase-11/O08_PLAN.md`, founder decision 2026-12-17, option A, with `APPROVAL_INVALIDATED` added): a FAILED_RETRYABLE row whose retry is refused `STALE_ITEM`, `APPROVAL_INVALIDATED`, `VERSION_NOT_CURRENT` or `VERSION_NOT_SUBMITTABLE` is closed FAILED_FINAL `STALE_AFTER_FAILURE` when nothing can exist at the carrier (never uncertain, or absence verified with no later send or only a pre-send failure after it); not under an OPEN hold; ADR-016 amendment of 2026-12-17, C-1 … C-4 (`e7b0b48`, `7d8492e`);
+     - W7: "Tải bằng chứng" on the order page through `/bff/hold-evidence` (`7cc8bee`);
+     - ONE-13: an OPEN hold refuses first, the order is free after a closure, a payment during the carrier call ends SUCCEEDED with one exception; **fix:** after a closure the order's version is rechecked (`45a5bca`);
+     - ONE-18: **fix of a deadlock** between two concurrent statement imports naming the same orders in opposite line order (`40P01`): items are inserted in line-key order and every order named by a reference is locked by id before any payment row (`3d6b756`); a guard test that a line matched by amount and time waits on its order before its payment (foreign-key check order of 0018; a fix written for it was dropped) (`f99dab2`);
+     - ADR-016 §3.2 R-10 note on the import deadlock, with the founder's permission (`a67fbf8`).
+     Local `npm run ci` on the last commit: db 283, API 877 passed with 6 skipped, web 29. Each step has a Task Record in `docs/tasks/2026-12-17-*` or `2026-12-18-*` with its reviews and limits.
+   - **PR #104 (merge `e0bdfa6`, 2026-12-18):** `TEST_STRATEGY.md`, `PROJECT_STATUS.md` and `FOUNDER_DECISIONS_NON_CODE.md` stamped with the CI runs: **ONE-13 and ONE-18 are ✅ with limits. Gate TRN-06: 71 rows, 69 ✅, 2 open: ONE-06 (restore drill, needs staging) and ONE-22 (E-1, E-2, E-5 not asserted in the `ResolveCarrierOutcome` path).**
    - **Still to plan (each needs a founder plan):**
-     - O-08 / the rest of ONE-13;
-     - the restore drill (ONE-06) and the rest of ONE-18 and ONE-22 (ONE-18 and ONE-13 also depend on O-08);
-     - the `AWAITING_INDEPENDENT_RESOLVER` view (ONE-30; the batch page now shows it for manual rows) and a list of open holds and of results awaiting reconciliation (no list route exists);
-     - reading a stored hold evidence file, and "keep the late waybill" as a hold decision;
+     - the restore drill (ONE-06) and the rest of ONE-22;
+     - a list of open holds and of results awaiting reconciliation (no list route exists);
+     - "keep the late waybill" as a hold decision;
      - RT-1;
-     - the deployment wiring of `carrier.lookups_due` every 30 s;
+     - who runs `carrier.lookups_due` and with which credentials (FOUNDER_DECISIONS D2), then its deployment wiring;
      - the founder's decision about the R-13 switch.
-   - **Not done:** nothing of the 11.B chain is missing from `PROJECT_STATUS.md` as of PR #102; the web screens W1–W6 are not in it until they merge.
+   - **Not done:** `PROJECT_STATUS.md` has the gate state of PR #104 but not the web screens or O-08 in its tracker row; a legacy-row preflight for O-08 (ADR-016 C-4) is described, not written.
    The three roles (11.B.2), the step-up storage (11.B.3), the channel (11.B.4), the import block (11.B.5), the placeholder foundation (11.B.6a), the File B start with the O-21 shared role lock (11.B.6b), the File B completion import (11.B.7), the R-12 rules (11.B.8a), the lookup schedule (11.B.8b), the resolution schema (11.B.9a) and ResolveCarrierOutcome (11.B.9b) exist; the hold resolution (12d) exists; the open decisions listed there still need the founder
 6. Phase 10 Part B: hosting, pen test, staging, counsel
 7. Phase 8.7: real carrier sandbox
