@@ -10,6 +10,7 @@ import { orderRef } from '../src/modules/payments/domain/vietqr';
 import { addMember, createUser } from '../src/modules/tenancy/infrastructure/provisioning';
 import { CarrierAdapters, type ShippingAccountRow } from '../src/modules/shipping/application/ports';
 import { SubmitApprovedItem } from '../src/modules/shipping/application/submit-approved-item';
+import { CheckPostSubmissionChange } from '../src/modules/shipping/application/tracking';
 import { clientOrderCode } from '../src/modules/shipping/domain/carrier';
 import type { SimulatedCarrier } from '../src/modules/shipping/infrastructure/simulated-carrier';
 import { randomBytes } from 'node:crypto';
@@ -536,6 +537,81 @@ describe('carrier submission of approved items (8.2: APR-01/02/03/05, SHP-01..04
     } finally {
       Object.defineProperty(adapter, 'capabilities', { value: declared, configurable: true });
     }
+  });
+
+  it('ONE-13 / O-08 an OPEN hold decides first: the retry is refused ORDER_HOLD_OPEN (in the window) or APPROVAL_INVALIDATED (after the recheck) and the failed row is not closed', async () => {
+    const s = await approvedScenario();
+    await faults(['HTTP_5XX']);
+    expect(await submit(s.deposit.id)).toMatchObject({ outcome: 'UNKNOWN_NEEDS_RECONCILIATION' });
+    expect(await submit(s.deposit.id)).toMatchObject({ outcome: 'FAILED_RETRYABLE', errorCode: 'ABSENT_VERIFIED' });
+    const id = (await admin.query<{ id: string }>('SELECT id FROM carrier_batch_results WHERE approval_item_id = $1', [s.deposit.id])).rows[0]!.id;
+    const reported = await h.http().post(`/orders/${s.depositOrder}/hold-reports`).set(bearer(owner)).set('Idempotency-Key', randomUUID()).send({ carrierCode: 'GHN', waybill: `GHN-LATE-${randomUUID().slice(0, 6)}`, reason: 'khách báo có vận đơn khác' });
+    expect(reported.status, JSON.stringify(reported.body)).toBe(201);
+    await pay(s.depositOrder, '30000', 'DEPOSIT');
+    const before = calls();
+    expect(await submit(s.deposit.id)).toEqual({ outcome: 'REFUSED', reason: 'ORDER_HOLD_OPEN' });
+    await h.app.get(MarkStaleVersions).execute(actor(), { orderId: s.depositOrder }, 'payment verified');
+    expect(await submit(s.deposit.id)).toEqual({ outcome: 'REFUSED', reason: 'APPROVAL_INVALIDATED' });
+    expect(calls()).toEqual(before);
+    expect((await admin.query('SELECT status FROM carrier_batch_results WHERE id = $1', [id])).rows[0].status).toBe('FAILED_RETRYABLE');
+    expect(await closedAudits(id)).toHaveLength(0);
+  });
+
+  it('ONE-13 / O-08 after the closure the order is free: the regenerated version is approved and its item for the same order reaches the carrier once', async () => {
+    const s = await approvedScenario();
+    await faults(['HTTP_5XX']);
+    expect(await submit(s.deposit.id)).toMatchObject({ outcome: 'UNKNOWN_NEEDS_RECONCILIATION' });
+    expect(await submit(s.deposit.id)).toMatchObject({ outcome: 'FAILED_RETRYABLE', errorCode: 'ABSENT_VERIFIED' });
+    await pay(s.depositOrder, '30000', 'DEPOSIT');
+    await h.app.get(MarkStaleVersions).execute(actor(), { orderId: s.depositOrder }, 'payment verified');
+    expect(await submit(s.deposit.id)).toEqual({ outcome: 'REFUSED', reason: 'APPROVAL_INVALIDATED' });
+    expect(await liveRows(s.depositOrder)).toBe(0);
+    // The version regenerated while the row was live listed the order as already submitted (ALREADY_SUBMITTED); the closure rechecks
+    // it after the commit, so a fresh version exists without any manual step.
+    expect(await h.app.get(MarkStaleVersions).execute(actor(), { orderId: s.depositOrder }, 'nothing left to change')).toEqual({ stale: 0, regenerated: 0 });
+
+    const v3 = ((await admin.query('SELECT current_version_id FROM order_export_batches WHERE id = $1', [s.batchId])).rows[0].current_version_id) as string;
+    expect(v3).not.toBe(s.versionId); // v2 was regenerated while the row was live, v3 after the closure
+    await h.app.get(GenerateExportFiles).execute(actor(), v3);
+    await h.app.get(OpenApprovalRequest).execute(actor(), v3);
+    const hash = ((await h.http().get(`/export-versions/${v3}`).set(bearer(owner))).body as { contentHash: string }).contentHash;
+    const d = await h.http().post(`/export-versions/${v3}/approval-decisions`).set(bearer(owner)).set('Idempotency-Key', randomUUID()).send({ decision: 'APPROVE_ALL', contentHashSeen: hash });
+    expect(d.status, JSON.stringify(d.body)).toBe(201);
+    const item = (d.body.items as { id: string; orderId: string; outcome: string }[]).find((i) => i.orderId === s.depositOrder)!;
+    expect(item.outcome).toBe('APPROVED');
+    const before = calls();
+    expect(await submit(item.id)).toMatchObject({ outcome: 'SUCCEEDED', codAccepted: '270000' }); // 500 000 − 200 000 − 30 000
+    expect(calls().create - before.create).toBe(1);
+    expect(await liveRows(s.depositOrder)).toBe(1);
+  });
+
+  it('ONE-13 (R-10, O-07) a payment verified while the carrier call is in flight: the row ends SUCCEEDED with the COD sent, exactly one carrier order, and the post-submission check opens one exception on the row', async () => {
+    const s = await approvedScenario();
+    const adapter = sim();
+    const original = adapter.createOrder.bind(adapter);
+    let paidDuringCall = false;
+    // The REQUESTING row is committed before the call, so the payment (FOR UPDATE on the order) is not blocked any more.
+    const wrapped: typeof adapter.createOrder = async (ctx, draft) => {
+      await pay(s.depositOrder, '30000', 'DEPOSIT');
+      paidDuringCall = true;
+      return original(ctx, draft);
+    };
+    Object.defineProperty(adapter, 'createOrder', { value: wrapped, configurable: true, writable: true });
+    const before = calls();
+    try {
+      expect(await submit(s.deposit.id)).toMatchObject({ outcome: 'SUCCEEDED', codAccepted: '300000' });
+    } finally {
+      Reflect.deleteProperty(adapter, 'createOrder'); // back to the class method
+    }
+    expect(paidDuringCall).toBe(true);
+    expect(calls().create - before.create).toBe(1);
+    const row = (await admin.query<{ id: string; status: string; cod_sent: string }>('SELECT id, status, cod_sent FROM carrier_batch_results WHERE approval_item_id = $1', [s.deposit.id])).rows[0]!;
+    expect(row).toMatchObject({ status: 'SUCCEEDED', cod_sent: '300000' });
+    expect(await h.app.get(CheckPostSubmissionChange).execute(actor(), s.depositOrder)).toEqual({ opened: 1 });
+    const ex = (await admin.query('SELECT result_id, kind, status FROM carrier_result_exceptions WHERE order_id = $1', [s.depositOrder])).rows;
+    expect(ex).toEqual([{ result_id: row.id, kind: 'POST_SUBMISSION_FINANCIAL_CHANGE', status: 'OPEN' }]);
+    expect(await submit(s.deposit.id)).toMatchObject({ outcome: 'SUCCEEDED', alreadyDone: true }); // never a second carrier order
+    expect(calls().create - before.create).toBe(1);
   });
 
   it('every submission step is audited and the chain verifies', async () => {

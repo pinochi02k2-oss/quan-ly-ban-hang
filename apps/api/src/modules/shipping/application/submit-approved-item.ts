@@ -107,7 +107,8 @@ export class SubmitApprovedItem {
       // Layer 1: anything new needs a valid approval.
       if (!g.ok) {
         // O-08: an item that can no longer be sent (its approval was invalidated, or its version is no longer current or submittable) closes its own failed row (founder decision 2026-12-17 added APPROVAL_INVALIDATED, the common case after a recheck).
-        if ((g.refusal === 'APPROVAL_INVALIDATED' || g.refusal === 'VERSION_NOT_CURRENT' || g.refusal === 'VERSION_NOT_SUBMITTABLE') && hold?.state !== 'OPEN') await this.closeFailedRetry(t, actor, existing, adapter.capabilities.preSendErrors, p.approvalItemId, g.refusal);
+        if ((g.refusal === 'APPROVAL_INVALIDATED' || g.refusal === 'VERSION_NOT_CURRENT' || g.refusal === 'VERSION_NOT_SUBMITTABLE') && hold?.state !== 'OPEN' && (await this.closeFailedRetry(t, actor, existing, adapter.capabilities.preSendErrors, p.approvalItemId, g.refusal)))
+          markStale(known.orderId); // the current version still lists the order as already submitted: recheck it after the commit
         return { kind: 'done', out: await this.refuse(t, actor, p.approvalItemId, g.refusal) };
       }
       const f = g.facts;
@@ -316,15 +317,16 @@ export class SubmitApprovedItem {
    * pre-send errors, W-1), or its absence was verified (E-1 … E-5) and either no send came after that verification or the later
    * send failed with an error the adapter declares pre-send (it never reached the carrier, W-1). An uncertain row without verified
    * absence, a verified row whose later send may have reached the carrier, and every other status are left as they are. Runs under the order share lock and the row lock the plan already holds.
-   * Nothing is sent; the caller still answers REFUSED with the original reason.
+   * Nothing is sent; the caller still answers REFUSED with the original reason. Returns whether the row was closed (the caller then
+   * rechecks the order's current version after the commit, which listed the order as already submitted while the row was live).
    */
-  private async closeFailedRetry(t: Tx, actor: Actor, row: CarrierResultRow | undefined, preSendErrors: readonly string[], approvalItemId: string, reason: string): Promise<void> {
-    if (!row || row.status !== 'FAILED_RETRYABLE') return;
+  private async closeFailedRetry(t: Tx, actor: Actor, row: CarrierResultRow | undefined, preSendErrors: readonly string[], approvalItemId: string, reason: string): Promise<boolean> {
+    if (!row || row.status !== 'FAILED_RETRYABLE') return false;
     const neverUncertain = row.uncertainAt === null;
     const noLaterSend = row.lastSentAt === null || (row.absenceVerifiedAt !== null && row.lastSentAt.getTime() <= row.absenceVerifiedAt.getTime());
     const laterSendPreSend = row.lastErrorCode !== null && preSendErrors.includes(row.lastErrorCode);
     const verified = row.absenceVerifiedAt !== null && (noLaterSend || laterSendPreSend);
-    if (!neverUncertain && !verified) return;
+    if (!neverUncertain && !verified) return false;
     await this.finish(t, actor, row.id, { status: 'FAILED_FINAL', errorCode: 'STALE_AFTER_FAILURE', at: new Date(this.clock.now()) });
     await this.audit.record(t, {
       tenantId: actor.tenantId,
@@ -334,6 +336,7 @@ export class SubmitApprovedItem {
       entityId: row.id,
       data: { approvalItemId, orderId: row.orderId, reason, basis: neverUncertain ? 'NEVER_UNCERTAIN' : noLaterSend ? 'ABSENCE_VERIFIED_NO_LATER_SEND' : 'ABSENCE_VERIFIED_LATER_SEND_PRE_SEND' },
     });
+    return true;
   }
 
   private async refuse(t: Tx, actor: Actor, approvalItemId: string, reason: string, detail: Record<string, string> = {}): Promise<SubmitOutcome> {
