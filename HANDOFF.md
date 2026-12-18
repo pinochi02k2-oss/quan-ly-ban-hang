@@ -1,4 +1,4 @@
-# HANDOFF — LSC (2026-12-18, Phase 11 steps 11.B.1–11.B.11, the durable order hold (12b–12d), ROL-36, STP-08, web screens W1–W7, O-08 and the ONE-13/18/22 work merged; gate TRN-06 69 of 71; the R-13 switch stays off)
+# HANDOFF — LSC (2026-12-18, Phase 11 steps 11.B.1–11.B.11, the durable order hold (12b–12d), ROL-36, STP-08, web screens W1–W7, O-08, the ONE-13/18/22 work and `db:preflight-o08` merged; gate TRN-06 70 of 71 (only ONE-06 open); the R-13 switch stays off)
 
 Multi-tenant livestream commerce platform for Vietnamese sellers. Not deployed; every external integration is a simulator. Details: `PROJECT_STATUS.md`, rules: `CLAUDE.md`.
 
@@ -422,14 +422,28 @@ Merged into `main` through PR #7 (`phase-11/counsel-round2`, 10 commits, +2117 l
      - ADR-016 §3.2 R-10 note on the import deadlock, with the founder's permission (`a67fbf8`).
      Local `npm run ci` on the last commit: db 283, API 877 passed with 6 skipped, web 29. Each step has a Task Record in `docs/tasks/2026-12-17-*` or `2026-12-18-*` with its reviews and limits.
    - **PR #104 (merge `e0bdfa6`, 2026-12-18):** `TEST_STRATEGY.md`, `PROJECT_STATUS.md` and `FOUNDER_DECISIONS_NON_CODE.md` stamped with the CI runs: **ONE-13 and ONE-18 are ✅ with limits. Gate TRN-06: 71 rows, 69 ✅, 2 open: ONE-06 (restore drill, needs staging) and ONE-22 (E-1, E-2, E-5 not asserted in the `ResolveCarrierOutcome` path).**
+   - **PR #105 (merge `0db43c8`, 2026-12-18):** this file, for PR #103 and #104.
+   - **PR #106 (merge `1da6b0a`, 2026-12-18, CI #502, #503 and main #504 green):** ONE-22 in `ResolveCarrierOutcome`.
+     - A person's ABSENT is accepted only when E-1 holds: the account exists, belongs to the row, and its carrier matches. E-2 must hold too: the row's client order code is the one derived from the tenant and export item.
+     - Otherwise it is refused with `ABSENCE_EVIDENCE_INSUFFICIENT` (409, `meta.criteria`) and audited as `carrier.resolution_refused`.
+     - On success, the `carrier.outcome_resolved` audit records the criteria. E-5 is recorded as held by the database unique index.
+     - Test mutation-checked (`9709981`). `PROJECT_STATUS.md` tracker row names the web screens, O-08 and the ONE-13/18/22 work (`7c4b8df`).
+   - **PR #107 (merge `212e470`, 2026-12-18), commit `04ab4e1`:**
+     - **ONE-22 is ✅ with limits. Gate TRN-06: 71 rows, 70 ✅, 1 open: ONE-06 (restore drill, needs staging).**
+     - New read-only `npm run db:preflight-o08` (ADR-016 C-4, `packages/db/src/preflight-o08.ts`). It runs in a READ ONLY transaction that is always rolled back.
+       - O1 blocks: FAILED_RETRYABLE API rows without the uncertain marker, created before migration `0048_r12_marker_grant.sql` (when the application began to write the marker).
+       - O2 lists only: STALE_AFTER_FAILURE rows.
+     - It reads `DATABASE_ADMIN_URL`. Running it against any real database is the founder's step.
+     - `DEPLOYMENT_AND_OPERATIONS.md` §10 lists it with `db:preflight-0041` as data checks before a database with real data is used. New row O08-PF1 in `TEST_STRATEGY.md`.
+     - Local `npm run ci`: db 283, API 879 passed with 6 skipped, web 29.
    - **Still to plan (each needs a founder plan):**
-     - the restore drill (ONE-06) and the rest of ONE-22;
+     - the restore drill (ONE-06);
      - a list of open holds and of results awaiting reconciliation (no list route exists);
      - "keep the late waybill" as a hold decision;
      - RT-1;
      - who runs `carrier.lookups_due` and with which credentials (FOUNDER_DECISIONS D2), then its deployment wiring;
      - the founder's decision about the R-13 switch.
-   - **Not done:** `PROJECT_STATUS.md` has the gate state of PR #104 but not the web screens or O-08 in its tracker row; a legacy-row preflight for O-08 (ADR-016 C-4) is described, not written.
+   - **Not done:** `db:preflight-o08` has been run only on disposable test databases, never on a persistent one.
    The three roles (11.B.2), the step-up storage (11.B.3), the channel (11.B.4), the import block (11.B.5), the placeholder foundation (11.B.6a), the File B start with the O-21 shared role lock (11.B.6b), the File B completion import (11.B.7), the R-12 rules (11.B.8a), the lookup schedule (11.B.8b), the resolution schema (11.B.9a) and ResolveCarrierOutcome (11.B.9b) exist; the hold resolution (12d) exists; the open decisions listed there still need the founder
 6. Phase 10 Part B: hosting, pen test, staging, counsel
 7. Phase 8.7: real carrier sandbox
