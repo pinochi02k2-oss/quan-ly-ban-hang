@@ -1,7 +1,7 @@
 variable "region" {
-  description = "AWS region (founder decision 2026-12-18: Singapore)."
+  description = "AWS region. Founder decision 2026-12-18: Sydney, the region the AWS project is assigned to (Singapore needs 'advanced features', which removes the 150 USD spending limit)."
   type        = string
-  default     = "ap-southeast-1"
+  default     = "ap-southeast-2"
 }
 
 variable "name" {

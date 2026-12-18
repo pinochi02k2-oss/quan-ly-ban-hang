@@ -1,11 +1,11 @@
-# Staging runbook (AWS Singapore): the founder's steps
+# Staging runbook (AWS, region Sydney ap-southeast-2): the founder's steps
 
 Version 0.1, 2026-12-18. Written by the agent. **Nothing in this file has been run.** Each step below creates or
 changes something real on AWS or costs money, so each is the founder's, or that of a person the founder names
 (CLAUDE.md: deploying, real accounts and spending need the founder's explicit permission). The infrastructure code
 is `infra/staging` (OpenTofu). The images come from the `Dockerfile`, targets `api` and `web`.
 
-**Where to run it:** AWS CloudShell in `ap-southeast-1`, from the AWS console. It has the AWS CLI and the console
+**Where to run it:** AWS CloudShell in `ap-southeast-2` (Sydney), from the AWS console. It has the AWS CLI and the console
 session's credentials, so no access key is ever made or stored. The development PC blocks unsigned programs
 (Windows Application Control blocked `tofu.exe`), which is one more reason to use CloudShell.
 
@@ -16,7 +16,14 @@ before anything else. To stop the cost, see "Pausing and removing" at the end.
 1. Create the AWS account. Turn on MFA for the root user and keep the root user for billing only.
 2. In IAM Identity Center, or as an IAM user with MFA, create an administrator for daily use, and sign in as that user.
 3. In AWS Budgets, create a monthly cost budget of USD 150 with email alerts at 80 % and 100 %.
-4. Switch the console region to **Asia Pacific (Singapore) ap-southeast-1** and open CloudShell.
+4. Switch the console region to **Asia Pacific (Sydney) ap-southeast-2** and open CloudShell.
+
+**Region and spending limit (founder decision 2026-12-18).** The account was created in AWS's "projects" sign-up
+experience, which assigns each project one region (here Sydney). Singapore would need "advanced features", which
+cannot be undone and removes the project's hard spending limit. The founder kept Sydney and the limit:
+- the project is on the Paid plan with a **monthly spending limit of 150 USD**: at the limit the project is suspended, not billed further;
+- email and console alerts go out at 50, 75 and 90 % of the limit;
+- new resources stop being launched about seven days before the limit.
 
 ## 1. Tools in CloudShell (once)
 ```sh

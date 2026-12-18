@@ -1,6 +1,6 @@
 # syntax=docker/dockerfile:1.7
 #
-# Container images for staging (founder decision 2026-12-18, AWS Singapore; docs/STAGING_OPTIONS.md).
+# Container images for staging (founder decision 2026-12-18, AWS region Sydney; docs/STAGING_OPTIONS.md).
 # DEPLOYMENT_AND_OPERATIONS §2: distroless Node, non-root, read-only file system at run time (set by the task definition).
 #
 # Targets:
