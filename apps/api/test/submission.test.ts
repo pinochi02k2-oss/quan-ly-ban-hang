@@ -454,6 +454,109 @@ describe('carrier submission of approved items (8.2: APR-01/02/03/05, SHP-01..04
     }
   });
 
+  /** Auto-verifying statements (policy approved once) and a finance reviewer who imports them. */
+  let finTokenCache: string | undefined;
+  const autoVerifyImporter = async (): Promise<string> => {
+    if (finTokenCache) return finTokenCache;
+    const proposed = await h.http().post('/policies/reconciliation/versions').set(bearer(await adminToken())).send({ value: { autoMatchExactReference: true, autoVerifyExactMatch: true }, reason: 'Theo quyết định của chủ shop' });
+    expect(proposed.status, JSON.stringify(proposed.body)).toBe(201);
+    expect((await h.http().post(`/policy-versions/${(proposed.body as { id: string }).id}/approve`).set(bearer(owner))).status).toBe(200);
+    const sfx = randomBytes(3).toString('hex');
+    const fin = { email: `fin2.${sfx}@example.test`, password: `Pw-${randomBytes(9).toString('base64url')}`, displayName: `fin2 ${sfx}` } as const;
+    const finId = await createUser(admin, fin);
+    const finUser = { id: finId, ...fin, membershipId: await addMember(admin, { tenantId: world.a.id, userId: finId, roleCodes: ['order_staff', 'finance_reviewer'] }) };
+    finTokenCache = (await login(h, finUser, world.a.slug)).accessToken;
+    return finTokenCache;
+  };
+  const vnStamp = () => {
+    const vn = new Date(Date.now() + 7 * 3_600_000);
+    return `${vn.getUTCDate()}/${vn.getUTCMonth() + 1}/${vn.getUTCFullYear()} ${String(vn.getUTCHours()).padStart(2, '0')}:${String(vn.getUTCMinutes()).padStart(2, '0')}`;
+  };
+  const statementLine = (orderId: string, amount: string) => `${vnStamp()},${amount},CK LSC ${orderRef(orderId)} KHACH,FT${randomUUID().replace(/-/g, '').slice(0, 10)}`;
+  const importStatement = (token: string, lines: string[]) =>
+    h.http().post('/reconciliation/statements').set(bearer(token)).set('Idempotency-Key', randomUUID()).send({ format: 'GENERIC_CSV', filename: 'sao-ke.csv', content: `date,amount,description,reference\n${lines.join('\n')}` }).then((r) => r);
+  const pendingPayment = async (orderId: string, amount: string) => {
+    const r = await h.http().post(`/orders/${orderId}/payments`).set(bearer(staff)).set('Idempotency-Key', randomUUID()).send({ amount, method: 'BANK_TRANSFER', purpose: 'DEPOSIT', occurredAt: new Date().toISOString() });
+    expect(r.status, JSON.stringify(r.body)).toBe(201);
+    return (r.body as { transaction: { id: string } }).transaction.id;
+  };
+
+  it('ONE-18 (R-10 S1, statement import against a real submission) an auto-verifying import of a line for an order that a submission holds waits for it, holds no payment lock meanwhile, and both finish: the submission is refused STALE_ITEM with zero carrier calls, the line verifies the payment', async () => {
+    const finToken = await autoVerifyImporter();
+    const s = await approvedScenario();
+    const txId = await pendingPayment(s.depositOrder, '70000'); // pending after the approval: the item is stale for the submission
+    const gate = h.app.get(SubmissionGate);
+    const original = gate.lockOrderShared.bind(gate);
+    let release!: () => void;
+    const hold = new Promise<void>((r) => (release = r));
+    let reached!: (pid: number) => void;
+    const pid = new Promise<number>((r) => (reached = r));
+    gate.lockOrderShared = async (tx, orderId) => {
+      await original(tx, orderId);
+      reached((await queryOne(tx, z.object({ pid: z.number() }), 'SELECT pg_backend_pid() AS pid'))!.pid);
+      await hold;
+    };
+    const before = calls();
+    try {
+      const submitting = submit(s.deposit.id);
+      const holder = await pid;
+      const importing = importStatement(finToken, [statementLine(s.depositOrder, '70000')]);
+      const deadline = Date.now() + 20_000;
+      while (!(await admin.query('SELECT 1 FROM pg_stat_activity WHERE $1 = ANY (pg_blocking_pids(pid))', [holder])).rowCount) {
+        if (Date.now() > deadline) throw new Error('the import did not wait for the submission');
+        await new Promise((r) => setImmediate(r));
+      }
+      const probe = await admin.connect();
+      try {
+        await probe.query('BEGIN');
+        await expect(probe.query('SELECT 1 FROM payment_transactions WHERE id = $1 FOR UPDATE NOWAIT', [txId])).resolves.toBeDefined();
+        await probe.query('ROLLBACK');
+      } finally {
+        probe.release();
+      }
+      expect((await admin.query('SELECT status FROM payment_transactions WHERE id = $1', [txId])).rows[0].status).toBe('PENDING');
+      release();
+      const [out, imp] = await Promise.all([submitting, importing]);
+      expect(out).toEqual({ outcome: 'REFUSED', reason: 'STALE_ITEM' });
+      expect(imp.status, JSON.stringify(imp.body)).toBe(201);
+      expect((imp.body as { items: { status: string }[] }).items[0]).toMatchObject({ status: 'CONFIRMED' });
+    } finally {
+      release();
+      gate.lockOrderShared = original;
+    }
+    expect(calls()).toEqual(before);
+    expect((await admin.query('SELECT status FROM payment_transactions WHERE id = $1', [txId])).rows[0].status).toBe('VERIFIED');
+  });
+
+  it('ONE-18 (R-10, two imports) two auto-verifying statements naming the same two orders in opposite line order, run together five times: no deadlock, both answer, each payment is verified once and no payment is created twice; the same with different transfers for the same orders', async () => {
+    const finToken = await autoVerifyImporter();
+    const customerId = ((await h.http().post('/customers').set(bearer(owner)).send({ displayName: 'Anh Hùng' })).body as { id: string }).id;
+    const sfx = randomBytes(3).toString('hex');
+    const product = (await h.http().post('/products').set(bearer(owner)).send({ name: `Quần ${sfx}`, variants: [{ sku: `QN-${sfx}`, price: '400000', sellableQty: 50 }] })).body as { variants: { id: string }[] };
+    const newOrder = async () => ((await h.http().post('/orders').set(bearer(owner)).set('Idempotency-Key', randomUUID()).send({ customerId, items: [{ variantId: product.variants[0]!.id, quantity: 1 }] })).body as { id: string }).id;
+    for (let round = 0; round < 5; round++) {
+      const a = await newOrder();
+      const b = await newOrder();
+      const ta = await pendingPayment(a, '50000');
+      const tb = await pendingPayment(b, '60000');
+      // The same two bank transfers (same references) in both statements, in opposite order.
+      const la = statementLine(a, '50000');
+      const lb = statementLine(b, '60000');
+      const [one, two] = await Promise.all([importStatement(finToken, [la, lb]), importStatement(finToken, [lb, la])]);
+      for (const r of [one, two]) expect(r.status, `round ${round}: ${JSON.stringify(r.body)}`).toBeLessThan(300);
+      const rows = (await admin.query<{ id: string; status: string }>('SELECT id, status FROM payment_transactions WHERE order_id = ANY ($1::uuid[]) ORDER BY id', [[a, b]])).rows;
+      expect(rows.map((r) => r.status), `round ${round}`).toEqual(['VERIFIED', 'VERIFIED']);
+      expect(rows.map((r) => r.id).sort()).toEqual([ta, tb].sort());
+      // Different transfers for the same two orders, in opposite order: no shared line key, so only the order locks can collide.
+      const [three, four] = await Promise.all([
+        importStatement(finToken, [statementLine(a, '11000'), statementLine(b, '12000')]),
+        importStatement(finToken, [statementLine(b, '13000'), statementLine(a, '14000')]),
+      ]);
+      for (const r of [three, four]) expect(r.status, `round ${round}, distinct transfers: ${JSON.stringify(r.body)}`).toBeLessThan(300);
+      expect((await admin.query('SELECT count(*)::int AS n FROM payment_transactions WHERE order_id = ANY ($1::uuid[])', [[a, b]])).rows[0].n, `round ${round}`).toBe(6);
+    }
+  });
+
   const closedAudits = async (resultId: string) => (await admin.query("SELECT data FROM audit_logs WHERE tenant_id = $1 AND action = 'shipping.retry_closed_stale' AND entity_id = $2", [world.a.id, resultId])).rows;
   const liveRows = async (orderId: string) => (await admin.query("SELECT count(*)::int AS n FROM carrier_batch_results WHERE order_id = $1 AND status <> 'FAILED_FINAL'", [orderId])).rows[0].n as number;
 
