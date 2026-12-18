@@ -182,6 +182,7 @@ This needs explicit founder authorization. **None of this is done**, and all of 
   - a tenant-provisioning CLI or operator API (§6);
   - feature flags to switch off one route (runbook 1).
 - **Staging:** run the E2E suite and the load, chaos and restore jobs there.
+- **Data checks before a database with real data is used:** `npm run db:preflight-0041` (ADR-016 R-14) and `npm run db:preflight-o08` (ADR-016 C-4: no FAILED_RETRYABLE row written before migration 0048 (when the application began to write the uncertain marker) without one; each counted row is checked with the carrier first). Both read only, as the table owner.
 - **Sign-offs:**
   - an external penetration test;
   - legal sign-off (privacy notice, consent wording, retention periods, cross-border transfer).
