@@ -48,6 +48,11 @@ const NOT_APP_EXECUTABLE = [
   'public.carrier_batch_results_file_b_guard()',
   'public.carrier_batch_results_guard()',
   'public.carrier_batch_results_hold_guard()',
+  'public.carrier_batch_results_adopted_waybill_guard()', // 0055
+  'public.shipments_adoption_guard()', // 0055
+  'public.order_hold_events_keep_check()', // 0055
+  'public.late_waybill_adoptions_commit_check()', // 0055
+  'public.late_waybill_adoptions_guard()', // 0055
   'public.order_holds_guard()',
   'public.carrier_batch_results_placeholder_guard()',
   'public.carrier_result_imports_operator_block()',

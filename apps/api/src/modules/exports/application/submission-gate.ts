@@ -169,6 +169,15 @@ export class SubmissionGate {
     return (await this.builder.buildOrder(tx, actor, orderId, null))?.money.finalCod;
   }
 
+  /**
+   * The order's live money now (ADR-016 K-6): the final COD from OrderFinancialCalculator and the payment status, or undefined when it
+   * cannot be computed. Read only; money stays a decimal string.
+   */
+  async liveMoney(tx: Tx, actor: { tenantId: string; userId: string | null }, orderId: string): Promise<{ finalCod: string; paymentStatus: string } | undefined> {
+    const o = await this.builder.buildOrder(tx, actor, orderId, null);
+    return o ? { finalCod: o.money.finalCod, paymentStatus: o.money.paymentStatus } : undefined;
+  }
+
   /** For the manual result import (EXCEL §7): the version's state and its effective decision, without changing anything. */
   async versionState(tx: Tx, versionId: string, lock = false): Promise<{ status: string; isCurrent: boolean; isSimulated: boolean; decisionId: string | null; effective: boolean; channel: 'API' | 'FILE_B' | null } | undefined> {
     const v = await this.exports.getVersion(tx, versionId, lock);

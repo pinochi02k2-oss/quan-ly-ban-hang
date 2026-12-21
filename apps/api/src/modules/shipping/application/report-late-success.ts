@@ -23,7 +23,7 @@ export class ReportLateSuccess {
   execute(auth: AuthContext, orderId: string, input: ReportLateSuccessInput): Promise<OpenOrderHoldResult> {
     return this.open.execute(
       { tenantId: auth.tenantId, userId: auth.userId },
-      { orderId, source: 'PERSON_REPORT', reason: input.reason, evidence: { carrierCode: input.carrierCode, waybill: input.waybill } },
+      { orderId, source: 'PERSON_REPORT', reason: input.reason, evidence: { carrierCode: input.carrierCode, waybill: input.waybill }, reported: { carrierCode: input.carrierCode, waybill: input.waybill } },
     );
   }
 }
