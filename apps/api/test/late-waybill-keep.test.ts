@@ -150,7 +150,7 @@ describe('keeping a late waybill (K-1 … K-8, 0055)', () => {
    * event, the adoption, its shipment, the hold RESOLVED. Returns the database error message, or 'ok'. Used to show each database guard
    * of 0055 on its own (the "code check removed" half of LWK-05, 07, 09, 14, 15).
    */
-  const dbKeep = async (p: { orderId: string; sourceResultId: string; waybill: string; userId: string; attested?: unknown[]; grade?: string; skip?: 'shipment' | 'hold' | 'event'; eventDecision?: string }) => {
+  const dbKeep = async (p: { orderId: string; sourceResultId: string; waybill: string; userId: string; attested?: unknown[]; grade?: string; skip?: 'shipment' | 'hold' | 'event'; eventDecision?: string; acknowledged?: boolean }) => {
     const c = await admin.connect();
     try {
       await c.query('BEGIN');
@@ -172,9 +172,9 @@ describe('keeping a late waybill (K-1 … K-8, 0055)', () => {
                                                source_absence_verified_at, version_id, export_item_id, shipping_account_id, carrier_code, waybill, cod_sent, cod_accepted, cod_accepted_source,
                                                live_final_cod, payment_review_required, cod_change_acknowledged, evidence_grade, evidence_storage_key, evidence_sha256, attested_cancelled, reason, resolved_by, is_simulated)
            SELECT r.tenant_id, r.order_id, $2, $3, $4, r.id, r.attempts, r.last_sent_at, r.uncertain_at, r.absence_verified_at, r.version_id, r.export_item_id, r.shipping_account_id, r.carrier_code,
-                  $5, r.cod_sent, r.cod_sent, $9, NULL, false, true, $6, $7, $8, $10::jsonb, 'db', $11, r.is_simulated
+                  $5, r.cod_sent, r.cod_sent, $9, NULL, false, $12, $6, $7, $8, $10::jsonb, 'db', $11, r.is_simulated
              FROM carrier_batch_results r WHERE r.id = $1 RETURNING id`,
-          [p.sourceResultId, hold.id, hold.case_no, ev, p.waybill, p.grade ?? 'OPERATOR_STATEMENT', key, sha, p.grade === 'CARRIER_LOOKUP' ? 'CARRIER_LOOKUP' : 'COD_SENT_DEFAULT', JSON.stringify(p.attested ?? []), p.userId],
+          [p.sourceResultId, hold.id, hold.case_no, ev, p.waybill, p.grade ?? 'OPERATOR_STATEMENT', key, sha, p.grade === 'CARRIER_LOOKUP' ? 'CARRIER_LOOKUP' : 'COD_SENT_DEFAULT', JSON.stringify(p.attested ?? []), p.userId, p.acknowledged ?? true],
         )
       ).rows[0]!.id;
       if (p.skip !== 'shipment')
@@ -444,10 +444,12 @@ describe('keeping a late waybill (K-1 … K-8, 0055)', () => {
     const refused = await keep(orderId, r1.id, w1);
     expect([refused.status, refused.body.code]).toEqual([409, 'COD_CHANGED_SINCE_SUBMISSION']);
     expect(refused.body.meta).toMatchObject({ paymentStatus: 'PAYMENT_REVIEW_REQUIRED' });
+    // The database, without the code: an adoption whose live COD is unknown and that is not acknowledged violates the K-6 CHECK.
+    expect(await dbKeep({ orderId, sourceResultId: r1.id, waybill: w1, userId: resolver.id, acknowledged: false })).toMatch(/violates check constraint "late_waybill_adoptions_check"/);
     const ok = await keep(orderId, r1.id, w1, { acknowledgeCodChange: true });
     expect(ok.status, JSON.stringify(ok.body)).toBe(201);
     expect((await admin.query('SELECT payment_review_required, cod_change_acknowledged FROM late_waybill_adoptions WHERE order_id = $1', [orderId])).rows).toEqual([{ payment_review_required: true, cod_change_acknowledged: true }]);
-    await expect(admin.query('UPDATE late_waybill_adoptions SET cod_change_acknowledged = false WHERE order_id = $1', [orderId])).rejects.toMatchObject({ code: expect.stringMatching(/^(23|P0)/) });
+    await expect(admin.query('UPDATE late_waybill_adoptions SET cod_change_acknowledged = false WHERE order_id = $1', [orderId])).rejects.toMatchObject({ code: '42501', message: expect.stringMatching(/append-only table late_waybill_adoptions/) });
   });
 
   it('LWK-14 K-1 / K-3 database guards: append-only adoption (UPDATE, DELETE, TRUNCATE); one origin per shipment, origin and adoption never change; SoD on insert; no adoption without its KEEP event, its shipment and its resolved hold; no KEEP event without its adoption', async () => {
@@ -470,8 +472,8 @@ describe('keeping a late waybill (K-1 … K-8, 0055)', () => {
     // The real keep, then the adoption and the shipment are immutable.
     expect(await dbKeep({ orderId, sourceResultId: r1.id, waybill: w1, userId: resolver.id })).toBe('ok');
     const a = (await admin.query<{ id: string }>('SELECT id FROM late_waybill_adoptions WHERE order_id = $1', [orderId])).rows[0]!;
-    await expect(admin.query("UPDATE late_waybill_adoptions SET reason = 'y' WHERE id = $1", [a.id])).rejects.toMatchObject({ code: expect.stringMatching(/^(23|P0)/) });
-    await expect(admin.query('DELETE FROM late_waybill_adoptions WHERE id = $1', [a.id])).rejects.toMatchObject({ code: expect.stringMatching(/^(23|P0)/) });
+    await expect(admin.query("UPDATE late_waybill_adoptions SET reason = 'y' WHERE id = $1", [a.id])).rejects.toMatchObject({ code: '42501', message: expect.stringMatching(/UPDATE is not allowed on append-only table late_waybill_adoptions/) });
+    await expect(admin.query('DELETE FROM late_waybill_adoptions WHERE id = $1', [a.id])).rejects.toMatchObject({ code: '42501', message: expect.stringMatching(/DELETE is not allowed on append-only table late_waybill_adoptions/) });
     const c = await admin.connect();
     try {
       await c.query('BEGIN');
