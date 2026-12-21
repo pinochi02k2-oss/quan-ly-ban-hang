@@ -22,7 +22,7 @@ The scope is the `images` job of `.github/workflows/ci.yml`, for the two images 
   - They are uploaded as the artifact `sbom-cyclonedx` with the `actions/upload-artifact` pin already in `ci.yml`, and kept 30 days.
   - The SBOMs are made and uploaded before the gates, so they exist even when a gate fails.
 - **Each call sets its own inputs.** At this pin the action writes its settings to `trivy_envs.txt`, clears that file at the start of each call and deletes it at the end. Settings therefore do not carry over from one call to the next. This is the fix for the leak in older versions, issue #422 of the action.
-- **Exceptions:** an accepted finding goes in `.trivyignore` at the repository root, with a reason and an expiry date. Trivy reads that file by default. None exists, because no finding is known yet (see Checks).
+- **Exceptions:** an accepted finding goes in `.trivyignore` at the repository root, with a reason and an expiry date. Trivy reads that file by default. See "First CI run" for the one entry.
 - **Timeout:**
   - The job keeps 20 minutes, and CIH-12 is unchanged.
   - The vulnerability database is downloaded once and cached by the action. The six Trivy calls are expected to take a few minutes.
@@ -50,6 +50,19 @@ The scope is the `images` job of `.github/workflows/ci.yml`, for the two images 
 - The workflow parsed as YAML.
 - **Not run locally:** Docker and Trivy. The project hook refuses local Docker (ADR-021, G-DOCKER). Whether Trivy runs, how long it takes and **which CRITICAL or HIGH findings exist today** is known only from the first CI run on the PR.
   - If the gate fails, the findings are listed in the PR. Each is then either fixed (for example a newer digest for `node:24-bookworm-slim` or the distroless base, or a dependency update) or added to `.trivyignore` with a reason and an expiry date. The gate is not weakened silently.
+
+## First CI run: one CRITICAL, accepted with an expiry
+PR #120, CI #545: the gate failed in both images on **CVE-2026-31789** in `libssl3` 3.0.18-1~deb12u2, fixed in 3.0.19-1~deb12u2 (DSA-6201-1). It was the only CRITICAL finding.
+- **Where it comes from:** the `libssl3` package of the distroless runtime base, `gcr.io/distroless/nodejs24-debian12:nonroot`. The runtime stages copy only the application and `node_modules` from the `node` build image.
+- **Why no newer digest:** on 2026-12-21 the `nonroot` tag still resolved to the pinned digest `sha256:14d42e25…` (registry query). No rebuilt distroless image exists yet, although Debian bookworm already ships 3.0.20 and 3.0.22.
+- **Why it is accepted:**
+  - the overflow needs a 32-bit platform, and the images run linux/amd64 only;
+  - it also needs an X.509 certificate larger than 1 GB;
+  - OpenSSL rates it Low (advisory 2026-04-07).
+- **Decision:** `.trivyignore` entry `CVE-2026-31789 exp:2027-01-21` (30 days), with its reason above it. When it expires, the gate fails again, and the fix is to move both digests to a rebuilt image.
+- **Considered and not done:** switching the runtime to `nodejs24-debian13`. Its OpenSSL is fixed, but that is a change of base distribution, not a digest bump.
+- **New guard:** CIH-14. Every entry has a reason that names it, an "Added" date, and an expiry 1–90 days after that date.
+- **Local checks:** `ci-hygiene.test.ts` 14/14, ESLint clean. Trivy's reading of the entry is shown only by the next CI run.
 
 ## Reviews
 Sonnet, read-only, separate context: one likely blocker, otherwise sound. Fixed:

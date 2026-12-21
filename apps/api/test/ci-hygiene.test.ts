@@ -99,6 +99,25 @@ describe('the workflow of the CI', () => {
     expect(upload.filter((part) => /path:\s*sbom\/\s*$/m.test(part))).toHaveLength(1);
   });
 
+  it('CIH-14 accepts a Trivy finding only with a reason above it and an expiry date at most 90 days after it was added', () => {
+    const lines = read('.trivyignore').split(/\r?\n/);
+    const entries = lines.map((line, index) => ({ line: line.trim(), index })).filter(({ line }) => line && !line.startsWith('#'));
+    for (const { line, index } of entries) {
+      const match = /^(CVE-\d{4}-\d+|GHSA-[\w-]+)\s+exp:(\d{4}-\d{2}-\d{2})$/.exec(line);
+      expect(match, line).not.toBeNull();
+      // The comment block right above the entry gives the reason and the date it was added.
+      let start = index;
+      while (start > 0 && lines[start - 1]?.trim().startsWith('#')) start -= 1;
+      const reason = lines.slice(start, index).join('\n');
+      expect(reason, line).toMatch(new RegExp(match?.[1] ?? 'none'));
+      const added = /Added (\d{4}-\d{2}-\d{2})/.exec(reason)?.[1];
+      expect(added, line).toBeDefined();
+      const days = (Date.parse(match?.[2] ?? '') - Date.parse(added ?? '')) / 86_400_000;
+      expect(days, line).toBeGreaterThan(0);
+      expect(days, line).toBeLessThanOrEqual(90);
+    }
+  });
+
   it('CIH-03 runs the end-to-end tests through the script and through nothing else, and starts no service in that job or in the load job', () => {
     const e2e = jobBlock('e2e');
     expect(e2e.match(/npm run e2e:disposable/g)).toHaveLength(1);
