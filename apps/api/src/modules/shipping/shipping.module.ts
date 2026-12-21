@@ -40,6 +40,8 @@ import { ResolutionRepository } from './application/resolution-ports';
 import { PgResolutionRepository } from './infrastructure/pg-resolution.repository';
 import { ResolutionsController } from './interface/http/resolutions.controller';
 import { OrderHoldsController } from './interface/http/order-holds.controller';
+import { ReconciliationListsController } from './interface/http/reconciliation-lists.controller';
+import { ListAwaitingCarrierResults, ListOrderHolds } from './application/reconciliation-lists';
 import { ReportLateSuccess } from './application/report-late-success';
 import { ReadHoldEvidence, ReadOrderHold, ResolveHold } from './application/hold-resolution';
 import { PgCarrierResultRepository } from './infrastructure/pg-carrier-result.repository';
@@ -50,7 +52,7 @@ import { ShippingAccountsController } from './interface/http/shipping-accounts.c
 /** Shipping (Phase 8): accounts and the carrier port (8.1); submission of approved items (8.2). Every bound adapter is declared in the registry (ADR-010). */
 @Module({
   imports: [AuditModule, OutboxModule, ExportsModule, PoliciesModule, IdentityModule],
-  controllers: [ShippingAccountsController, DispatchController, ShipmentsController, RemittancesController, FollowUpsController, ResolutionsController, OrderHoldsController],
+  controllers: [ShippingAccountsController, DispatchController, ShipmentsController, RemittancesController, FollowUpsController, ResolutionsController, OrderHoldsController, ReconciliationListsController],
   providers: [
     { provide: ShippingAccountRepository, useClass: PgShippingAccountRepository },
     { provide: CarrierResultRepository, useClass: PgCarrierResultRepository },
@@ -74,6 +76,8 @@ import { ShippingAccountsController } from './interface/http/shipping-accounts.c
     OpenReconciliationRequest,
     ResolveCarrierOutcome,
     ReadResolutionStatus,
+    ListOrderHolds,
+    ListAwaitingCarrierResults,
     StartFileBSubmission,
     { provide: RemittanceRepository, useClass: PgRemittanceRepository },
     {
