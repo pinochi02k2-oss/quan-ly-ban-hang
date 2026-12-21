@@ -29,6 +29,18 @@ Documentation only; not run.
 - LOW findings fixed: the AI.1/BK citation, the MR2 wording, the preflight file, the reader-list caveat, the `worker.ts` path, "verified" changed to "read from the code", the gate on persistent databases.
 - Second review of the revised text: not run.
 
+## Founder decision and amendment proposal (2026-12-21)
+- **The decision.** The founder answered "Làm theo đề xuất đi", relayed by the coordinating session: option B, and Q1–Q12 as recommended. It is recorded in:
+  - `LATE_WAYBILL_OPTIONS.md` (status line, §8a);
+  - `FOUNDER_DECISIONS_NON_CODE.md` D5.
+- **The amendment text.** New `docs/phase-11/ADR-016_LATE_WAYBILL_AMENDMENT_PROPOSAL.md` holds K-1 … K-8. It is a proposal: ADR-016 itself was **not** edited, and the founder approves the text separately. No code (Q12: building waits for the acceptance of Phase 11).
+- **Sonnet review, read-only:** "Ready with fixes". It checked the cited facts and found no collision of the K-n names. Three MEDIUM findings were fixed:
+  - the `WAYBILL_IN_USE` precondition was missing; it is now K-4.6;
+  - two K-numberings existed; §7 of the options document now points to the proposal;
+  - the C-2 wording for FAILED_RETRYABLE was unclear; it is now plain.
+- Five LOW findings were fixed: the secondary-shipment exception was softened; the 0029 row was corrected; PR-3, PR-4 and PR-5 were added to the notes; the migration notes were completed; the "prevails" scope was explained.
+- A second review was not run.
+
 ## Limits
 - Nothing was run. The facts come from reading the code at `c02fe58`.
 - The designers' working files are not kept in the repository.

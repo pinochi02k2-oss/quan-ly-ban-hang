@@ -1,6 +1,6 @@
 # Keeping a late waybill: options for the founder (hold decision "keep")
 
-Status: **Proposed. Design only.** No code, migration or ADR text was changed. Every name below is a **proposal**: tables, columns, statuses, routes, audit actions, outbox topics and test IDs (`LWK-xx`).
+Status: **Decided by the founder on 2026-12-21: option B, Q1–Q12 as recommended (§8a).** Design only: no code, migration or ADR text was changed. The ADR-016 amendment text is a separate proposal, `ADR-016_LATE_WAYBILL_AMENDMENT_PROPOSAL.md`, which the founder approves on its own. Implementation waits for the acceptance of Phase 11 (Q12). Every name below is a **proposal**: tables, columns, statuses, routes, audit actions, outbox topics and test IDs (`LWK-xx`).
 Date: 2026-12-20. Source: `FOUNDER_DECISIONS_NON_CODE.md` D5. Method: two designers (A and B) each wrote one option, then critiqued the other's, then answered the critique. The chair compared the results and wrote this document. Each factual claim was read from the code at `c02fe58`; nothing was run.
 
 ## 1. The problem
@@ -190,6 +190,7 @@ What B must carry from the debate (all already accepted by B):
 When to choose A instead: if the founder prefers one record of truth per parcel (the carrier row) over BL's independent reference, and accepts T-7 and the SHD-08 change.
 
 ## 7. What the founder would approve (for option B)
+> The final text and numbering are in `ADR-016_LATE_WAYBILL_AMENDMENT_PROPOSAL.md` and supersede the list below. There, "one adoption per order" is K-4.7, secondary shipments are K-7, and K-8 lists what does not change.
 An **ADR-016 amendment** (proposed items K-1 … K-8, written only after approval):
 - **K-1.** The decision `KEEP_LATE_WAYBILL` and its route; KEEP creates no carrier row and changes none. This amends H-6's sentence "needs a carrier row to be created or changed" and D5.
 - **K-2.** "Carrier-locked" means a live carrier row **or** an adoption (§3.3 point 1 of ADR-016).
@@ -217,6 +218,29 @@ Also: migration 0055; TEST_STRATEGY rows `LWK-01 …`; Event Catalog entries; an
 | Q10 | The insert check for ordinary shipments that B found missing (`0029:80` is UPDATE only): (a) a separate small change; (b) inside the KEEP package | **(a)** |
 | Q11 | Should an adoption whose R1 had a **carrier-verified** absence (E-1 … E-5) be reported as an incident against that adapter's E-4 declaration? | **Yes** |
 | Q12 | Order of work: (a) this package after the founder accepts Phase 11; (b) now, before the acceptance | **(a)**: the R-13 switch is off and the two hold routes are not yet for real users (H-5). Migration 0055 would run on disposable databases only; persistent databases stay gated as for every migration after 0039 |
+
+## 8a. Founder decision of 2026-12-21
+The founder answered "Làm theo đề xuất đi" ("do it as recommended"). It was relayed by the coordinating session on 2026-12-21. Recorded answers:
+
+| Q | Answer |
+|---|---|
+| Q1 | **B**: an adoption record and an adoption-origin shipment; carrier rows untouched |
+| Q2 | (a) reuse the step-up `shipment_hold_resolve` |
+| Q3 | (a) an `OPERATOR_STATEMENT` may create the shipment, graded, marked unverified and audited |
+| Q4 | (a) the cancellation of the other waybill is a person's attestation with evidence, never a carrier-confirmed cancellation |
+| Q5 | (a) both parcels moving: KEEP refused, the hold stays OPEN |
+| Q6 | (a) a live COD different from the snapshot needs an explicit acknowledgement, then the N-2 exception |
+| Q7 | (a) allowed under `PAYMENT_REVIEW_REQUIRED`, or when the live COD cannot be computed, with the acknowledgement; the COD check is left to the sweep |
+| Q8 | Yes: one adoption per order in v1 |
+| Q9 | (a) the kept shipment starts at `CREATED` |
+| Q10 | (a) the insert check for ordinary shipments is a separate small change |
+| Q11 | Yes: an adoption contradicting a carrier-verified absence is reported as an incident against the adapter's E-4 declaration |
+| Q12 | (a) built after the founder accepts Phase 11 |
+
+What this decision does **not** do:
+- it does not amend ADR-016: the K-1 … K-8 text is a proposal to approve separately;
+- it approves no migration and no code;
+- it does not switch R-13 on.
 
 ## 9. Limits of this document
 - Nothing was run. The line references were read at `c02fe58`. The reader inventory comes from grep and may miss a reader (BL.3 point 3).
