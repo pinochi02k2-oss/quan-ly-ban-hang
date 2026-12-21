@@ -184,7 +184,8 @@ nowhere), a simulated GHN account, a livestream, a main export version with ever
 row per item in every status an API submission can leave while R-13 is off (SUCCEEDED with shipments, FAILED_FINAL,
 FAILED_RETRYABLE, UNKNOWN_NEEDS_RECONCILIATION, MANUAL_RECONCILIATION with its system request, REQUESTING; some items
 not sent), a second version in which the finally failed orders succeed (a FAILED_FINAL and a live row per order, the
-case of `0041`), and small versions waiting for approval, rejected, partly approved, superseded, stale and generated.
+case of `0041`), small versions waiting for approval, rejected, partly approved, superseded, stale and generated, and
+an OPEN order hold (with its OPENED event) on one order in a hundred whose row is FAILED_RETRYABLE.
 Frozen rows are sealed with the application's own data keys. The `generate` line prints the timings and the
 `expected` counts. Exit code `0`; `3` means refused (the line says why). Each tenant is one transaction: if a run
 stops half way, the tenants it finished stay (they and their audit records cannot be removed) and every later run is
@@ -233,7 +234,22 @@ it under "anything unexpected"); R4 every
 audit chain verifies; R5 a second live carrier row for one order is refused by the index of `0041` (rolled back); R6–R8
 no invalid index, no constraint left unvalidated, no disabled trigger.
 
-**8.5 Clean up (database host):** `sudo -u postgres dropdb lsc_drill_copy; shred -u $D/lsc.dump` (`shred` is best
+**8.4b Time the two work lists (database host; only once PR #117 is merged).** `GET /order-holds` and
+`GET /carrier-results/awaiting-reconciliation` come with PR #117. Neither has a supporting index, so their time at
+drill volume decides whether an index migration is needed later. The script runs their two queries (copied from #117)
+on the copy, as `lsc_app` inside one generated tenant, read-only and rolled back:
+```sh
+cd /var/tmp/one06
+curl -fsSLO https://raw.githubusercontent.com/pinochi02k2-oss/quan-ly-ban-hang/main/infra/staging/one06-list-timing.sql
+T=$(sudo -u postgres psql -d lsc_drill_copy -Atc "SELECT id FROM tenants WHERE starts_with(slug, 'one06-drill-') ORDER BY slug LIMIT 1")
+sudo -u postgres psql -d lsc_drill_copy -v ON_ERROR_STOP=1 -v tenant="$T" -f one06-list-timing.sql | tee list-timing.txt
+```
+Note the scale line (open holds, carrier rows, awaiting rows of that tenant) and, for each list, the `Execution Time`
+of its plan and whether it reads the tenant's rows with a sequential scan and a sort. Run it twice: the first run reads
+from disk, the second from cache. If the queries of #117 changed after commit `aaaacaa`, the script must be changed
+with them first.
+
+**8.5 Clean up (database host):** `sudo -u postgres dropdb lsc_drill_copy; shred -u $D/lsc.dump $D/one06-list-timing.sql` (`shred` is best
 effort on a journaling file system; the data is made up). The generated
 tenants stay in `lsc` (slugs starting with `one06-drill-`); the generator will refuse to run there again.
 
@@ -247,6 +263,7 @@ migrate-status (copy): exit <0>, pending <n>, held <none>, role <compliant>, sys
 preflight-0041 (copy): exit <0>, P1/P2/P3 <0/0/0>; preflight-o08 (copy): exit <0>, O1 <0>
 summary copy: digest <hex> (same as source: yes/no)
 regression (copy): <PASS/FAIL>, checks <n>, failed <n> (<ids of failed checks>)
+list timing (copy, after #117): tenant scale <open holds>/<carrier rows>/<awaiting rows>; /order-holds <ms> cold, <ms> warm; /carrier-results/awaiting-reconciliation <ms> cold, <ms> warm; seq scan + sort: <yes/no>
 anything unexpected: <text>
 ```
 

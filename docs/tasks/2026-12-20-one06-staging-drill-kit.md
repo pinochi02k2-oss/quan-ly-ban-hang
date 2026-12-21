@@ -38,8 +38,15 @@ staging exists. Nothing in it touches AWS or a persistent database.
 - `Dockerfile`: the two new commands listed in the header comment.
 - Not edited: ADRs, migrations, `HANDOFF.md`, `PROJECT_STATUS.md` (no gate changes).
 
+- Follow-up (parent session's request): runbook §8.4b times the two work lists of PR #117 (`GET /order-holds`,
+  `GET /carrier-results/awaiting-reconciliation`) at drill volume with `infra/staging/one06-list-timing.sql`, their
+  queries copied from #117 at `aaaacaa` and run as `lsc_app` in one tenant, read-only. Neither list has a supporting
+  index; the result decides whether an index migration is needed. The generator now also writes an OPEN order hold
+  (with its OPENED event) on one main-version order in a hundred whose row is FAILED_RETRYABLE, after the carrier rows
+  (HD-3), so the hold list has rows to time.
+
 ## Tests
-- `apps/api/test/one06-drill-kit.test.ts` (DRL-01..08) and `packages/db/src/database-override.test.ts` (3 tests).
+- `apps/api/test/one06-drill-kit.test.ts` (DRL-01..09) and `packages/db/src/database-override.test.ts` (3 tests).
 - Results: see "Local CI" below.
 
 ## Local CI

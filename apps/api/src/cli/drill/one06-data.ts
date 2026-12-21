@@ -47,6 +47,14 @@ export const STATUS_BY_SLOT = [
 ] as const;
 export type CarrierStatus = Exclude<(typeof STATUS_BY_SLOT)[number], null>;
 
+/**
+ * An OPEN order hold (case 1, with its OPENED event) on each main-version order at `position % HOLD_EVERY === HOLD_SLOT`,
+ * whose carrier row is FAILED_RETRYABLE (slot 13): a late waybill reported while the row waits. Written after the carrier
+ * rows, since a hold refuses new ones (HD-3). It gives the hold list of PR #117 a realistic volume to be timed on.
+ */
+export const HOLD_EVERY = 100;
+export const HOLD_SLOT = 13;
+
 /** Orders of each small side batch (versions waiting, rejected, partly approved, superseded and stale). */
 export const SIDE_ORDERS = 5;
 /** Orders outside any export, per tenant: as many drafts as cancelled ones. */
@@ -118,6 +126,7 @@ export function expectedCounts(v: Volumes) {
     } satisfies Record<CarrierStatus, number>,
     shipments: t * (n('SUCCEEDED') + n('FAILED_FINAL')),
     openReconciliationRequests: t * n('MANUAL_RECONCILIATION'),
+    openHolds: t * Math.floor((v.ordersPerTenant - HOLD_SLOT + HOLD_EVERY) / HOLD_EVERY),
     exportVersionsByStatus: {
       PARTIALLY_SUBMITTED: t,
       SUBMITTED: t,
@@ -441,7 +450,18 @@ async function populateInTransaction(c: pg.PoolClient, sealer: DrillSealer, tena
   await setStatus(await versionOf(churn, 2, churnOrders), 'STALE');
   await versionOf(churn, 3, churnOrders);
 
-  // 4. Orders outside any export.
+  // 4. Open holds, after every carrier row (HD-3 refuses a new carrier row while a hold is OPEN).
+  await c.query(
+    `WITH h AS (
+       INSERT INTO order_holds (tenant_id, order_id)
+       SELECT $1, e.order_id FROM order_export_items e WHERE e.tenant_id = $1 AND e.version_id = $2 AND e.position % $3 = $4
+       RETURNING tenant_id, id)
+     INSERT INTO order_hold_events (tenant_id, hold_id, case_no, kind, actor_user_id, reason, detail)
+     SELECT tenant_id, id, 1, 'OPENED', $5, 'Drill: a late waybill was reported', '{"source":"one06-drill"}' FROM h`,
+    [tenantId, mainVersion, HOLD_EVERY, HOLD_SLOT, ownerId],
+  );
+
+  // 5. Orders outside any export.
   await newOrders(LOOSE_ORDERS.DRAFT, 'DRAFT');
   await newOrders(LOOSE_ORDERS.CANCELLED, 'CANCELLED');
 }
@@ -457,6 +477,7 @@ const FINGERPRINT = {
   carrier_batch_results:
     "SELECT count(*)::int AS n, md5(coalesce(string_agg(id::text || order_id::text || status || coalesce(waybill, '-') || attempts::text, ',' ORDER BY id), '')) AS h FROM carrier_batch_results",
   carrier_reconciliation_requests: "SELECT count(*)::int AS n, md5(coalesce(string_agg(id::text || result_id::text || status, ',' ORDER BY id), '')) AS h FROM carrier_reconciliation_requests",
+  order_holds: "SELECT count(*)::int AS n, md5(coalesce(string_agg(id::text || order_id::text || state || case_no::text, ',' ORDER BY id), '')) AS h FROM order_holds",
   shipments: "SELECT count(*)::int AS n, md5(coalesce(string_agg(id::text || result_id::text || waybill, ',' ORDER BY id), '')) AS h FROM shipments",
   audit_logs: "SELECT count(*)::int AS n, md5(coalesce(string_agg(tenant_id::text || seq::text || hash, ',' ORDER BY tenant_id, seq), '')) AS h FROM audit_logs",
   tenant_data_keys: "SELECT count(*)::int AS n, md5(coalesce(string_agg(id::text || wrapped_key, ',' ORDER BY id), '')) AS h FROM tenant_data_keys",

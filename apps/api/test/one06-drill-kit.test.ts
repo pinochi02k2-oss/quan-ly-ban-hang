@@ -14,8 +14,11 @@
  * DRL-06 the volumes are bounded.
  * DRL-07 the regression needs --database and refuses the task's own database; onDatabase changes only the name.
  * DRL-08 the regression refuses a database labelled production before any check.
+ * DRL-09 the list-timing script of runbook §8.4b runs as lsc_app inside one tenant (no psql here: its statements are
+ *        sent one by one).
  */
 import { randomBytes } from 'node:crypto';
+import { readFileSync } from 'node:fs';
 import type { INestApplicationContext } from '@nestjs/common';
 import pg from 'pg';
 import { afterAll, beforeAll, describe, expect, inject, it } from 'vitest';
@@ -101,6 +104,18 @@ describe('ONE-06 staging kit: drill data generator, summary and regression', () 
       expect(s.byStatus.orders).toEqual({ CANCELLED: 5 * VOLUMES.tenants, CONFIRMED: want.orders - 10 * VOLUMES.tenants, DRAFT: 5 * VOLUMES.tenants });
       expect(s.fingerprints.shipments.n).toBe(want.shipments);
       expect(s.fingerprints.carrier_reconciliation_requests.n).toBe(want.openReconciliationRequests);
+      // Open holds, each on an order whose main row is FAILED_RETRYABLE, each with one OPENED event.
+      expect(s.fingerprints.order_holds.n).toBe(want.openHolds);
+      expect(want.openHolds).toBeGreaterThan(0);
+      const holds = (
+        await admin.query<{ n: number; retryable: number; events: number }>(
+          `SELECT count(*)::int AS n,
+                  count(*) FILTER (WHERE EXISTS (SELECT 1 FROM carrier_batch_results r WHERE r.tenant_id = h.tenant_id AND r.order_id = h.order_id AND r.status = 'FAILED_RETRYABLE'))::int AS retryable,
+                  (SELECT count(*)::int FROM order_hold_events e WHERE e.kind = 'OPENED') AS events
+             FROM order_holds h WHERE h.state = 'OPEN'`,
+        )
+      ).rows[0]!;
+      expect(holds).toEqual({ n: want.openHolds, retryable: want.openHolds, events: want.openHolds });
       expect(s.fingerprints.tenant_data_keys.n).toBe(VOLUMES.tenants);
       // Each order that failed finally has a FAILED_FINAL row and a live one (the case of 0041).
       const twoRows = (
@@ -153,6 +168,29 @@ describe('ONE-06 staging kit: drill data generator, summary and regression', () 
       await expect(checkTarget(c)).rejects.toBeInstanceOf(DrillRefused);
       await expect(checkTarget(c)).rejects.toMatchObject({ code: 'FOREIGN_TENANTS' });
       expect((await c.query<{ n: number }>('SELECT count(*)::int AS n FROM tenants')).rows[0]!.n).toBe(1);
+    });
+  });
+
+  it('DRL-09: the list-timing script of runbook §8.4b runs as lsc_app inside one tenant and reads the open holds', async () => {
+    const script = readFileSync(new URL('../../../infra/staging/one06-list-timing.sql', import.meta.url), 'utf8');
+    const tenant = (await withClient(source, async (c) => (await c.query<{ id: string }>("SELECT id FROM tenants WHERE starts_with(slug, 'one06-drill-') ORDER BY slug LIMIT 1")).rows[0]!.id));
+    // psql meta-commands out, the variable in (a UUID read above), then statement by statement as psql would send them.
+    const sql = script
+      .split('\n')
+      .filter((l) => !l.startsWith('\\') && !l.startsWith('--'))
+      .join('\n')
+      .replaceAll(":'tenant'", `'${tenant}'`);
+    const statements = sql.split(/;\s*\n/).map((x) => x.trim()).filter(Boolean);
+    expect(statements[0]).toBe('BEGIN READ ONLY');
+    expect(statements.at(-1)).toMatch(/^ROLLBACK;?$/);
+    await withClient(source, async (c) => {
+      const out = [];
+      for (const st of statements) out.push(await c.query<Record<string, unknown>>(st));
+      // The scale line: as lsc_app inside the tenant, only this tenant's open holds (one generated tenant's share).
+      const scale = out[3]!.rows[0] as { open_holds: string };
+      expect(Number(scale.open_holds)).toBe(expectedCounts(VOLUMES).openHolds / VOLUMES.tenants);
+      // Both EXPLAIN ANALYZE plans came back.
+      expect(out.filter((r) => r.rows.some((row) => typeof row['QUERY PLAN'] === 'string'))).toHaveLength(2);
     });
   });
 
