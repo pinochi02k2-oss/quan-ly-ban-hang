@@ -1,6 +1,6 @@
 # Staging runbook (AWS, region Sydney ap-southeast-2): the founder's steps
 
-Version 0.1, 2026-12-18. Written by the agent. **Nothing in this file has been run.** Each step below creates or
+Version 0.2, 2026-12-20 (§8, the ONE-06 drill kit). Written by the agent. **Nothing in this file has been run.** Each step below creates or
 changes something real on AWS or costs money, so each is the founder's, or that of a person the founder names
 (CLAUDE.md: deploying, real accounts and spending need the founder's explicit permission). The infrastructure code
 is `infra/staging` (OpenTofu). The images come from the `Dockerfile`, targets `api` and `web`.
@@ -133,7 +133,7 @@ Then, in this order:
      reached.
    - `provision-role` and `migrate` connect as the superuser `postgres`, which is what ADR-018 asks for.
 4. `oneoff ../../packages/db/src/cli/load-admin-units.ts`.
-5. Optional, so that staging is labelled as staging. Simulators stay allowed, because only `production` refuses them:
+5. Label staging as staging (optional, but required before the ONE-06 drill of §8). Simulators stay allowed, because only `production` refuses them:
    `oneoff -e "const {Client}=require('pg');const c=new Client({connectionString:process.env.DATABASE_ADMIN_URL});c.connect().then(()=>c.query(\"UPDATE deployment_environment SET environment='staging'\")).then(()=>c.end())"`
 
 Each must print exit code `0`.
@@ -152,6 +152,121 @@ staging is a separate step, which the agent can script once you get here.
 Set `jobs_host_enabled = true` in `staging.auto.tfvars`, then plan and apply. Check the log group `/lsc-staging/jobs`: one line per
 shop every 30 s. To stop it, set it back to `false` and apply.
 
+## 8. The ONE-06 restore drill (founder decision D1, 2026-12-20)
+The R-13 switch stays off until this drill has run here (`FOUNDER_DECISIONS_NON_CODE.md` D1). It fills the staging
+database with a made-up but realistic data set, dumps it on the database host, restores it into a new database on the
+same host, and checks the copy. **Nothing here has been run.** Each step writes to a persistent database or runs on
+AWS, so each is the founder's (the agent permission policy gives `db:*` on a persistent database its own gate).
+
+**Before you start**
+- Steps 0–6 are done; the image (step 3) was built from a commit that contains `dist/cli/one06-drill.js` and
+  `packages/db/src/cli/on-database.ts`.
+- The `oneoff` helper of step 5 is defined in this CloudShell session.
+- The staging database `lsc` holds **no real shop**, and is labelled `staging` (step 5.5 is required here). The
+  generator refuses a database that holds a tenant it did not make, a label other than `staging`, `development` or
+  `test` (or none), and a second run; it prints no secret.
+- Nothing else writes to `lsc` from 8.1 to the end of 8.3: the jobs host is off (`jobs_host_enabled = false`, step 7)
+  and nobody uses the site (or set the three counts to 0). The lookups would touch the UNKNOWN and REQUESTING rows,
+  and the source digest of 8.2 would then differ from the copy's.
+- A large run can outlast `aws ecs wait tasks-stopped` (about 10 minutes): the helper then stops waiting while the
+  task goes on. Run the `wait` and `describe-tasks` lines of the helper again with the same task ARN, or read the log.
+
+**8.1 Fill (one-off task).** Start small, then the realistic size if the first run is fine:
+```sh
+oneoff dist/cli/one06-drill.js generate --tenants 4 --orders 2500      # about 10 000 orders: the size of the local drill
+# a second run is refused on the same database (the counts must stay exact). For the realistic size, use it the first
+# time instead:  oneoff dist/cli/one06-drill.js generate --tenants 10 --orders 20000   (about 200 000 orders;
+# at most 50 000 orders per tenant, for the 1 GB of the one-off task)
+aws logs tail /lsc-staging/oneoff --since 30m --format short | grep '"step":"generate"'
+```
+Per tenant it writes, through every trigger and foreign key: an owner and a staff user (random passwords, kept
+nowhere), a simulated GHN account, a livestream, a main export version with every order approved and one carrier
+row per item in every status an API submission can leave while R-13 is off (SUCCEEDED with shipments, FAILED_FINAL,
+FAILED_RETRYABLE, UNKNOWN_NEEDS_RECONCILIATION, MANUAL_RECONCILIATION with its system request, REQUESTING; some items
+not sent), a second version in which the finally failed orders succeed (a FAILED_FINAL and a live row per order, the
+case of `0041`), small versions waiting for approval, rejected, partly approved, superseded, stale and generated, and
+an OPEN order hold (with its OPENED event) on one order in a hundred whose row is FAILED_RETRYABLE.
+Frozen rows are sealed with the application's own data keys. The `generate` line prints the timings and the
+`expected` counts. Exit code `0`; `3` means refused (the line says why). Each tenant is one transaction: if a run
+stops half way, the tenants it finished stay (they and their audit records cannot be removed) and every later run is
+refused. The way back is to drop and re-create the staging database `lsc` and repeat steps 5 and 8 — a decision of
+the founder's, since `lsc` is a persistent database.
+
+**8.2 Summary of the source:** `oneoff dist/cli/one06-drill.js summary`. Note the `digest` and the `ms`.
+
+**8.3 Dump and restore (database host, Session Manager).** EC2 console → the instance `lsc-staging-db` → Connect →
+Session Manager, then:
+```sh
+sudo -i
+D=/var/tmp/one06; install -d -o postgres -g postgres -m 0700 $D; df -h /var/tmp     # room for the dump
+t() { local s=$SECONDS; "$@"; local rc=$?; echo "rc=$rc seconds=$((SECONDS - s))"; return $rc; }
+t sudo -u postgres pg_dump --format=custom --dbname=lsc --file=$D/lsc.dump
+ls -l $D/lsc.dump
+sudo -u postgres psql -v ON_ERROR_STOP=1 -c 'CREATE DATABASE lsc_drill_copy TEMPLATE template0'   # empty: nothing for the restore to collide with
+t sudo -u postgres pg_restore --exit-on-error --jobs=2 --dbname=lsc_drill_copy $D/lsc.dump
+t sudo -u postgres vacuumdb --analyze-only --dbname=lsc_drill_copy
+sudo -u postgres psql -d lsc_drill_copy -Atc "SELECT pg_size_pretty(pg_database_size('lsc_drill_copy'))"
+```
+The dump holds no role: `lsc_app` and `postgres` are the same on this host, so the copy keeps their grants and
+row-level security. The restore is written to the WAL like any change, and the WAL is archived to S3 (a little cost).
+
+**8.4 Checks on the copy (one-off tasks, back in CloudShell).** `on-database.ts` runs one read-only command of the
+migration package against another database of the same server: only the database name of `DATABASE_ADMIN_URL`
+changes. It accepts `migrate-status`, `preflight-0041` and `preflight-o08`, nothing else.
+```sh
+oneoff ../../packages/db/src/cli/on-database.ts lsc_drill_copy migrate-status   # exit 0 means only "read"; check the lines: pending 0, held none, role compliant
+oneoff ../../packages/db/src/cli/on-database.ts lsc_drill_copy preflight-0041   # exit 0: P1 = P2 = P3 = 0
+oneoff ../../packages/db/src/cli/on-database.ts lsc_drill_copy preflight-o08    # exit 0: O1 = 0 (every row is newer than 0048)
+oneoff dist/cli/one06-drill.js summary --database lsc_drill_copy                # the same digest as 8.2
+oneoff dist/cli/one06-drill.js regression --database lsc_drill_copy             # exit 0, "result":"PASS" (--database is required; `lsc` itself is refused)
+aws logs tail /lsc-staging/oneoff --since 30m --format short
+```
+`migrate-status` also prints the system identifier and the database oid of the copy. Note both: the copy has the
+host's system identifier and a new database oid, and the behaviour of the migration guard records after a restore is
+what the migration design lists as untested.
+
+The regression (as `lsc_app` and as the superuser, on the copy only): R1 row-level security shows each generated
+tenant its own orders and no other; R2 a frozen row opens with the restored data key; R3 an item that already
+succeeded, submitted again, answers `alreadyDone` with its waybill, the row is unchanged and no audit or outbox row is
+written (no carrier call; the
+drill's GHN account is simulated, which only `production` refuses; if R3 fails with an adapter refusal instead, note
+it under "anything unexpected"); R4 every
+audit chain verifies; R5 a second live carrier row for one order is refused by the index of `0041` (rolled back); R6–R8
+no invalid index, no constraint left unvalidated, no disabled trigger.
+
+**8.4b Time the two work lists (database host; only once PR #117 is merged).** `GET /order-holds` and
+`GET /carrier-results/awaiting-reconciliation` come with PR #117. Neither has a supporting index, so their time at
+drill volume decides whether an index migration is needed later. The script runs their two queries (copied from #117)
+on the copy, as `lsc_app` inside one generated tenant, read-only and rolled back:
+```sh
+cd /var/tmp/one06
+curl -fsSLO https://raw.githubusercontent.com/pinochi02k2-oss/quan-ly-ban-hang/main/infra/staging/one06-list-timing.sql
+T=$(sudo -u postgres psql -d lsc_drill_copy -Atc "SELECT id FROM tenants WHERE starts_with(slug, 'one06-drill-') ORDER BY slug LIMIT 1")
+sudo -u postgres psql -d lsc_drill_copy -v ON_ERROR_STOP=1 -v tenant="$T" -f one06-list-timing.sql | tee list-timing.txt
+```
+Note the scale line (open holds, carrier rows, awaiting rows of that tenant) and, for each list, the `Execution Time`
+of its plan and whether it reads the tenant's rows with a sequential scan and a sort. Run it twice: the first run reads
+from disk, the second from cache. If the queries of #117 changed after commit `aaaacaa`, the script must be changed
+with them first.
+
+**8.5 Clean up (database host):** `sudo -u postgres dropdb lsc_drill_copy; shred -u $D/lsc.dump $D/one06-list-timing.sql` (`shred` is best
+effort on a journaling file system; the data is made up). The generated
+tenants stay in `lsc` (slugs starting with `one06-drill-`); the generator will refuse to run there again.
+
+**8.6 Report.** Paste this, filled in, to the agent; it goes into `docs/TEST_STRATEGY.md` ONE-06 and a Task Record:
+```text
+ONE-06 staging drill, <date UTC>, image tag <TAG>
+generate: tenants <n>, orders/tenant <n>, ms <n>, exit <0>
+summary source: digest <hex>, ms <n>
+pg_dump: seconds <n>, dump size <bytes>; pg_restore: seconds <n>, rc <0>; analyze: seconds <n>; copy size <size>
+migrate-status (copy): exit <0>, pending <n>, held <none>, role <compliant>, system identifier <id>, database oid <oid>
+preflight-0041 (copy): exit <0>, P1/P2/P3 <0/0/0>; preflight-o08 (copy): exit <0>, O1 <0>
+summary copy: digest <hex> (same as source: yes/no)
+regression (copy): <PASS/FAIL>, checks <n>, failed <n> (<ids of failed checks>)
+list timing (copy, after #117): tenant scale <open holds>/<carrier rows>/<awaiting rows>; /order-holds <ms> cold, <ms> warm; /carrier-results/awaiting-reconciliation <ms> cold, <ms> warm; seq scan + sort: <yes/no>
+anything unexpected: <text>
+```
+
 ## Pausing and removing
 - **Pause:** set the three counts to 0 in `staging.auto.tfvars` and apply, which stops the Fargate cost. The database host can be stopped
   in the EC2 console; its disk is kept. The load balancer, Redis and CloudFront keep costing a little.
@@ -163,7 +278,8 @@ shop every 30 s. To stop it, set it back to `false` and apply.
 
 ## Restoring the database to a point in time (not tested yet)
 The migration design records that the behaviour of its guard records after a clone or a restore is untested. The
-first use of this procedure is the ONE-06 drill on staging, and its result is to be read with that in mind.
+ONE-06 drill (§8) restores a dump into a new database; it does not exercise this point-in-time procedure, which stays
+untested.
 1. Set the three counts to 0 in `staging.auto.tfvars` and apply.
 2. On the database host (EC2 console, Session Manager, `sudo -i`):
    ```sh
@@ -195,4 +311,4 @@ first use of this procedure is the ONE-06 drill on staging, and its result is to
 - A tested restore of the database host (see above).
 - Operating-system and PostgreSQL patching of the database host: by hand, `dnf upgrade` through Session Manager.
 - An own domain.
-- The first shop and user, the data generator for the ONE-06 drill (step 2 of the plan) and the drill itself.
+- The first shop and user. The ONE-06 drill kit is written (§8) but has not been run on staging.
