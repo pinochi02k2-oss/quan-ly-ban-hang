@@ -19,6 +19,10 @@ output "oneoff_task_definition" {
   value = aws_ecs_task_definition.oneoff.family
 }
 
+output "bootstrap_task_definition" {
+  value = aws_ecs_task_definition.bootstrap.family
+}
+
 output "oneoff_network" {
   description = "Network settings for `aws ecs run-task` of a one-off task."
   value = {
@@ -33,6 +37,10 @@ output "secret_app_arn" {
 
 output "secret_admin_arn" {
   value = aws_secretsmanager_secret.admin.arn
+}
+
+output "secret_bootstrap_owner_arn" {
+  value = aws_secretsmanager_secret.bootstrap_owner.arn
 }
 
 output "db_endpoint" {

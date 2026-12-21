@@ -25,7 +25,7 @@ resource "aws_ecr_lifecycle_policy" "app" {
 }
 
 # --- secrets --------------------------------------------------------------------------------------------------------
-# OpenTofu creates the two secrets empty; the runbook puts their values (JSON) with the AWS CLI, so no secret value is
+# OpenTofu creates the secrets empty; the runbook puts their values (JSON) with the AWS CLI, so no secret value is
 # ever in this repository or in the OpenTofu state.
 #   app:   DATABASE_URL (role lsc_app), REDIS_URL, JWT_SECRET, TOTP_ENCRYPTION_KEY, PII_ENCRYPTION_KEY, PII_HMAC_KEY,
 #          CREDENTIAL_ENCRYPTION_KEY, DATA_KEKS
@@ -39,6 +39,14 @@ resource "aws_secretsmanager_secret" "app" {
 resource "aws_secretsmanager_secret" "admin" {
   name                    = "${var.name}/admin"
   description             = "LSC staging admin connection for migrations and the D2 jobs host (JSON); values put by the runbook"
+  recovery_window_in_days = 7
+}
+
+# bootstrap-owner: OWNER_PASSWORD, the first shop owner's password (runbook §6.1). The runbook generates it in
+# CloudShell and puts it here; the `bootstrap` task reads it; the founder reads it back to hand it to the owner.
+resource "aws_secretsmanager_secret" "bootstrap_owner" {
+  name                    = "${var.name}/bootstrap-owner"
+  description             = "LSC staging first shop owner's password (JSON); value put by the runbook"
   recovery_window_in_days = 7
 }
 

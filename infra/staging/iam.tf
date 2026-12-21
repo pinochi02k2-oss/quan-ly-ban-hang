@@ -46,6 +46,15 @@ resource "aws_iam_role_policy" "exec_oneoff_secrets" {
   })
 }
 
+# The owner's password of the first shop: read only when the `bootstrap` task definition starts (it alone names it).
+resource "aws_iam_role_policy" "exec_oneoff_bootstrap_owner" {
+  role = aws_iam_role.exec_oneoff.id
+  policy = jsonencode({
+    Version   = "2012-10-17"
+    Statement = [{ Effect = "Allow", Action = ["secretsmanager:GetSecretValue"], Resource = [aws_secretsmanager_secret.bootstrap_owner.arn] }]
+  })
+}
+
 # Task role: the application calls no AWS API today, so it gets no permission. ECS Exec is not enabled.
 resource "aws_iam_role" "task" {
   name               = "${var.name}-task"
