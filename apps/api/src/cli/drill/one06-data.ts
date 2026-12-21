@@ -283,7 +283,7 @@ async function populateTenant(admin: pg.Pool, sealer: DrillSealer, p: TenantPlan
     await c.query('BEGIN');
     await populateInTransaction(c, sealer, tenantId, ownerId, p);
     await c.query(
-      `INSERT INTO audit_logs (tenant_id, actor_user_id, action, entity_type, entity_id, data) VALUES ($1, NULL, 'drill.data_generated', 'tenant', $1, $2)`,
+      `INSERT INTO audit_logs (tenant_id, actor_user_id, action, entity_type, entity_id, data) VALUES ($1::uuid, NULL, 'drill.data_generated', 'tenant', $1::text, $2::jsonb)`,
       [tenantId, JSON.stringify({ via: 'one06-drill', runId: p.runId, ordersPerTenant: p.ordersPerTenant })],
     );
     await c.query('COMMIT');
@@ -313,7 +313,7 @@ async function populateInTransaction(c: pg.PoolClient, sealer: DrillSealer, tena
       await c.query<{ id: string }>(
         // A cancelled order carries its time and reason (CHECK: CANCELLED = cancelled_at set).
         `INSERT INTO orders (tenant_id, customer_id, source, notes, status, cancelled_at, cancel_reason)
-         SELECT $1, $2, 'MANUAL', 'drill', $4, CASE WHEN $4 = 'CANCELLED' THEN now() END, CASE WHEN $4 = 'CANCELLED' THEN 'Drill: khách huỷ đơn' END
+         SELECT $1::uuid, $2::uuid, 'MANUAL', 'drill', $4::text, CASE WHEN $4::text = 'CANCELLED' THEN now() END, CASE WHEN $4::text = 'CANCELLED' THEN 'Drill: khách huỷ đơn' END
            FROM generate_series(1, $3::int) RETURNING id`,
         [tenantId, customer, count, status],
       )
@@ -462,10 +462,10 @@ async function populateInTransaction(c: pg.PoolClient, sealer: DrillSealer, tena
   await c.query(
     `WITH h AS (
        INSERT INTO order_holds (tenant_id, order_id)
-       SELECT $1, e.order_id FROM order_export_items e WHERE e.tenant_id = $1 AND e.version_id = $2 AND e.position % $3 = $4
+       SELECT $1::uuid, e.order_id FROM order_export_items e WHERE e.tenant_id = $1::uuid AND e.version_id = $2::uuid AND e.position % $3::int = $4::int
        RETURNING tenant_id, id)
      INSERT INTO order_hold_events (tenant_id, hold_id, case_no, kind, actor_user_id, reason, detail)
-     SELECT tenant_id, id, 1, 'OPENED', $5, 'Drill: a late waybill was reported', '{"source":"one06-drill"}' FROM h`,
+     SELECT tenant_id, id, 1, 'OPENED', $5::uuid, 'Drill: a late waybill was reported', '{"source":"one06-drill"}' FROM h`,
     [tenantId, mainVersion, HOLD_EVERY, HOLD_SLOT, ownerId],
   );
 
