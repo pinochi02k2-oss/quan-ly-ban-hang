@@ -4,7 +4,7 @@ import pg from 'pg';
 import { AppModule } from '../app.module';
 import { loadConfig } from '../config';
 import { regressionAppFrom, sealerFrom } from './drill/app-bindings';
-import { DrillRefused, expectedCounts, generateDrillData, parseVolumes, regression, summarize } from './drill/one06-data';
+import { DrillRefused, expectedCounts, generateDrillData, onDatabase, parseVolumes, regression, regressionTargetProblem, summarize } from './drill/one06-data';
 
 /**
  * ONE-06 on staging: the restore drill's data set, its summary and its regression (docs/STAGING_RUNBOOK.md §8).
@@ -12,7 +12,7 @@ import { DrillRefused, expectedCounts, generateDrillData, parseVolumes, regressi
  *
  *   one06-drill.js generate   [--tenants N] [--orders N] [--database NAME]   (or DRILL_TENANTS, DRILL_ORDERS_PER_TENANT)
  *   one06-drill.js summary    [--database NAME]    read-only: counts, fingerprints, schema objects, one digest
- *   one06-drill.js regression [--database NAME]    the checks on the restored copy; exit 1 if one fails
+ *   one06-drill.js regression --database NAME      the checks on the restored copy (never the task's own database); exit 1 if one fails
  *
  * --database replaces the database name of DATABASE_ADMIN_URL and DATABASE_URL (same host, same roles), so the copy
  * is reached with the task's own secrets. Exit codes: 0 done, 1 error or a failed check, 2 usage, 3 refused.
@@ -41,13 +41,6 @@ function parse(argv: readonly string[]) {
   return { command, database, tenants: opts['--tenants'] ?? process.env.DRILL_TENANTS, orders: opts['--orders'] ?? process.env.DRILL_ORDERS_PER_TENANT };
 }
 
-/** The same server and credentials, another database. */
-function onDatabase(url: string, database: string): string {
-  const u = new URL(url);
-  u.pathname = `/${database}`;
-  return u.toString();
-}
-
 /**
  * What an unexpected error may print: a PostgreSQL error (it has a SQLSTATE code; its text names a table or a rule,
  * never the password) and the configuration check's own message; anything else only by its name, since an error
@@ -73,6 +66,13 @@ async function main(): Promise<number> {
   if (!adminUrl) {
     console.error('DATABASE_ADMIN_URL must be set (the superuser connection of the database host)');
     return 1;
+  }
+  if (args.command === 'regression') {
+    const problem = regressionTargetProblem(adminUrl, args.database);
+    if (problem) {
+      console.error(problem);
+      return 2;
+    }
   }
   if (args.database) {
     process.env.DATABASE_ADMIN_URL = onDatabase(adminUrl, args.database);

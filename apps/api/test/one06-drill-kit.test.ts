@@ -12,6 +12,8 @@
  * DRL-04 a database holding a tenant the generator did not make is refused.
  * DRL-05 the copy has the source's digest and the regression passes on it.
  * DRL-06 the volumes are bounded.
+ * DRL-07 the regression needs --database and refuses the task's own database; onDatabase changes only the name.
+ * DRL-08 the regression refuses a database labelled production before any check.
  */
 import { randomBytes } from 'node:crypto';
 import type { INestApplicationContext } from '@nestjs/common';
@@ -19,7 +21,7 @@ import pg from 'pg';
 import { afterAll, beforeAll, describe, expect, inject, it } from 'vitest';
 import { preflight0041, preflightO08 } from '@lsc/db';
 import { regressionAppFrom, sealerFrom } from '../src/cli/drill/app-bindings';
-import { checkTarget, DrillRefused, expectedCounts, generateDrillData, parseVolumes, regression, STATUS_BY_SLOT, summarize, type Volumes } from '../src/cli/drill/one06-data';
+import { checkTarget, DrillRefused, expectedCounts, generateDrillData, onDatabase, parseVolumes, regression, regressionTargetProblem, STATUS_BY_SLOT, summarize, type Volumes } from '../src/cli/drill/one06-data';
 import { createUser, provisionTenant } from '../src/modules/tenancy/infrastructure/provisioning';
 import { createHarness, type Harness } from './support/harness';
 import { migrateWithRunLock } from './support/migrate-with-lock';
@@ -181,6 +183,28 @@ describe('ONE-06 staging kit: drill data generator, summary and regression', () 
       await admin.end();
     }
   }, 180_000);
+
+  it('DRL-07: the regression runs only on a named copy, never on the database of DATABASE_ADMIN_URL; onDatabase changes only the name', () => {
+    const url = 'postgres://postgres:s3cret@db.internal:5432/lsc?sslmode=no-verify';
+    expect(regressionTargetProblem(url, undefined)).toMatch(/needs --database/);
+    expect(regressionTargetProblem(url, 'lsc')).toMatch(/refuses the database of DATABASE_ADMIN_URL/);
+    expect(regressionTargetProblem(url, 'lsc_drill_copy')).toBeNull();
+    for (const p of [regressionTargetProblem(url, undefined), regressionTargetProblem(url, 'lsc')]) expect(p).not.toContain('s3cret');
+    const out = new URL(onDatabase(url, 'lsc_drill_copy'));
+    expect([out.pathname, out.hostname, out.port, out.username, out.password, out.search]).toEqual(['/lsc_drill_copy', 'db.internal', '5432', 'postgres', 's3cret', '?sslmode=no-verify']);
+  });
+
+  it('DRL-08: the regression refuses a copy labelled production before it runs a check', async () => {
+    const admin = new pg.Pool({ connectionString: urlOf(inject('adminUrl'), foreign), max: 1 });
+    try {
+      await admin.query("UPDATE deployment_environment SET environment = 'production'");
+      const never = () => Promise.reject(new Error('the regression must not reach the application'));
+      await expect(regression(admin, { ordersVisibleTo: never, openRow: never, submitAgain: never })).rejects.toMatchObject({ code: 'ENVIRONMENT' });
+    } finally {
+      await admin.query("UPDATE deployment_environment SET environment = 'development'");
+      await admin.end();
+    }
+  });
 
   it('DRL-06: the volumes are bounded; the defaults are four tenants of 2 500 orders', () => {
     expect(parseVolumes({})).toEqual({ tenants: 4, ordersPerTenant: 2_500 });

@@ -141,14 +141,37 @@ export function expectedCounts(v: Volumes) {
   };
 }
 
-/** Refuses a production database, a database without a label, or one holding tenants this generator did not make. */
-export async function checkTarget(db: pg.ClientBase): Promise<{ environment: string }> {
+/** The same server and credentials, another database. */
+export function onDatabase(url: string, database: string): string {
+  const u = new URL(url);
+  u.pathname = `/${database}`;
+  return u.toString();
+}
+
+/**
+ * The regression runs SubmitApprovedItem and a rolled-back probe, so it runs only on a copy: --database is required and
+ * must differ from the database of the task's own DATABASE_ADMIN_URL. Returns the refusal, or null. Never echoes a value.
+ */
+export function regressionTargetProblem(adminUrl: string, database: string | undefined): string | null {
+  if (database === undefined) return 'regression needs --database NAME: the restored copy, never the task\'s own database';
+  if (new URL(adminUrl).pathname.slice(1) === database) return 'regression refuses the database of DATABASE_ADMIN_URL itself: name the restored copy';
+  return null;
+}
+
+/** The deployment label must be one of ALLOWED_ENVIRONMENTS. */
+async function checkEnvironment(db: pg.ClientBase | pg.Pool): Promise<string> {
   const env = (await db.query<{ environment: string }>('SELECT environment FROM public.deployment_environment')).rows;
   if (env.length !== 1) throw new DrillRefused('ENVIRONMENT', `deployment_environment must hold exactly one row (found ${env.length})`);
   const environment = env[0]!.environment;
   if (!(ALLOWED_ENVIRONMENTS as readonly string[]).includes(environment)) {
-    throw new DrillRefused('ENVIRONMENT', `the database is labelled ${environment === 'production' ? 'production' : 'with another label'}: the drill data generator writes only under ${ALLOWED_ENVIRONMENTS.join(', ')}`);
+    throw new DrillRefused('ENVIRONMENT', `the database is labelled ${environment === 'production' ? 'production' : 'with another label'}: the drill tools work only under ${ALLOWED_ENVIRONMENTS.join(', ')}`);
   }
+  return environment;
+}
+
+/** Refuses a production database, a database without a label, or one holding tenants this generator did not make. */
+export async function checkTarget(db: pg.ClientBase): Promise<{ environment: string }> {
+  const environment = await checkEnvironment(db);
   const tenants = (
     await db.query<{ foreign: number; generated: number }>(
       'SELECT count(*) FILTER (WHERE NOT starts_with(slug, $1))::int AS foreign, count(*) FILTER (WHERE starts_with(slug, $1))::int AS generated FROM public.tenants',
@@ -507,6 +530,7 @@ export interface RegressionApp {
  * chains verify, the one-live-row index refuses a second live row (rolled back), indexes and constraints are valid.
  */
 export async function regression(admin: pg.Pool, app: RegressionApp): Promise<RegressionCheck[]> {
+  await checkEnvironment(admin);
   const checks: RegressionCheck[] = [];
   const add = (id: string, ok: boolean, detail: string) => checks.push({ id, ok, detail });
 
@@ -540,10 +564,15 @@ export async function regression(admin: pg.Pool, app: RegressionApp): Promise<Re
     if (!done) {
       add(`R3-already-done:${t.slug}`, false, 'no SUCCEEDED row');
     } else {
+      // A refusal path would write an audit or outbox row: both counts are compared too, not only the carrier row.
+      const written = async () =>
+        (await admin.query<{ n: string }>('SELECT ((SELECT count(*) FROM audit_logs WHERE tenant_id = $1) + (SELECT count(*) FROM outbox WHERE tenant_id = $1))::text AS n', [t.id])).rows[0]!.n;
+      const before = await written();
       const again = await app.submitAgain(t.id, done.approval_item_id, done.shipping_account_id);
       const after = (await admin.query<{ updated_at: string }>('SELECT updated_at::text FROM carrier_batch_results WHERE tenant_id = $1 AND approval_item_id = $2', [t.id, done.approval_item_id])).rows[0];
-      const ok = again.outcome === 'SUCCEEDED' && again.alreadyDone && again.waybill === done.waybill && after?.updated_at === done.updated_at;
-      add(`R3-already-done:${t.slug}`, ok, `outcome ${again.outcome}, alreadyDone ${again.alreadyDone}, same waybill ${again.waybill === done.waybill}, row unchanged ${after?.updated_at === done.updated_at}`);
+      const nothingWritten = (await written()) === before;
+      const ok = again.outcome === 'SUCCEEDED' && again.alreadyDone && again.waybill === done.waybill && after?.updated_at === done.updated_at && nothingWritten;
+      add(`R3-already-done:${t.slug}`, ok, `outcome ${again.outcome}, alreadyDone ${again.alreadyDone}, same waybill ${again.waybill === done.waybill}, row unchanged ${after?.updated_at === done.updated_at}, no audit or outbox row ${nothingWritten}`);
     }
   }
 

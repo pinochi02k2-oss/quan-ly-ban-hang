@@ -217,7 +217,7 @@ oneoff ../../packages/db/src/cli/on-database.ts lsc_drill_copy migrate-status   
 oneoff ../../packages/db/src/cli/on-database.ts lsc_drill_copy preflight-0041   # exit 0: P1 = P2 = P3 = 0
 oneoff ../../packages/db/src/cli/on-database.ts lsc_drill_copy preflight-o08    # exit 0: O1 = 0 (every row is newer than 0048)
 oneoff dist/cli/one06-drill.js summary --database lsc_drill_copy                # the same digest as 8.2
-oneoff dist/cli/one06-drill.js regression --database lsc_drill_copy             # exit 0, "result":"PASS"
+oneoff dist/cli/one06-drill.js regression --database lsc_drill_copy             # exit 0, "result":"PASS" (--database is required; `lsc` itself is refused)
 aws logs tail /lsc-staging/oneoff --since 30m --format short
 ```
 `migrate-status` also prints the system identifier and the database oid of the copy. Note both: the copy has the
@@ -226,7 +226,8 @@ what the migration design lists as untested.
 
 The regression (as `lsc_app` and as the superuser, on the copy only): R1 row-level security shows each generated
 tenant its own orders and no other; R2 a frozen row opens with the restored data key; R3 an item that already
-succeeded, submitted again, answers `alreadyDone` with its waybill and the row is unchanged (no carrier call; the
+succeeded, submitted again, answers `alreadyDone` with its waybill, the row is unchanged and no audit or outbox row is
+written (no carrier call; the
 drill's GHN account is simulated, which only `production` refuses; if R3 fails with an adapter refusal instead, note
 it under "anything unexpected"); R4 every
 audit chain verifies; R5 a second live carrier row for one order is refused by the index of `0041` (rolled back); R6–R8

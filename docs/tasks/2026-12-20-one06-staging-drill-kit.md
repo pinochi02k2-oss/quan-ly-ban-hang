@@ -39,7 +39,7 @@ staging exists. Nothing in it touches AWS or a persistent database.
 - Not edited: ADRs, migrations, `HANDOFF.md`, `PROJECT_STATUS.md` (no gate changes).
 
 ## Tests
-- `apps/api/test/one06-drill-kit.test.ts` (DRL-01..06) and `packages/db/src/database-override.test.ts` (3 tests).
+- `apps/api/test/one06-drill-kit.test.ts` (DRL-01..08) and `packages/db/src/database-override.test.ts` (3 tests).
 - Results: see "Local CI" below.
 
 ## Local CI
@@ -55,7 +55,14 @@ staging exists. Nothing in it touches AWS or a persistent database.
   back after a half-finished run); orders per tenant capped at 50 000 (1 GB task); `migrate-status` exit code wording;
   unexpected errors print only a PostgreSQL message or the configuration message; the copy is created from
   `template0`; the audit scope is stated in the header.
-- Cross-review with the sibling session (lists of open holds and reconciliation): requested, answer pending.
+- Cross-review with the sibling session (lists of open holds and reconciliation, branch `claude/jolly-bouman-293252`),
+  both ways, read-only:
+  - Their review of this branch, no blocker. Fixed: `regression` now needs `--database` and refuses the task's own
+    database (DRL-07), and refuses a copy whose label is not allowed (DRL-08); R3 also compares the tenant's audit and
+    outbox counts, since a refusal path would write one; `onDatabase` moved to the tested module (DRL-07). No clash
+    with their branch (TEST_STRATEGY rows in different sections; no migration on either side).
+  - My review of theirs: no clash; their carrier list will show the drill's UNKNOWN and MANUAL_RECONCILIATION rows on
+    staging, the hold list stays empty.
 
 ## Limits
 - Not run on staging; staging does not exist yet (AWS account verification pending).
