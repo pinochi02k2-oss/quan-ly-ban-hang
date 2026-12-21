@@ -309,7 +309,15 @@ async function populateInTransaction(c: pg.PoolClient, sealer: DrillSealer, tena
   const live = await one("INSERT INTO livestreams (tenant_id, social_account_id, title) VALUES ($1, $2, 'Live drill') RETURNING id", [tenantId, social]);
 
   const newOrders = async (count: number, status: 'DRAFT' | 'CONFIRMED' | 'CANCELLED') =>
-    (await c.query<{ id: string }>("INSERT INTO orders (tenant_id, customer_id, source, notes, status) SELECT $1, $2, 'MANUAL', 'drill', $4 FROM generate_series(1, $3::int) RETURNING id", [tenantId, customer, count, status])).rows.map(
+    (
+      await c.query<{ id: string }>(
+        // A cancelled order carries its time and reason (CHECK: CANCELLED = cancelled_at set).
+        `INSERT INTO orders (tenant_id, customer_id, source, notes, status, cancelled_at, cancel_reason)
+         SELECT $1, $2, 'MANUAL', 'drill', $4, CASE WHEN $4 = 'CANCELLED' THEN now() END, CASE WHEN $4 = 'CANCELLED' THEN 'Drill: khách huỷ đơn' END
+           FROM generate_series(1, $3::int) RETURNING id`,
+        [tenantId, customer, count, status],
+      )
+    ).rows.map(
       (r) => r.id,
     );
 

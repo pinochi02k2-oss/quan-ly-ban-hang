@@ -10,7 +10,7 @@ import { DrillRefused, expectedCounts, generateDrillData, onDatabase, parseVolum
  * ONE-06 on staging: the restore drill's data set, its summary and its regression (docs/STAGING_RUNBOOK.md §8).
  * Runs in the API image as a one-off task (`dist/cli/one06-drill.js`), or locally against a DISPOSABLE database.
  *
- *   one06-drill.js generate   [--tenants N] [--orders N] [--database NAME]   (or DRILL_TENANTS, DRILL_ORDERS_PER_TENANT)
+ *   one06-drill.js generate   [--tenants N] [--orders N] [--database NAME]
  *   one06-drill.js summary    [--database NAME]    read-only: counts, fingerprints, schema objects, one digest
  *   one06-drill.js regression --database NAME      the checks on the restored copy (never the task's own database); exit 1 if one fails
  *
@@ -38,7 +38,7 @@ function parse(argv: readonly string[]) {
   }
   const database = opts['--database'];
   if (database !== undefined && !DB_NAME.test(database)) throw new UsageError('--database must be a plain PostgreSQL database name (a-z, 0-9, _)');
-  return { command, database, tenants: opts['--tenants'] ?? process.env.DRILL_TENANTS, orders: opts['--orders'] ?? process.env.DRILL_ORDERS_PER_TENANT };
+  return { command, database, tenants: opts['--tenants'], orders: opts['--orders'] };
 }
 
 /**
