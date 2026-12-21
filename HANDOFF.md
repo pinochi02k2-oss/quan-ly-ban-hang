@@ -1,4 +1,4 @@
-# HANDOFF — LSC (2026-12-18, Phase 11 steps 11.B.1–11.B.11, the durable order hold (12b–12d), ROL-36, STP-08, web screens W1–W7, O-08, the ONE-13/18/22 work and `db:preflight-o08` merged; ONE-06 restore drill run locally; gate TRN-06 71 of 71 with limits; the R-13 switch stays off by founder decision until the drill runs on staging; staging on AWS Singapore written (images, OpenTofu, runbook), not yet applied)
+# HANDOFF — LSC (2026-12-21, Phase 11 steps 11.B.1–11.B.11, the durable order hold (12b–12d), ROL-36, STP-08, web screens W1–W7, O-08, the ONE-13/18/22 work and `db:preflight-o08` merged; ONE-06 restore drill run locally; gate TRN-06 71 of 71 with limits; the R-13 switch stays off by founder decision until the drill runs on staging; staging on AWS Sydney written (images, OpenTofu, runbook), not yet applied while AWS verifies the account; lists of open holds and of results awaiting reconciliation merged; ADR-016 late-waybill amendment K-1…K-8 accepted, build after Phase 11 acceptance)
 
 Multi-tenant livestream commerce platform for Vietnamese sellers. Not deployed; every external integration is a simulator. Details: `PROJECT_STATUS.md`, rules: `CLAUDE.md`.
 
@@ -483,16 +483,48 @@ Merged into `main` through PR #7 (`phase-11/counsel-round2`, 10 commits, +2117 l
          It also covers pausing and removing, and a point-in-time restore procedure, which is **untested**.
        - **Staging limits:** `sslmode=no-verify`; HTTP inside AWS between CloudFront and the internal ALB; tasks in public subnets for egress; the database host is patched by hand.
      - Task Records: `docs/tasks/2026-12-18-staging-1a-images.md` and `docs/tasks/2026-12-18-staging-1b-opentofu.md`.
-   - **Next (in the founder's order):**
-     1. The founder creates the AWS account and runs the runbook.
-     2. The ONE-06 drill on staging with a realistic made-up data set. The data generator still has to be written.
-     3. The R-13 switch decision.
-     4. Turning on the D2 jobs host (`jobs_host_enabled`).
-   - **Still to plan (each needs a founder plan):**
-     - a list of open holds and of results awaiting reconciliation (no list route exists);
-     - "keep the late waybill" as a hold decision;
-     - RT-1;
-     - the first shop and user on staging, an image scan and SBOM, and a CI job that pushes images (OIDC). Each needs its own decision.
+   - **PR #113 (merge `82c6321`):** this file, for PR #110–#112.
+   - **PR #114 (merge `c02fe58`):** staging region **Sydney (ap-southeast-2)**.
+     - The AWS account (sign-up of 2026-12-18, "projects" experience) pins its project to Sydney.
+     - Singapore would need "advanced features". These cannot be undone and remove the project's hard spending limit, so the founder kept Sydney.
+     - The account is on the Paid plan with a **150 USD monthly hard spending limit**, with alerts at 50, 75 and 90 %.
+     - **AWS has not finished verifying the account.** CloudShell refuses to start, and support case 179773690700824 is open. Nothing exists on AWS.
+   - **Founder grants and working mode of 2026-12-20/21.** Recorded in the agent's memory and summarised here:
+     - "tự động hóa hoàn toàn":
+       - AWS staging end to end, once verified, within the 150 USD limit;
+       - the agent merges green PRs that have a review and a Task Record (a PR that changes an ADR only with the founder's word);
+       - the agent updates HANDOFF itself.
+     - Work runs in parallel sessions that cross-review each other. They report to one coordinating session.
+     - Since 2026-12-21 the coordinator decides technical and design questions.
+     - The founder still decides: production deploys, real accounts, R-13, Phase acceptance, money beyond the limit, and legal/privacy/security acceptance.
+   - **PR #117 (merge `14f40c7`, 2026-12-21; merged by the agent after green CI #529):** two read-only, tenant-scoped work lists:
+     - `GET /order-holds?state=OPEN|RESOLVED` (permission `shipments.reconciliation.read_evidence`);
+     - `GET /carrier-results/awaiting-reconciliation`, with filters for status, carrier, open request and awaiting independent resolver (permission `shipments.dispatch`);
+     - both keyset-paginated, oldest first, with no personal data;
+     - web pages `/app/order-holds` and `/app/carrier-reconciliation`;
+     - tests RQL-01…07, RQL-W1…W3 and NAV-05.
+     - No migration and no new permission. Limit: no index serves the two orderings.
+   - **PR #116 (merge `3c1171e`, 2026-12-21; merged by the agent on the founder's "Em merge #116"):** "keep the late waybill" (D5).
+     - Two designs were debated: A, correct the carrier row; B, an adoption record plus a derived shipment.
+     - The founder chose **B**, with Q1–Q12 as recommended ("Làm theo đề xuất đi"), and approved the amendment text ("Duyệt K-1…K-8").
+     - **ADR-016 now has the accepted amendment of 2026-12-21, K-1…K-8.** No carrier row is created or changed. The order is locked by the adoption record, and the existing permission and step-up are reused. There are seven preconditions, and COD is taken as accepted, with N-2 on a mismatch.
+     - Documents: `docs/phase-11/LATE_WAYBILL_OPTIONS.md` and `ADR-016_LATE_WAYBILL_AMENDMENT_PROPOSAL.md`. Tests LWK-01…19 are planned (📝).
+     - **Building it waits until the founder accepts Phase 11 (Q12).**
+   - **PR #115, the ONE-06 staging drill kit, is open, not merged.**
+     - It holds a generator CLI `dist/cli/one06-drill.js` (`generate`, `summary`, `regression`), the `on-database` helper and runbook §8, including list timing.
+     - Its CI fails on DB tests, which cannot run in a worktree, and fixes are in progress.
+   - **Next:**
+     1. AWS finishes verification; the agent then runs the staging runbook within the grants.
+     2. Merge #115, then run the ONE-06 drill on staging.
+     3. The founder decides about R-13.
+     4. The D2 jobs host.
+     5. After Phase 11 acceptance: build the late-waybill amendment (LWK-01…19).
+   - **Still to plan:**
+     - RT-1, which waits for a real carrier (B1/B2);
+     - the first shop and user on staging;
+     - an image scan and SBOM;
+     - a CI job that pushes images (OIDC);
+     - an index for the two lists, if the staging timing shows a need.
    - **Not done:** `db:preflight-o08` has been run only on disposable test databases, never on a persistent one.
    The three roles (11.B.2), the step-up storage (11.B.3), the channel (11.B.4), the import block (11.B.5), the placeholder foundation (11.B.6a), the File B start with the O-21 shared role lock (11.B.6b), the File B completion import (11.B.7), the R-12 rules (11.B.8a), the lookup schedule (11.B.8b), the resolution schema (11.B.9a) and ResolveCarrierOutcome (11.B.9b) exist; the hold resolution (12d) exists; the open decisions listed there still need the founder
 6. Phase 10 Part B: hosting, pen test, staging, counsel
