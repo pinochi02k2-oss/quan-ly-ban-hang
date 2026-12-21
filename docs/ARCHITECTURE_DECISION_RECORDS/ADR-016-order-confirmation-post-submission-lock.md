@@ -418,6 +418,7 @@ No other `UPDATE orders`, `UPDATE order_items` or `INSERT INTO order_items` exis
 1. **Live submission and lock.**
    - A `carrier_batch_results` row is *live* unless its status is `FAILED_FINAL`. That covers REQUESTING, SUCCEEDED, FAILED_RETRYABLE, UNKNOWN_NEEDS_RECONCILIATION and MANUAL_RECONCILIATION, and MANUAL_SUBMITTING (added by the O-11 design), for both `source` values.
    - An order with a live row is *carrier-locked*.
+   - *Current effect:* since the amendment of 2026-12-21 (K-2, §3.6), an order with an adoption of a late waybill is carrier-locked too.
    - Per OPEN-11, only a certain failure with no waybill (`FAILED_FINAL`, `waybill IS NULL`) releases the lock. FAILED_RETRYABLE stays locked: the row is retried on the same client code and may still end in a waybill.
 2. **One live submission per order, in the database.**
    - Partial unique index: `UNIQUE (tenant_id, order_id) WHERE status <> 'FAILED_FINAL'` on `carrier_batch_results`.
@@ -797,7 +798,7 @@ The founder accepted on 2026-12-12 (`docs/phase-11/HOLD_DESIGN_12A.md` §8a, the
 - **H-3. Separation of duties (adds to A-5).** The person who opened a hold (the actor of an OPENED, REOPENED or EVIDENCE_ADDED event of the case) may not resolve that hold. The resolver conditions of A-5 stay as written. Enforced by the resolution use case (built in 12d, H-6).
 - **H-4. What a hold stops.** While a hold is OPEN, `SubmitApprovedItem` refuses `ORDER_HOLD_OPEN`, and the database refuses a new carrier row (API, imported or File B placeholder) and a restart into REQUESTING (HD-3). A File B start or an import that meets a held order is refused as a whole with the same code. Lookups, resolutions and the completion of an existing placeholder are not blocked.
 - **H-5. Honest limit.** Until the hold resolution (12d) existed a hold could not be released by the application; the report route was built and tested in 12c but was not for real users. Since 12d (H-6) a hold can be released. The R-13 switch stays off, and giving the two routes to real users waits for the founder's acceptance of Phase 11.
-- **H-6. The hold resolution (12d; founder decision of 2026-12-12, Q1–Q5).** `POST /orders/:id/hold-resolution` (`ResolveHold`): the permission `shipments.reconciliation.resolve` of the dedicated role `carrier_reconciliation_resolver`; the step-up action `shipment_hold_resolve`, whose target type is **`order`** (not `shipment`: the hold belongs to the order, HD-1); the same role rules as the outcome resolution (O-17, O-21, A-3: the role, no other carrier role, `shop_owner` or `shop_manager`, never an operator) and the same lock order (Round 27: step-up, role lock shared, then the order row `FOR UPDATE`, the hold row). The decision is one of `EXTRA_WAYBILL_CANCELLED` (the extra waybill was cancelled at the carrier, with evidence) or `NO_DUPLICATE` (the report was mistaken, with evidence), with a reason and a stored file (PNG, JPEG or PDF, 2 MB). Neither decision creates or changes a carrier row: it is recorded in a RESOLVED event, the hold becomes RESOLVED, and the order can be submitted again. Keeping the late waybill in place of LSC's own needs a carrier row to be created or changed and is a separate package. Separation of duties (A-5 for the order, H-3 for the case): the resolver may not be the creator of any carrier row of the order (the File B starter included), the requester of a reconciliation request of one of its rows, the requester of a dispatch that sent one, nor anyone with an event on the current case (the reporter first). When nobody else could resolve it either the answer is `409 NO_ELIGIBLE_RESOLVER` and the hold stays (O-25). `GET /orders/:id/hold` (`shipments.reconciliation.read_evidence`) shows the hold and its events (reporter, reason, carrier rows in flight, decision) without any file bytes; reading a stored file is a later package. A hold with no one able to release it stays OPEN: that is the safe side.
+- **H-6. The hold resolution (12d; founder decision of 2026-12-12, Q1–Q5).** `POST /orders/:id/hold-resolution` (`ResolveHold`): the permission `shipments.reconciliation.resolve` of the dedicated role `carrier_reconciliation_resolver`; the step-up action `shipment_hold_resolve`, whose target type is **`order`** (not `shipment`: the hold belongs to the order, HD-1); the same role rules as the outcome resolution (O-17, O-21, A-3: the role, no other carrier role, `shop_owner` or `shop_manager`, never an operator) and the same lock order (Round 27: step-up, role lock shared, then the order row `FOR UPDATE`, the hold row). The decision is one of `EXTRA_WAYBILL_CANCELLED` (the extra waybill was cancelled at the carrier, with evidence) or `NO_DUPLICATE` (the report was mistaken, with evidence), with a reason and a stored file (PNG, JPEG or PDF, 2 MB). Neither decision creates or changes a carrier row: it is recorded in a RESOLVED event, the hold becomes RESOLVED, and the order can be submitted again. Keeping the late waybill in place of LSC's own needs a carrier row to be created or changed and is a separate package. *(Current effect: replaced by K-1 of the amendment of 2026-12-21. Keeping needs no carrier row.)* Separation of duties (A-5 for the order, H-3 for the case): the resolver may not be the creator of any carrier row of the order (the File B starter included), the requester of a reconciliation request of one of its rows, the requester of a dispatch that sent one, nor anyone with an event on the current case (the reporter first). When nobody else could resolve it either the answer is `409 NO_ELIGIBLE_RESOLVER` and the hold stays (O-25). `GET /orders/:id/hold` (`shipments.reconciliation.read_evidence`) shows the hold and its events (reporter, reason, carrier rows in flight, decision) without any file bytes; reading a stored file is a later package. A hold with no one able to release it stays OPEN: that is the safe side.
 
 #### Amendment of 2026-12-17: O-08, closing a failed row whose item can no longer be sent (Founder Decision)
 The founder chose option A of `docs/phase-11/O08_PLAN.md` on 2026-12-17 ("duyệt phương án A") and added `APPROVAL_INVALIDATED` to its triggers the same day (it is the refusal a retry meets after the recheck invalidates the approval, the common case). Where this section and an earlier clause differ, **this section prevails**.
@@ -806,6 +807,92 @@ The founder chose option A of `docs/phase-11/O08_PLAN.md` on 2026-12-17 ("duyệ
 - **C-3. Effect.** The row becomes FAILED_FINAL with `STALE_AFTER_FAILURE`, in the transaction that already holds the order share lock and the row lock; `shipping.submission_result` and `shipping.retry_closed_stale` are audited and `carrier.item_failed` is enqueued. The call still answers REFUSED with its reason; nothing is sent. The order is then free for a fresh approval (D2.2 counts only live rows); the order's current version, which listed it as already submitted while the row was live, is rechecked after the commit (a behaviour added 2026-12-18 with the ONE-13 tests, `docs/tasks/2026-12-18-phase-11-one13-remaining-tests.md`; the closing rule itself is unchanged).
 - **C-4. Legacy rows.** A FAILED_RETRYABLE row written before migration 0046 carries no uncertain marker and could have had an accepted send. No real database holds one (the project is not deployed); before a database with real data is used, a read-only preflight must find none.
 - O-08 is closed by this amendment (§6 and §8).
+
+#### Amendment of 2026-12-21: keeping a late waybill (Founder Decision, option B of `docs/phase-11/LATE_WAYBILL_OPTIONS.md`)
+The founder chose option B on 2026-12-21 ("Làm theo đề xuất đi": option B, Q1–Q12 as recommended; `LATE_WAYBILL_OPTIONS.md` §8a). The same day he approved this text ("Duyệt K-1…K-8"), proposed in `docs/phase-11/ADR-016_LATE_WAYBILL_AMENDMENT_PROPOSAL.md`. Where this section and an earlier clause differ, **this section prevails**. It completes the hold resolution of H-6 with a third decision. **Nothing of it is built:** building waits for the acceptance of Phase 11 (decision Q12; Q1–Q12 are in §8a of the options document), and its tests LWK-01 … LWK-19 (TEST_STRATEGY §2.6) are 📝.
+
+Editorial note (taken from the proposal document, not part of K-1 … K-8):
+- K-1 … K-8 are the items of this amendment. They are unrelated to section K of `docs/phase-11/ADR-016_T6_TF1_OPTIONS.md`, the permission to record an external cancellation, cited below as "§K.1 of the options document".
+- Names of tables, columns, routes, audit actions, outbox topics and error codes are proposals until the build plan fixes them.
+
+- **K-1. The decision `KEEP_LATE_WAYBILL`.**
+  - A person keeps the late waybill W1 of an OPEN hold through its own route and use case: proposed `POST /orders/:id/hold-resolution/keep-late-waybill`, `AdoptLateWaybill`. `ResolveHold` and its two decisions are unchanged.
+  - It writes, in one transaction:
+    - an append-only **adoption record** (`late_waybill_adoptions`), which is the primary-shipment reference of BL.1 in the options document. It holds the source carrier row, the attempt identity (row, attempt count, `last_sent_at`; PR-6), the carrier, the waybill, the `cod_sent` snapshot, the `cod_accepted`, the evidence and its grade, the hold case and the resolver;
+    - a **shipment whose origin is that adoption**;
+    - the RESOLVED hold event (decision `KEEP_LATE_WAYBILL`) and the hold's move to RESOLVED;
+    - the audit records and the outbox events.
+  - **No carrier row is created or changed.** The source row stays FAILED_FINAL without a waybill (T-7 and R-12 unchanged). Another SUCCEEDED row stays SUCCEEDED (as T-9 step 3a).
+  - This replaces H-6's sentence "Keeping the late waybill in place of LSC's own needs a carrier row to be created or changed and is a separate package".
+  - `shipments.result_id` becomes optional. A shipment has exactly one origin: a carrier result, or an adoption. The facts of either kind stay immutable.
+- **K-2. "Carrier-locked" (amends §3.3 point 1).**
+  - An order is carrier-locked when it has a live carrier row **or** an adoption.
+  - The database refuses a new carrier row, and a restart into REQUESTING, when the order's hold is OPEN or the order has an adoption. This is the hold guard of migration 0052, widened.
+  - `SubmitApprovedItem`, the File B start, the result import and the export snapshot (`ALREADY_SUBMITTED`) read the same fact. The adoption always counts, whatever version is rebuilt.
+  - The hold's move to RESOLVED and the adoption commit together, so the order is never unlocked between them.
+  - An adopted waybill can never be used by a carrier row or another shipment.
+  - The 0041 index and DB-4/DB-6 are unchanged.
+- **K-3. Who and how.**
+  - The permission `shipments.reconciliation.resolve` (role `carrier_reconciliation_resolver`) and the protected action `shipment_hold_resolve`, bound to the order, are reused. There are still three protected actions (A-6).
+  - The role rules of H-6 apply (O-17, O-21, A-3; never an operator).
+  - So does the separation of duties of A-5 and H-3, for every carrier row of the order, with `NO_ELIGIBLE_RESOLVER` when nobody else could act. In that case the hold stays OPEN (O-25).
+  - The database checks the separation of duties again on the adoption insert.
+  - Lock order of Round 27: step-up, role lock shared, order `FOR UPDATE`, hold, carrier rows by id, audit last. Shipments are read, not locked.
+- **K-4. When KEEP is allowed.** All of the following must hold; otherwise KEEP is refused with a code and the hold stays OPEN:
+  1. **No other row of the order is unsettled.**
+     - No row may be REQUESTING, UNKNOWN_NEEDS_RECONCILIATION, MANUAL_RECONCILIATION or MANUAL_SUBMITTING.
+     - A FAILED_RETRYABLE row blocks KEEP unless it is one that the rule of C-2 would close, because nothing can exist at the carrier for it: it was never marked uncertain, or its absence was verified and no possibly accepted send came after.
+     - Unsettled rows are settled first by a lookup or by `ResolveCarrierOutcome`, both allowed under a hold (H-4).
+  2. **The source row may really have reached the carrier.** Its `uncertain_at` is set (R-12), or a carrier lookup by its client code finds W1. A row whose only failures were validation or adapter-declared pre-send errors is never adopted.
+  3. **W1 was reported in the current case.** The report of H-1 gains a structured waybill and carrier field for this.
+  4. **Every other waybill of the order is attested cancelled at the carrier, with evidence.**
+     - This is a person's attestation, as H-6 already accepts for `EXTRA_WAYBILL_CANCELLED`.
+     - It is **not** a carrier-confirmed cancellation: §K.1 of the options document ("no success may be recorded without the carrier's confirmation") and DS-4 are unchanged.
+     - No `shipping.external_cancellation_*` event is emitted.
+  5. **Both parcels moving:** if the other parcel has been picked up, KEEP is refused and the hold stays OPEN for a person. "Keep both" is not decided.
+  6. **W1 is not used anywhere yet:** it is on no carrier row and no shipment (`WAYBILL_IN_USE`).
+  7. **One adoption per order** in this version. A later change of the primary waybill (PR-1, "a change of the selection is a new audited decision") is a future package, not a correction of this one.
+- **K-5. Evidence.**
+  - Before the decision, LSC looks W1 up by the source row's client code when the adapter can. FOUND with the same waybill grades the evidence `CARRIER_LOOKUP`. FOUND with another waybill refuses KEEP.
+  - Otherwise the grade is `OPERATOR_STATEMENT`. **By this amendment an `OPERATOR_STATEMENT` may create the adopted shipment**, although RC-5 of the options document counts only the carrier grades as "verified". The grade is stored on the adoption, shown and audited, and the evidence is marked unverified.
+  - The evidence file follows H-6: PNG, JPEG or PDF, 2 MB, hashed.
+  - **Incident (Q11):** an adoption whose source row had a carrier-verified absence (E-1 … E-5) is recorded as an incident against that adapter's E-4 declaration.
+- **K-6. Money.**
+  - The adopted shipment's COD is what the carrier accepted. It is entered as a decimal string and never computed:
+    - from the lookup;
+    - or from the person's evidence, marked unverified;
+    - failing both, it is the source row's `cod_sent`, marked unverified.
+  - A difference from `cod_sent` gives `CARRIER_COD_MISMATCH`.
+  - The source row's `cod_sent`, the frozen snapshot, is recorded on the adoption.
+  - If the live COD from `OrderFinancialCalculator` differs from the snapshot, KEEP needs an explicit acknowledgement by the resolver. `POST_SUBMISSION_FINANCIAL_CHANGE` then opens through the N-2 path (outbox and sweep).
+  - Under `PAYMENT_REVIEW_REQUIRED`, or when the live COD cannot be computed, KEEP is allowed with the acknowledgement, and the comparison is left to the sweep.
+  - The payment ledger and the order's financial state are never written. The rules of `FINANCIAL_AND_COD_RULES` (deposit ⇒ remaining merchandise balance; fully paid ⇒ 0) are unchanged; `both` (BK) stays undefined.
+- **K-7. The kept shipment and the other parcels.**
+  - The adopted shipment starts at CREATED, and tracking moves it on.
+  - Any other shipment of an adopted order is **secondary**:
+    - it is still tracked as evidence, and a status move of it opens an exception for a person (the exact trigger is fixed in the build plan);
+    - follow-up, the remittance settlement (a secondary waybill is marked for review, not settled), the COD outstanding list, customer risk events, privacy's open-order check, the dashboard's delivered COD and the post-submission COD check ignore it.
+  - The list of readers is fixed in the build plan, with one test per reader.
+  - An adopted order cannot be sent again through LSC, like an order with a SUCCEEDED row today.
+- **K-8. What does not change.**
+  - DB-4/DB-6; the 0041 index; T-7 and R-12; MR2 and `ResolveCarrierOutcome`.
+  - The two decisions of H-6, and H-1 … H-5.
+  - The R-13 switch stays off, and the route is gated like the two hold routes (H-5).
+  - Not in this amendment: an insert check for ordinary shipments (today `shipments_guard` runs on UPDATE only, `0029_shipments.sql:80`). It is a separate small change (Q10).
+  - The list screen of open holds (D5) needs its own plan.
+
+*Current effect (the earlier clauses keep their text):*
+- **H-6:** its sentence that keeping the late waybill needs a carrier row to be created or changed is replaced by K-1. Its two decisions and its rules are unchanged.
+- **§3.3 point 1:** "carrier-locked" also covers an order with an adoption (K-2). "Live" still means a carrier row not FAILED_FINAL, and the 0041 index is unchanged.
+- **T-7:** unchanged. FAILED_FINAL stays terminal, and no waybill is written on it.
+- **BL** of the options document:
+  - BL.1's independent reference and "no fake result row" are met by the adoption record;
+  - PR-1 is limited to one adoption per order (K-4.7);
+  - PR-5 is refined: the snapshot is recorded on the adoption and the shipment carries the COD the carrier accepted (K-6);
+  - PR-6 is defined as the source row, its attempt count and `last_sent_at` (K-1). That identifies the latest send known at the decision, not a proven attempt.
+- **RC-5** of the options document: an `OPERATOR_STATEMENT` may create the adopted shipment (K-5).
+- **N-2:** a COD difference found at the keep goes through its outbox and sweep path (K-6).
+- **DB-4/DB-6 and 0041:** unchanged (K-8).
 
 #### Two roles (O-15, O-24)
 - **Catalog:** two new system role templates, with exactly the permission named in O-15.
