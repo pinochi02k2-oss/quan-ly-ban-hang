@@ -1,4 +1,44 @@
+import type { KeysetPage, KeysetPosition } from '../../../shared/application/keyset';
 import type { Tx } from '../../../shared/application/transaction';
+
+/**
+ * The carrier rows that wait for a person or a lookup: an uncertain outcome the lookups have not settled
+ * (UNKNOWN_NEEDS_RECONCILIATION), a row for a manual resolution (MANUAL_RECONCILIATION), and a File B placeholder
+ * (MANUAL_SUBMITTING), which is resolved the same way.
+ */
+export const AWAITING_RECONCILIATION_STATUSES = ['UNKNOWN_NEEDS_RECONCILIATION', 'MANUAL_RECONCILIATION', 'MANUAL_SUBMITTING'] as const;
+export type AwaitingReconciliationStatus = (typeof AWAITING_RECONCILIATION_STATUSES)[number];
+
+export interface AwaitingQuery {
+  statuses: AwaitingReconciliationStatus[];
+  carrierCode: string | null;
+  /** true: only rows with an open reconciliation request; false: only rows without one; null: both. */
+  hasOpenRequest: boolean | null;
+  /** true: only rows nobody could resolve now (O-25); false: only the others; null: both. */
+  awaitingIndependentResolver: boolean | null;
+  after: KeysetPosition | null;
+  limit: number;
+}
+
+/** One row of the list: what the resolution-status route and the submissions route already show, no evidence, no money, no customer data. */
+export interface AwaitingResultRow {
+  id: string;
+  orderId: string;
+  batchId: string;
+  versionId: string;
+  carrierCode: string;
+  source: 'API' | 'MANUAL_IMPORT';
+  status: AwaitingReconciliationStatus;
+  clientOrderCode: string;
+  isSimulated: boolean;
+  createdAt: Date;
+  uncertainAt: Date | null;
+  requestId: string | null;
+  requestedBy: string | null;
+  requestReason: string | null;
+  requestCreatedAt: Date | null;
+  awaitingIndependentResolver: boolean;
+}
 
 export interface ReconciliationRequestRow {
   id: string;
@@ -40,4 +80,6 @@ export abstract class ResolutionRepository {
     resultId: string,
     r: { resolutionId: string } & ({ outcome: 'FOUND'; waybill: string; codAccepted: string; exceptionCode: string | null } | { outcome: 'CONFIRMED_ABSENT'; at: Date }),
   ): Promise<boolean>;
+  /** The rows of this tenant (RLS) awaiting reconciliation, oldest `created_at` first, keyset paginated, with the open request and the O-25 flag of each. */
+  abstract awaitingPage(tx: Tx, q: AwaitingQuery): Promise<KeysetPage<AwaitingResultRow>>;
 }
