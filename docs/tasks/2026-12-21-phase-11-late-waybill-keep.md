@@ -30,10 +30,23 @@ Date: 2026-12-21. Branch: `claude/quirky-chatelet-3fb364`. Decision: option B of
 7. The adoption's source timestamps are copied from the source row by the insert guard, never compared with what the caller sent (a client reads timestamps to the millisecond, the database stores microseconds; found by the review). A refusal of a 0055 guard rule is answered with the matching 409/403 code (`detectedBy: DATABASE`), never a 500.
 8. Accepted residual (review): K-2 blocks a new row, a restart and W1 on any carrier row; it does not block an UPDATE that writes another waybill on an existing settled row of an adopted order. No such path exists today (the other rows are settled before KEEP, the source row is FAILED_FINAL and terminal).
 
-## Tests actually executed (this worktree has no disposable PostgreSQL)
-- `tsc` (app and tests): passed. `eslint` on `apps/api/src`, `apps/api/test`, `packages/db/src`: no findings. `npm run arch`: no violations.
-- No-database suite (`vitest.nodb.config.ts`): **13 files, 215 tests passed**, including migration-plan with 0055.
-- **Not run here:** every database test, including the new `apps/api/test/late-waybill-keep.test.ts` (18 tests) and the updated `function-privileges`, `temp-shadowing-runtime` and `migration-0042` tests. The coordinating session runs them in the main checkout. Until then no LWK row is ✅.
+## Tests actually executed
+- **In this worktree** (no disposable PostgreSQL):
+  - `tsc` (app and tests): passed.
+  - `eslint`: no findings.
+  - `npm run arch`: no violations.
+  - `openapi:check`: up to date.
+  - No-database suite: 13 files, 215 tests passed.
+- **In the main checkout**, run by the coordinating session on 2026-12-21 with disposable PostgreSQL 16.16:
+  - Full suite at e9d889c: db 286/286; API 916 passed, 6 skipped. The only 2 failures were LWK-12 and LWK-14: their tests expected another SQLSTATE from the append-only trigger (42501), and LWK-12 never reached the K-6 CHECK. Fixed in fd23091.
+  - At fd23091:
+    - `late-waybill-keep.test.ts`: 18/18.
+    - The 11 related files (function-privileges, temp-shadowing ×2, migration-0042, rls, order-hold ×3, one-live-submission, file-b-start, result-import): 178/178.
+  - The full suite was not run again at fd23091; only the test file changed.
+- **LWK rows ✅:** 01, 02, 04, 05, 06, 07, 08, 09, 10, 11, 12, 14, 18, 19. The limits of each are stated in TEST_STRATEGY §2.6.
+- **LWK rows 📝:**
+  - 15: partly shown.
+  - 03, 13, 16, 17: not written.
 
 ## Not done (next steps)
 - **K-7 readers (LWK-13):** follow-up, remittance (`NOT_PRIMARY`), COD outstanding, customer risk, privacy open orders, the dashboard's delivered COD, the post-submission check ignoring secondary shipments, the `SECONDARY_SHIPMENT_MOVED` exception.
