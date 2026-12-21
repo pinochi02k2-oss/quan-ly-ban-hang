@@ -4,8 +4,8 @@
 #   - every WAL segment is archived to S3 (archive_command, at most 5 minutes old: archive_timeout);
 #   - a base backup (pg_basebackup, tar) goes to S3 every night;
 #   - S3 keeps both for 14 days.
-# The restore procedure is in docs/STAGING_RUNBOOK.md and has not been tested; the ONE-06 drill on staging is its
-# first use. Redis is ElastiCache (no superuser question there).
+# The point-in-time restore procedure is in docs/STAGING_RUNBOOK.md and has not been tested; the ONE-06 drill (runbook
+# §8) is a pg_dump/pg_restore into a new database on this host, not that procedure. Redis is ElastiCache (no superuser question there).
 
 resource "aws_s3_bucket" "db_backups" {
   bucket_prefix = "${var.name}-db-backups-"
