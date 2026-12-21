@@ -164,6 +164,82 @@ jobs:
           tofu -chdir=infra/staging fmt -check -diff -recursive
           tofu -chdir=infra/staging init -backend=false -input=false
           tofu -chdir=infra/staging validate
+      # Image scan and SBOM (DEPLOYMENT_AND_OPERATIONS §2-§3). Trivy reads the two local images; nothing is pushed and no
+      # credential is used (the vulnerability database is a public download). Every call sets its own inputs: the action
+      # clears its settings file at the start and end of each call, so no setting carries over from one call to the next.
+      # First, one CycloneDX SBOM for each image, uploaded even when a later gate fails. With format cyclonedx and no
+      # scanners set, Trivy writes the package inventory only and scans nothing.
+      - name: Folder for the SBOMs
+        run: mkdir -p sbom
+      - name: "SBOM: lsc-api:ci (CycloneDX)"
+        uses: aquasecurity/trivy-action@ed142fd0673e97e23eac54620cfb913e5ce36c25 # v0.36.0
+        with:
+          scan-type: image
+          image-ref: lsc-api:ci
+          format: cyclonedx
+          output: sbom/lsc-api.cdx.json
+      - name: "SBOM: lsc-web:ci (CycloneDX)"
+        uses: aquasecurity/trivy-action@ed142fd0673e97e23eac54620cfb913e5ce36c25 # v0.36.0
+        with:
+          scan-type: image
+          image-ref: lsc-web:ci
+          format: cyclonedx
+          output: sbom/lsc-web.cdx.json
+      - name: Upload the SBOMs
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: sbom-cyclonedx
+          path: sbom/
+          if-no-files-found: error
+          retention-days: 30
+      # Then HIGH findings, reported and never failing; then the gate: a CRITICAL finding with a fixed version fails the
+      # job. Accepted exceptions go to .trivyignore at the root (Trivy reads it by default), each with a reason and an
+      # expiry date. The web gate runs even when the api gate fails, so one run lists both.
+      - name: "Scan (report only): HIGH in lsc-api:ci"
+        uses: aquasecurity/trivy-action@ed142fd0673e97e23eac54620cfb913e5ce36c25 # v0.36.0
+        with:
+          scan-type: image
+          image-ref: lsc-api:ci
+          scanners: vuln
+          vuln-type: os,library
+          severity: HIGH
+          ignore-unfixed: true
+          format: table
+          exit-code: '0'
+      - name: "Scan (report only): HIGH in lsc-web:ci"
+        uses: aquasecurity/trivy-action@ed142fd0673e97e23eac54620cfb913e5ce36c25 # v0.36.0
+        with:
+          scan-type: image
+          image-ref: lsc-web:ci
+          scanners: vuln
+          vuln-type: os,library
+          severity: HIGH
+          ignore-unfixed: true
+          format: table
+          exit-code: '0'
+      - name: "Scan (gate): no fixable CRITICAL in lsc-api:ci"
+        uses: aquasecurity/trivy-action@ed142fd0673e97e23eac54620cfb913e5ce36c25 # v0.36.0
+        with:
+          scan-type: image
+          image-ref: lsc-api:ci
+          scanners: vuln
+          vuln-type: os,library
+          severity: CRITICAL
+          ignore-unfixed: true
+          format: table
+          exit-code: '1'
+      - name: "Scan (gate): no fixable CRITICAL in lsc-web:ci"
+        if: ${{ !cancelled() }}
+        uses: aquasecurity/trivy-action@ed142fd0673e97e23eac54620cfb913e5ce36c25 # v0.36.0
+        with:
+          scan-type: image
+          image-ref: lsc-web:ci
+          scanners: vuln
+          vuln-type: os,library
+          severity: CRITICAL
+          ignore-unfixed: true
+          format: table
+          exit-code: '1'
 
   # Phase 10.2: NFR-2 (50 comments/s, p95 < 300 ms, zero loss) and NFR-3 (File A/B for 2,000 orders < 60 s).
   # A shared runner gives a regression baseline, not production capacity; the figures go to the job summary.

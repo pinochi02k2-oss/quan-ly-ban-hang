@@ -11,6 +11,7 @@
 #            ../../packages/db/src/cli/migrate.ts      migrations (DATABASE_ADMIN_URL; Node type stripping)
 #            ../../packages/db/src/cli/provision-role.ts, load-admin-units.ts, preflight-0041.ts, preflight-o08.ts
 #            dist/cli/one06-drill.js                   ONE-06 drill data, summary and regression (STAGING_RUNBOOK §8)
+#            dist/cli/bootstrap-tenant.js              the first shop and its owner (STAGING_RUNBOOK §6.1)
 #            ../../packages/db/src/cli/on-database.ts  a read-only db command against another database (the drill copy)
 #          The working directory is /app/apps/api; the entrypoint is node.
 #   web  - the Next.js BFF and pages (standalone server) on PORT (3001); LSC_API_URL points at the API.
