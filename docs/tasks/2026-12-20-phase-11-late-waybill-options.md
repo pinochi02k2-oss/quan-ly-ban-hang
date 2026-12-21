@@ -1,0 +1,35 @@
+# Task Record — hold decision "keep the late waybill": options
+
+## Plan
+On 2026-12-20 the coordinating session asked for a decision document for the founder on `FOUNDER_DECISIONS_NON_CODE.md` D5 ("keep the late waybill"). The work is design only: no code, no migration, no ADR edit. The founder had asked for several agents that compare options and critique each other before he decides.
+
+## Method
+- Two separate designers (subagents A and B) each wrote one option in full:
+  - A corrects R1 itself on the carrier row;
+  - B leaves carrier rows untouched and adds an adoption record and an adoption-origin shipment.
+- Each then critiqued the other's option against the code, and each answered the critique.
+- The chair compared the two and wrote the document.
+
+## What changed
+- New `docs/phase-11/LATE_WAYBILL_OPTIONS.md`: the problem, both options with critiques and answers, a comparison, what the founder would approve, the recommendation (option B), and Q1–Q12.
+- This Task Record.
+- No code, migration, ADR, `HANDOFF.md` or `PROJECT_STATUS.md` change.
+
+## Local CI
+Documentation only; not run.
+
+## Reviews
+- **Debate.** Each designer critiqued the other's option and answered the critique. Accepted points were folded in before the comparison (for example: A dropped its new status `SUPERSEDED`; B dropped its `xmin` checks).
+- **Sonnet, read-only, against the code and the ADRs:** "Ready with fixes". Every file:line reference checked out, including that the SHD-08 regex lets a `_v2` name pass. Five MEDIUM findings, all fixed:
+  - B was said to meet BL.1 "literally"; it meets it only in part (PR-1 limited in v1, `result_id` made nullable, H-6 and D5 amended);
+  - `last_sent_at` does not prove a send, because `markSent` runs before the call; the rule now requires an uncertain row or a lookup;
+  - `STAFF_ATTESTED` is not an RC-5 grade; it is now `OPERATOR_STATEMENT`, and Q3 states the exception to "verified";
+  - who enters `cod_accepted` was not said;
+  - the report has no structured waybill field.
+- LOW findings fixed: the AI.1/BK citation, the MR2 wording, the preflight file, the reader-list caveat, the `worker.ts` path, "verified" changed to "read from the code", the gate on persistent databases.
+- Second review of the revised text: not run.
+
+## Limits
+- Nothing was run. The facts come from reading the code at `c02fe58`.
+- The designers' working files are not kept in the repository.
+- The reader inventory is grep-based.
