@@ -1,0 +1,11 @@
+# Accepted findings of the Trivy gate in the `images` job (.github/workflows/ci.yml). Trivy reads this file by default.
+# Rule (CIH-14): every entry has a comment above it with the reason, the date it was added and who decided, and an
+# `exp:` date after which Trivy stops ignoring it, so the gate fails again and the entry must be looked at once more.
+
+# CVE-2026-31789, libssl3 3.0.18-1~deb12u2 in gcr.io/distroless/nodejs24-debian12:nonroot (both images, base layer).
+# Fixed in Debian 3.0.19-1~deb12u2 (DSA-6201-1), but distroless has not rebuilt the image: on 2026-12-21 the `nonroot`
+# tag still resolves to the pinned digest sha256:14d42e25..., so no fixed digest exists to move to.
+# Not exploitable here: the overflow needs a 32-bit platform (OpenSSL rates it Low, advisory 2026-04-07) and the images
+# run linux/amd64 only; it also needs an X.509 certificate over 1 GB. Added 2026-12-21 by the coordinating session
+# (technical delegation of 2026-12-21). On expiry: move RUNTIME_IMAGE (and NODE_IMAGE with it) to a rebuilt digest.
+CVE-2026-31789 exp:2027-01-21

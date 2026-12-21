@@ -1,3 +1,4 @@
+import { notSecondaryShipment } from '../../../shared/infrastructure/db/secondary-shipment';
 import { Injectable } from '@nestjs/common';
 import { z } from 'zod';
 import type { Tx } from '../../../shared/application/transaction';
@@ -42,6 +43,8 @@ export class PgFollowUpRepository extends FollowUpRepository {
       z.object({ id: z.string(), status: z.enum(SHIPMENT_STATUSES), lastEventAt: z.date().nullable(), createdAt: z.date() }),
       `SELECT s.id, s.status, s.last_event_at AS "lastEventAt", s.created_at AS "createdAt" FROM shipments s
         WHERE s.status = ANY($1) AND coalesce(s.last_event_at, s.created_at) <= $2
+          -- ADR-016 K-7: a secondary shipment of an order whose late waybill was kept is not followed up.
+          AND ${notSecondaryShipment('s')}
           -- Open follow-up: skip. Closed one: a new follow-up only after new carrier activity (a resolved or
           -- withdrawn shipment is not contacted again on the next tick).
           AND NOT EXISTS (SELECT 1 FROM shipment_followups f WHERE f.shipment_id = s.id AND (f.status <> 'STOPPED' OR f.started_at >= coalesce(s.last_event_at, s.created_at)))

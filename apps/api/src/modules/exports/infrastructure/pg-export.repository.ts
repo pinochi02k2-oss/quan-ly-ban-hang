@@ -264,7 +264,8 @@ export class PgExportRepository extends ExportRepository {
         await queryOne(
           tx,
           z.object({ locked: z.boolean() }),
-          `SELECT EXISTS (SELECT 1 FROM carrier_batch_results WHERE order_id = $1 AND status <> 'FAILED_FINAL' AND ($2::uuid IS NULL OR version_id <> $2)) AS locked`,
+          `SELECT EXISTS (SELECT 1 FROM carrier_batch_results WHERE order_id = $1 AND status <> 'FAILED_FINAL' AND ($2::uuid IS NULL OR version_id <> $2))
+               OR EXISTS (SELECT 1 FROM late_waybill_adoptions WHERE order_id = $1) AS locked`,
           [orderId, exceptVersionId],
         )
       )?.locked ?? false

@@ -3,7 +3,13 @@ import type { EventOutcome, ShipmentStatus } from '../domain/tracking';
 
 export interface ShipmentRow {
   id: string;
-  resultId: string;
+  /** The carrier result of an ordinary shipment; null for a kept late waybill (ADR-016 K-1, origin LATE_WAYBILL_ADOPTION). */
+  resultId: string | null;
+  /** K-1 (0055): exactly one origin, a carrier result or an adoption of a late waybill. */
+  origin: 'CARRIER_RESULT' | 'LATE_WAYBILL_ADOPTION';
+  adoptionId: string | null;
+  /** K-7: a shipment of an adopted order other than the kept one; tracked as evidence, ignored by the active readers. */
+  secondary: boolean;
   versionId: string;
   exportItemId: string;
   orderId: string;
@@ -30,7 +36,7 @@ export interface ShipmentEventRow {
   receivedAt: Date;
 }
 
-export type ExceptionKind = 'INVALID_TRANSITION' | 'UNKNOWN_CARRIER_STATUS' | 'CARRIER_COD_MISMATCH' | 'POST_SUBMISSION_FINANCIAL_CHANGE' | 'COD_REMITTANCE_DIFFERENCE';
+export type ExceptionKind = 'INVALID_TRANSITION' | 'UNKNOWN_CARRIER_STATUS' | 'CARRIER_COD_MISMATCH' | 'POST_SUBMISSION_FINANCIAL_CHANGE' | 'COD_REMITTANCE_DIFFERENCE' | 'SECONDARY_SHIPMENT_MOVED';
 
 export interface ShipmentExceptionRow {
   id: string;
@@ -54,7 +60,9 @@ export interface LiveCarrierRow {
 
 export abstract class ShipmentRepository {
   /** Undefined when the submission already has its shipment (idempotent). */
-  abstract insert(tx: Tx, s: Omit<ShipmentRow, 'id' | 'status' | 'lastEventAt' | 'createdAt' | 'updatedAt'> & { tenantId: string }): Promise<string | undefined>;
+  abstract insert(tx: Tx, s: Omit<ShipmentRow, 'id' | 'resultId' | 'origin' | 'adoptionId' | 'secondary' | 'status' | 'lastEventAt' | 'createdAt' | 'updatedAt'> & { tenantId: string; resultId: string }): Promise<string | undefined>;
+  /** K-1 (0055): the shipment of a kept late waybill, origin LATE_WAYBILL_ADOPTION, CREATED (Q9). The database checks it carries the adoption's facts. */
+  abstract insertAdopted(tx: Tx, s: Omit<ShipmentRow, 'id' | 'resultId' | 'origin' | 'secondary' | 'status' | 'lastEventAt' | 'createdAt' | 'updatedAt'> & { tenantId: string; adoptionId: string; shippingAccountId: string }): Promise<string>;
   abstract get(tx: Tx, id: string, lock?: boolean): Promise<ShipmentRow | undefined>;
   abstract forResult(tx: Tx, resultId: string): Promise<ShipmentRow | undefined>;
   abstract forOrder(tx: Tx, orderId: string): Promise<ShipmentRow[]>;
@@ -76,7 +84,7 @@ export abstract class ShipmentRepository {
   abstract liveRowsWithoutShipment(tx: Tx, orderId: string): Promise<LiveCarrierRow[]>;
   /** False when an exception with that dedupe key already exists for the row. */
   abstract openResultException(tx: Tx, e: { tenantId: string; resultId: string; orderId: string; detail: Record<string, unknown>; dedupeKey: string }): Promise<boolean>;
-  /** The orders of the tenant that have a live carrier row, by order id after `after` (the check after a policy activation, CNF-20). */
+  /** The orders of the tenant that have a live carrier row or a kept late waybill (ADR-016 K-6), by order id after `after` (the check after a policy activation, CNF-20). */
   abstract ordersWithLiveRows(tx: Tx, after: string | null, limit: number): Promise<string[]>;
   abstract exceptions(tx: Tx, p: { shipmentId?: string; status?: 'OPEN' | 'RESOLVED'; limit: number }): Promise<ShipmentExceptionRow[]>;
   abstract getException(tx: Tx, id: string, lock?: boolean): Promise<ShipmentExceptionRow | undefined>;

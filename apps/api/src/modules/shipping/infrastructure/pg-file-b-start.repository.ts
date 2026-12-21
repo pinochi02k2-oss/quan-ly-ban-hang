@@ -50,7 +50,10 @@ export class PgFileBStartRepository extends FileBStartRepository {
       tx,
       z.object({ orderId: z.string(), resultId: z.string(), versionId: z.string(), source: z.string(), status: z.string() }),
       `SELECT order_id AS "orderId", id AS "resultId", version_id AS "versionId", source, status
-         FROM carrier_batch_results WHERE order_id = ANY($1::uuid[]) AND status <> 'FAILED_FINAL' ORDER BY id`,
+         FROM carrier_batch_results WHERE order_id = ANY($1::uuid[]) AND status <> 'FAILED_FINAL'
+       UNION ALL
+       SELECT order_id, id, version_id, 'LATE_WAYBILL_ADOPTION', 'ADOPTED' FROM late_waybill_adoptions WHERE order_id = ANY($1::uuid[])
+       ORDER BY 2`,
       [[...orderIds]],
     );
   }

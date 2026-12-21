@@ -10,6 +10,7 @@ import { parseInput } from '../../../../shared/interface/validation';
 import { HOLD_DECISIONS } from '../../domain/hold-resolution';
 import { ReadHoldEvidence, ReadOrderHold, ResolveHold } from '../../application/hold-resolution';
 import { ReportLateSuccess } from '../../application/report-late-success';
+import { AdoptLateWaybill } from '../../application/adopt-late-waybill';
 
 const reportBody = z
   .object({
@@ -32,6 +33,28 @@ const resolveBody = z
   })
   .strict();
 
+const waybillRef = z.object({ carrierCode: z.enum(['GHN', 'GHTK']), waybill: z.string().trim().min(1).max(60) }).strict();
+
+const keepBody = z
+  .object({
+    /** The step-up challenge issued for `shipment_hold_resolve` on this order (the same protected action as the hold resolution, K-3). */
+    challengeId: z.uuid(),
+    code: z.string().regex(/^\d{6}$/),
+    /** The FAILED_FINAL carrier row the late waybill was created for. */
+    sourceResultId: z.uuid(),
+    carrierCode: z.enum(['GHN', 'GHTK']),
+    waybill: z.string().trim().min(1).max(60),
+    reason: z.string().trim().min(1).max(500),
+    evidence: z.object({ contentType: z.enum(['image/png', 'image/jpeg', 'application/pdf']), base64: z.string().min(4).max(2_800_000).regex(/^[A-Za-z0-9+/]+={0,2}$/).refine((s) => s.length % 4 === 0, 'base64 length') }).strict(),
+    /** The COD the carrier shows it accepted, a decimal string of whole đồng; used only without a carrier lookup and marked unverified (K-6). */
+    codAccepted: z.string().regex(/^\d{1,19}$/).optional(),
+    /** Every other waybill of the order, attested cancelled at the carrier (K-4.4); an attestation, not a carrier-confirmed cancellation. */
+    attestedCancelled: z.array(waybillRef).max(20).default([]),
+    /** Acknowledges a live COD that differs from the snapshot, cannot be computed, or meets PAYMENT_REVIEW_REQUIRED (K-6). */
+    acknowledgeCodChange: z.boolean().default(false),
+  })
+  .strict();
+
 @ApiTags('shipping')
 @ApiProblems(400, 401, 403, 404, 409)
 @Controller()
@@ -39,6 +62,7 @@ export class OrderHoldsController {
   constructor(
     private readonly report: ReportLateSuccess,
     private readonly resolve: ResolveHold,
+    private readonly keep: AdoptLateWaybill,
     private readonly read: ReadOrderHold,
     private readonly readEvidence: ReadHoldEvidence,
   ) {}
@@ -77,6 +101,36 @@ export class OrderHoldsController {
   })
   resolution(@Auth() auth: AuthContext, @Param('id', ParseUUIDPipe) id: string, @Body() body: unknown) {
     return this.resolve.execute(auth, id, parseInput(resolveBody, body));
+  }
+
+  /**
+   * AdoptLateWaybill (ADR-016 amendment of 2026-12-21, K-1 … K-8): resolves an OPEN hold by keeping the late waybill W1 the carrier
+   * created for a FAILED_FINAL row. No carrier row is created or changed; an adoption record and a shipment whose origin is that
+   * adoption (CREATED) are written with the RESOLVED event `KEEP_LATE_WAYBILL`; the order stays carrier-locked for ever (K-2). Same
+   * step-up, role and separation of duties as the hold resolution (K-3); `shipments.reconciliation.resolve` is checked by the use case
+   * after the order is found. 401 STEP_UP_REQUIRED; 403 RESOLVER_ROLE_MISSING / RESOLVER_NOT_ELIGIBLE / SEPARATION_OF_DUTIES /
+   * OPERATOR_NOT_ALLOWED; 409 HOLD_NOT_OPEN / ROLE_CONFLICT / NO_ELIGIBLE_RESOLVER / ADOPTION_EXISTS / SOURCE_NOT_ADOPTABLE /
+   * SOURCE_NEVER_SENT / LATE_WAYBILL_MISMATCH / WAYBILL_NOT_REPORTED / WAYBILL_IN_USE / OTHER_ROW_UNSETTLED / OTHER_WAYBILL_NOT_ATTESTED /
+   * SHIPMENT_PENDING / OTHER_PARCEL_MOVING / COD_CHANGED_SINCE_SUBMISSION; 400 EVIDENCE_SIZE / EVIDENCE_TYPE_MISMATCH.
+   */
+  @Post('orders/:id/hold-resolution/keep-late-waybill')
+  @HttpCode(201)
+  @Idempotent()
+  @ApiZodBody(keepBody)
+  @TenantResource('order', {
+    exampleBody: {
+      challengeId: '00000000-0000-4000-8000-000000000000',
+      code: '000000',
+      sourceResultId: '00000000-0000-4000-8000-000000000001',
+      carrierCode: 'GHN',
+      waybill: 'GHN-LATE-1',
+      reason: 'x',
+      evidence: { contentType: 'application/pdf', base64: 'JVBERi0=' },
+    },
+    exampleHeaders: { 'Idempotency-Key': 'xt-probe-keep-late-waybill' },
+  })
+  keepLateWaybill(@Auth() auth: AuthContext, @Param('id', ParseUUIDPipe) id: string, @Body() body: unknown) {
+    return this.keep.execute(auth, id, parseInput(keepBody, body));
   }
 
   /** The hold of the order and its events (who reported what, the carrier rows in flight, the decision). `shipments.reconciliation.read_evidence` is checked by the use case after the order is found. 404 without a hold. */

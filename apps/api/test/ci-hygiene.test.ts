@@ -67,6 +67,57 @@ describe('the workflow of the CI', () => {
     expect(images).toMatch(/docker build --target web/);
   });
 
+  it('CIH-13 scans both staging images with Trivy pinned by commit SHA, fails on fixable CRITICAL and uploads a CycloneDX SBOM of each', () => {
+    const images = jobBlock('images');
+    const steps = images.split(/\n {6}- /);
+    // Every use of the scanner is pinned to a full commit SHA, never a tag or a branch.
+    const uses = images.match(/uses:\s*aquasecurity\/trivy-action@\S+/g) ?? [];
+    expect(uses.length).toBeGreaterThanOrEqual(4);
+    for (const use of uses) expect(use).toMatch(/@[0-9a-f]{40}$/);
+    const step = (pattern: RegExp) => steps.filter((part) => /aquasecurity\/trivy-action@/.test(part) && pattern.test(part));
+    for (const image of ['lsc-api:ci', 'lsc-web:ci']) {
+      const ref = new RegExp(`image-ref:\\s*${image}\\s*$`, 'm');
+      const gate = step(/severity:\s*CRITICAL\s*$/m).filter((part) => ref.test(part));
+      expect(gate).toHaveLength(1);
+      expect(gate[0]).toMatch(/exit-code:\s*'1'/);
+      expect(gate[0]).toMatch(/ignore-unfixed:\s*true/);
+      expect(gate[0]).toMatch(/vuln-type:\s*os,library/);
+      const sbom = step(/format:\s*cyclonedx/).filter((part) => ref.test(part));
+      expect(sbom).toHaveLength(1);
+      expect(sbom[0]).toMatch(new RegExp(`output:\\s*sbom/${image.split(':')[0]}\\.cdx\\.json\\s*$`, 'm'));
+    }
+    // HIGH is reported, never a gate: one step per image, each exits 0.
+    const high = step(/severity:\s*HIGH\s*$/m);
+    expect(high).toHaveLength(2);
+    for (const part of high) expect(part).toMatch(/exit-code:\s*'0'/);
+    // No Trivy step is allowed to fail quietly, and no step reports HIGH and CRITICAL together outside the gate.
+    for (const part of step(/./)) expect(part).not.toMatch(/continue-on-error/);
+    expect(step(/severity:\s*\S*,/)).toEqual([]);
+    // The SBOM folder exists before Trivy writes to it, and the same step that uses the pinned upload action uploads it.
+    expect(images).toMatch(/run:\s*mkdir -p sbom/);
+    const upload = steps.filter((part) => /uses:\s*actions\/upload-artifact@[0-9a-f]{40}\b/.test(part));
+    expect(upload.filter((part) => /path:\s*sbom\/\s*$/m.test(part))).toHaveLength(1);
+  });
+
+  it('CIH-14 accepts a Trivy finding only with a reason above it and an expiry date at most 90 days after it was added', () => {
+    const lines = read('.trivyignore').split(/\r?\n/);
+    const entries = lines.map((line, index) => ({ line: line.trim(), index })).filter(({ line }) => line && !line.startsWith('#'));
+    for (const { line, index } of entries) {
+      const match = /^(CVE-\d{4}-\d+|GHSA-[\w-]+)\s+exp:(\d{4}-\d{2}-\d{2})$/.exec(line);
+      expect(match, line).not.toBeNull();
+      // The comment block right above the entry gives the reason and the date it was added.
+      let start = index;
+      while (start > 0 && lines[start - 1]?.trim().startsWith('#')) start -= 1;
+      const reason = lines.slice(start, index).join('\n');
+      expect(reason, line).toMatch(new RegExp(match?.[1] ?? 'none'));
+      const added = /Added (\d{4}-\d{2}-\d{2})/.exec(reason)?.[1];
+      expect(added, line).toBeDefined();
+      const days = (Date.parse(match?.[2] ?? '') - Date.parse(added ?? '')) / 86_400_000;
+      expect(days, line).toBeGreaterThan(0);
+      expect(days, line).toBeLessThanOrEqual(90);
+    }
+  });
+
   it('CIH-03 runs the end-to-end tests through the script and through nothing else, and starts no service in that job or in the load job', () => {
     const e2e = jobBlock('e2e');
     expect(e2e.match(/npm run e2e:disposable/g)).toHaveLength(1);

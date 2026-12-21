@@ -102,6 +102,9 @@ export class IngestTrackingEvents {
           await this.shipments.setStatus(t, s.id, normalized, e.occurredAt);
           await this.audit.record(t, { tenantId: actor.tenantId, actorUserId: actor.userId, action: 'shipment.status_changed', entityType: 'shipment', entityId: s.id, data: { from: current, to: normalized, occurredAt: e.occurredAt.toISOString(), source } });
           await this.outbox.enqueue(t, actor.tenantId, 'shipment.status_changed', { shipmentId: s.id, from: current, to: normalized });
+          // ADR-016 K-7: a secondary parcel still moves as evidence; every status move of it opens an exception for a person.
+          if (s.secondary && (await this.shipments.openException(t, { tenantId: actor.tenantId, shipmentId: s.id, kind: 'SECONDARY_SHIPMENT_MOVED', detail: { from: current, to: normalized, raw: e.rawStatus, occurredAt: e.occurredAt.toISOString() }, dedupeKey: `SECONDARY:${current}->${normalized}` })))
+            await this.outbox.enqueue(t, actor.tenantId, 'shipment.exception_opened', { shipmentId: s.id, kind: 'SECONDARY_SHIPMENT_MOVED' });
           current = normalized;
           lastAt = e.occurredAt;
         } else if (outcome === 'NO_CHANGE') {
@@ -183,7 +186,8 @@ export class CheckPostSubmissionChange {
 
   execute(actor: Actor, orderId: string): Promise<{ opened: number }> {
     return this.tx.inTenant(actor, async (t) => {
-      const list = (await this.shipments.forOrder(t, orderId)).filter((s) => s.status !== 'CANCELLED' && s.status !== 'RETURNED');
+      // ADR-016 K-7: a secondary shipment of an order whose late waybill was kept is ignored (the kept shipment carries the COD).
+      const list = (await this.shipments.forOrder(t, orderId)).filter((s) => s.status !== 'CANCELLED' && s.status !== 'RETURNED' && !s.secondary);
       // O-07: every other live carrier row of the order counts too, with or without a shipment.
       const rows = await this.shipments.liveRowsWithoutShipment(t, orderId);
       if (list.length === 0 && rows.length === 0) return { opened: 0 };

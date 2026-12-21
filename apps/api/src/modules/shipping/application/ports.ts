@@ -155,6 +155,10 @@ export abstract class CarrierResultRepository {
   abstract forExportItem(tx: Tx, exportItemId: string, lock?: boolean): Promise<CarrierResultRow | undefined>;
   /** The order's live submission (not FAILED_FINAL, either source) of another export item, if any (ADR-016 D2.1). */
   abstract liveForOrder(tx: Tx, orderId: string, exceptExportItemId: string): Promise<CarrierResultRow | undefined>;
+  /** ADR-016 K-2 (0055): the order's adoption of a late waybill, if any. An adopted order is carrier-locked, whatever version is rebuilt. */
+  abstract adoptionOfOrder(tx: Tx, orderId: string): Promise<{ id: string } | undefined>;
+  /** Every carrier row of the order, locked FOR UPDATE in id order (Round 27: after the order and the hold). */
+  abstract forOrderLocked(tx: Tx, orderId: string): Promise<CarrierResultRow[]>;
   abstract get(tx: Tx, id: string, lock?: boolean): Promise<CarrierResultRow | undefined>;
   /**
    * Status REQUESTING with a lease; the DB-4/DB-6 trigger checks the approval and the COD. Throws
@@ -185,6 +189,7 @@ export abstract class CarrierResultRepository {
    * the same version and that only an import moves it). False when the row is no longer MANUAL_SUBMITTING.
    */
   abstract completePlaceholder(tx: Tx, id: string, r: { waybill: string; codAccepted: string; exceptionCode: string | null; importId: string }): Promise<boolean>;
+  /** The waybill is on a carrier row of this carrier, or was adopted (K-2: an adopted waybill is never used by a carrier row). */
   abstract waybillInUse(tx: Tx, carrierCode: string, waybill: string): Promise<boolean>;
   /** FAILED_RETRYABLE → REQUESTING (attempt + 1, lease); the trigger re-checks DB-4/DB-6. */
   abstract restart(tx: Tx, id: string): Promise<void>;

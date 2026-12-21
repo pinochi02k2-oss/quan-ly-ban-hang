@@ -20,12 +20,20 @@ function isOrderHoldOpen(err: unknown): boolean {
   return typeof err === 'object' && err !== null && 'code' in err && err.code === '23000' && 'message' in err && typeof err.message === 'string' && err.message.startsWith('HD-3:');
 }
 
-/** Runs an insert and turns a violation of the one-live-per-order index into OrderAlreadySubmittedError, and the hold trigger into OrderHoldOpenError. */
+/** The widened hold trigger of migration 0055 (ADR-016 K-2): the order has an adoption of a late waybill, so it is carrier-locked. */
+function isOrderAdopted(err: unknown): boolean {
+  return typeof err === 'object' && err !== null && 'code' in err && err.code === '23000' && 'message' in err && typeof err.message === 'string' && err.message.startsWith('K-2:');
+}
+
+/**
+ * Runs an insert and turns a violation of the one-live-per-order index, or the adoption branch of the hold trigger (K-2), into
+ * OrderAlreadySubmittedError, and the hold trigger into OrderHoldOpenError.
+ */
 async function guardOneLive<T>(orderId: string, work: () => Promise<T>): Promise<T> {
   try {
     return await work();
   } catch (err) {
-    if (isOneLivePerOrder(err)) throw new OrderAlreadySubmittedError(orderId);
+    if (isOneLivePerOrder(err) || isOrderAdopted(err)) throw new OrderAlreadySubmittedError(orderId);
     if (isOrderHoldOpen(err)) throw new OrderHoldOpenError(orderId);
     throw err;
   }
@@ -74,6 +82,14 @@ export class PgCarrierResultRepository extends CarrierResultRepository {
 
   liveForOrder(tx: Tx, orderId: string, exceptExportItemId: string): Promise<CarrierResultRow | undefined> {
     return queryOne(tx, row, `${SELECT} WHERE order_id = $1 AND export_item_id <> $2 AND status <> 'FAILED_FINAL' LIMIT 1`, [orderId, exceptExportItemId]);
+  }
+
+  async adoptionOfOrder(tx: Tx, orderId: string): Promise<{ id: string } | undefined> {
+    return queryOne(tx, z.object({ id: z.string() }), 'SELECT id FROM late_waybill_adoptions WHERE order_id = $1', [orderId]);
+  }
+
+  forOrderLocked(tx: Tx, orderId: string): Promise<CarrierResultRow[]> {
+    return queryMany(tx, row, `${SELECT} WHERE order_id = $1 ORDER BY id FOR UPDATE`, [orderId]);
   }
 
   get(tx: Tx, id: string, lock = false): Promise<CarrierResultRow | undefined> {
@@ -144,7 +160,8 @@ export class PgCarrierResultRepository extends CarrierResultRepository {
   }
 
   async waybillInUse(tx: Tx, carrierCode: string, waybill: string): Promise<boolean> {
-    return (await queryOne(tx, z.object({ ok: z.boolean() }), 'SELECT EXISTS (SELECT 1 FROM carrier_batch_results WHERE carrier_code = $1 AND waybill = $2) AS ok', [carrierCode, waybill]))?.ok ?? false;
+    return (await queryOne(tx, z.object({ ok: z.boolean() }), `SELECT EXISTS (SELECT 1 FROM carrier_batch_results WHERE carrier_code = $1 AND waybill = $2)
+           OR EXISTS (SELECT 1 FROM late_waybill_adoptions WHERE carrier_code = $1 AND waybill = $2) AS ok`, [carrierCode, waybill]))?.ok ?? false;
   }
 
   async restart(tx: Tx, id: string): Promise<void> {

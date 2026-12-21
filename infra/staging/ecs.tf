@@ -154,6 +154,38 @@ resource "aws_ecs_task_definition" "oneoff" {
   }])
 }
 
+# The first shop and its owner (docs/STAGING_RUNBOOK.md §6.1): the one-off image and role, plus the owner's password
+# from its own secret. Only this definition reads that secret, so no other one-off task sees the password, and the
+# `oneoff` tasks still start while the secret is empty. It gets the superuser URL, not APP_DB_PASSWORD.
+resource "aws_ecs_task_definition" "bootstrap" {
+  family                   = "${var.name}-bootstrap"
+  requires_compatibilities = ["FARGATE"]
+  network_mode             = "awsvpc"
+  cpu                      = 512
+  memory                   = 1024
+  execution_role_arn       = aws_iam_role.exec_oneoff.arn
+  task_role_arn            = aws_iam_role.task.arn
+  runtime_platform {
+    operating_system_family = "LINUX"
+    cpu_architecture        = "X86_64"
+  }
+  volume { name = "tmp" }
+  container_definitions = jsonencode([{
+    name        = "bootstrap"
+    image       = local.api_image
+    essential   = true
+    command     = ["dist/cli/bootstrap-tenant.js"]
+    environment = local.app_environment
+    secrets = concat(local.app_secrets, [
+      { name = "DATABASE_ADMIN_URL", valueFrom = "${aws_secretsmanager_secret.admin.arn}:DATABASE_ADMIN_URL::" },
+      { name = "BOOTSTRAP_OWNER_PASSWORD", valueFrom = "${aws_secretsmanager_secret.bootstrap_owner.arn}:OWNER_PASSWORD::" },
+    ])
+    readonlyRootFilesystem = true
+    mountPoints            = [{ sourceVolume = "tmp", containerPath = "/tmp" }]
+    logConfiguration       = local.logs["oneoff"]
+  }])
+}
+
 # --- services -------------------------------------------------------------------------------------------------------
 resource "aws_ecs_service" "api" {
   name            = "api"

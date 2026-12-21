@@ -89,6 +89,14 @@ export class ImportCarrierResults {
         // ADR-016 D2.2, PC-2: the order already has a live submission through another export item (an API dispatch or
         // an import of another version). The row is not recorded; it is listed for review with the reason, and audited.
         const live = target && target.outcome === 'APPROVED' && !seenRefs.has(ref) && !done.has(target.exportItemId) ? await this.results.liveForOrder(t, target.orderId, target.exportItemId) : undefined;
+        // ADR-016 K-2 (0055): an order whose late waybill was kept is carrier-locked too; listed the same way.
+        const adopted = !live && target && target.outcome === 'APPROVED' && !seenRefs.has(ref) && !done.has(target.exportItemId) ? await this.results.adoptionOfOrder(t, target.orderId) : undefined;
+        if (adopted && target) {
+          seenRefs.add(ref);
+          liveElsewhere.push({ lineNo: r.lineNo, approvalItemId: target.approvalItemId, liveResultId: adopted.id, liveSource: 'LATE_WAYBILL_ADOPTION', liveStatus: 'ADOPTED' });
+          rows.push({ lineNo: r.lineNo, orderRef: r.orderRef, waybill: r.waybill, codReported: r.codReported, outcome: 'ALREADY_SUBMITTED', detail: 'ORDER_ALREADY_SUBMITTED: the late waybill of the order was kept (adoption)', approvalItemId: target.approvalItemId });
+          continue;
+        }
         if (live && target) {
           seenRefs.add(ref);
           liveElsewhere.push({ lineNo: r.lineNo, approvalItemId: target.approvalItemId, liveResultId: live.id, liveSource: live.source, liveStatus: live.status });

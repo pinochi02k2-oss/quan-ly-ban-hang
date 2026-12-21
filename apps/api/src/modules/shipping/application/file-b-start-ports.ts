@@ -1,6 +1,9 @@
 import type { Tx } from '../../../shared/application/transaction';
 
-/** A live carrier row (not FAILED_FINAL, either source) of one of the orders a File B start would cover (Q5). */
+/**
+ * A live carrier row (not FAILED_FINAL, either source) of one of the orders a File B start would cover (Q5), or an adoption of a
+ * late waybill (ADR-016 K-2, 0055: `source` LATE_WAYBILL_ADOPTION, `status` ADOPTED, `resultId` the adoption's id).
+ */
 export interface LiveOrderRow {
   orderId: string;
   resultId: string;

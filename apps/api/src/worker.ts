@@ -111,6 +111,12 @@ function buildHandlers(app: INestApplicationContext): OutboxHandlers {
     // 12b: a hold was opened on an order; the notification and the work list come with the web screens.
     'order.hold_opened': () => Promise.resolve(),
     'order.hold_resolved': () => Promise.resolve(),
+    // ADR-016 K-6 (N-2): after a late waybill is kept, the post-submission COD check runs for the order (POST_SUBMISSION_FINANCIAL_CHANGE).
+    'order.late_waybill_kept': async (event) => {
+      await app.get(CheckPostSubmissionChange).execute({ tenantId: event.tenantId, userId: null }, orderEvent.parse(event.payload).orderId);
+    },
+    // Q11: an adoption contradicted a verified absence; the incident is in the audit log, a notification comes with the web screens.
+    'carrier.absence_declaration_incident': () => Promise.resolve(),
     // 8.3: one job per dispatched item; unsettled outcomes throw and are retried by the outbox with backoff.
     'carrier.submit_item': async (event) => {
       await app.get(ProcessDispatchItem).execute(event.tenantId, z.object({ dispatchItemId: z.uuid() }).parse(event.payload).dispatchItemId);

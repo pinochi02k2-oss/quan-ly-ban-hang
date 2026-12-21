@@ -1,3 +1,4 @@
+import { notSecondaryShipment } from '../../../shared/infrastructure/db/secondary-shipment';
 import { Injectable } from '@nestjs/common';
 import { z } from 'zod';
 import type { Tx } from '../../../shared/application/transaction';
@@ -54,7 +55,8 @@ export class PgDashboardRepository extends DashboardRepository {
       shipping: {
         carrierResultsByStatus: await counts(`SELECT status AS k, count(*)::int AS n FROM carrier_batch_results WHERE ${inRange('created_at')} GROUP BY status`),
         shipmentsByStatus: await counts(`SELECT status AS k, count(*)::int AS n FROM shipments WHERE ${inRange('created_at')} GROUP BY status`),
-        deliveredCod: await sum(`SELECT coalesce(sum(cod_amount), 0)::text AS v FROM shipments WHERE status = 'DELIVERED' AND ${inRange('created_at')}`),
+        // ADR-016 K-7: the delivered COD counts no secondary shipment.
+        deliveredCod: await sum(`SELECT coalesce(sum(s.cod_amount), 0)::text AS v FROM shipments s WHERE s.status = 'DELIVERED' AND ${inRange('s.created_at')} AND ${notSecondaryShipment('s')}`),
         openExceptionsByKind: await counts("SELECT kind AS k, count(*)::int AS n FROM shipment_exceptions WHERE status = 'OPEN' GROUP BY kind", []),
         remittances: remit ?? { files: 0, collected: '0', fees: '0', net: '0' },
       },
