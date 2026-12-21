@@ -1,3 +1,4 @@
+import { notSecondaryShipment } from '../../../shared/infrastructure/db/secondary-shipment';
 import { Injectable } from '@nestjs/common';
 import { z } from 'zod';
 import type { Tx } from '../../../shared/application/transaction';
@@ -11,6 +12,7 @@ const shipmentRow: z.ZodType<ShipmentRow> = z.object({
   resultId: z.string().nullable(),
   origin: z.enum(['CARRIER_RESULT', 'LATE_WAYBILL_ADOPTION']),
   adoptionId: z.string().nullable(),
+  secondary: z.boolean(),
   versionId: z.string(),
   exportItemId: z.string(),
   orderId: z.string(),
@@ -47,13 +49,14 @@ const exceptionRow: z.ZodType<ShipmentExceptionRow> = z.object({
   resolvedAt: z.date().nullable(),
 });
 const S_SELECT = `SELECT id, result_id AS "resultId", origin, adoption_id AS "adoptionId", version_id AS "versionId", export_item_id AS "exportItemId", order_id AS "orderId", shipping_account_id AS "shippingAccountId",
-  carrier_code AS "carrierCode", waybill, status, cod_amount::text AS "codAmount", last_event_at AS "lastEventAt", is_simulated AS "isSimulated", created_at AS "createdAt", updated_at AS "updatedAt" FROM shipments`;
+  carrier_code AS "carrierCode", waybill, status, cod_amount::text AS "codAmount", last_event_at AS "lastEventAt", is_simulated AS "isSimulated", created_at AS "createdAt", updated_at AS "updatedAt",
+  NOT ${notSecondaryShipment('shipments')} AS secondary FROM shipments`;
 const X_SELECT = `SELECT x.id, x.shipment_id AS "shipmentId", s.waybill, x.kind, x.detail, x.status, x.resolution, x.resolved_by AS "resolvedBy", x.created_at AS "createdAt", x.resolved_at AS "resolvedAt"
   FROM shipment_exceptions x JOIN shipments s ON s.tenant_id = x.tenant_id AND s.id = x.shipment_id`;
 
 @Injectable()
 export class PgShipmentRepository extends ShipmentRepository {
-  async insertAdopted(tx: Tx, s: Omit<ShipmentRow, 'id' | 'resultId' | 'origin' | 'status' | 'lastEventAt' | 'createdAt' | 'updatedAt'> & { tenantId: string; adoptionId: string; shippingAccountId: string }): Promise<string> {
+  async insertAdopted(tx: Tx, s: Omit<ShipmentRow, 'id' | 'resultId' | 'origin' | 'secondary' | 'status' | 'lastEventAt' | 'createdAt' | 'updatedAt'> & { tenantId: string; adoptionId: string; shippingAccountId: string }): Promise<string> {
     const r = await queryOne(
       tx,
       z.object({ id: z.string() }),
@@ -65,7 +68,7 @@ export class PgShipmentRepository extends ShipmentRepository {
     return r.id;
   }
 
-  async insert(tx: Tx, s: Omit<ShipmentRow, 'id' | 'resultId' | 'origin' | 'adoptionId' | 'status' | 'lastEventAt' | 'createdAt' | 'updatedAt'> & { tenantId: string; resultId: string }): Promise<string | undefined> {
+  async insert(tx: Tx, s: Omit<ShipmentRow, 'id' | 'resultId' | 'origin' | 'adoptionId' | 'secondary' | 'status' | 'lastEventAt' | 'createdAt' | 'updatedAt'> & { tenantId: string; resultId: string }): Promise<string | undefined> {
     return (
       await queryOne(
         tx,

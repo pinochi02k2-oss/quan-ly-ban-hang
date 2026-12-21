@@ -6,13 +6,26 @@ import { GenerateExportFiles } from '../src/modules/exports/application/files';
 import { CreateBatchForRun } from '../src/modules/exports/application/versions';
 import { ConsolidateLivestream } from '../src/modules/live/application/consolidation';
 import { CheckPostSubmissionChange } from '../src/modules/shipping/application/tracking';
+import { DashboardRepository } from '../src/modules/analytics/application/dashboard';
+import { PrivacyRepository } from '../src/modules/privacy/application/privacy';
+import { RiskRepository } from '../src/modules/risk/application/risk';
+import { FollowUpRepository, RunFollowUps } from '../src/modules/shipping/application/followup';
+import { RemittanceRepository } from '../src/modules/shipping/application/remittance-ports';
+import { TransactionRunner, type Tx } from '../src/shared/application/transaction';
+import { queryOne } from '../src/shared/infrastructure/db/sql';
+import { z } from 'zod';
+import { SubmissionGate } from '../src/modules/exports/application/submission-gate';
+import { ShipmentRepository } from '../src/modules/shipping/application/shipment-ports';
 import { type ShippingAccountRow } from '../src/modules/shipping/application/ports';
 import { SubmitApprovedItem } from '../src/modules/shipping/application/submit-approved-item';
 import { clientOrderCode } from '../src/modules/shipping/domain/carrier';
 import { codNeedsAcknowledgement, nothingAtCarrier, unsettled } from '../src/modules/shipping/domain/late-waybill';
 import { addMember, createUser } from '../src/modules/tenancy/infrastructure/provisioning';
 import { totp } from '../src/shared/infrastructure/security/totp';
-import { approvedScenario } from './support/flows';
+import type { AuthContext } from '../src/shared/domain/auth-context';
+import { AdoptLateWaybill } from '../src/modules/shipping/application/adopt-late-waybill';
+import { MAX_TRIES, ProcessDispatchItem, RetryLaterError } from '../src/modules/shipping/application/dispatch';
+import { approvedScenario, deliver } from './support/flows';
 import { adminPool, bearer, createHarness, login, type Harness } from './support/harness';
 import { createWorld, type TestUser, type World } from './support/world';
 
@@ -150,10 +163,14 @@ describe('keeping a late waybill (K-1 … K-8, 0055)', () => {
    * event, the adoption, its shipment, the hold RESOLVED. Returns the database error message, or 'ok'. Used to show each database guard
    * of 0055 on its own (the "code check removed" half of LWK-05, 07, 09, 14, 15).
    */
-  const dbKeep = async (p: { orderId: string; sourceResultId: string; waybill: string; userId: string; attested?: unknown[]; grade?: string; skip?: 'shipment' | 'hold' | 'event'; eventDecision?: string; acknowledged?: boolean }) => {
+  const dbKeep = async (p: { orderId: string; sourceResultId: string; waybill: string; userId: string; attested?: unknown[]; grade?: string; skip?: 'shipment' | 'hold' | 'event'; eventDecision?: string; acknowledged?: boolean; disable?: [table: string, trigger: string]; rollback?: boolean }) => {
     const c = await admin.connect();
     try {
       await c.query('BEGIN');
+      if (p.disable) {
+        await c.query("SET LOCAL lock_timeout = '10s'");
+        await c.query(`ALTER TABLE ${p.disable[0]} DISABLE TRIGGER ${p.disable[1]}`); // LWK-17: one guard removed, inside this transaction only
+      }
       await c.query("SELECT set_config('app.tenant_id', $1, true), set_config('app.user_id', $2, true)", [world.a.id, p.userId]);
       const hold = (await c.query<{ id: string; case_no: number }>('SELECT id, case_no FROM order_holds WHERE order_id = $1', [p.orderId])).rows[0]!;
       const bytes = Buffer.from(`%PDF-1.4 ${randomUUID()}`);
@@ -184,7 +201,10 @@ describe('keeping a late waybill (K-1 … K-8, 0055)', () => {
           [adoption],
         );
       if (p.skip !== 'hold') await c.query("UPDATE order_holds SET state = 'RESOLVED', resolved_at = clock_timestamp(), resolved_by = $2 WHERE id = $1", [hold.id, p.userId]);
-      await c.query('COMMIT');
+      if (p.rollback) {
+        await c.query('SET CONSTRAINTS ALL IMMEDIATE'); // the deferred checks run now, then nothing is kept
+        await c.query('ROLLBACK');
+      } else await c.query('COMMIT');
       return 'ok';
     } catch (e) {
       await c.query('ROLLBACK').catch(() => undefined);
@@ -531,4 +551,316 @@ describe('keeping a late waybill (K-1 … K-8, 0055)', () => {
     expect(ownerTry.status).toBe(403);
     expect(ownerHold.status).toBe(403);
   });
+  it('LWK-13 K-7: a secondary shipment is still polled and each status move opens SECONDARY_SHIPMENT_MOVED; follow-up, remittance (NOT_PRIMARY), the COD outstanding list, customer risk, privacy open orders, the dashboard delivered COD and the post-submission check ignore it (one assertion per reader)', async () => {
+    const t = await twoBatches();
+    const orderId = t.s.orders.deposit; // COD 300000: the money readers have something to count
+    const r1 = await carrierRow(t.s.deposit.id, 'UNCERTAIN');
+    const r2 = (await submit(t.b2(orderId).id)) as { resultId: string; outcome: string };
+    expect(r2.outcome).toBe('SUCCEEDED');
+    const { CreateShipment } = await import('../src/modules/shipping/application/tracking');
+    const w2 = (await h.app.get(CreateShipment).execute(actor(), r2.resultId))!;
+    const w1 = W();
+    await report(orderId, w1);
+    const kept = await keep(orderId, r1.id, w1, { attestedCancelled: [{ carrierCode: 'GHN', waybill: w2.waybill }] });
+    expect(kept.status, JSON.stringify(kept.body)).toBe(201);
+    const inTx = <T>(fn: (tx: Parameters<Parameters<TransactionRunner['inTenant']>[1]>[0]) => Promise<T>) => h.app.get(TransactionRunner).inTenant(actor(), fn);
+    const range = { from: new Date(Date.now() - 86_400_000), to: new Date(Date.now() + 86_400_000) };
+    const deliveredCodBefore = (await inTx((tx) => h.app.get(DashboardRepository).figures(tx, range))).shipping.deliveredCod;
+
+    // Polled as evidence: W2 is delivered through the simulator's feed and a refresh; every move opens an exception for a person.
+    await deliver(h, { owner, shippingAccountId: account.id }, { id: w2.id, waybill: w2.waybill });
+    const moved = (await admin.query<{ n: number }>("SELECT count(*)::int AS n FROM shipment_exceptions WHERE shipment_id = $1 AND kind = 'SECONDARY_SHIPMENT_MOVED'", [w2.id])).rows[0]!.n;
+    expect(moved).toBe(4); // CREATED→PICKED_UP→IN_TRANSIT→OUT_FOR_DELIVERY→DELIVERED
+    expect(await count("SELECT count(*)::int AS n FROM shipment_exceptions WHERE shipment_id = $1 AND kind = 'SECONDARY_SHIPMENT_MOVED'", [kept.body.shipmentId])).toBe(0);
+
+    // Follow-up candidates: the kept shipment is one, W2 is not.
+    const candidates = (await inTx((tx) => h.app.get(FollowUpRepository).candidates(tx, { statuses: ['CREATED', 'DELIVERED'], idleSince: new Date(Date.now() + 86_400_000), limit: 1000 }))).map((c) => c.id);
+    expect(candidates).toContain(kept.body.shipmentId);
+    expect(candidates).not.toContain(w2.id);
+    // A follow-up already open on W2 (as if started before the keep) never acts on it: SKIPPED (without K-7 it would be STOPPED as DELIVERED).
+    const followupId = (await inTx((tx) => h.app.get(FollowUpRepository).start(tx, world.a.id, w2.id, new Date(h.clock.now() - 60_000))))!;
+    expect(await h.app.get(RunFollowUps).runOne(world.a.id, followupId, new Date(h.clock.now()))).toBe('SKIPPED');
+    expect(await count('SELECT count(*)::int AS n FROM followup_attempts WHERE followup_id = $1', [followupId])).toBe(0);
+
+    // Remittance settlement: a line for W2 is NOT_PRIMARY (marked for review), never MATCHED.
+    const up = await h.http().post('/cod-remittances').set(bearer(owner)).set('Idempotency-Key', randomUUID()).send({ carrierCode: 'GHN', filename: 'doi-soat.csv', csv: `Mã vận đơn,Tiền thu hộ,Phí,Thực nhận\n${w2.waybill},300000,0,300000` });
+    expect(up.status, JSON.stringify(up.body)).toBe(201);
+    expect(up.body.lines).toEqual([expect.objectContaining({ waybill: w2.waybill, outcome: 'NOT_PRIMARY', shipmentId: w2.id, expectedCod: null })]);
+
+    // The COD outstanding list: W2 is delivered with COD but is not outstanding.
+    const outstanding = (await inTx((tx) => h.app.get(RemittanceRepository).outstanding(tx, 'GHN', 1000))).map((o) => o.shipmentId);
+    expect(outstanding).not.toContain(w2.id);
+
+    // Customer risk: W2's delivery is no event for the customer; the kept shipment's would be.
+    expect(await inTx((tx) => h.app.get(RiskRepository).shipmentOutcome(tx, w2.id, 'DELIVERED'))).toBeUndefined();
+    expect(await inTx((tx) => h.app.get(RiskRepository).shipmentOutcome(tx, kept.body.shipmentId, 'DELIVERED'))).toMatchObject({ orderId });
+
+    // Privacy: the order stays open while the kept parcel is on its way, although W2 reached a final status.
+    const customerId = (await admin.query<{ customer_id: string }>('SELECT customer_id FROM orders WHERE id = $1', [orderId])).rows[0]!.customer_id;
+    expect(await inTx((tx) => h.app.get(PrivacyRepository).openOrders(tx, customerId))).toBe(1);
+
+    // Dashboard: W2's delivered COD is not counted.
+    expect((await inTx((tx) => h.app.get(DashboardRepository).figures(tx, range))).shipping.deliveredCod).toBe(deliveredCodBefore);
+
+    // Post-submission check: the customer pays the rest; only the kept shipment gets POST_SUBMISSION_FINANCIAL_CHANGE.
+    await t.s.pay(orderId, '300000', 'BALANCE');
+    await h.app.get(CheckPostSubmissionChange).execute(actor(), orderId);
+    const pscf = async (shipmentId: string) => count("SELECT count(*)::int AS n FROM shipment_exceptions WHERE shipment_id = $1 AND kind = 'POST_SUBMISSION_FINANCIAL_CHANGE'", [shipmentId]);
+    expect(await pscf(kept.body.shipmentId)).toBe(1);
+    expect(await pscf(w2.id)).toBe(0);
+  });
+
+  it('LWK-15 (rest) K-3: an expired challenge and a challenge of another order are 401; NO_ELIGIBLE_RESOLVER keeps the hold OPEN; an operator is refused; a resolver who dispatched the order is refused (A-5), also by the database', async () => {
+    const { r1, w1, orderId, s } = await s2();
+    const body = (challengeId: string, user: TestUser) => ({ challengeId, code: totp(user.totpSecret!, h.clock.now()), sourceResultId: r1.id, carrierCode: 'GHN', waybill: w1, reason: 'x', evidence: { contentType: 'application/pdf', base64: PDF } });
+    const old = await challenge(resolverToken, orderId);
+    h.clock.advance(6 * 60_000);
+    const expired = await post(resolverToken, orderId, body(old, resolver));
+    expect([expired.status, expired.body.code]).toEqual([401, 'STEP_UP_REQUIRED']);
+    const otherOrder = await challenge(resolverToken, s.orders.deposit);
+    const wrongTarget = await post(resolverToken, orderId, body(otherOrder, resolver));
+    expect([wrongTarget.status, wrongTarget.body.code]).toEqual([401, 'STEP_UP_REQUIRED']);
+    // An operator (cross-tenant actor) is refused before any step-up, and audited.
+    const operator: AuthContext = {
+      userId: resolver.id,
+      tenantId: world.a.id,
+      membershipId: resolver.membershipId,
+      scope: 'full',
+      permissions: new Set(['shipments.reconciliation.resolve']),
+      totpEnabled: true,
+      actor: { kind: 'operator', assignmentId: '00000000-0000-0000-0000-000000000000', homeTenantId: world.b.id },
+    };
+    await expect(h.app.get(AdoptLateWaybill).execute(operator, orderId, { ...body(randomUUID(), resolver), attestedCancelled: [], acknowledgeCodChange: false } as Parameters<AdoptLateWaybill['execute']>[2])).rejects.toMatchObject({ code: 'OPERATOR_NOT_ALLOWED' });
+    expect(await refusals(orderId)).toContain('OPERATOR_NOT_ALLOWED');
+    // NO_ELIGIBLE_RESOLVER: a second holder reported the case, and the only other holder loses the role for the moment.
+    const r2 = await makeMember('keeper3', ['shop_manager']);
+    await grant(r2.membershipId, 'carrier_reconciliation_resolver');
+    const r2Token = (await login(h, r2, world.a.slug)).accessToken;
+    await report(orderId, w1, r2Token);
+    // Every other holder of the role in the shop loses it for the moment (earlier tests may have granted it to others).
+    const holders = (
+      await admin.query<{ membership_id: string }>(
+        "SELECT mr.membership_id FROM tenant_member_roles mr JOIN roles ro ON ro.tenant_id = mr.tenant_id AND ro.id = mr.role_id WHERE mr.tenant_id = $1 AND ro.code = 'carrier_reconciliation_resolver' AND mr.membership_id <> $2",
+        [world.a.id, r2.membershipId],
+      )
+    ).rows.map((x) => x.membership_id);
+    for (const m of holders) expect((await h.http().post(`/members/${m}/dedicated-roles/revoke`).set(bearer(owner)).send({ role: 'carrier_reconciliation_resolver', reason: 'tạm' })).status).toBe(200);
+    try {
+      const none = await keep(orderId, r1.id, w1, {}, r2, r2Token);
+      expect([none.status, none.body.code]).toEqual([409, 'NO_ELIGIBLE_RESOLVER']);
+      expect(await holdOf(orderId)).toMatchObject({ state: 'OPEN' });
+    } finally {
+      for (const m of holders) await grant(m, 'carrier_reconciliation_resolver');
+    }
+    expect((await h.http().post(`/members/${r2.membershipId}/dedicated-roles/revoke`).set(bearer(owner)).send({ role: 'carrier_reconciliation_resolver', reason: 'xong' })).status).toBe(200);
+    expect(await adoptions(orderId)).toBe(0);
+
+    // A-5: a resolver who dispatched another version of the order (its row is created by the dispatcher) may not keep it.
+    const t = await twoBatches();
+    const src = await carrierRow(t.s.paid.id, 'UNCERTAIN');
+    const dispatcher = await makeMember('keeper-dispatch', ['shop_manager']);
+    await grant(dispatcher.membershipId, 'carrier_reconciliation_resolver');
+    const dispatcherToken = (await login(h, dispatcher, world.a.slug)).accessToken;
+    try {
+      const batch2Version = (await admin.query<{ version_id: string }>('SELECT version_id FROM approval_items WHERE id = $1', [t.b2(t.s.orders.paid).id])).rows[0]!.version_id;
+      const d = await h.http().post(`/export-versions/${batch2Version}/dispatch`).set(bearer(dispatcherToken)).set('Idempotency-Key', randomUUID()).send({ shippingAccountId: account.id });
+      expect(d.status, JSON.stringify(d.body)).toBe(202);
+      const jobs = (await admin.query<{ payload: { dispatchItemId: string } }>("SELECT payload FROM outbox_events WHERE tenant_id = $1 AND topic = 'carrier.submit_item' AND payload->>'dispatchId' = $2", [world.a.id, d.body.dispatchId])).rows;
+      for (const j of jobs)
+        for (let i = 0; i <= MAX_TRIES; i++) {
+          try {
+            await h.app.get(ProcessDispatchItem).execute(world.a.id, j.payload.dispatchItemId);
+            break;
+          } catch (e) {
+            if (!(e instanceof RetryLaterError)) throw e;
+          }
+        }
+      const sent = (await admin.query<{ id: string; created_by: string }>('SELECT id, created_by FROM carrier_batch_results WHERE approval_item_id = $1', [t.b2(t.s.orders.paid).id])).rows[0]!;
+      expect(sent.created_by).toBe(dispatcher.id);
+      const { CreateShipment } = await import('../src/modules/shipping/application/tracking');
+      const w2 = (await h.app.get(CreateShipment).execute(actor(), sent.id))!;
+      const wk = W();
+      await report(t.s.orders.paid, wk);
+      const refused = await keep(t.s.orders.paid, src.id, wk, { attestedCancelled: [{ carrierCode: 'GHN', waybill: w2.waybill }] }, dispatcher, dispatcherToken);
+      expect([refused.status, refused.body.code]).toEqual([403, 'SEPARATION_OF_DUTIES']);
+      expect(await dbKeep({ orderId: t.s.orders.paid, sourceResultId: src.id, waybill: wk, userId: dispatcher.id, attested: [{ carrierCode: 'GHN', waybill: w2.waybill }] })).toMatch(/^K-3: the resolver differs from the creator/);
+    } finally {
+      expect((await h.http().post(`/members/${dispatcher.membershipId}/dedicated-roles/revoke`).set(bearer(owner)).send({ role: 'carrier_reconciliation_resolver', reason: 'xong' })).status).toBe(200);
+    }
+  });
+
+  /** Pauses `method` of `target` after it ran, inside its transaction, until released; reports the backend pid (HD-6 style). */
+  const pauseAfter = <T extends object>(target: T, method: keyof T & string) => {
+    const original = (target[method] as unknown as (...a: unknown[]) => Promise<unknown>).bind(target);
+    let release!: () => void;
+    const gate = new Promise<void>((r) => (release = r));
+    let reached!: (pid: number) => void;
+    const pid = new Promise<number>((r) => (reached = r));
+    Object.defineProperty(target, method, {
+      value: async (tx: Tx, ...rest: unknown[]) => {
+        const out = await original(tx, ...rest);
+        reached((await queryOne(tx, z.object({ pid: z.number() }), 'SELECT pg_backend_pid() AS pid'))!.pid);
+        await gate;
+        return out;
+      },
+      configurable: true,
+    });
+    return {
+      pid,
+      release: () => {
+        release();
+        Object.defineProperty(target, method, { value: original, configurable: true });
+      },
+    };
+  };
+  const waitBlockedBy = async (holderPid: number) => {
+    for (let i = 0; i < 200; i++) {
+      const n = (await admin.query<{ n: number }>('SELECT count(*)::int AS n FROM pg_stat_activity WHERE $1 = ANY(pg_blocking_pids(pid))', [holderPid])).rows[0]!.n;
+      if (n > 0) return n;
+      await new Promise((r) => setTimeout(r, 50));
+    }
+    throw new Error('nothing waited for the holder');
+  };
+  const rowsOfItem = (approvalItemId: string) => count('SELECT count(*)::int AS n FROM carrier_batch_results WHERE approval_item_id = $1', [approvalItemId]);
+  const insertRow = (approvalItemId: string, kind: 'API' | 'IMPORT') =>
+    admin
+      .query(
+        kind === 'API'
+          ? `INSERT INTO carrier_batch_results (tenant_id, approval_item_id, decision_id, version_id, export_item_id, order_id, shipping_account_id, carrier_code, client_order_code, status, cod_sent, is_simulated)
+             SELECT ai.tenant_id, ai.id, ai.decision_id, ai.version_id, ai.export_item_id, ai.order_id, $2, 'GHN', $3, 'REQUESTING', e.final_cod, true FROM approval_items ai JOIN order_export_items e ON e.id = ai.export_item_id WHERE ai.id = $1`
+          : `INSERT INTO carrier_batch_results (tenant_id, approval_item_id, decision_id, version_id, export_item_id, order_id, shipping_account_id, carrier_code, client_order_code, status, cod_sent, cod_accepted, waybill, source, is_simulated)
+             SELECT ai.tenant_id, ai.id, ai.decision_id, ai.version_id, ai.export_item_id, ai.order_id, NULL, 'GHN', $3, 'SUCCEEDED', e.final_cod, e.final_cod, $2, 'MANUAL_IMPORT', true FROM approval_items ai JOIN order_export_items e ON e.id = ai.export_item_id WHERE ai.id = $1`,
+        [approvalItemId, kind === 'API' ? account.id : W(), `C-${randomUUID().slice(0, 8)}`],
+      )
+      .then(() => 'inserted', (e: Error) => e.message);
+
+  it('LWK-03 K-2: no unlocked moment. KEEP paused after its writes (order FOR UPDATE, hold still OPEN to others): a dispatch waits and is then refused by the adoption; an API row and an imported row are refused by the OPEN hold; after the commit, by the adoption. The other way: a submission holding the order makes KEEP wait; it stops on the hold and KEEP commits', async () => {
+    const t = await twoBatches();
+    const r1 = await carrierRow(t.s.paid.id, 'UNCERTAIN');
+    const w1 = W();
+    await report(t.s.orders.paid, w1);
+    const other = t.b2(t.s.orders.paid).id;
+    const hook = pauseAfter(h.app.get(ShipmentRepository), 'insertAdopted');
+    let keeping: Promise<{ status: number; body: Record<string, unknown> }> | undefined;
+    try {
+      keeping = keep(t.s.orders.paid, r1.id, w1);
+      const holder = await hook.pid;
+      const submitting = submit(other);
+      await waitBlockedBy(holder); // the dispatch waits for the order lock
+      for (const kind of ['API', 'IMPORT'] as const) expect(await insertRow(other, kind)).toMatch(/^(HD-3|K-2):/);
+      expect(await rowsOfItem(other)).toBe(0);
+      hook.release();
+      expect((await keeping).status).toBe(201);
+      expect(await submitting).toEqual({ outcome: 'REFUSED', reason: 'ORDER_ALREADY_SUBMITTED' });
+    } finally {
+      hook.release();
+      await keeping?.catch(() => undefined);
+    }
+    for (const kind of ['API', 'IMPORT'] as const) expect(await insertRow(other, kind)).toMatch(/^K-2:/);
+    expect(await rowsOfItem(other)).toBe(0);
+
+    // The other way: a submission holds the order (FOR SHARE) first; KEEP waits for it; the submission sees the OPEN hold and stops.
+    const u = await twoBatches();
+    const src = await carrierRow(u.s.paid.id, 'UNCERTAIN');
+    const wk = W();
+    await report(u.s.orders.paid, wk);
+    const lock = pauseAfter(h.app.get(SubmissionGate), 'lockOrderShared');
+    let submitting2: Promise<unknown> | undefined;
+    try {
+      submitting2 = submit(u.b2(u.s.orders.paid).id);
+      const holder = await lock.pid;
+      const keeping2 = keep(u.s.orders.paid, src.id, wk);
+      await waitBlockedBy(holder);
+      expect(await adoptions(u.s.orders.paid)).toBe(0);
+      lock.release();
+      expect(await submitting2).toEqual({ outcome: 'REFUSED', reason: 'ORDER_HOLD_OPEN' });
+      expect((await keeping2).status).toBe(201);
+    } finally {
+      lock.release();
+      await submitting2?.catch(() => undefined);
+    }
+    expect(await rowsOfItem(u.b2(u.s.orders.paid).id)).toBe(0);
+  });
+
+  it('LWK-16 K-3 lock order: a payment and an order edit wait for a paused KEEP and then proceed; a tracking transaction holding the other parcel does not block KEEP (shipments are read, not locked); no deadlock', async () => {
+    const t = await twoBatches();
+    const orderId = t.s.orders.deposit;
+    const r1 = await carrierRow(t.s.deposit.id, 'UNCERTAIN');
+    const r2 = (await submit(t.b2(orderId).id)) as { resultId: string };
+    const { CreateShipment } = await import('../src/modules/shipping/application/tracking');
+    const w2 = (await h.app.get(CreateShipment).execute(actor(), r2.resultId))!;
+    const w1 = W();
+    await report(orderId, w1);
+    // A tracking transaction holds W2's row FOR UPDATE (as IngestTrackingEvents does): KEEP does not wait for it.
+    const tracking = await admin.connect();
+    try {
+      await tracking.query('BEGIN');
+      await tracking.query('SELECT 1 FROM shipments WHERE id = $1 FOR UPDATE', [w2.id]);
+      const hook = pauseAfter(h.app.get(ShipmentRepository), 'insertAdopted');
+      try {
+        const keeping = keep(orderId, r1.id, w1, { attestedCancelled: [{ carrierCode: 'GHN', waybill: w2.waybill }] });
+        const holder = await hook.pid; // KEEP reached its last write while W2 stayed locked by the tracking transaction
+        const paying = t.s.pay(orderId, '1000', 'OTHER');
+        await waitBlockedBy(holder); // the payment waits for the order lock KEEP holds
+        const v = ((await h.http().get(`/orders/${orderId}`).set(bearer(owner))).body as { version: number }).version;
+        const editing = h.http().patch(`/orders/${orderId}`).set(bearer(owner)).set('If-Match', `"${v}"`).send({ notes: 'sửa ghi chú' }).then((r) => r);
+        hook.release();
+        const [k, , e] = await Promise.all([keeping, paying, editing]);
+        expect(k.status, JSON.stringify(k.body)).toBe(201);
+        expect(e.status).toBeLessThan(500); // the edit completes (accepted or refused by its own rules), never a deadlock
+      } finally {
+        hook.release();
+      }
+    } finally {
+      await tracking.query('ROLLBACK');
+      tracking.release();
+    }
+    expect(await count("SELECT count(*)::int AS n FROM payment_transactions WHERE order_id = $1 AND amount = 1000", [orderId])).toBe(1);
+  });
+
+  /** LWK-17: a write tried with one trigger of the table disabled, inside a transaction that is always rolled back. */
+  const withoutTrigger = async (table: string, trigger: string, sql: string, params: unknown[]) => {
+    const c = await admin.connect();
+    try {
+      await c.query('BEGIN');
+      await c.query("SET LOCAL lock_timeout = '10s'");
+      await c.query(`ALTER TABLE ${table} DISABLE TRIGGER ${trigger}`);
+      await c.query(sql, params);
+      return 'inserted';
+    } catch (e) {
+      return (e as Error).message;
+    } finally {
+      await c.query('ROLLBACK').catch(() => undefined);
+      c.release();
+    }
+  };
+
+  it('LWK-17 negative controls: each guard of 0055 is what refuses its write. With that one trigger disabled (in a rolled-back transaction) the same write is accepted; with it, it is refused', async () => {
+    const t = await twoBatches();
+    const r1 = await carrierRow(t.s.paid.id, 'UNCERTAIN');
+    const w1 = W();
+    await report(t.s.orders.paid, w1);
+    // K-3 (LWK-14, LWK-15): the reporter as resolver; the adoption insert guard alone refuses it.
+    expect(await dbKeep({ orderId: t.s.orders.paid, sourceResultId: r1.id, waybill: w1, userId: world.a.owner.id, rollback: true })).toMatch(/^K-3:/);
+    expect(await dbKeep({ orderId: t.s.orders.paid, sourceResultId: r1.id, waybill: w1, userId: world.a.owner.id, rollback: true, disable: ['late_waybill_adoptions', 'late_waybill_adoptions_guard'] })).toBe('ok');
+    // K-1 at commit (LWK-14): an adoption without its shipment; the deferred check alone refuses it.
+    expect(await dbKeep({ orderId: t.s.orders.paid, sourceResultId: r1.id, waybill: w1, userId: resolver.id, skip: 'shipment', rollback: true })).toMatch(/^K-1: an adoption commits only with its shipment/);
+    expect(await dbKeep({ orderId: t.s.orders.paid, sourceResultId: r1.id, waybill: w1, userId: resolver.id, skip: 'shipment', rollback: true, disable: ['late_waybill_adoptions', 'late_waybill_adoptions_commit_check'] })).toBe('ok');
+    expect(await adoptions(t.s.orders.paid)).toBe(0);
+
+    // Now the real keep; then the K-2 guards (LWK-02, LWK-03, LWK-07).
+    expect((await keep(t.s.orders.paid, r1.id, w1)).status).toBe(201);
+    const other = t.b2(t.s.orders.paid).id;
+    const newRow = `INSERT INTO carrier_batch_results (tenant_id, approval_item_id, decision_id, version_id, export_item_id, order_id, shipping_account_id, carrier_code, client_order_code, status, cod_sent, is_simulated)
+      SELECT ai.tenant_id, ai.id, ai.decision_id, ai.version_id, ai.export_item_id, ai.order_id, $2, 'GHN', $3, 'REQUESTING', e.final_cod, true FROM approval_items ai JOIN order_export_items e ON e.id = ai.export_item_id WHERE ai.id = $1`;
+    expect(await insertRow(other, 'API')).toMatch(/^K-2: no carrier row/);
+    expect(await withoutTrigger('carrier_batch_results', 'carrier_batch_results_hold_insert_guard', newRow, [other, account.id, `N-${randomUUID().slice(0, 8)}`])).toBe('inserted');
+    const reuse = `INSERT INTO carrier_batch_results (tenant_id, approval_item_id, decision_id, version_id, export_item_id, order_id, shipping_account_id, carrier_code, client_order_code, status, cod_sent, cod_accepted, waybill, source, is_simulated)
+      SELECT ai.tenant_id, ai.id, ai.decision_id, ai.version_id, ai.export_item_id, ai.order_id, NULL, 'GHN', $2, 'SUCCEEDED', e.final_cod, e.final_cod, $3, 'MANUAL_IMPORT', true FROM approval_items ai JOIN order_export_items e ON e.id = ai.export_item_id WHERE ai.id = $1`;
+    expect(await admin.query(reuse, [t.s.deposit.id, `R-${randomUUID().slice(0, 8)}`, w1]).then(() => 'inserted', (e: Error) => e.message)).toMatch(/^K-2: an adopted waybill/);
+    expect(await withoutTrigger('carrier_batch_results', 'carrier_batch_results_adopted_waybill_guard', reuse, [t.s.deposit.id, `R-${randomUUID().slice(0, 8)}`, w1])).toBe('inserted');
+    expect(await rowsOfItem(other)).toBe(0);
+    expect(await rowsOfItem(t.s.deposit.id)).toBe(0);
+  });
+
 });

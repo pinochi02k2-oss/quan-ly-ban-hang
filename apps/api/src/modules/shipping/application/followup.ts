@@ -117,6 +117,10 @@ export class RunFollowUps {
       if (!f || f.status !== 'ACTIVE') return 'SKIPPED';
       const s = await this.shipments.get(t, f.shipmentId, true);
       if (!s) throw new Error('follow-up without shipment');
+      // ADR-016 K-7: a follow-up opened before the order's late waybill was kept never acts on the now secondary parcel (no message, no
+      // staff task); its status moves reach a person as SECONDARY_SHIPMENT_MOVED instead. It stays ACTIVE: closing it needs a stop
+      // reason the schema does not have yet.
+      if (s.secondary) return 'SKIPPED';
       const policy = (await this.policies.get(t, 'followup')).value;
       const account = s.shippingAccountId ? await this.accounts.get(t, s.shippingAccountId) : undefined;
       const accountActive = !account || account.status === 'active';

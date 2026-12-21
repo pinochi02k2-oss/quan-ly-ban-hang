@@ -53,3 +53,23 @@ Date: 2026-12-21. Branch: `claude/quirky-chatelet-3fb364`. Decision: option B of
 - **LWK-03 and LWK-16** (forced interleavings) and **LWK-17** (negative controls).
 - The rest of **LWK-15**, listed in TEST_STRATEGY.
 - **Web:** the decision on the hold screen (W-series).
+
+## Part (c), stacked on bd01b58 (branch `claude/late-waybill-k7`)
+- **K-7 readers.** A shipment of an adopted order other than the kept one is *secondary*. The rule is one SQL condition in `shared/infrastructure/db/secondary-shipment.ts`, and `ShipmentRow.secondary` reads it. Readers:
+  - follow-up candidates;
+  - the remittance import: a line for a secondary waybill is `NOT_PRIMARY`, marked for review and never settled;
+  - the COD outstanding list;
+  - customer risk (`shipmentOutcome`);
+  - privacy's open-order check;
+  - the dashboard's delivered COD;
+  - `CheckPostSubmissionChange`.
+- **Follow-up already running (review).** A follow-up opened before the keep never acts on the parcel once it is secondary: `runOne` answers SKIPPED (no message, no staff task). It stays ACTIVE, because closing it needs a stop reason the `shipment_followups` CHECK does not have; such a row stays due and is skipped on every tick. A stop reason for it is a follow-up.
+- **Web:** the shipments page labels `SECONDARY_SHIPMENT_MOVED`.
+- **Secondary moves.** A secondary shipment is still polled. Each applied status move opens `SECONDARY_SHIPMENT_MOVED`, deduplicated per edge, and enqueues `shipment.exception_opened`.
+- **Readers left unchanged on purpose:**
+  - the dashboard's shipments by status;
+  - the shipment list and shipment detail, which show every parcel as evidence;
+  - polling.
+- **Tests written:** LWK-03, LWK-13, LWK-16, LWK-17 and the rest of LWK-15, in `late-waybill-keep.test.ts`. Their limits are in TEST_STRATEGY §2.6.
+- **Web:** K-1…K-8 do not ask for a screen; K-8 says the list of open holds needs its own plan. The KEEP decision on the hold screen is a follow-up with its own plan.
+- **Executed here:** tsc, eslint, arch, and the no-DB suite. The database run is pending in the main checkout.

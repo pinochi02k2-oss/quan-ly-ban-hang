@@ -8,6 +8,8 @@ export interface ShipmentRow {
   /** K-1 (0055): exactly one origin, a carrier result or an adoption of a late waybill. */
   origin: 'CARRIER_RESULT' | 'LATE_WAYBILL_ADOPTION';
   adoptionId: string | null;
+  /** K-7: a shipment of an adopted order other than the kept one; tracked as evidence, ignored by the active readers. */
+  secondary: boolean;
   versionId: string;
   exportItemId: string;
   orderId: string;
@@ -58,9 +60,9 @@ export interface LiveCarrierRow {
 
 export abstract class ShipmentRepository {
   /** Undefined when the submission already has its shipment (idempotent). */
-  abstract insert(tx: Tx, s: Omit<ShipmentRow, 'id' | 'resultId' | 'origin' | 'adoptionId' | 'status' | 'lastEventAt' | 'createdAt' | 'updatedAt'> & { tenantId: string; resultId: string }): Promise<string | undefined>;
+  abstract insert(tx: Tx, s: Omit<ShipmentRow, 'id' | 'resultId' | 'origin' | 'adoptionId' | 'secondary' | 'status' | 'lastEventAt' | 'createdAt' | 'updatedAt'> & { tenantId: string; resultId: string }): Promise<string | undefined>;
   /** K-1 (0055): the shipment of a kept late waybill, origin LATE_WAYBILL_ADOPTION, CREATED (Q9). The database checks it carries the adoption's facts. */
-  abstract insertAdopted(tx: Tx, s: Omit<ShipmentRow, 'id' | 'resultId' | 'origin' | 'status' | 'lastEventAt' | 'createdAt' | 'updatedAt'> & { tenantId: string; adoptionId: string; shippingAccountId: string }): Promise<string>;
+  abstract insertAdopted(tx: Tx, s: Omit<ShipmentRow, 'id' | 'resultId' | 'origin' | 'secondary' | 'status' | 'lastEventAt' | 'createdAt' | 'updatedAt'> & { tenantId: string; adoptionId: string; shippingAccountId: string }): Promise<string>;
   abstract get(tx: Tx, id: string, lock?: boolean): Promise<ShipmentRow | undefined>;
   abstract forResult(tx: Tx, resultId: string): Promise<ShipmentRow | undefined>;
   abstract forOrder(tx: Tx, orderId: string): Promise<ShipmentRow[]>;

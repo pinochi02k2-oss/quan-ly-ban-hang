@@ -1,3 +1,4 @@
+import { notSecondaryShipment } from '../../../shared/infrastructure/db/secondary-shipment';
 import { Injectable } from '@nestjs/common';
 import { z } from 'zod';
 import type { Tx } from '../../../shared/application/transaction';
@@ -65,7 +66,7 @@ export class PgRiskRepository extends RiskRepository {
          FROM shipments s JOIN orders o ON o.id = s.order_id
          LEFT JOIN LATERAL (SELECT carrier_status_raw, occurred_at FROM shipment_events
                              WHERE shipment_id = s.id AND normalized_status = $2 AND outcome = 'APPLIED' ORDER BY occurred_at DESC LIMIT 1) e ON true
-        WHERE s.id = $1`,
+        WHERE s.id = $1 AND ${notSecondaryShipment('s')}`, // ADR-016 K-7: a secondary parcel is no customer risk event
       [shipmentId, status],
     );
   }

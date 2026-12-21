@@ -1,6 +1,6 @@
 import type { Tx } from '../../../shared/application/transaction';
 
-export type RemittanceOutcome = 'MATCHED' | 'SHORT' | 'OVER' | 'UNKNOWN_WAYBILL' | 'NOT_DELIVERED' | 'ALREADY_REMITTED' | 'DUPLICATE_IN_FILE' | 'INVALID_ROW';
+export type RemittanceOutcome = 'MATCHED' | 'SHORT' | 'OVER' | 'UNKNOWN_WAYBILL' | 'NOT_DELIVERED' | 'ALREADY_REMITTED' | 'DUPLICATE_IN_FILE' | 'INVALID_ROW' | 'NOT_PRIMARY';
 
 export interface RemittanceLine {
   id: string;

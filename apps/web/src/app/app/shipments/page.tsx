@@ -28,6 +28,8 @@ const EXCEPTION_LABEL: Readonly<Record<string, string>> = {
   UNKNOWN_CARRIER_STATUS: 'Trạng thái lạ từ hãng',
   CARRIER_COD_MISMATCH: 'COD của hãng khác COD đã duyệt',
   POST_SUBMISSION_FINANCIAL_CHANGE: 'Tiền thay đổi sau khi đã gửi hãng',
+  // ADR-016 K-7: a parcel that is not the kept late waybill moved; a person decides what to do with it.
+  SECONDARY_SHIPMENT_MOVED: 'Kiện phụ (không phải vận đơn được giữ) đổi trạng thái',
 };
 
 /** Shipments and the exceptions that need a person (FR-TRK-1/2). Read-only here; the API owns every rule. */
