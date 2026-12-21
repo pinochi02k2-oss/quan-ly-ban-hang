@@ -16,7 +16,7 @@ const MONEY_RULES = [
 const SUBMIT_FILE = 'apps/api/src/modules/shipping/application/submit-approved-item.ts';
 
 export default tseslint.config(
-  { ignores: ['**/dist/**', '**/node_modules/**', '.local/**', '**/coverage/**', '.dependency-cruiser.cjs', '**/.next/**', 'apps/web/next-env.d.ts', 'apps/web/src/lib/api-types.ts', '**/playwright-report/**', '**/test-results/**'] },
+  { ignores: ['**/dist/**', '**/node_modules/**', '.local/**', '**/coverage/**', '.dependency-cruiser.cjs', '**/.next/**', 'apps/web/next-env.d.ts', 'apps/web/src/lib/api-types.ts', '**/playwright-report/**', '**/test-results/**', '.claude/worktrees/**'] },
   ...tseslint.configs.recommended,
   {
     rules: {
