@@ -2,10 +2,12 @@
  * BST-06 (docs/STAGING_RUNBOOK.md §6.1): the arguments of `bootstrap-tenant.js`, checked by zod before anything is
  * reached. No database: only the parser runs (the module opens no connection).
  */
+import { randomBytes } from 'node:crypto';
 import { describe, expect, it } from 'vitest';
 import { BootstrapUsageError, PASSWORD_ENV, parseBootstrapArgs } from '../src/cli/bootstrap/bootstrap-tenant-core';
 
-const PASSWORD = 'Zx9-correct-horse-battery';
+// Made at run time: no literal password in the source (the secret scan refuses one, fixture or not).
+const PASSWORD = randomBytes(18).toString('base64url');
 const ENV = { [PASSWORD_ENV]: PASSWORD };
 const ARGS = ['--slug', 'shop-dau-tien', '--name', 'Shop Đầu Tiên', '--owner-email', ' Owner@Example.COM ', '--owner-name', ' Nguyễn Văn A '];
 const without = (flag: string) => {
@@ -37,7 +39,7 @@ describe('the arguments of bootstrap-tenant (BST-06)', () => {
   });
 
   it('BST-06 an unknown argument is refused without echoing it, and the password is never an argument', () => {
-    const secret = 'postgres://postgres:s3cret@db:5432/lsc';
+    const secret = `postgres://postgres:${randomBytes(9).toString('hex')}@db:5432/lsc`;
     const m = refusal([...ARGS, '--database-url', secret]);
     expect(m).not.toContain(secret);
     expect(m).not.toContain('--database-url');
@@ -64,7 +66,7 @@ describe('the arguments of bootstrap-tenant (BST-06)', () => {
 
   it('BST-06 the password: required, 16 to 1024 characters, no surrounding white space; never echoed', () => {
     expect(refusal(ARGS, {})).toBe(`${PASSWORD_ENV} must be set (from Secrets Manager; never an argument)`);
-    expect(refusal(ARGS, { [PASSWORD_ENV]: 'short-pw-15char' })).toBe(`${PASSWORD_ENV} must have at least 16 characters`);
+    expect(refusal(ARGS, { [PASSWORD_ENV]: PASSWORD.slice(0, 15) })).toBe(`${PASSWORD_ENV} must have at least 16 characters`);
     expect(refusal(ARGS, { [PASSWORD_ENV]: 'p'.repeat(1025) })).toBe(`${PASSWORD_ENV} must have at most 1024 characters`);
     const padded = ` ${PASSWORD} `;
     const m = refusal(ARGS, { [PASSWORD_ENV]: padded });

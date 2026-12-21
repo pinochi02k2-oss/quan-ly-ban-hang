@@ -82,3 +82,7 @@ to be run. Whether staging gets the drill or the first shop first is the coordin
   - The flag lookup uses `Object.hasOwn` (`constructor`, `__proto__` no longer pass); the label check is an
     allow-list.
   - Kept as is: a value starting with `--` is taken as a value (the missing-flag check then refuses).
+- CI (PR #122, run #547): Gitleaks `generic-api-key` on the literal fixture password of `bootstrap-tenant-args.test.ts`
+  line 8 in commit 62e12c3. The test now makes its passwords and the connection string at run time; `.gitleaksignore`
+  holds the fingerprint of that one finding only (the commit stays, force-push is not allowed); `.gitleaks.toml` is
+  unchanged.

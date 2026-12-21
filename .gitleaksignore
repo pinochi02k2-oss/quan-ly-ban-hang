@@ -1,0 +1,4 @@
+# One finding only. A literal test-fixture password (not a real secret) in the BST-06 test of the commit below; the
+# next commit generates it at run time. The commit stays in history because force-push is not allowed. Never add a
+# wider entry here; the rules themselves are in .gitleaks.toml.
+62e12c3c402359f0fe6ea061b9668ce1a8928157:apps/api/test/bootstrap-tenant-args.test.ts:generic-api-key:8
