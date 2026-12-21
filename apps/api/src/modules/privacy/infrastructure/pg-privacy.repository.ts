@@ -1,3 +1,4 @@
+import { notSecondaryShipment } from '../../../shared/infrastructure/db/secondary-shipment';
 import { Injectable } from '@nestjs/common';
 import { z } from 'zod';
 import type { Tx } from '../../../shared/application/transaction';
@@ -120,7 +121,7 @@ export class PgPrivacyRepository extends PrivacyRepository {
       z.object({ n: z.number() }),
       `SELECT count(*)::int AS n FROM orders o
         WHERE o.customer_id = $1 AND o.status <> 'CANCELLED'
-          AND NOT EXISTS (SELECT 1 FROM shipments s WHERE s.order_id = o.id AND s.status IN ${FINAL_SHIPMENT})`,
+          AND NOT EXISTS (SELECT 1 FROM shipments s WHERE s.order_id = o.id AND s.status IN ${FINAL_SHIPMENT} AND ${notSecondaryShipment('s')})`, // ADR-016 K-7
       [customerId],
     );
     return r?.n ?? 0;

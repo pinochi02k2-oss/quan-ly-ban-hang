@@ -1,3 +1,4 @@
+import { notSecondaryShipment } from '../../../shared/infrastructure/db/secondary-shipment';
 import { Injectable } from '@nestjs/common';
 import { z } from 'zod';
 import type { Tx } from '../../../shared/application/transaction';
@@ -29,7 +30,7 @@ const lineSchema: z.ZodType<RemittanceLine> = z.object({
   collected: z.string().nullable(),
   fee: z.string().nullable(),
   difference: z.string().nullable(),
-  outcome: z.enum(['MATCHED', 'SHORT', 'OVER', 'UNKNOWN_WAYBILL', 'NOT_DELIVERED', 'ALREADY_REMITTED', 'DUPLICATE_IN_FILE', 'INVALID_ROW']),
+  outcome: z.enum(['MATCHED', 'SHORT', 'OVER', 'UNKNOWN_WAYBILL', 'NOT_DELIVERED', 'ALREADY_REMITTED', 'DUPLICATE_IN_FILE', 'INVALID_ROW', 'NOT_PRIMARY']),
   detail: z.string().nullable(),
 });
 const RUN = `SELECT id, carrier_code AS "carrierCode", format, filename, file_sha256 AS "fileSha256", line_count AS "lineCount", matched_count AS "matchedCount",
@@ -93,6 +94,7 @@ export class PgRemittanceRepository extends RemittanceRepository {
       `SELECT s.id AS "shipmentId", s.waybill, s.carrier_code AS "carrierCode", s.cod_amount::text AS "codAmount", s.last_event_at AS "deliveredAt"
          FROM shipments s
         WHERE s.status = 'DELIVERED' AND s.cod_amount > 0 AND ($1::text IS NULL OR s.carrier_code = $1)
+          AND ${notSecondaryShipment('s')} -- ADR-016 K-7: no COD is outstanding on a secondary waybill
           AND NOT EXISTS (SELECT 1 FROM cod_remittance_lines l WHERE l.tenant_id = s.tenant_id AND l.shipment_id = s.id AND l.outcome IN ('MATCHED', 'SHORT', 'OVER'))
         ORDER BY s.last_event_at NULLS LAST, s.id LIMIT $2`,
       [carrierCode, limit],

@@ -48,6 +48,8 @@ export class ImportCodRemittance {
         const s = await this.shipments.byWaybill(t, p.carrierCode, r.waybill);
         if (seen.has(r.waybill)) lines.push({ ...base, shipmentId: null, expectedCod: null, difference: null, outcome: 'DUPLICATE_IN_FILE', detail: null });
         else if (!s) lines.push({ ...base, shipmentId: null, expectedCod: null, difference: null, outcome: 'UNKNOWN_WAYBILL', detail: null });
+        // ADR-016 K-7: a secondary waybill of an order whose late waybill was kept is marked for review, never settled.
+        else if (s.secondary) lines.push({ ...base, shipmentId: s.id, expectedCod: null, difference: null, outcome: 'NOT_PRIMARY', detail: 'secondary waybill of an order whose late waybill was kept' });
         else if (await this.remittances.alreadyRemitted(t, s.id)) lines.push({ ...base, shipmentId: null, expectedCod: s.codAmount, difference: null, outcome: 'ALREADY_REMITTED', detail: null });
         else if (s.status !== 'DELIVERED') lines.push({ ...base, shipmentId: null, expectedCod: s.codAmount, difference: null, outcome: 'NOT_DELIVERED', detail: `shipment is ${s.status}` });
         else {
