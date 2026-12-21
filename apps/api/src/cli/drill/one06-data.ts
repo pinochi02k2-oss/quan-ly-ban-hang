@@ -595,7 +595,7 @@ export async function regression(admin: pg.Pool, app: RegressionApp): Promise<Re
     } else {
       // A refusal path would write an audit or outbox row: both counts are compared too, not only the carrier row.
       const written = async () =>
-        (await admin.query<{ n: string }>('SELECT ((SELECT count(*) FROM audit_logs WHERE tenant_id = $1) + (SELECT count(*) FROM outbox WHERE tenant_id = $1))::text AS n', [t.id])).rows[0]!.n;
+        (await admin.query<{ n: string }>('SELECT ((SELECT count(*) FROM audit_logs WHERE tenant_id = $1) + (SELECT count(*) FROM outbox_events WHERE tenant_id = $1))::text AS n', [t.id])).rows[0]!.n;
       const before = await written();
       const again = await app.submitAgain(t.id, done.approval_item_id, done.shipping_account_id);
       const after = (await admin.query<{ updated_at: string }>('SELECT updated_at::text FROM carrier_batch_results WHERE tenant_id = $1 AND approval_item_id = $2', [t.id, done.approval_item_id])).rows[0];
