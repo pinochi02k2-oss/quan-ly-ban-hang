@@ -44,9 +44,7 @@ Date: 2026-12-21. Branch: `claude/quirky-chatelet-3fb364`. Decision: option B of
     - The 11 related files (function-privileges, temp-shadowing ×2, migration-0042, rls, order-hold ×3, one-live-submission, file-b-start, result-import): 178/178.
   - The full suite was not run again at fd23091; only the test file changed.
 - **LWK rows ✅:** 01, 02, 04, 05, 06, 07, 08, 09, 10, 11, 12, 14, 18, 19. The limits of each are stated in TEST_STRATEGY §2.6.
-- **LWK rows 📝:**
-  - 15: partly shown.
-  - 03, 13, 16, 17: not written.
+- **LWK rows 📝 after part (a)+(b):** 15 partly shown; 03, 13, 16, 17 not written (all done in part (c), below).
 
 ## Not done (next steps)
 - **K-7 readers (LWK-13):** follow-up, remittance (`NOT_PRIMARY`), COD outstanding, customer risk, privacy open orders, the dashboard's delivered COD, the post-submission check ignoring secondary shipments, the `SECONDARY_SHIPMENT_MOVED` exception.
@@ -72,4 +70,9 @@ Date: 2026-12-21. Branch: `claude/quirky-chatelet-3fb364`. Decision: option B of
   - polling.
 - **Tests written:** LWK-03, LWK-13, LWK-16, LWK-17 and the rest of LWK-15, in `late-waybill-keep.test.ts`. Their limits are in TEST_STRATEGY §2.6.
 - **Web:** K-1…K-8 do not ask for a screen; K-8 says the list of open holds needs its own plan. The KEEP decision on the hold screen is a follow-up with its own plan.
-- **Executed here:** tsc, eslint, arch, and the no-DB suite. The database run is pending in the main checkout.
+- **Executed in the worktree:** tsc (api and web), eslint, arch, openapi:check, and the no-DB suite (215/215).
+- **Executed in the main checkout** (coordinating session, 2026-12-21, disposable PostgreSQL 16.16, at d396c6c):
+  - `late-waybill-keep.test.ts`: 23/23.
+  - Full suite, files in parallel: db 286/286; API 923 passed, 6 skipped, 0 failed (followup, remittance, risk, privacy, dashboard and shipments included).
+  - LWK-17's DISABLE TRIGGER met no lock timeout and collided with no other file.
+- **LWK rows after part (c):** LWK-01 … LWK-19 are all ✅, with the limits stated in TEST_STRATEGY §2.6.
