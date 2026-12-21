@@ -145,8 +145,63 @@ cd ~/lsc/infra/staging
 tofu plan -out staging.plan && tofu apply staging.plan
 tofu output -raw url
 ```
-Open the address. The login page should load. There is no user yet: creating the first shop and its owner on
-staging is a separate step, which the agent can script once you get here.
+Open the address. The login page should load. There is no user yet: step 6.1 creates the first shop and its owner.
+
+### 6.1 The first shop and its owner (one-off task `bootstrap`)
+**Before you start**
+- The image of step 3 was built from a commit that contains `dist/cli/bootstrap-tenant.js`, and the apply of step 6
+  created the `bootstrap` task definition and the empty secret `lsc-staging/bootstrap-owner`.
+- The variables `CL` and `NET` of the step 5 helper are set in this CloudShell session.
+- **If the ONE-06 drill (§8) has not run yet, run §8 first.** Its generator refuses a database that holds a shop it did
+  not make, and a shop cannot be removed. Once this step has run, §8 can only run on a re-created database.
+
+**Run it.** Choose the shop's slug (2–63 characters: `a-z`, `0-9`, `-`), its name, and the owner's e-mail and name:
+```sh
+cd ~/lsc/infra/staging
+# 1. A new random password for the owner, straight into Secrets Manager (never in a file of the repository or in chat).
+OWNER_PW=$(openssl rand -base64 30 | tr -d '/+='); jq -n --arg pw "$OWNER_PW" '{OWNER_PASSWORD:$pw}' > /tmp/owner.json
+aws secretsmanager put-secret-value --secret-id "$(tofu output -raw secret_bootstrap_owner_arn)" --secret-string file:///tmp/owner.json
+shred -u /tmp/owner.json; unset OWNER_PW
+# 2. The one-off task. Replace the four values.
+BTD=$(tofu output -raw bootstrap_task_definition)
+ov=$(jq -nc --arg slug "shop-slug" --arg name "Shop name" --arg email "owner@example.com" --arg owner "Owner name" \
+  '{containerOverrides:[{name:"bootstrap",command:["dist/cli/bootstrap-tenant.js","--slug",$slug,"--name",$name,"--owner-email",$email,"--owner-name",$owner]}]}')
+arn=$(aws ecs run-task --cluster "$CL" --launch-type FARGATE --task-definition "$BTD" --network-configuration "$NET" --overrides "$ov" --query 'tasks[0].taskArn' --output text)
+aws ecs wait tasks-stopped --cluster "$CL" --tasks "$arn"
+aws ecs describe-tasks --cluster "$CL" --tasks "$arn" --query 'tasks[0].containers[0].exitCode'
+aws logs tail /lsc-staging/oneoff --since 15m --format short --log-stream-name-prefix oneoff/bootstrap
+```
+- Exit code `0`: the log has one line, `{"tenantId":"…","slug":"…"}`. The shop has every system role and its
+  permissions, the owner is its `shop_owner`, the audit holds `tenant.provisioned`, the owner's role record and
+  `tenant.bootstrapped`, and the shop has its first data key.
+- Exit code `3` (refused, nothing written; the line says why): the database has no label or one other than
+  `staging`, `development` or `test`, `production` included (`ENVIRONMENT`), the slug is taken (`SLUG_TAKEN`), or the
+  e-mail is already a user (`EMAIL_TAKEN`). Running the same command again is refused as `SLUG_TAKEN`: a second run
+  never makes a second shop.
+- Exit code `2`: an argument is invalid (the line names the field, never its value); nothing was written, run again.
+- Exit code `1`: another error. Read the line before running again: if the error came after the commit (for example
+  while making the data key), the shop and owner exist and a new run is refused as `SLUG_TAKEN`. That is safe: the
+  application makes a missing data key itself at the shop's first use.
+- **Run part 1 (the password) once per shop.** A second run of part 1 replaces the secret's value with a password that
+  matches nobody. If that happened, the owner's real password is the previous version:
+  `aws secretsmanager get-secret-value --secret-id "$(tofu output -raw secret_bootstrap_owner_arn)" --version-stage AWSPREVIOUS --query SecretString --output text | jq -r .OWNER_PASSWORD`.
+- The password is never an argument and is never printed. The e-mail and the names are in the task's overrides, so
+  ECS and CloudTrail keep them (the owner's e-mail is personal data: use an address the owner agreed to).
+
+**Hand the password to the owner.** Read it in your own CloudShell, and give it to the owner through a private channel
+(never in chat with the agent, never by e-mail in clear text):
+```sh
+aws secretsmanager get-secret-value --secret-id "$(tofu output -raw secret_bootstrap_owner_arn)" --query SecretString --output text | jq -r .OWNER_PASSWORD
+```
+
+**First login of the owner (two-step verification is required).** The owner's role has privileged permissions, so
+the application requires TOTP from the first login:
+1. Open the staging address, enter the shop slug, the e-mail and the password.
+2. The page shows a secret and a link "Mở trong ứng dụng xác thực". Add it to an authenticator app (Google
+   Authenticator, Microsoft Authenticator, 1Password, …): open the link on the phone, or type the secret by hand.
+3. Enter the 6-digit code the app shows. Two-step verification is now on; every later login asks for a code.
+4. The application has no "change my password" page yet, so the password stays the one in the secret. Keep the
+   secret; if it leaks, tell the agent (a reset is not built yet).
 
 ## 7. The D2 jobs host (later, when lookups should run by themselves)
 Set `jobs_host_enabled = true` in `staging.auto.tfvars`, then plan and apply. Check the log group `/lsc-staging/jobs`: one line per
@@ -311,4 +366,6 @@ untested.
 - A tested restore of the database host (see above).
 - Operating-system and PostgreSQL patching of the database host: by hand, `dnf upgrade` through Session Manager.
 - An own domain.
-- The first shop and user. The ONE-06 drill kit is written (§8) but has not been run on staging.
+- The first shop and its owner: the `bootstrap` task is written (§6.1) but has not been run on staging. The ONE-06
+  drill kit is written (§8) but has not been run on staging either.
+- A password change or reset for the owner (the application has neither yet).
