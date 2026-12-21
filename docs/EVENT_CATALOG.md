@@ -113,6 +113,8 @@ Sources: the AST scan of `audit.record` (88 distinct literal names, including fo
 | `order.cancelled` | modules/orders/application/use-cases.ts | none found | INVENTORY |
 | `order.confirmed` | modules/orders/application/use-cases.ts | none found | INVENTORY |
 | `order.created` | modules/orders/application/use-cases.ts | none found | INVENTORY |
+| `order.late_waybill_kept` | modules/shipping/application/adopt-late-waybill.ts | none found; `data`: holdId, caseNo, adoptionId, shipmentId, sourceResultId, carrierCode, waybill, sourceAttempts, sourceLastSentAt, evidenceGrade, evidenceVerified, lookup, codSent, codAccepted, codAcceptedSource, codAcceptedVerified, exceptionCode, liveFinalCod, paymentStatus, codChangeAcknowledged, attestedCancelled, cancellationIsAttestation (ADR-016 K-1, K-5, K-6; 2026-12-21; written with `order.hold_resolved` decision `KEEP_LATE_WAYBILL`) | INVENTORY |
+| `order.late_waybill_keep_refused` | modules/shipping/application/adopt-late-waybill.ts | none found; `data`: reason (role, separation of duties or a K-4 / K-6 code), actorKind, requiredRole and the detail of the refusal; written in its own transaction (ADR-016 K-3, K-4) | INVENTORY |
 | `order.item_added` | modules/live/application/comment-processor.ts<br>modules/orders/application/use-cases.ts | none found | INVENTORY |
 | `order.item_removed` | modules/orders/application/use-cases.ts | none found | INVENTORY |
 | `order.item_updated` | modules/orders/application/use-cases.ts | none found | INVENTORY |
@@ -138,7 +140,8 @@ Sources: the AST scan of `audit.record` (88 distinct literal names, including fo
 | `review.resolved_by_ai_proposal` | modules/live/application/apply-ai-review.ts | none found | INVENTORY |
 | `service_authorization.granted` | modules/operations/application/use-cases.ts | none found; since 11.B.5 `data` also has kind (`GRANT` / `REGRANT`), reason, previousAuthorizationId | INVENTORY |
 | `service_authorization.revoked` | modules/operations/application/use-cases.ts | none found; since 11.B.5 `data`: reason, scopes | INVENTORY |
-| `shipment.created` | modules/shipping/application/tracking.ts | none found | INVENTORY |
+| `shipment.created` | modules/shipping/application/tracking.ts<br>modules/shipping/application/adopt-late-waybill.ts | none found; the kept shipment adds `origin` LATE_WAYBILL_ADOPTION and `adoptionId` (K-1) | INVENTORY |
+| `carrier.absence_declaration_incident` | modules/shipping/application/adopt-late-waybill.ts | none found; `data`: sourceResultId, carrierCode, absenceVerifiedAt, adoptionId, evidenceGrade; an adoption contradicted a verified absence (E-1 … E-5), an incident against the adapter's E-4 declaration (ADR-016 K-5, Q11) | INVENTORY |
 | `shipment.exception_resolved` | modules/shipping/application/tracking.ts | none found | INVENTORY |
 | `shipment.followup_resolved` | modules/shipping/application/followup.ts | none found | INVENTORY |
 | `shipment.followup_started` | modules/shipping/application/followup.ts | none found | INVENTORY |
@@ -185,6 +188,8 @@ Sources: the AST scan of `outbox.enqueue` (24 distinct literal names) plus 6 nam
 | `order.changed` | modules/live/application/comment-processor.ts<br>modules/live/application/consolidation.ts<br>modules/orders/application/use-cases.ts | worker.ts handler | none found | INVENTORY |
 | `order.confirmed` | modules/orders/application/use-cases.ts | worker.ts handler | none found | INVENTORY |
 | `order.created` | modules/orders/application/use-cases.ts | worker.ts handler | none found | INVENTORY |
+| `order.late_waybill_kept` | modules/shipping/application/adopt-late-waybill.ts | worker.ts handler: the post-submission COD check of the order (N-2, ADR-016 K-6) | `{ orderId, adoptionId, shipmentId, codChangeAcknowledged }` | INVENTORY |
+| `carrier.absence_declaration_incident` | modules/shipping/application/adopt-late-waybill.ts | worker.ts handler (no-op until the web screens) | `{ orderId, sourceResultId, carrierCode, absenceVerifiedAt, adoptionId, evidenceGrade }` (ADR-016 K-5, Q11) | INVENTORY |
 | `payment.recorded` | modules/payments/application/use-cases.ts | worker.ts handler | none found | INVENTORY |
 | `payment.refund_recorded` | modules/payments/application/use-cases.ts | worker.ts handler | none found | INVENTORY |
 | `payment.rejected` | modules/payments/application/use-cases.ts | worker.ts handler | none found | INVENTORY |

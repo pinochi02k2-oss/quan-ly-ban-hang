@@ -20,7 +20,8 @@ export function holdResolverRoleRefusal(roles: readonly string[]): Extract<Resol
 
 /**
  * H-6: what the resolver decided. Neither creates or changes a carrier row: the decision and its evidence are recorded and
- * the hold is released. (Keeping the late waybill instead of LSC's own needs a carrier row to be created or changed: a later package.)
+ * the hold is released. The third decision, KEEP_LATE_WAYBILL (amendment of 2026-12-21, K-1), has its own route and use case
+ * (`AdoptLateWaybill`) and creates no carrier row either.
  */
 export const HOLD_DECISIONS = ['EXTRA_WAYBILL_CANCELLED', 'NO_DUPLICATE'] as const;
 export type HoldDecision = (typeof HOLD_DECISIONS)[number];

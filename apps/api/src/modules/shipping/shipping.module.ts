@@ -44,6 +44,9 @@ import { ReconciliationListsController } from './interface/http/reconciliation-l
 import { ListAwaitingCarrierResults, ListOrderHolds } from './application/reconciliation-lists';
 import { ReportLateSuccess } from './application/report-late-success';
 import { ReadHoldEvidence, ReadOrderHold, ResolveHold } from './application/hold-resolution';
+import { AdoptLateWaybill } from './application/adopt-late-waybill';
+import { LateWaybillRepository } from './application/late-waybill-ports';
+import { PgLateWaybillRepository } from './infrastructure/pg-late-waybill.repository';
 import { PgCarrierResultRepository } from './infrastructure/pg-carrier-result.repository';
 import { BoundCarrierAdapters } from './infrastructure/carrier-adapters';
 import { PgShippingAccountRepository } from './infrastructure/pg-shipping.repository';
@@ -62,6 +65,8 @@ import { ShippingAccountsController } from './interface/http/shipping-accounts.c
     OpenOrderHold,
     ReportLateSuccess,
     ResolveHold,
+    { provide: LateWaybillRepository, useClass: PgLateWaybillRepository },
+    AdoptLateWaybill,
     ReadOrderHold,
     ReadHoldEvidence,
     { provide: FollowUpRepository, useClass: PgFollowUpRepository },

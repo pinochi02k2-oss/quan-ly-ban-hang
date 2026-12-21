@@ -120,7 +120,8 @@ export abstract class ExportRepository {
   /**
    * ADR-016 D2.1/D2.3: is the order carrier-locked, i.e. does it have a live carrier submission (any
    * carrier_batch_results row not FAILED_FINAL, either source)? Rows of `exceptVersionId` are not counted: a
-   * version's own submissions never make its own items differ from what was frozen.
+   * version's own submissions never make its own items differ from what was frozen. An adoption of a late waybill
+   * (ADR-016 K-2, 0055) always counts, whatever version is rebuilt.
    */
   abstract orderCarrierLocked(tx: Tx, orderId: string, exceptVersionId: string | null): Promise<boolean>;
   /** RLS-scoped existence check: another shop's livestream does not exist here. */

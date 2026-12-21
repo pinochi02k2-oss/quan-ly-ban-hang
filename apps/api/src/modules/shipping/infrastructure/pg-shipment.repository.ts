@@ -8,7 +8,9 @@ import { SHIPMENT_STATUSES, TERMINAL, type ShipmentStatus } from '../domain/trac
 const status = z.enum(SHIPMENT_STATUSES);
 const shipmentRow: z.ZodType<ShipmentRow> = z.object({
   id: z.string(),
-  resultId: z.string(),
+  resultId: z.string().nullable(),
+  origin: z.enum(['CARRIER_RESULT', 'LATE_WAYBILL_ADOPTION']),
+  adoptionId: z.string().nullable(),
   versionId: z.string(),
   exportItemId: z.string(),
   orderId: z.string(),
@@ -36,7 +38,7 @@ const exceptionRow: z.ZodType<ShipmentExceptionRow> = z.object({
   id: z.string(),
   shipmentId: z.string(),
   waybill: z.string(),
-  kind: z.enum(['INVALID_TRANSITION', 'UNKNOWN_CARRIER_STATUS', 'CARRIER_COD_MISMATCH', 'POST_SUBMISSION_FINANCIAL_CHANGE', 'COD_REMITTANCE_DIFFERENCE']),
+  kind: z.enum(['INVALID_TRANSITION', 'UNKNOWN_CARRIER_STATUS', 'CARRIER_COD_MISMATCH', 'POST_SUBMISSION_FINANCIAL_CHANGE', 'COD_REMITTANCE_DIFFERENCE', 'SECONDARY_SHIPMENT_MOVED']),
   detail: z.record(z.string(), z.unknown()),
   status: z.enum(['OPEN', 'RESOLVED']),
   resolution: z.string().nullable(),
@@ -44,14 +46,26 @@ const exceptionRow: z.ZodType<ShipmentExceptionRow> = z.object({
   createdAt: z.date(),
   resolvedAt: z.date().nullable(),
 });
-const S_SELECT = `SELECT id, result_id AS "resultId", version_id AS "versionId", export_item_id AS "exportItemId", order_id AS "orderId", shipping_account_id AS "shippingAccountId",
+const S_SELECT = `SELECT id, result_id AS "resultId", origin, adoption_id AS "adoptionId", version_id AS "versionId", export_item_id AS "exportItemId", order_id AS "orderId", shipping_account_id AS "shippingAccountId",
   carrier_code AS "carrierCode", waybill, status, cod_amount::text AS "codAmount", last_event_at AS "lastEventAt", is_simulated AS "isSimulated", created_at AS "createdAt", updated_at AS "updatedAt" FROM shipments`;
 const X_SELECT = `SELECT x.id, x.shipment_id AS "shipmentId", s.waybill, x.kind, x.detail, x.status, x.resolution, x.resolved_by AS "resolvedBy", x.created_at AS "createdAt", x.resolved_at AS "resolvedAt"
   FROM shipment_exceptions x JOIN shipments s ON s.tenant_id = x.tenant_id AND s.id = x.shipment_id`;
 
 @Injectable()
 export class PgShipmentRepository extends ShipmentRepository {
-  async insert(tx: Tx, s: Omit<ShipmentRow, 'id' | 'status' | 'lastEventAt' | 'createdAt' | 'updatedAt'> & { tenantId: string }): Promise<string | undefined> {
+  async insertAdopted(tx: Tx, s: Omit<ShipmentRow, 'id' | 'resultId' | 'origin' | 'status' | 'lastEventAt' | 'createdAt' | 'updatedAt'> & { tenantId: string; adoptionId: string; shippingAccountId: string }): Promise<string> {
+    const r = await queryOne(
+      tx,
+      z.object({ id: z.string() }),
+      `INSERT INTO shipments (tenant_id, origin, adoption_id, version_id, export_item_id, order_id, shipping_account_id, carrier_code, waybill, cod_amount, is_simulated)
+       VALUES ($1, 'LATE_WAYBILL_ADOPTION', $2, $3, $4, $5, $6, $7, $8, $9::numeric, $10) RETURNING id`,
+      [s.tenantId, s.adoptionId, s.versionId, s.exportItemId, s.orderId, s.shippingAccountId, s.carrierCode, s.waybill, s.codAmount, s.isSimulated],
+    );
+    if (!r) throw new Error('adopted shipment insert returned no id');
+    return r.id;
+  }
+
+  async insert(tx: Tx, s: Omit<ShipmentRow, 'id' | 'resultId' | 'origin' | 'adoptionId' | 'status' | 'lastEventAt' | 'createdAt' | 'updatedAt'> & { tenantId: string; resultId: string }): Promise<string | undefined> {
     return (
       await queryOne(
         tx,
@@ -161,9 +175,12 @@ export class PgShipmentRepository extends ShipmentRepository {
     const rows = await queryMany(
       tx,
       z.object({ orderId: z.string() }),
-      `SELECT DISTINCT r.order_id AS "orderId" FROM carrier_batch_results r
-        WHERE r.status IN ('REQUESTING', 'SUCCEEDED', 'FAILED_RETRYABLE', 'UNKNOWN_NEEDS_RECONCILIATION', 'MANUAL_RECONCILIATION', 'MANUAL_SUBMITTING')
-          AND ($1::uuid IS NULL OR r.order_id > $1) ORDER BY r.order_id LIMIT $2`,
+      `SELECT "orderId" FROM (
+         SELECT r.order_id AS "orderId" FROM carrier_batch_results r
+          WHERE r.status IN ('REQUESTING', 'SUCCEEDED', 'FAILED_RETRYABLE', 'UNKNOWN_NEEDS_RECONCILIATION', 'MANUAL_RECONCILIATION', 'MANUAL_SUBMITTING')
+         UNION
+         SELECT a.order_id FROM late_waybill_adoptions a) o
+        WHERE ($1::uuid IS NULL OR "orderId" > $1) ORDER BY "orderId" LIMIT $2`,
       [after, limit],
     );
     return rows.map((r) => r.orderId);

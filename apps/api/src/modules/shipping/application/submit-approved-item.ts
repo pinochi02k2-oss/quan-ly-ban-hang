@@ -6,6 +6,7 @@ import { SubmissionGate, type OpenedSubmission } from '../../exports/application
 import { MarkStaleVersions } from '../../exports/application/versions';
 import { Outbox } from '../../outbox/application/outbox.port';
 import { clientOrderCode, type CarrierCreateResult, type CarrierLookupResult, type CarrierOrderDraft } from '../domain/carrier';
+import { nothingAtCarrier } from '../domain/late-waybill';
 import { LOOKUP_DEFER_MS, nextLookupAt, thresholdReached } from '../domain/lookup-schedule';
 import { OrderHoldRepository } from './order-hold-ports';
 import { CarrierAdapters, CarrierResultRepository, OrderAlreadySubmittedError, ShippingAccountRepository, type CarrierAdapter, type CarrierResultRow, type RecordOutcome, type ResultStatus, type ShippingAccountRow } from './ports';
@@ -119,6 +120,9 @@ export class SubmitApprovedItem {
         const detail = { orderId: f.orderId, liveResultId: live.id, liveStatus: live.status, liveSource: live.source, detectedBy: 'PRECHECK' };
         return { kind: 'done', out: await this.refuse(t, actor, p.approvalItemId, 'ORDER_ALREADY_SUBMITTED', detail) };
       }
+      // ADR-016 K-2 (0055): an order whose late waybill was kept is carrier-locked like an order with a live row, for any version.
+      const adoption = await this.results.adoptionOfOrder(t, f.orderId);
+      if (adoption) return { kind: 'done', out: await this.refuse(t, actor, p.approvalItemId, 'ORDER_ALREADY_SUBMITTED', { orderId: f.orderId, adoptionId: adoption.id, detectedBy: 'ADOPTION' }) };
       // 12b (HD-3): while the order's hold is OPEN nothing that could create a waybill runs, for any version and any
       // carrier. Read at the top, after the order lock; the lookup branch above is not blocked.
       if (hold?.state === 'OPEN') return { kind: 'done', out: await this.refuse(t, actor, p.approvalItemId, 'ORDER_HOLD_OPEN', { orderId: f.orderId, holdId: hold.id, caseNo: String(hold.caseNo) }) };
@@ -322,11 +326,8 @@ export class SubmitApprovedItem {
    */
   private async closeFailedRetry(t: Tx, actor: Actor, row: CarrierResultRow | undefined, preSendErrors: readonly string[], approvalItemId: string, reason: string): Promise<boolean> {
     if (!row || row.status !== 'FAILED_RETRYABLE') return false;
-    const neverUncertain = row.uncertainAt === null;
-    const noLaterSend = row.lastSentAt === null || (row.absenceVerifiedAt !== null && row.lastSentAt.getTime() <= row.absenceVerifiedAt.getTime());
-    const laterSendPreSend = row.lastErrorCode !== null && preSendErrors.includes(row.lastErrorCode);
-    const verified = row.absenceVerifiedAt !== null && (noLaterSend || laterSendPreSend);
-    if (!neverUncertain && !verified) return false;
+    const c2 = nothingAtCarrier(row, preSendErrors); // the same rule KEEP applies to the other rows of the order (K-4.1)
+    if (!c2.ok) return false;
     await this.finish(t, actor, row.id, { status: 'FAILED_FINAL', errorCode: 'STALE_AFTER_FAILURE', at: new Date(this.clock.now()) });
     await this.audit.record(t, {
       tenantId: actor.tenantId,
@@ -334,7 +335,7 @@ export class SubmitApprovedItem {
       action: 'shipping.retry_closed_stale',
       entityType: 'carrier_result',
       entityId: row.id,
-      data: { approvalItemId, orderId: row.orderId, reason, basis: neverUncertain ? 'NEVER_UNCERTAIN' : noLaterSend ? 'ABSENCE_VERIFIED_NO_LATER_SEND' : 'ABSENCE_VERIFIED_LATER_SEND_PRE_SEND' },
+      data: { approvalItemId, orderId: row.orderId, reason, basis: c2.basis },
     });
     return true;
   }

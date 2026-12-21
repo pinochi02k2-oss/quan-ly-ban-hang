@@ -1,0 +1,42 @@
+# Task Record: keeping a late waybill (ADR-016 amendment of 2026-12-21, K-1 … K-8), part (a)+(b)
+
+Date: 2026-12-21. Branch: `claude/quirky-chatelet-3fb364`. Decision: option B of `docs/phase-11/LATE_WAYBILL_OPTIONS.md`, Q1–Q12 as recommended, the amendment text approved as "Duyệt K-1…K-8", Phase 11 accepted the same day (checklist item 5: the build starts once Phase 11 is accepted). The founder delegated technical decisions to the coordinating session. The R-13 switch stays off.
+
+## What was built
+- **Migration 0055** (`packages/db/migrations/0055_late_waybill_adoptions.sql`):
+  - `late_waybill_adoptions`: append-only (UPDATE, DELETE, TRUNCATE refused), RLS, composite FKs, `SELECT, INSERT` for `lsc_app`, the simulation guard. UNIQUE per order (K-4.7), per source row, per RESOLVED event and per carrier waybill. CHECKs for K-5 and K-6 (the acknowledgement; the default COD equals the snapshot; a carrier COD only with a carrier lookup).
+  - The insert guard re-checks K-1 … K-4 and the separation of duties of A-5 and H-3 for every carrier row of the order, acting user = resolver.
+  - Deferred checks: an adoption commits only with its hold RESOLVED by the resolver in the same case and with its shipment; a RESOLVED event `KEEP_LATE_WAYBILL` commits only with its adoption.
+  - `shipments`: `result_id` nullable, `origin`, `adoption_id`, exactly one origin; `shipments_guard` keeps the facts immutable with the two new columns (now with a pinned `search_path`); a new insert trigger checks adoption-origin shipments only (Q10).
+  - K-2: `carrier_batch_results_hold_guard` widened (adoption ⇒ no new row, no restart into REQUESTING, message `K-2:`); a new trigger keeps an adopted waybill off every carrier row.
+  - K-7 CHECK values: `NOT_PRIMARY` (remittance lines) and `SECONDARY_SHIPMENT_MOVED` (shipment exceptions). No reader uses them yet.
+  - Unchanged (K-8): DB-4/DB-6 (`carrier_batch_results_guard`, SHD-08), the 0041 index, T-7, R-12, MR2.
+- **K-2 in the code:** `SubmitApprovedItem` refuses `ORDER_ALREADY_SUBMITTED` (`detectedBy: ADOPTION`); the result import lists the line as `ALREADY_SUBMITTED`; the File B start lists the adoption among the live rows; the export snapshot's `orderCarrierLocked` counts the adoption for every version; `guardOneLive` maps the `K-2:` trigger refusal to `OrderAlreadySubmittedError`; `waybillInUse` also reads adoptions.
+- **Use case and route:** `AdoptLateWaybill`, `POST /orders/:id/hold-resolution/keep-late-waybill`. Permission `shipments.reconciliation.resolve`, step-up `shipment_hold_resolve` bound to the order, the role rules of H-6, lock order of Round 27 (step-up, role lock shared, order `FOR UPDATE`, hold `FOR UPDATE`, carrier rows by id; shipments read only). Carrier lookup by the source row's client code before the transaction (K-5). Refusals: the role and SoD codes of the hold resolution, then `ADOPTION_EXISTS`, `SOURCE_NOT_ADOPTABLE`, `LATE_WAYBILL_MISMATCH`, `SOURCE_NEVER_SENT`, `WAYBILL_NOT_REPORTED`, `WAYBILL_IN_USE`, `OTHER_ROW_UNSETTLED`, `OTHER_WAYBILL_NOT_ATTESTED`, `SHIPMENT_PENDING`, `OTHER_PARCEL_MOVING`, `COD_CHANGED_SINCE_SUBMISSION`; each audited as `order.late_waybill_keep_refused`, the hold stays OPEN.
+- **The report** of H-1 now stores `detail.reported = { carrierCode, waybill }` (K-4.3).
+- **N-2:** the outbox topic `order.late_waybill_kept` runs `CheckPostSubmissionChange` for the order; the sweep after a policy activation (`ordersWithLiveRows`) includes adopted orders.
+- **Q11:** a verified absence on the source row writes `carrier.absence_declaration_incident` (audit and outbox).
+- **The C-2 rule** moved to `domain/late-waybill.ts` (`nothingAtCarrier`); `closeFailedRetry` uses it unchanged.
+- **Contract:** `docs/api/openapi.json` and `apps/web/src/lib/api-types.ts` regenerated.
+- **Docs:** EVENT_CATALOG, DATABASE_DESIGN (DB-19), ADR-016 "current effect" note, TEST_STRATEGY LWK rows annotated.
+
+## Decisions taken in the build (technical, by delegation)
+1. The resolver names the source row (`sourceResultId`). The source row must be FAILED_FINAL, without a waybill, of the carrier named, with an account.
+2. Every R-12-marked FAILED_FINAL row has `absence_verified_at` (the R-12 backstop), so a keep based on an `OPERATOR_STATEMENT` is always a Q11 incident. Only a never-uncertain row kept on a carrier lookup is not.
+3. "Picked up" (K-4.5) means any status other than CREATED, PICKUP_PENDING or CANCELLED.
+4. A SUCCEEDED row of the order without a shipment refuses `SHIPMENT_PENDING` (option A's critique 7).
+5. The database's K-4.1 backstop does not know an adapter's pre-send errors, so it is stricter than the code for the third branch of C-2. No adapter declares any today.
+6. K-8 "gated like the two hold routes": the hold routes do not read the R-13 switch. They are gated by the dedicated role that nobody holds until a shop owner grants it (H-5). The new route does the same.
+7. The adoption's source timestamps are copied from the source row by the insert guard, never compared with what the caller sent (a client reads timestamps to the millisecond, the database stores microseconds; found by the review). A refusal of a 0055 guard rule is answered with the matching 409/403 code (`detectedBy: DATABASE`), never a 500.
+8. Accepted residual (review): K-2 blocks a new row, a restart and W1 on any carrier row; it does not block an UPDATE that writes another waybill on an existing settled row of an adopted order. No such path exists today (the other rows are settled before KEEP, the source row is FAILED_FINAL and terminal).
+
+## Tests actually executed (this worktree has no disposable PostgreSQL)
+- `tsc` (app and tests): passed. `eslint` on `apps/api/src`, `apps/api/test`, `packages/db/src`: no findings. `npm run arch`: no violations.
+- No-database suite (`vitest.nodb.config.ts`): **13 files, 215 tests passed**, including migration-plan with 0055.
+- **Not run here:** every database test, including the new `apps/api/test/late-waybill-keep.test.ts` (18 tests) and the updated `function-privileges`, `temp-shadowing-runtime` and `migration-0042` tests. The coordinating session runs them in the main checkout. Until then no LWK row is ✅.
+
+## Not done (next steps)
+- **K-7 readers (LWK-13):** follow-up, remittance (`NOT_PRIMARY`), COD outstanding, customer risk, privacy open orders, the dashboard's delivered COD, the post-submission check ignoring secondary shipments, the `SECONDARY_SHIPMENT_MOVED` exception.
+- **LWK-03 and LWK-16** (forced interleavings) and **LWK-17** (negative controls).
+- The rest of **LWK-15**, listed in TEST_STRATEGY.
+- **Web:** the decision on the hold screen (W-series).

@@ -18,6 +18,8 @@ export interface OpenOrderHoldInput {
   reason: string;
   /** The waybill and carrier reported, and anything else the reporter knows (stored as is in the event). */
   evidence: Record<string, unknown>;
+  /** ADR-016 K-4.3: the waybill and carrier reported, as a structured field of the event (`detail.reported`); a kept waybill must be one of them. */
+  reported?: { carrierCode: string; waybill: string };
   evidenceStorageKey?: string | null;
 }
 
@@ -64,7 +66,7 @@ export class OpenOrderHold {
       }
       // duplicateRisk: a live row whose send is not settled as SUCCEEDED (REQUESTING, UNKNOWN, FAILED_RETRYABLE, MANUAL_*): a carrier
       // request may exist that LSC cannot see; the database cannot recall it, so it is kept as evidence (HD-6).
-      const detail = { source: input.source, evidence: input.evidence, inFlight, duplicateRisk: inFlight.some((r) => r.status !== 'SUCCEEDED') };
+      const detail = { source: input.source, evidence: input.evidence, ...(input.reported ? { reported: input.reported } : {}), inFlight, duplicateRisk: inFlight.some((r) => r.status !== 'SUCCEEDED') };
       await this.holds.addEvent(t, {
         tenantId: actor.tenantId,
         holdId: hold.id,
