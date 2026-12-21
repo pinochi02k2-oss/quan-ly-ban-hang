@@ -1,4 +1,4 @@
-# HANDOFF — LSC (2026-12-21, Phase 11 steps 11.B.1–11.B.11, the durable order hold (12b–12d), ROL-36, STP-08, web screens W1–W7, O-08, the ONE-13/18/22 work and `db:preflight-o08` merged; ONE-06 restore drill run locally; gate TRN-06 71 of 71 with limits; the R-13 switch stays off by founder decision until the drill runs on staging; staging on AWS Sydney written (images, OpenTofu, runbook), not yet applied while AWS verifies the account; lists of open holds and of results awaiting reconciliation merged; ADR-016 late-waybill amendment K-1…K-8 accepted, build after Phase 11 acceptance)
+# HANDOFF — LSC (2026-12-21, Phase 11 steps 11.B.1–11.B.11, the durable order hold (12b–12d), ROL-36, STP-08, web screens W1–W7, O-08, the ONE-13/18/22 work and `db:preflight-o08` merged; ONE-06 restore drill run locally; gate TRN-06 71 of 71 with limits; the R-13 switch stays off by founder decision until the drill runs on staging; staging on AWS Sydney written (images, OpenTofu, runbook), not yet applied while AWS verifies the account; lists of open holds and of results awaiting reconciliation merged; **Phase 11 (11.A + 11.B) accepted by the founder on 2026-12-21**; ADR-016 late-waybill amendment K-1…K-8 built and merged (migration 0055, LWK-01…19 ✅); image scan, SBOM and first-shop CLI merged; Phase 12 plan proposed, awaiting approval)
 
 Multi-tenant livestream commerce platform for Vietnamese sellers. Not deployed; every external integration is a simulator. Details: `PROJECT_STATUS.md`, rules: `CLAUDE.md`.
 
@@ -510,21 +510,47 @@ Merged into `main` through PR #7 (`phase-11/counsel-round2`, 10 commits, +2117 l
      - **ADR-016 now has the accepted amendment of 2026-12-21, K-1…K-8.** No carrier row is created or changed. The order is locked by the adoption record, and the existing permission and step-up are reused. There are seven preconditions, and COD is taken as accepted, with N-2 on a mismatch.
      - Documents: `docs/phase-11/LATE_WAYBILL_OPTIONS.md` and `ADR-016_LATE_WAYBILL_AMENDMENT_PROPOSAL.md`. Tests LWK-01…19 are planned (📝).
      - **Building it waits until the founder accepts Phase 11 (Q12).**
-   - **PR #115, the ONE-06 staging drill kit, is open, not merged.**
+   - **PR #115 (merged by the agent after green CI, 2026-12-21): the ONE-06 staging drill kit.**
      - It holds a generator CLI `dist/cli/one06-drill.js` (`generate`, `summary`, `regression`), the `on-database` helper and runbook §8, including list timing.
-     - Its CI fails on DB tests, which cannot run in a worktree, and fixes are in progress.
+     - The agent ran its DB tests in the main checkout and fixed `outbox` → `outbox_events` (e08fbf8).
+   - **PR #118:** HANDOFF for #113, #114, #116 and #117.
+   - **PR #119:** eslint ignores `.claude/worktrees/**`, so local `npm run lint` passes while session worktrees exist.
+   - **PR #120: image scan and SBOM.**
+     - Trivy (pinned to v0.36.0 by SHA) scans `lsc-api:ci` and `lsc-web:ci`. A fixable CRITICAL fails the job; HIGH is only reported.
+     - A CycloneDX SBOM of each image is kept 30 days as the artifact `sbom-cyclonedx`. Guarded by CIH-13 and CIH-14.
+     - **Accepted exception:** `.trivyignore` holds CVE-2026-31789 (libssl3, a heap overflow on 32-bit platforms only; our images are amd64), with a reason, **expiring 2027-01-21**. No rebuilt distroless digest existed on 2026-12-21. When the entry expires the gate fails again: move both base digests to a rebuilt image, or decide on `nodejs24-debian13`.
+   - **PR #122: `dist/cli/bootstrap-tenant.js` makes the first shop and its owner on staging (runbook §6.1).**
+     - It uses the platform's own `createUser` and `provisionTenant`, and refuses a database labelled other than staging, development or test.
+     - The owner's password comes from `BOOTSTRAP_OWNER_PASSWORD`, which a dedicated `bootstrap` task fills from its own secret `lsc-staging/bootstrap-owner`. It never appears in an argument or log.
+     - Tests BST-01…06. `.gitleaksignore` holds one fingerprint, for a test-fixture value removed in the next commit.
+     - **Order on staging:** run the ONE-06 drill (§8) before making the first real shop, because the drill generator refuses a database holding a shop it did not make.
+   - **Phase 11 accepted by the founder (2026-12-21, "Nghiệm thu theo đề xuất"; PR #121, `docs/phase-11/PHASE_11_REPORT.md` §8 and §10):**
+     - Phase 11 is 11.A + 11.B as built.
+     - Parts 11.C–11.I move to a new phase. `docs/phase-12/PHASE_12_PLAN_PROPOSAL.md` is a **proposal awaiting founder approval**, with decisions Q1–Q10. Approving it does not by itself allow code, migrations, an ADR, deploys or R-13.
+     - The stated limits of the TRN-06 rows are accepted, and ONE-06 on staging stays the condition before R-13 (D1).
+     - The staging work that is written but not applied is accepted.
+   - **PRs #123 (merge `ba1201c`) and #124 (merge `90706bb`), merged by the agent on the founder's "Cho merge": late waybill kept, ADR-016 K-1…K-8.**
+     - Migration `0055`:
+       - the append-only `late_waybill_adoptions` table and its insert guard (K-1…K-4, the A-5 and H-3 separation of duties);
+       - deferred checks for the adoption, its shipment, its KEEP event and the resolved hold;
+       - `shipments.origin` and `adoption_id`, with `result_id` now nullable.
+     - The route `POST /orders/:id/hold-resolution/keep-late-waybill` (use case `AdoptLateWaybill`) reuses `shipments.reconciliation.resolve` and the `shipment_hold_resolve` step-up. COD stays a string, and the payment ledger is never written.
+     - K-7 (#124): the other parcels of an adopted order are **secondary**. They are still polled, and each status move opens `SECONDARY_SHIPMENT_MOVED`. Follow-up, remittance (`NOT_PRIMARY`), outstanding COD, customer risk, privacy, the dashboard COD figure and `CheckPostSubmissionChange` ignore them.
+     - **LWK-01…19 are all ✅**, each with its limits. Main checkout: `late-waybill-keep.test.ts` 23/23; full suite db 286/286, API 923 passed / 6 skipped.
+     - **Follow-ups:**
+       - the KEEP decision on the web hold screen (needs its own plan);
+       - a new `stop_reason` (a schema change), so a follow-up opened before the adoption on a secondary parcel closes instead of being skipped on every tick.
    - **Next:**
-     1. AWS finishes verification; the agent then runs the staging runbook within the grants.
-     2. Merge #115, then run the ONE-06 drill on staging.
+     1. AWS finishes verification (support case 179773690700824); the agent then runs the staging runbook within the grants.
+     2. On staging: the ONE-06 drill (§8), then the first shop (§6.1).
      3. The founder decides about R-13.
      4. The D2 jobs host.
-     5. After Phase 11 acceptance: build the late-waybill amendment (LWK-01…19).
+     5. The founder approves or changes the Phase 12 plan proposal.
    - **Still to plan:**
      - RT-1, which waits for a real carrier (B1/B2);
-     - the first shop and user on staging;
-     - an image scan and SBOM;
      - a CI job that pushes images (OIDC);
-     - an index for the two lists, if the staging timing shows a need.
+     - an index for the two lists, if the staging timing shows a need;
+     - the late-waybill follow-ups above.
    - **Not done:** `db:preflight-o08` has been run only on disposable test databases, never on a persistent one.
    The three roles (11.B.2), the step-up storage (11.B.3), the channel (11.B.4), the import block (11.B.5), the placeholder foundation (11.B.6a), the File B start with the O-21 shared role lock (11.B.6b), the File B completion import (11.B.7), the R-12 rules (11.B.8a), the lookup schedule (11.B.8b), the resolution schema (11.B.9a) and ResolveCarrierOutcome (11.B.9b) exist; the hold resolution (12d) exists; the open decisions listed there still need the founder
 6. Phase 10 Part B: hosting, pen test, staging, counsel
