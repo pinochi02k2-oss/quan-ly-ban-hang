@@ -197,12 +197,18 @@ export default async function BatchPage({ params }: { params: Promise<{ id: stri
       )}
       {manualUnread > 0 && (
         <p role="alert" className="error" data-testid="manual-unread">
-          {manualUnread} dòng cần đối soát thủ công chưa hiển thị được (quá 20 dòng hoặc không tải được trạng thái). Tải lại trang để thử lại.
+          {manualUnread} dòng cần đối soát thủ công chưa hiển thị được (quá 20 dòng hoặc không tải được trạng thái). Tải lại trang để thử lại, hoặc xem{' '}
+          <Link href="/app/carrier-reconciliation">danh sách chờ đối soát</Link>.
         </p>
       )}
       {manualRows.length > 0 && (
         <section data-testid="manual-rows" aria-label="Dòng cần đối soát thủ công">
           <h2>Cần đối soát thủ công ({manualRows.length})</h2>
+          <p>
+            <Link href="/app/carrier-reconciliation" data-testid="all-awaiting-link">
+              Tất cả dòng chờ đối soát của shop →
+            </Link>
+          </p>
           <ul className="notifications">
             {manualRows.map((r) => (
               <CarrierResolutionPanel key={r.id} row={r} canRequest={true} canResolve={perms.includes('carrier.reconciliation.resolve')} />

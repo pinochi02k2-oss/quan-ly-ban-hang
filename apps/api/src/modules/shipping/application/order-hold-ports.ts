@@ -1,3 +1,4 @@
+import type { KeysetPage, KeysetPosition } from '../../../shared/application/keyset';
 import type { Tx } from '../../../shared/application/transaction';
 import type { HoldSodRule } from '../domain/hold-resolution';
 
@@ -54,6 +55,18 @@ export abstract class OrderHoldRepository {
   /** One event of this order's hold (null evidence key when it has no file); undefined when the order has no hold or the event is of another hold. */
   abstract eventOfOrder(tx: Tx, orderId: string, eventId: string): Promise<HoldEventRow | undefined>;
   abstract rowOf(tx: Tx, orderId: string): Promise<(OrderHoldRow & { openedAt: Date; resolvedAt: Date | null; resolvedBy: string | null }) | undefined>;
+  /** The holds of this tenant (RLS) in one state, oldest `opened_at` first (the current case), keyset paginated after `after`. */
+  abstract listPage(tx: Tx, q: { state: 'OPEN' | 'RESOLVED'; after: KeysetPosition | null; limit: number }): Promise<KeysetPage<HoldListRow>>;
+}
+
+/** One hold in the list: the hold row and counts of its current case. No reason text, no evidence, no detail (the order's hold route has them). */
+export interface HoldListRow extends OrderHoldRow {
+  openedAt: Date;
+  resolvedAt: Date | null;
+  resolvedBy: string | null;
+  /** Events of the current case (the OPENED or REOPENED event and any evidence added since). */
+  eventsInCase: number;
+  lastEventAt: Date | null;
 }
 
 export interface HoldEventRow {
