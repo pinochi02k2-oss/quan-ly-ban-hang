@@ -1,8 +1,10 @@
 import { Injectable } from '@nestjs/common';
 import { z } from 'zod';
+import type { KeysetPage, KeysetPosition } from '../../../shared/application/keyset';
 import type { Tx } from '../../../shared/application/transaction';
+import { keysetAtSql, toKeysetPage } from '../../../shared/infrastructure/db/keyset';
 import { queryMany, queryOne } from '../../../shared/infrastructure/db/sql';
-import { OrderHoldRepository, type HoldEventRow, type HoldLiveRow, type OrderHoldRow } from '../application/order-hold-ports';
+import { OrderHoldRepository, type HoldEventRow, type HoldListRow, type HoldLiveRow, type OrderHoldRow } from '../application/order-hold-ports';
 import { HOLD_RESOLVER_BASE_ROLES, HOLD_RESOLVER_CONFLICTING_ROLES, HOLD_RESOLVER_ROLE, type HoldSodRule } from '../domain/hold-resolution';
 import { holds } from './pg-resolution.repository';
 
@@ -152,5 +154,24 @@ export class PgOrderHoldRepository extends OrderHoldRepository {
       `SELECT ${COLS}, opened_at AS "openedAt", resolved_at AS "resolvedAt", resolved_by AS "resolvedBy" FROM order_holds WHERE order_id = $1`,
       [orderId],
     );
+  }
+
+  async listPage(tx: Tx, q: { state: 'OPEN' | 'RESOLVED'; after: KeysetPosition | null; limit: number }): Promise<KeysetPage<HoldListRow>> {
+    const rows = await queryMany(
+      tx,
+      holdRow.and(
+        z.object({ openedAt: z.date(), resolvedAt: z.date().nullable(), resolvedBy: z.string().nullable(), eventsInCase: z.number().int(), lastEventAt: z.date().nullable(), keysetAt: z.string() }),
+      ),
+      `SELECT h.id, h.order_id AS "orderId", h.state, h.case_no AS "caseNo", h.opened_at AS "openedAt", h.resolved_at AS "resolvedAt", h.resolved_by AS "resolvedBy",
+              (SELECT count(*)::int FROM order_hold_events e WHERE e.tenant_id = h.tenant_id AND e.hold_id = h.id AND e.case_no = h.case_no) AS "eventsInCase",
+              (SELECT max(e.created_at) FROM order_hold_events e WHERE e.tenant_id = h.tenant_id AND e.hold_id = h.id) AS "lastEventAt",
+              ${keysetAtSql('h.opened_at')} AS "keysetAt"
+         FROM order_holds h
+        WHERE h.state = $1 AND ($2::timestamptz IS NULL OR (h.opened_at, h.id) > ($2::timestamptz, $3::uuid))
+        ORDER BY h.opened_at, h.id
+        LIMIT $4`,
+      [q.state, q.after?.at ?? null, q.after?.id ?? null, q.limit + 1],
+    );
+    return toKeysetPage(rows, q.limit, ({ keysetAt: _k, ...r }) => r);
   }
 }

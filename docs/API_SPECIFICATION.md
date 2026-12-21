@@ -159,6 +159,12 @@ Since 11.B.9b (ADR-016 §3.5):
 
 **`GET /carrier-results/:id/resolution-status`** (`shipments.dispatch`, checked after the row is found; ONE-30, O-25): `{resultId, status, openRequest: {id, requestedBy, reason, createdAt} | null, awaitingIndependentResolver}`. `awaitingIndependentResolver` is true for a row in MANUAL_RECONCILIATION or MANUAL_SUBMITTING when no active, TOTP-enrolled member with the resolver role and a base role is outside the persons the separation of duties excludes; the server then logs a warning. Read only; no evidence or storage key. 404 for another shop's row.
 
+**Reconciliation work lists** (Phase 11 follow-up; RQL-01 … RQL-07). Both are tenant collections, read only, oldest first, keyset paginated: `limit` 1–100 (default 50), `cursor` = the `nextCursor` of the previous page (opaque; null on the last page; a malformed one is 400). An unknown query parameter is 400. Neither writes an audit record or a log line.
+
+**`GET /order-holds`** (`shipments.reconciliation.read_evidence`, as `GET /orders/:id/hold`) with `state` = `OPEN` (default) or `RESOLVED`: `{items: [{holdId, orderId, state, caseNo, openedAt, resolvedAt, resolvedBy, eventsInCase, lastEventAt}], nextCursor}`, ordered by `openedAt` (the opening of the current case) then `holdId`. No reason, event detail, evidence or customer data: the order's hold route has the case.
+
+**`GET /carrier-results/awaiting-reconciliation`** (`shipments.dispatch`, as `GET /carrier-results/:id/resolution-status`): the rows in `UNKNOWN_NEEDS_RECONCILIATION`, `MANUAL_RECONCILIATION` or `MANUAL_SUBMITTING`, ordered by `createdAt` then `resultId`; filters `status` (one of the three), `carrierCode` (`GHN`, `GHTK`), `hasOpenRequest` and `awaitingIndependentResolver` (`true` / `false`). `{items: [{resultId, orderId, batchId, versionId, carrierCode, source, status, clientOrderCode, isSimulated, createdAt, uncertainAt, openRequest: {id, requestedBy, reason, createdAt} | null, awaitingIndependentResolver}], nextCursor}`. `awaitingIndependentResolver` is computed by the same SQL expression as the single-row view (O-25) and is false for an UNKNOWN row. No money, waybill, evidence or customer data.
+
 **`POST /carrier-results/:id/reconciliation-requests`** (`shipments.dispatch`, Idempotency-Key) with `{reason}`.
 - Opens a reconciliation request for a row in MANUAL_RECONCILIATION or MANUAL_SUBMITTING. The requester never resolves it.
 - Answer: `201 {requestId, resultId, status: "OPEN"}`.

@@ -98,6 +98,13 @@ export default async function OrderPage({ params }: { params: Promise<{ id: stri
       {o.financial.blocksSubmission && <p className="muted">Đơn này đang bị chặn gửi hãng vận chuyển.</p>}
 
       <h2>Hold đơn</h2>
+      {hold.status !== 403 && (
+        <p>
+          <Link href="/app/order-holds" data-testid="all-holds-link">
+            Tất cả hold đang mở →
+          </Link>
+        </p>
+      )}
       {hold.status === 404 ? (
         <p data-testid="hold-none">Đơn này chưa có hold.</p>
       ) : hold.status === 403 ? (

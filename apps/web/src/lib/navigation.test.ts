@@ -16,6 +16,11 @@ describe('role-based navigation', () => {
     expect(buildNavigation(['orders.read'], { isOperator: false }).map((i) => i.href)).toEqual(['/app', '/app/notifications', '/app/orders']);
   });
 
+  it('NAV-05 the two reconciliation lists need the permission of their API route (shipments.dispatch; shipments.reconciliation.read_evidence)', () => {
+    expect(buildNavigation(['shipments.dispatch'], { isOperator: false }).map((i) => i.href)).toEqual(['/app', '/app/notifications', '/app/carrier-reconciliation']);
+    expect(buildNavigation(['shipments.reconciliation.read_evidence'], { isOperator: false }).map((i) => i.href)).toEqual(['/app', '/app/notifications', '/app/order-holds']);
+  });
+
   it('NAV-02 the operations console appears only for operators', () => {
     expect(buildNavigation(['members.read', 'audit.read', 'analytics.read'], { isOperator: false }).some((i) => i.href === '/app/ops')).toBe(false);
   });
