@@ -41,6 +41,23 @@ Documentation only; not run.
 - Five LOW findings were fixed: the secondary-shipment exception was softened; the 0029 row was corrected; PR-3, PR-4 and PR-5 were added to the notes; the migration notes were completed; the "prevails" scope was explained.
 - A second review was not run.
 
+## Amendment accepted (2026-12-21)
+- The founder approved the text with "Duyệt K-1…K-8" (relayed by the coordinating session).
+- K-1 … K-8 were copied into ADR-016 §3.6 as the amendment of 2026-12-21, with:
+  - a *Current effect* block (H-6, §3.3 point 1, T-7, BL and PR-1/5/6, RC-5, N-2, DB-4/DB-6 and 0041);
+  - two inline *Current effect* notes, at H-6's sentence and at §3.3 point 1.
+- The proposal is marked accepted. D5 and the options document point to ADR-016.
+- TEST_STRATEGY §2.6 has LWK-01 … LWK-19 as 📝. Building waits for the acceptance of Phase 11 (Q12).
+- Sonnet review of the copy, read-only: "Ready with fixes". K-1 … K-8 match the approved text point by point. Fixed:
+  - the naming block is marked as an editorial note taken from the proposal;
+  - LWK-14 separates decided guards from build-plan detail;
+  - LWK-04 cites §3.3 point 3;
+  - LWK-19 added for K-5 (evidence file) and K-8 (gate);
+  - Q1–Q12 are pointed to §8a.
+- Beyond the approved K text, the copy adds the two inline *Current effect* notes (at H-6 and §3.3 point 1) and the closing *Current effect* block. This follows the ADR's own rule that a partly replaced decision keeps its text and carries a *Current effect* note. They add no obligation.
+- No history-appendix entry was added: the amendments of 2026-12-12 and 2026-12-17 added none either, and quote the founder's words inline.
+- No code.
+
 ## Limits
 - Nothing was run. The facts come from reading the code at `c02fe58`.
 - The designers' working files are not kept in the repository.

@@ -1,6 +1,6 @@
 # Keeping a late waybill: options for the founder (hold decision "keep")
 
-Status: **Decided by the founder on 2026-12-21: option B, Q1–Q12 as recommended (§8a).** Design only: no code, migration or ADR text was changed. The ADR-016 amendment text is a separate proposal, `ADR-016_LATE_WAYBILL_AMENDMENT_PROPOSAL.md`, which the founder approves on its own. Implementation waits for the acceptance of Phase 11 (Q12). Every name below is a **proposal**: tables, columns, statuses, routes, audit actions, outbox topics and test IDs (`LWK-xx`).
+Status: **Decided by the founder on 2026-12-21: option B, Q1–Q12 as recommended (§8a).** Design only: no code, migration or ADR text was changed. The ADR-016 amendment text (K-1 … K-8, proposed in `ADR-016_LATE_WAYBILL_AMENDMENT_PROPOSAL.md`) was approved on 2026-12-21 and is in ADR-016 §3.6. Implementation waits for the acceptance of Phase 11 (Q12). Every name below is a **proposal**: tables, columns, statuses, routes, audit actions, outbox topics and test IDs (`LWK-xx`).
 Date: 2026-12-20. Source: `FOUNDER_DECISIONS_NON_CODE.md` D5. Method: two designers (A and B) each wrote one option, then critiqued the other's, then answered the critique. The chair compared the results and wrote this document. Each factual claim was read from the code at `c02fe58`; nothing was run.
 
 ## 1. The problem
@@ -237,8 +237,9 @@ The founder answered "Làm theo đề xuất đi" ("do it as recommended"). It w
 | Q11 | Yes: an adoption contradicting a carrier-verified absence is reported as an incident against the adapter's E-4 declaration |
 | Q12 | (a) built after the founder accepts Phase 11 |
 
+**Amendment text approved the same day** ("Duyệt K-1…K-8"). It is copied into ADR-016 §3.6 as the amendment of 2026-12-21. The planned tests are LWK-01 … LWK-19 (📝).
+
 What this decision does **not** do:
-- it does not amend ADR-016: the K-1 … K-8 text is a proposal to approve separately;
 - it approves no migration and no code;
 - it does not switch R-13 on.
 

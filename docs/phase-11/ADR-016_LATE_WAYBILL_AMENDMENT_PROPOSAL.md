@@ -1,6 +1,6 @@
 # ADR-016 amendment proposal: keeping a late waybill (K-1 … K-8)
 
-Status: **Proposed. Not part of ADR-016 until the founder approves this text.** On approval the section below is copied into ADR-016 §3.6, after the amendment of 2026-12-17, and nothing else in ADR-016 is edited. Like the earlier amendments, it overrides the clauses it names (H-6, §3.3 point 1) by its "this section prevails" rule; their text stays as it is. No code, migration or test exists for it. Building waits for the acceptance of Phase 11 (decision Q12).
+Status: **Accepted 2026-12-21 by the founder ("Duyệt K-1…K-8"), copied into ADR-016 §3.6 as "Amendment of 2026-12-21: keeping a late waybill".** ADR-016 is the authoritative text from now on; this file is kept as the record of the proposal. The planned tests are LWK-01 … LWK-19 in TEST_STRATEGY §2.6 (📝). *Text as proposed:* on approval the section below is copied into ADR-016 §3.6, after the amendment of 2026-12-17, and nothing else in ADR-016 is edited. Like the earlier amendments, it overrides the clauses it names (H-6, §3.3 point 1) by its "this section prevails" rule; their text stays as it is. No code, migration or test exists for it. Building waits for the acceptance of Phase 11 (decision Q12).
 Date: 2026-12-21.
 Source:
 - the founder decision of 2026-12-21 on `LATE_WAYBILL_OPTIONS.md` ("Làm theo đề xuất đi": option B, Q1–Q12 as recommended; §8a of that document);
