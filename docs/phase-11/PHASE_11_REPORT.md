@@ -1,6 +1,6 @@
 # Phase 11 — Completion report (ADR-016: one live carrier submission per order, post-submission work)
 
-**Status:** 11.A and 11.B complete as built; 11.C–11.I not built (§1.1); **awaiting founder acceptance**. Prepared 2026-12-21 at `origin/main` `ade0fe4` (merge of PR #115). Documentation only: no code, migration or ADR changed by this report.
+**Status:** **11.A + 11.B accepted by the founder on 2026-12-21** (§10). §1–§9 are the report as written before the acceptance; §10 records the answers and what happened after them. Parts 11.C–11.I move to a new phase (Phase 12) with its own plan, which is not yet approved. Prepared 2026-12-21 at `origin/main` `ade0fe4` (merge of PR #115). Documentation only: no code, migration or ADR changed by this report.
 
 Sources checked for every claim: `git log --merges --first-parent origin/main`, the Task Records in `docs/tasks/`, `HANDOFF.md`, `docs/TEST_STRATEGY.md`, `docs/FOUNDER_DECISIONS_NON_CODE.md`, `docs/phase-11/PHASE_11_PLAN.md`, ADR-016, and the public GitHub Actions run list of the repository (read 2026-12-21; job logs need a sign-in and were not opened). Statements that could not be verified are marked **(unverified)**.
 
@@ -80,7 +80,7 @@ Gate evidence packages (tests and documents only): #82 (package 1), #84 (2a), #8
 ### 2.3 Reconciliation lists (PR #117)
 `GET /order-holds?state=OPEN|RESOLVED` (`shipments.reconciliation.read_evidence`) and `GET /carrier-results/awaiting-reconciliation` (`shipments.dispatch`; filters for status, carrier, open request and awaiting independent resolver). Both are tenant-scoped, keyset-paginated (oldest first) and carry no personal data. Web pages `/app/order-holds` and `/app/carrier-reconciliation`. Tests RQL-01…07, RQL-W1…W3, NAV-05. No migration, no new permission. Limit: no index serves the two orderings.
 
-### 2.4 Late-waybill decision (PR #116): designed, not built
+### 2.4 Late-waybill decision (PR #116): designed in Phase 11, built after the acceptance (§10)
 "Keep the late waybill" (FOUNDER_DECISIONS D5). Two designs were debated. The founder chose **option B** on 2026-12-21: an adoption record and an adoption-origin shipment, with no carrier row created or changed. Q1–Q12 were answered as recommended, and the amendment text **K-1…K-8** was approved the same day. It is now in ADR-016 §3.6. Documents: `docs/phase-11/LATE_WAYBILL_OPTIONS.md` and `ADR-016_LATE_WAYBILL_AMENDMENT_PROPOSAL.md`. Tests LWK-01…19 are planned (📝; 19 rows in TEST_STRATEGY). **By Q12 (a), the build starts only after the founder accepts Phase 11.** It would bring migration 0055.
 
 ### 2.5 Staging (PRs #111, #112, #114, #115): written, not applied
@@ -94,7 +94,7 @@ Documentation and HANDOFF PRs of the phase: #79, #81, #83, #89, #95, #98, #102, 
 
 ---
 
-## 3. PR list (#67 – #119)
+## 3. PR list (#67 – #124)
 
 Merge commits on `origin/main` (first-parent), read with `git log --merges --first-parent origin/main`. All are Phase 11 work. The PR titles are shortened.
 
@@ -152,7 +152,17 @@ Merge commits on `origin/main` (first-parent), read with `git log --merges --fir
 | #116 | `3c1171e` | 2026-12-21 | Late-waybill options; ADR-016 K-1…K-8 |
 | #117 | `14f40c7` | 2026-12-21 | Reconciliation lists |
 | #118 | `f5d480a` | 2026-12-21 | HANDOFF for #113, #114, #116, #117 |
-| #119 | — | — | **Open, not merged** (2026-12-21): `chore(lint): ignore session worktrees under .claude/worktrees`, tooling only |
+| #119 | `9836e75` | 2026-12-21 | Lint ignores session worktrees (tooling; open when the report was written) |
+
+**PRs merged or opened after the report was written (2026-12-21).** They are listed for completeness and are not part of the accepted scope:
+
+| PR | Merge | Content |
+|---|---|---|
+| #120 | `c0ba91f` | CI: Trivy scan of both staging images (CRITICAL gate) and CycloneDX SBOM. This was an item of §7.9 still to plan |
+| #121 | — | This report and its updates. Open |
+| #122 | `462ff1d` | Staging: `bootstrap-tenant` CLI for the first shop and its owner. This was an item of §7.9 still to plan; it has not run against staging |
+| #123 | `ba1201c` | Late waybill parts a and b: migration 0055, `AdoptLateWaybill` (ADR-016 K-1…K-8), and 14 LWK rows ✅ |
+| #124 | `90706bb` | Late waybill part c: K-7 secondary shipments, LWK-03/13/15/16/17 ✅. With it all 19 LWK rows are ✅ on `main` |
 
 Every number from #67 to #118 is a merged PR on `main`. Before #67, PRs #63–#66 (A2 acceptance record, the `0040` decision and release, the Phase 11 start record) prepared the phase.
 
@@ -160,7 +170,7 @@ Every number from #67 to #118 is a merged PR on `main`. Before #67, PRs #63–#6
 
 ## 4. Migrations
 
-Fourteen migrations, all added in Phase 11. There is none after 0054; the late-waybill build would add 0055.
+Fourteen migrations, all added in Phase 11. There was none after 0054 when the report was written. After the acceptance, the late-waybill build added `0055_late_waybill_adoptions.sql` (PR #123, merged).
 
 | File | PR | Purpose |
 |---|---|---|
@@ -235,9 +245,9 @@ Common to every gate row: simulated carriers only, disposable PostgreSQL 16.16, 
 2. **R-13 is off** (`R13_SWITCHED_ON = false` in `apps/api/src/modules/exports/application/r13-switch.ts`). Founder decision D1 of 2026-12-18 keeps it off until ONE-06 has run on staging. Until then, the File B start answers `409 FILE_B_START_NOT_ENABLED`. The two hold routes are not yet for real users (ADR-016 H-5, cited in `LATE_WAYBILL_OPTIONS.md` Q12). Turning it on is a separate founder decision.
 3. **AWS is not applied.** The account is waiting for AWS verification (support case open). Nothing exists on AWS. Applying the stack, migrating the first persistent database (an explicit G-SCHEMA go-ahead) and the D2 jobs host all come after verification.
 4. **RT-1 waits for a real carrier.** The immediate-retry list is empty (11.B.8 Q1). That needs B1/B2: a carrier choice and a sandbox account.
-5. **The late-waybill build waits for this acceptance** (Q12 (a)). ADR-016 K-1…K-8 is accepted. LWK-01…19 are planned, and migration 0055 is not written.
+5. *(Superseded by §10: built in PRs #123 and #124 after the acceptance.)* **The late-waybill build waits for this acceptance** (Q12 (a)). ADR-016 K-1…K-8 is accepted. LWK-01…19 are planned, and migration 0055 is not written.
 6. **The list index depends on the staging timing.** No index serves the two orderings of PR #117. Runbook §8.4b times both queries at drill volume, and an index (a migration) is added only if the timing shows a need.
-7. **The plan's parts 11.C–11.I are not built** (§1.1). The plan's gate "every §2.6 test passes in CI" is therefore not met for the phase as planned.
+7. *(Resolved by §10, item 2 (a): moved to Phase 12.)* **The plan's parts 11.C–11.I are not built** (§1.1). The plan's gate "every §2.6 test passes in CI" is therefore not met for the phase as planned.
 8. **The founder's non-code decisions** (`docs/FOUNDER_DECISIONS_NON_CODE.md`):
    - **A1** hosting for production (managed PostgreSQL with PITR, Redis, object storage, secret manager; also the real KMS of ADR-014 and the anchor store of ADR-015). Staging is decided (A4); production is not.
    - **A2** Vietnamese counsel sign-off (privacy notice, consent, retention, cross-border transfer).
@@ -256,7 +266,7 @@ Common to every gate row: simulated carriers only, disposable PostgreSQL 16.16, 
    - 11.B.8a residual: FAILED_RETRYABLE rows written before 0048 have no marker. `db:preflight-o08` O1 blocks on them;
    - 11.B.6b residuals: `tenant_members` is not locked, and a refused starter can retry and write more refusal audits;
    - still to plan: an image scan and SBOM, a CI job that pushes images (OIDC), and the first shop and user on staging.
-10. **PR #119** (lint ignore for session worktrees) is open; it is tooling and not part of the acceptance.
+10. **PR #119** (lint ignore for session worktrees) was open when the report was written; it was merged afterwards (`9836e75`). It is tooling and not part of the acceptance.
 
 ---
 
@@ -280,3 +290,29 @@ The founder is asked to answer each item. A one-line answer such as "1 có, 2 (a
 - It did not open GitHub job logs (sign-in needed), so per-run CI test counts are not given.
 - It did not check QUE-05's three consecutive green runs.
 - It did not read every Task Record line by line. The step summaries come from `HANDOFF.md` and were cross-checked against the PR list, the migration files and TEST_STRATEGY.
+
+---
+
+## 10. Founder acceptance 2026-12-21
+
+The founder answered the checklist of §8 on 2026-12-21: **"Nghiệm thu theo đề xuất"** ("accepted as proposed"). The coordinating session relayed the answer and recorded it as the recommended answer to each item:
+
+| Item | Answer | Effect |
+|---|---|---|
+| 1 | **Yes** | 11.B is accepted as built: PRs of §2.1–§2.3, migrations 0041–0054, gate TRN-06 71/71. No deploy and no R-13 switch follow from it |
+| 2 | **(a)** | 11.C–11.I move to a new phase with its own plan: `docs/phase-12/PHASE_12_PLAN_PROPOSAL.md`, **a proposal, not approved**. Phase 11 is closed with 11.A + 11.B. The plan gate "every §2.6 test passes in CI" is dropped for the moved parts and carried to Phase 12 |
+| 3 | **Yes** | The stated limits of the gate rows are accepted. ONE-06 on staging stays a precondition of R-13 (D1) |
+| 4 | **Yes** | The staging work is accepted as written, not applied. Applying it stays under the existing grants |
+| 5 | **Yes** | The late-waybill build (ADR-016 K-1…K-8, LWK-01…19, migration 0055 on disposable databases only) may start now. It runs separately and does not wait for the Phase 12 plan |
+| 6 | **Yes** | The open items of §7 are carried forward unchanged |
+
+This acceptance grants no deploy, applies nothing on AWS or to a persistent database, and does not turn on R-13. The founder still decides those separately.
+
+**After the acceptance (2026-12-21, as of `origin/main` `90706bb`):**
+- **Late-waybill build, item 5:**
+  - PR #123 (merged as `ba1201c`) brings migration 0055 and `AdoptLateWaybill`, with 14 LWK rows ✅.
+  - PR #124 (merged as `90706bb`) brings K-7 secondary shipments and LWK-03, 13, 15, 16 and 17.
+  - **All 19 rows LWK-01…19 are ✅ on `main`.** 0055 is the last migration.
+  - It runs on disposable databases only, like every migration after 0039.
+- **Staging tooling:** PR #120 adds the image scan and the SBOM; PR #122 adds the `bootstrap-tenant` CLI. Nothing is applied on AWS.
+
