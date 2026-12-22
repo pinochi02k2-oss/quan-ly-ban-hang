@@ -294,7 +294,7 @@ describe('customer data left by an erasure or a retention run', () => {
     const mine = (await admin.query<{ id: string }>('SELECT id FROM customers WHERE tenant_id = $1 AND display_name = $2', [world.a.id, p.name])).rows;
     expect(mine).toHaveLength(3); // by platform id, by name only, and entered by staff
     for (const c of mine) await erase(c.id);
-    expect(await sweep()).toEqual([]);
+    expect((await sweep()).join(', ')).toBe(''); // names every table left
   });
 
   it('DSR-10 the database refuses to undo or forge a redaction', async () => {

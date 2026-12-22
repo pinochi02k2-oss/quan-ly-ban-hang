@@ -12,6 +12,9 @@ const row = z.object({
   expired: z.boolean(),
 });
 
+/** Expired keys removed per new key: small, so that a call never pays for a long backlog. */
+const PURGE_BATCH = 50;
+
 @Injectable()
 export class PgIdempotencyStore extends IdempotencyStore {
   async begin(
@@ -26,7 +29,10 @@ export class PgIdempotencyStore extends IdempotencyStore {
          ON CONFLICT (tenant_id, scope, key) DO NOTHING`,
         [p.tenantId, p.scope, p.key, p.requestHash, p.userId, p.ttlSeconds],
       );
-      if (inserted === 1) return { kind: 'new' };
+      if (inserted === 1) {
+        await this.purgeExpired(tx);
+        return { kind: 'new' };
+      }
 
       const existing = await queryOne(
         tx,
@@ -47,6 +53,17 @@ export class PgIdempotencyStore extends IdempotencyStore {
       return { kind: 'in_progress' };
     }
     return { kind: 'in_progress' };
+  }
+
+  /** Stored answers can hold a buyer's address, so they go once they expire. Locked rows are left to whoever holds them. */
+  private async purgeExpired(tx: Tx): Promise<void> {
+    await execute(
+      tx,
+      // MATERIALIZED: the batch is chosen once, so the limit holds whatever the plan.
+      `WITH old AS MATERIALIZED (SELECT id FROM idempotency_keys WHERE expires_at < now() ORDER BY expires_at LIMIT ${PURGE_BATCH} FOR UPDATE SKIP LOCKED)
+       DELETE FROM idempotency_keys k USING old WHERE k.id = old.id`,
+      [],
+    );
   }
 
   async complete(tx: Tx, p: { scope: string; key: string; status: number; body: unknown }): Promise<void> {

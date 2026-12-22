@@ -103,7 +103,9 @@ Hash chain per tenant (Phase 0). Covered actions:
 - **Cross-tenant:** customer history is never shared across unrelated tenants (directive §7).
 
 **Built in 10.5:**
-- **Retention job:** `privacy.retention`, daily per shop, under the owner-approved `retention` policy. Defaults, proposed to counsel: comment text 12 months, raw webhook payloads 12 months, message bodies 24 months.
+- **Retention job:** `privacy.retention`, meant to run daily per shop, under the owner-approved `retention` policy. **Not scheduled today:** nothing runs it until the founder's go-ahead (ADR-022). Defaults, proposed to counsel: comment text 12 months, raw webhook payloads 12 months, message bodies 24 months.
+  - A comment past its period loses its text, author name, author id and parse result, both texts of its edits and the reviewer's note; an open review of it is closed. An ordered one keeps its line and customer.
+  - Expired idempotency keys are deleted, by the database clock (log category `IDEMPOTENCY_KEY`).
   - Data past its period is redacted once and each run is logged per category in `data_retention_records`.
   - Orders, payments, approvals, export snapshots and the audit log are never touched by jobs.
 - **DSR export:** `POST /customers/:id/dsr/export` (customers.manage) returns one JSON package with the data decrypted. The request is recorded in `dsr_requests` (counts only) and audited.
@@ -111,10 +113,15 @@ Hash chain per tenant (Phase 0). Covered actions:
 - **DSR correction:** the ordinary customer and address updates.
 - **DSR erase:** `POST /customers/:id/dsr/erase` (tenant.settings_manage, `confirm: true`) pseudonymises the customer.
   - Refused while an order is open (not cancelled and without a final shipment), with `OPEN_ORDERS`, and when the customer is already erased.
-  - Personal data becomes markers: name, phone and note; identities (`erased:<id>`); addresses (archived, with province and ward kept); ship-to snapshots on orders; comment text and author; raw webhook payloads; message bodies; risk reasons.
+  - Personal data becomes markers: name, phone and note; identities (`erased:<id>`); addresses (archived, with province and ward kept); ship-to snapshots on orders; comments, as under retention above; raw webhook payloads; message bodies; risk reasons; the ship-to in stored idempotent answers of the customer's orders.
   - Orders, amounts, payments, consent records and the audit log stay with their ids.
-  - Every redaction is final at the database (`redaction_once`, `customers_erasure_final`).
-  - A later comment from the same platform account creates a new customer.
+  - The customer's comments are those linked to them **and** every other one written by one of their platform identities, ordered or not. Webhook payloads are found through those comments and through the author id in the payload, on the same platform.
+  - The redaction of customers, identities, comments, edits, webhook payloads, messages and risk reasons is final at the database (`redaction_once`, `messages_guard`, `customers_erasure_final`). Addresses, order ship-to snapshots, stored answers and reviewers' notes have no such trigger.
+  - An erased comment that arrives again, by webhook or import, is ignored and its new payload is redacted (an event that cannot be processed, for example for an unknown livestream, keeps its payload until its retention period). Events of the buyer still waiting when the erasure runs lose their payload and end as `failed`. The platform's comment id stays for this purpose (open for counsel).
+  - A later, new comment from the same platform account creates a new customer.
+  - **Kept:** `ai_review_items.proposal` can hold up to 60 characters of words from a comment (names and phones masked). It is immutable, and an accepted one is copied into the audit log; neither erasure nor retention changes it. No real AI provider is connected. Free text on orders, payments and approvals is also kept. Input for 11.I (STEP_ERASURE_GAPS_PLAN §7).
+  - **Limits:** not found are other people's comments that mention the buyer; comments pasted without an author id when the buyer is known by a platform id, or the reverse; unordered comments of a customer entered by hand without an identity; payloads without an author id; and old comments pasted again without comment ids, which are new comments. Buyers entered by name only and sharing a name are one customer, so all their comments go.
+- **Stored idempotent answers:** `idempotency_keys` keeps each answer in clear text for 24 hours, `POST /orders` with recipient, phone and address. Expired rows go with the shop's next idempotent calls, an erasure or a retention run; until the job is scheduled, a shop that stops working keeps its last ones. Free text in them (payment notes, bank descriptions) is removed only this way.
 - **Open for counsel:**
   1. export snapshots and stored Excel files (approval and financial evidence) still contain names, phones and addresses;
   2. bank-statement lines may contain payer names;

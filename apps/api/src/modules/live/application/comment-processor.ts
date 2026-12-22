@@ -41,11 +41,13 @@ export class CommentProcessor {
     private readonly ai: ProposeWithAi,
   ) {}
 
-  async intake(tx: Tx, actor: Actor, c: Omit<NewComment, 'tenantId'>, editedAt: Date): Promise<{ outcome: IntakeOutcome; commentId: string }> {
+  async intake(tx: Tx, actor: Actor, c: Omit<NewComment, 'tenantId'>, editedAt: Date): Promise<{ outcome: IntakeOutcome; commentId: string; redacted?: true }> {
     const id = await this.live.insertComment(tx, { ...c, tenantId: actor.tenantId });
     if (id) return { outcome: 'new', commentId: id };
     const existing = await this.live.findComment(tx, c.platform, c.platformCommentId, true);
     if (!existing) throw new Error('comment conflict without an existing row');
+    // Erased or past its period: the platform sending it again must not bring the text or the buyer back.
+    if (await this.live.isRedacted(tx, existing.id)) return { outcome: 'duplicate', commentId: existing.id, redacted: true };
     if (existing.rawText === c.rawText) return { outcome: 'duplicate', commentId: existing.id };
     const ordered = existing.parseStatus === 'ORDERED';
     await this.live.applyEdit(tx, { tenantId: actor.tenantId, comment: existing, newText: c.rawText, editedAt, reparse: !ordered });
