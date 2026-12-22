@@ -12,7 +12,7 @@ Version 1.0 · 2026-11-27 · REST over HTTPS, JSON · OpenAPI **3.0** (what @nes
 | Time | ISO 8601 UTC (`2026-11-27T03:15:00.000Z`). Platform timestamps in separate fields |
 | IDs | UUID strings. Unknown or foreign IDs → **404** (never 403, to avoid leaking existence) |
 | Pagination | Cursor-based: `?limit=50&cursor=…`, response `{ items, nextCursor }` |
-| Idempotency | `Idempotency-Key` header **required** on POSTs that create orders, payments, refunds, batches, decisions or carrier jobs. Same key + same body → same response. Same key + different body → 409 `IDEMPOTENCY_CONFLICT` |
+| Idempotency | `Idempotency-Key` header **required** on POSTs that create orders, payments, refunds, batches, decisions or carrier jobs. Same key + same path + same body → same response. Same key on the same route with a different body, **or for another resource in the path** (another order, payment or version) → 409 `IDEMPOTENCY_CONFLICT`, and nothing is done. The query string and other headers are not covered; what such a route does never depends on them. Use a new key for each action |
 | Concurrency | Mutable resources return `ETag: "<version>"`. Updates require `If-Match`; a mismatch → 412 `VERSION_CONFLICT` |
 | Rate limits | 429 with `Retry-After`. The login and MFA limits are stricter |
 | Language | `Accept-Language: vi` (default) or `en` for messages; codes are language-neutral |
