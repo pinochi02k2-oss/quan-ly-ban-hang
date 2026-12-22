@@ -1,3 +1,4 @@
+import swc from 'unplugin-swc';
 import { defineConfig } from 'vitest/config';
 
 /**
@@ -6,6 +7,8 @@ import { defineConfig } from 'vitest/config';
  */
 export default defineConfig({
   envDir: false,
+  // As in vitest.config.ts: decorators need it (request-log.test.ts starts a NestJS application).
+  plugins: [swc.vite({ module: { type: 'es6' } })],
   test: {
     include: [
       'test/bootstrap-tenant-args.test.ts',
@@ -22,6 +25,7 @@ export default defineConfig({
       'test/migration-hygiene.test.ts',
       'test/migration-0056.test.ts',
       'test/migration-plan.test.ts',
+      'test/request-log.test.ts',
       'test/simulated-import-unit.test.ts',
       'test/temp-shadowing.test.ts',
     ],
