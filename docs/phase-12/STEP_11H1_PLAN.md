@@ -1,6 +1,6 @@
 # Phase 12 — 11.H.1: job logs, masked errors, stalled jobs, one connection per job (step plan)
 
-**Status:** proposed on 2026-12-22, waiting for the coordinating session's decisions (§5). Code was read at `e3f23d4`, BullMQ at 6.7.6. No test was run and nothing was reproduced for this plan. A read-only review (Sonnet) checked it against the code; its findings are worked in, and the corrected text was not reviewed again.
+**Status:** approved on 2026-12-22 ("Approve all"): D-1 to D-8 as recommended. FQ-1 was not part of that answer and is still open, so connection errors stay `UNCLASSIFIED`. Code was read at `e3f23d4`, BullMQ at 6.7.6. No test was run and nothing was reproduced for this plan. A read-only review (Sonnet) checked it against the code; its findings are worked in, and the corrected text was not reviewed again.
 
 **Governing text:** [ADR-022](../ARCHITECTURE_DECISION_RECORDS/ADR-022-worker-operations.md) (accepted 2026-12-22): WO-1, WO-3 point 1, §4 row 11.H.1, tests WRK-01, 02, 03, 04, 09, 24.
 

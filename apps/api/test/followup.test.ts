@@ -58,7 +58,7 @@ describe('shipper follow-up (pure, AUTOMATION_WORKFLOWS §5)', () => {
     const topics = new Set<string>();
     for (const f of files) for (const m of readFileSync(f, 'utf8').matchAll(/enqueue\([a-z]+, [^,]+, '([a-z_.]+)'/g)) topics.add(m[1]!);
     expect(topics.size).toBeGreaterThan(15);
-    const worker = readFileSync(path.join(src, 'worker.ts'), 'utf8');
+    const worker = readFileSync(path.join(src, 'worker-handlers.ts'), 'utf8');
     for (const t of topics) expect(worker, t).toContain(`'${t}':`);
   });
 });
