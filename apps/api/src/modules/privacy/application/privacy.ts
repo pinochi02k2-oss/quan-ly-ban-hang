@@ -34,7 +34,18 @@ export interface CustomerExportRows {
     items: { sku: string; quantity: number; unitPrice: string; status: string }[];
   }[];
   payments: { orderId: string; amount: string; method: string; status: string; occurredAt: Date }[];
-  comments: { rawText: string; authorName: string; receivedAt: Date; redactedAt: Date | null }[];
+  /**
+   * Every comment of the buyer, ordered or not, with the texts of its edits. `authorKnownByNameOnly`: imported without an
+   * author id and matched by name without accents or capitals, so another person may have written it; staff check it first.
+   */
+  comments: {
+    rawText: string;
+    authorName: string;
+    authorKnownByNameOnly: boolean;
+    receivedAt: Date;
+    redactedAt: Date | null;
+    edits: { previousText: string; newText: string; editedAt: Date }[];
+  }[];
   messages: { bodyEnc: string; purpose: string; status: string; createdAt: Date; redactedAt: Date | null }[];
   riskEvents: { kind: string; reason: string | null; occurredAt: Date }[];
 }
@@ -134,7 +145,7 @@ export class RunRetention {
   }
 }
 
-/** DSR export: everything the shop holds about one customer, decrypted, as one JSON package. Audited. */
+/** DSR export: one customer's record, orders, payments, comments and messages, decrypted, as one JSON package. Audited. */
 @Injectable()
 export class ExportCustomerData {
   constructor(
@@ -187,6 +198,7 @@ export class ExportCustomerData {
         orders: r.orders.length,
         payments: r.payments.length,
         comments: r.comments.length,
+        commentEdits: r.comments.reduce((n, c) => n + c.edits.length, 0),
         messages: r.messages.length,
         riskEvents: r.riskEvents.length,
       };
