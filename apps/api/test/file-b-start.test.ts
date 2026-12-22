@@ -19,6 +19,7 @@ import { addMember, createUser } from '../src/modules/tenancy/infrastructure/pro
 import type { Tx } from '../src/shared/application/transaction';
 import { queryOne } from '../src/shared/infrastructure/db/sql';
 import { totp } from '../src/shared/infrastructure/security/totp';
+import { FROM_REQUEST } from './support/audit-trace';
 import { approvedScenario } from './support/flows';
 import { adminPool, bearer, createHarness, login, type Harness } from './support/harness';
 import { createWorld, type TestUser, type World } from './support/world';
@@ -178,7 +179,7 @@ describe('StartFileBSubmission (11.B.6b)', () => {
       const challengeId = await challenge(starterToken, s.versionId);
       const r = await start(starterToken, s.versionId, { challengeId, code: totp(starter.totpSecret!, h.clock.now()), shippingAccountId: account.id });
       expect([r.status, r.body.code]).toEqual([403, 'FILE_B_NOT_ELIGIBLE']);
-      expect(await refusals(s.versionId)).toEqual([{ actor_user_id: starter.id, data: { reason: 'FILE_B_NOT_ELIGIBLE', actorKind: 'user' } }]);
+      expect(await refusals(s.versionId)).toEqual([{ actor_user_id: starter.id, data: { reason: 'FILE_B_NOT_ELIGIBLE', actorKind: 'user', ...FROM_REQUEST } }]);
       expect(await lastStep(starter.id)).toBe(before);
       expect((await admin.query('SELECT consumed_at FROM step_up_challenges WHERE id = $1', [challengeId])).rows[0].consumed_at).toBeNull();
       expect((await admin.query("SELECT 1 FROM tenant_member_roles mr JOIN roles r ON r.id = mr.role_id WHERE mr.membership_id = $1 AND r.code = 'carrier_file_submitter'", [starter.membershipId])).rowCount).toBe(1);

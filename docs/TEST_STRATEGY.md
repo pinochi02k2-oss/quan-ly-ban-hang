@@ -341,6 +341,14 @@ Also executed in Phase 5 (all ✅ CI #4): OPS-09 (assignment rules), OPS-10 (ope
 | WRK-29 | The database fails while a job is marked dead: the worker keeps running and logs `worker.error` | ✅ CI #594 2026-12-22 (`6557499`) |
 | WRK-30 | A job that fails for good after its row was completed: the row stays done, no dead-letter copy | ✅ CI #594 2026-12-22 (`6557499`) |
 
+**Trace id (ADR-022 WO-2, step 11.H.2a).**
+| ID | Test | Status |
+|---|---|---|
+| WRK-05 | A request, its event, the job's log line and the audit rows of the handler share one trace id, an event made by the handler keeps it, and `audit_verify_chain` passes | 📝 written, not run yet (needs PostgreSQL; the BullMQ half needs Redis) |
+| WRK-06 | A phone number sent as `X-Request-Id` is in no column of `audit_logs` or `outbox_events` | the server makes the id, and the log line shows both: ✅ 2026-12-22, no database; the stored rows: 📝 not run yet |
+| WRK-07 | Two jobs at once never exchange ids; an event without one uses its own; nothing stays on the connection; a caller's own `_trace` is dropped | context, transaction settings and inline dispatcher: ✅ 2026-12-22, no database; database and BullMQ halves: 📝 not run yet |
+| WRK-08 | The statements of the code before 0058, on a connection that was already open, still enqueue, claim, complete, fail, kill and reopen events after it | 📝 written, not run yet (needs PostgreSQL) |
+
 The five connection codes of ADR-022 §7 row 9, and an error object for BullMQ that is never one of its control errors, are checked in the same unit file as WRK-01 (✅ 2026-12-22, no database).
 
 QUE-02 also checks the dead-letter copy, and the handler of QUE-03 opens its own transaction since 11.H.1; both changed forms ✅ CI #594 2026-12-22 (`6557499`), with QUE-01, 04 and 05. All rows of this table and QUE-01 to 05 passed again on CI #596 (`99fe97e`), none skipped.

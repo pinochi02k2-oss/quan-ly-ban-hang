@@ -1,6 +1,6 @@
 # Phase 12 — 11.H.2: trace id, replay from PostgreSQL, health report (step plan)
 
-**Status:** proposed 2026-12-22, waiting for approval. Nothing here is built. Code was read at `a41edf2`, BullMQ at 6.7.6. No test was run and nothing was reproduced for this plan. A read-only review (Sonnet) checked it against the code and the ADR; its findings are worked in, and the corrected text was not reviewed again.
+**Status:** approved on 2026-12-22 ("Approve all"): D-1 to D-10 as recommended, D-1 with the two pull requests of FQ-1. 11.H.2a is being built; 11.H.2b waits for its merge. Code was read at `a41edf2`, BullMQ at 6.7.6. No test was run and nothing was reproduced for this plan. A read-only review (Sonnet) checked it against the code and the ADR; its findings are worked in, and the corrected text was not reviewed again.
 
 **Governing text:** [ADR-022](../ARCHITECTURE_DECISION_RECORDS/ADR-022-worker-operations.md) (accepted 2026-12-22): WO-2, WO-5, the health report and the second part of F-9 (both in WO-1), §4 row 11.H.2, WR-7, tests WRK-05 to 08, 19 to 22, 25, 27, and QUE-02 rewritten.
 
@@ -254,7 +254,7 @@ Tests are written first and seen failing, as agreed after 11.H.1. "Database" row
 | WRK-06 | a | database | A phone number as `X-Request-Id`: found in no column of the shop's audit and outbox rows. It is still echoed as `req.id`, as today |
 | WRK-07 | a | database | Two handlers held at a barrier write audit rows and events: no id crosses over. An event without a trace uses its own id. After a job, the next transaction on the same connection has none |
 | WRK-08 | a, b | database | §4.1, last point |
-| new | a | no database | A caller's own `_trace` is replaced; a malformed `traceId` in a job counts as none; the log lines hold exactly the allowed fields |
+| new | a | no database, except the first | A caller's own `_trace` is dropped (part of WRK-07, because the database builds the value); a malformed `traceId` in a job counts as none; the log lines hold exactly the allowed fields |
 | WRK-19 | b | database | The carrier accepts, the answer is lost, the event dies, it is replayed: the first call to the carrier is a lookup, and `createOrder` ran once in total |
 | WRK-20 | b | database; second half **R** | Inline: an event that died on its last attempt is replayed and gets its full number of attempts. **R:** the same after Redis is emptied |
 | WRK-21 | b | database | An audit insert that fails leaves the row dead with `replay_count` unchanged. Refused, each with its code: every case the ADR lists, plus D-6 and an unknown topic. Two replays at once: one succeeds |

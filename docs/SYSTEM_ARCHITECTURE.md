@@ -46,7 +46,7 @@ apps/api/src/shared/       shared kernel: domain (Money, AuthContext, permission
 ```
 
 ## 5. Request lifecycle
-1. **Request ID:** taken from `X-Request-Id` or generated; it becomes the log and trace correlation ID.
+1. **Request ID and trace ID:** the request ID is taken from `X-Request-Id` or generated, and appears in the request log and the response. The trace ID is always made by the server; it goes to the log, the outbox, the jobs and the audit log (ADR-022 WO-2).
 2. **AuthGuard:** verifies the token, then loads (membership | operator assignment ∩ authorization) and permissions **fresh** (Phase 0 behaviour, extended for operators).
 3. **RateLimitGuard:** per user, IP and tenant, using Redis.
 4. **Controller:** validates the DTO, then calls the use case.

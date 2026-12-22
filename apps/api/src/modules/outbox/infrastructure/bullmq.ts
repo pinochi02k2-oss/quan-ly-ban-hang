@@ -1,8 +1,9 @@
 import { Job, Queue, Worker, type ConnectionOptions, type JobsOptions } from 'bullmq';
 import { z } from 'zod';
+import { runInTrace } from '../../../shared/application/trace-context';
 import type { TransactionRunner } from '../../../shared/application/transaction';
 import { describeError, jobCompleted, jobFailed, jobStalled, noJobLog, workerError, type JobIds, type JobLog, type JobTimes } from '../../../shared/infrastructure/observability/job-log';
-import { OutboxDispatcher, type OutboxEvent, type OutboxHandlers } from '../application/outbox-dispatcher.port';
+import { OutboxDispatcher, traceOf, type OutboxEvent, type OutboxHandlers } from '../application/outbox-dispatcher.port';
 import { OutboxStore } from './outbox-store';
 
 /** Queues per concern (ADR-008). Topics not listed go to "events". */
@@ -29,13 +30,21 @@ export function queueForTopic(topic: string, routes: Readonly<Record<string, Que
   return routes[topic] ?? 'events';
 }
 
-const jobData = z.object({
+export const jobData = z.object({
   eventId: z.string(),
   tenantId: z.string(),
   topic: z.string(),
   payload: z.record(z.string(), z.unknown()),
+  /** Optional: a relay from before 11.H.2a sends none. A malformed one counts as none and never fails the job. */
+  traceId: z.uuid().optional().catch(undefined),
 });
 export type EventJobData = z.infer<typeof jobData>;
+
+/** The trace a job runs under: its own, or its event's id; null when the data is not an event's. For log lines, which are written outside the job's context. */
+export function traceIdInJob(raw: unknown): string | null {
+  const data = jobData.safeParse(raw);
+  return data.success ? (data.data.traceId ?? data.data.eventId) : null;
+}
 
 export interface QueueSettings {
   connection: ConnectionOptions;
@@ -80,7 +89,7 @@ export class BullmqDispatcher extends OutboxDispatcher {
   }
 
   async dispatch(event: OutboxEvent): Promise<void> {
-    const data: EventJobData = { eventId: event.id, tenantId: event.tenantId, topic: event.topic, payload: event.payload };
+    const data: EventJobData = { eventId: event.id, tenantId: event.tenantId, topic: event.topic, payload: event.payload, ...(event.traceId ? { traceId: event.traceId } : {}) };
     await this.queue(queueForTopic(event.topic, this.settings.routes)).add(event.topic, data, jobOptions(this.settings, event.id));
   }
 
@@ -119,6 +128,7 @@ function idsOf(queue: string, jobId: string | null, job: Job | undefined, attemp
     jobId,
     eventId: data.success ? data.data.eventId : null,
     tenantId: data.success ? data.data.tenantId : null,
+    traceId: traceIdInJob(job?.data),
     attempt,
     maxAttempts: job ? (job.opts.attempts ?? 1) : null,
   };
@@ -150,8 +160,11 @@ export function startEventWorker(
         const data = jobData.parse(job.data);
         const handler = handlers[data.topic];
         if (!handler) throw new Error(`no handler for topic ${data.topic}`);
-        await handler({ id: data.eventId, tenantId: data.tenantId, topic: data.topic, payload: data.payload, attempts: job.attemptsMade + 1 });
-        await store.complete(data.eventId);
+        const event: OutboxEvent = { id: data.eventId, tenantId: data.tenantId, topic: data.topic, payload: data.payload, attempts: job.attemptsMade + 1, traceId: data.traceId ?? null };
+        await runInTrace(traceOf(event), async () => {
+          await handler(event);
+          await store.complete(event.id);
+        });
       } catch (err) {
         throw new JobFailure(err); // also for a database error of complete(): nothing raw reaches Redis
       }

@@ -30,6 +30,7 @@ export default defineConfig({
       'test/review-candidates-unit.test.ts',
       'test/simulated-import-unit.test.ts',
       'test/temp-shadowing.test.ts',
+      'test/trace-unit.test.ts',
       'test/worker-logs-unit.test.ts',
     ],
     pool: 'forks',

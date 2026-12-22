@@ -5,6 +5,7 @@ import { Test } from '@nestjs/testing';
 import request from 'supertest';
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
 import { configureApp } from '../src/bootstrap';
+import { currentTrace } from '../src/shared/application/trace-context';
 import { loggingModule } from '../src/shared/infrastructure/observability/logging';
 
 /** LOG-02: request lines written by the real logger and bootstrap, with no database. */
@@ -15,7 +16,7 @@ class ProbeController {
   @Get()
   list() {
     this.logger.log('inside the handler'); // carries the request too
-    return { items: [] };
+    return { items: [], trace: currentTrace() };
   }
 
   @Get('broken')
@@ -27,6 +28,7 @@ class ProbeController {
 interface Line {
   req?: { id?: string; method?: string; url?: string; query?: unknown; headers?: Record<string, string> };
   res?: { statusCode?: number };
+  traceId?: string;
 }
 
 describe('request logs hold no query values (SECURITY_AND_PRIVACY §3.4)', () => {
@@ -74,6 +76,17 @@ describe('request logs hold no query values (SECURITY_AND_PRIVACY §3.4)', () =>
     const done = requestLines().find((l) => l.res);
     expect.soft(done?.res?.statusCode).toBe(status);
     for (const l of requestLines()) expect.soft(l.req).toMatchObject({ id: 'log-test-0001', method: 'GET', url, query: names });
+  });
+
+  it('WRK-06 the server makes the trace id: a phone number sent as X-Request-Id stays the request id only, and the log line shows both', async () => {
+    const answers = [await server().get('/api/v1/customers').set('X-Request-Id', PHONE), await get('/customers')];
+    const traces = answers.map((a) => (a.body as { trace: { traceId: string; eventId: null } }).trace);
+    for (const t of traces) expect(t).toEqual({ traceId: expect.stringMatching(/^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$/), eventId: null });
+    expect(traces[0]!.traceId).not.toBe(traces[1]!.traceId);
+    expect(requestLines().filter((l) => l.res).map((l) => [l.req!.id, l.traceId])).toEqual([
+      [PHONE, traces[0]!.traceId],
+      ['log-test-0001', traces[1]!.traceId],
+    ]);
   });
 
   it('LOG-02 only listed headers are logged: a Referer or an unknown header never is', async () => {

@@ -41,6 +41,8 @@ export interface JobIds {
   jobId: string | null;
   eventId: string | null;
   tenantId: string | null;
+  /** ADR-022 WO-2: the trace of the request that started the work, or the event's own id. */
+  traceId: string | null;
   attempt: number | null;
   maxAttempts: number | null;
 }
@@ -56,24 +58,25 @@ export type JobLogLine =
   | ({ event: 'job.retry' | 'job.dead' } & JobIds & JobTimes & ErrorSummary)
   | ({ event: 'job.stalled' } & JobIds)
   | ({ event: 'relay.error' } & ErrorSummary)
-  | ({ event: 'relay.error'; topic: string; eventId: string; tenantId: string } & ErrorSummary)
+  | ({ event: 'relay.error'; topic: string; eventId: string; tenantId: string; traceId: string } & ErrorSummary)
   | ({ event: 'worker.error'; queue: string } & ErrorSummary);
 
 export type JobLog = (line: JobLogLine) => void;
 export const noJobLog: JobLog = () => undefined;
 
-const ids = (j: JobIds): JobIds => ({ topic: j.topic, queue: j.queue, jobId: j.jobId, eventId: j.eventId, tenantId: j.tenantId, attempt: j.attempt, maxAttempts: j.maxAttempts });
+const ids = (j: JobIds): JobIds => ({ topic: j.topic, queue: j.queue, jobId: j.jobId, eventId: j.eventId, tenantId: j.tenantId, traceId: j.traceId, attempt: j.attempt, maxAttempts: j.maxAttempts });
 const times = (t: JobTimes): JobTimes => ({ durationMs: t.durationMs, waitMs: t.waitMs });
 
 export const jobCompleted = (j: JobIds, t: JobTimes): JobLogLine => ({ event: 'job.completed', ...ids(j), ...times(t) });
 export const jobFailed = (event: 'job.retry' | 'job.dead', j: JobIds, t: JobTimes, err: unknown): JobLogLine => ({ event, ...ids(j), ...times(t), ...describeError(err) });
 export const jobStalled = (j: JobIds): JobLogLine => ({ event: 'job.stalled', ...ids(j) });
 export const relayError = (err: unknown): JobLogLine => ({ event: 'relay.error', ...describeError(err) });
-export const publishError = (e: { topic: string; id: string; tenantId: string }, err: unknown): JobLogLine => ({
+export const publishError = (e: { topic: string; id: string; tenantId: string; traceId?: string | null }, err: unknown): JobLogLine => ({
   event: 'relay.error',
   topic: e.topic,
   eventId: e.id,
   tenantId: e.tenantId,
+  traceId: e.traceId ?? e.id,
   ...describeError(err),
 });
 export const workerError = (queue: string, err: unknown): JobLogLine => ({ event: 'worker.error', queue, ...describeError(err) });

@@ -7,6 +7,7 @@ import { GrantMemberRole } from '../src/modules/identity/application/use-cases/d
 import { DEDICATED_ROLES } from '../src/modules/identity/domain/dedicated-roles';
 import { addMember, createUser } from '../src/modules/tenancy/infrastructure/provisioning';
 import type { AuthContext } from '../src/shared/domain/auth-context';
+import { FROM_REQUEST } from './support/audit-trace';
 import { sampleOverlap } from './support/concurrency';
 import { adminPool, bearer, createHarness, login, type Harness } from './support/harness';
 import { createWorld, type TestUser, type World } from './support/world';
@@ -275,8 +276,8 @@ describe('dedicated carrier roles (11.B.2: ROL-01..19, 21..27, 29, 35)', () => {
     expect((await revoke(tokens.owner!, people.manager!.membershipId, OUTCOME, 'kết thúc ca')).status).toBe(200);
     const granted = (await audits('membership.role_granted', people.manager!.membershipId)).at(-1)!;
     const revoked = (await audits('membership.role_revoked', people.manager!.membershipId)).at(-1)!;
-    expect(granted).toEqual({ actor_user_id: world.a.owner.id, data: { kind: 'GRANT', role: OUTCOME, recipientUserId: people.manager!.id, before: ['shop_manager'], after: [OUTCOME, 'shop_manager'], reason: 'phân công nhiệm vụ' } });
-    expect(revoked).toEqual({ actor_user_id: world.a.owner.id, data: { kind: 'REVOKE', role: OUTCOME, recipientUserId: people.manager!.id, before: [OUTCOME, 'shop_manager'], after: ['shop_manager'], reason: 'kết thúc ca' } });
+    expect(granted).toEqual({ actor_user_id: world.a.owner.id, data: { kind: 'GRANT', role: OUTCOME, recipientUserId: people.manager!.id, before: ['shop_manager'], after: [OUTCOME, 'shop_manager'], reason: 'phân công nhiệm vụ', ...FROM_REQUEST } });
+    expect(revoked).toEqual({ actor_user_id: world.a.owner.id, data: { kind: 'REVOKE', role: OUTCOME, recipientUserId: people.manager!.id, before: [OUTCOME, 'shop_manager'], after: ['shop_manager'], reason: 'kết thúc ca', ...FROM_REQUEST } });
     expect(await codes(people.manager!.membershipId)).toEqual(['shop_manager']); // the row is gone; the history is the audit chain
     expect((await admin.query('SELECT * FROM audit_verify_chain($1)', [world.a.id])).rows[0].ok).toBe(true);
     await expect(admin.query("UPDATE audit_logs SET data = '{}' WHERE tenant_id = $1 AND action = 'membership.role_granted'", [world.a.id])).rejects.toBeDefined();
@@ -318,7 +319,7 @@ describe('dedicated carrier roles (11.B.2: ROL-01..19, 21..27, 29, 35)', () => {
     expect(await codes(s.membershipId)).toEqual(['order_staff']);
     expect((await audits('membership.role_revoked', s.membershipId)).at(-1)).toEqual({
       actor_user_id: s.id,
-      data: { kind: 'SELF_REVOKE', role: FILE, recipientUserId: s.id, before: [FILE, 'order_staff'], after: ['order_staff'], reason: 'không còn phụ trách' },
+      data: { kind: 'SELF_REVOKE', role: FILE, recipientUserId: s.id, before: [FILE, 'order_staff'], after: ['order_staff'], reason: 'không còn phụ trách', ...FROM_REQUEST },
     });
     expect(await audits('membership.role_granted', s.membershipId)).toEqual(grantedBefore); // history kept
     // No self-regrant: no route, and the trigger refuses it.

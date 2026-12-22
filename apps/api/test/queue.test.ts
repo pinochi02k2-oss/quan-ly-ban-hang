@@ -1,4 +1,4 @@
-import { randomBytes } from 'node:crypto';
+import { randomBytes, randomUUID } from 'node:crypto';
 import type { Worker } from 'bullmq';
 import pg from 'pg';
 import { z } from 'zod';
@@ -16,6 +16,7 @@ import { replayDeadLetter } from '../src/modules/outbox/infrastructure/dead-lett
 import { OutboxRelay, type OutboxHandlers } from '../src/modules/outbox/infrastructure/outbox-relay';
 import { OutboxStore } from '../src/modules/outbox/infrastructure/outbox-store';
 import { PgOutbox } from '../src/modules/outbox/infrastructure/pg-outbox';
+import { currentTrace, runInTrace, type Trace } from '../src/shared/application/trace-context';
 import type { Tx } from '../src/shared/application/transaction';
 import { Db } from '../src/shared/infrastructure/db/db';
 import { execute, queryMany, queryOne } from '../src/shared/infrastructure/db/sql';
@@ -69,12 +70,12 @@ describe.skipIf(!REDIS)('queues: outbox → BullMQ', () => {
   // Claim exactly our event (other test files also write outbox rows).
   const claimOwn = async (id: string) => {
     await admin.query("UPDATE outbox_events SET status = 'processing', attempts = attempts + 1, locked_until = now() + interval '10 min' WHERE id = $1", [id]);
-    const r = await admin.query<{ tenant_id: string; topic: string; payload: Record<string, unknown>; attempts: number }>(
-      'SELECT tenant_id, topic, payload, attempts FROM outbox_events WHERE id = $1',
+    const r = await admin.query<{ tenant_id: string; topic: string; payload: Record<string, unknown>; attempts: number; trace_id: string | null }>(
+      'SELECT tenant_id, topic, payload, attempts, trace_id FROM outbox_events WHERE id = $1',
       [id],
     );
     const row = r.rows[0]!;
-    return { id, tenantId: row.tenant_id, topic: row.topic, payload: row.payload, attempts: row.attempts };
+    return { id, tenantId: row.tenant_id, topic: row.topic, payload: row.payload, attempts: row.attempts, traceId: row.trace_id };
   };
 
   beforeAll(async () => {
@@ -120,11 +121,19 @@ describe.skipIf(!REDIS)('queues: outbox → BullMQ', () => {
 
   it('QUE-02 after the last attempt the event is dead-lettered; manual replay is audited and completes it', async () => {
     fresh();
-    const id = await enqueue('test.que_dead_letter');
+    const T = randomUUID();
+    const id = await runInTrace({ traceId: T, eventId: null }, () => enqueue('test.que_dead_letter'));
     let fail = true;
-    worker({ 'test.que_dead_letter': () => (fail ? Promise.reject(new Error('carrier down')) : Promise.resolve()) });
+    const traces: (Trace | undefined)[] = [];
+    worker({
+      'test.que_dead_letter': () => {
+        traces.push(currentTrace());
+        return fail ? Promise.reject(new Error('carrier down')) : Promise.resolve();
+      },
+    });
     await dispatcher().dispatch(await claimOwn(id));
     await waitFor(async () => (await status(id)) === 'dead');
+    traces.length = 0;
     const dlq = dispatcher();
     await waitFor(async () => !!(await dlq.queue(dlqName('events') as 'events').getJob(id)));
     const copy = (await dlq.queue(dlqName('events') as 'events').getJob(id))!.data as Record<string, unknown>;
@@ -138,8 +147,30 @@ describe.skipIf(!REDIS)('queues: outbox → BullMQ', () => {
     );
     expect(replayId).toContain(':replay:');
     await waitFor(async () => (await status(id)) === 'done');
+    expect(traces).toEqual([{ traceId: T, eventId: id }]); // the replay stays in the trace of the request (WRK-05)
     const audit = await admin.query("SELECT actor_user_id, data FROM audit_logs WHERE tenant_id = $1 AND action = 'queue.dead_letter_replayed' AND entity_id = $2", [world.a.id, id]);
     expect(audit.rows[0]).toMatchObject({ actor_user_id: world.a.owner.id, data: { queue: 'events', reason: 'carrier recovered' } });
+  });
+
+  it('WRK-05 / WRK-07 (BullMQ) the job carries the trace to its handler and log line; an event without one uses its own id', async () => {
+    fresh();
+    const logs = await captureJobLogs();
+    settings = { ...settings, log: logs.log };
+    const T = randomUUID();
+    const traced = await runInTrace({ traceId: T, eventId: null }, () => enqueue('test.que_trace'));
+    const plain = await enqueue('test.que_trace');
+    const seen = new Map<string, Trace | undefined>();
+    worker({
+      'test.que_trace': async (e) => {
+        await new Promise((r) => setTimeout(r, 50));
+        seen.set(e.id, currentTrace());
+      },
+    });
+    const d = dispatcher();
+    await Promise.all([d.dispatch(await claimOwn(traced)), d.dispatch(await claimOwn(plain))]);
+    await waitFor(() => Promise.resolve(logs.lines('job.completed').length === 2));
+    expect(Object.fromEntries(seen)).toEqual({ [traced]: { traceId: T, eventId: traced }, [plain]: { traceId: plain, eventId: plain } });
+    expect(Object.fromEntries(logs.lines('job.completed').map((l) => [l.eventId, l.traceId]))).toEqual({ [traced]: T, [plain]: plain });
   });
 
   it("QUE-03 a job's handler opens its own transaction for the event's tenant and cannot see another tenant", async () => {

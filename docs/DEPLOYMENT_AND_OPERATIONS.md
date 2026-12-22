@@ -65,19 +65,20 @@ Secrets: secret manager + KMS · Observability: OTel collector → logs/metrics/
   - webhook signature failures spike;
   - backup failure.
 
-### Worker logs (ADR-022 WO-1, 11.H.1)
+### Worker logs (ADR-022 WO-1 and WO-2, 11.H.1 and 11.H.2a)
 One JSON line for each job attempt that ends. **Never logged:** payload, error message, stack, database detail.
 
-| `event` | Meaning | Fields besides `topic`, `queue`, `jobId`, `eventId`, `tenantId`, `attempt`, `maxAttempts` |
+| `event` | Meaning | Fields besides `topic`, `queue`, `jobId`, `eventId`, `tenantId`, `traceId`, `attempt`, `maxAttempts` |
 |---|---|---|
 | `job.completed` | The handler finished | `durationMs`, `waitMs` |
 | `job.retry` | The attempt failed; it runs again | the same, and `errorClass`, `errorCode` |
 | `job.dead` | Failed for good (runbook 4) | the same, and `errorClass`, `errorCode` |
 | `job.stalled` | The worker running it disappeared or froze | none |
-| `relay.error` | The relay could not read the outbox or publish an event | `errorClass`, `errorCode`; for one event only `topic`, `eventId`, `tenantId` with them |
+| `relay.error` | The relay could not read the outbox or publish an event | `errorClass`, `errorCode`; for one event only `topic`, `eventId`, `tenantId`, `traceId` with them |
 | `worker.error` | A queue connection failed, or a dead job could not be recorded | only `queue`, `errorClass`, `errorCode` |
 
 - `errorCode` is an application code or an SQLSTATE; for a lost connection it is one of `ECONNREFUSED`, `ECONNRESET`, `ETIMEDOUT`, `ENOTFOUND`, `EPIPE`. Anything else is `UNCLASSIFIED`.
+- **`traceId` follows one piece of work.** The API's request line shows it beside the request id. The same id is in `outbox_events.trace_id`, in the lines of every job that the request started, and in the audit log. To collect the audit rows: `SELECT seq, action, entity_id FROM audit_logs WHERE tenant_id = '<shop>' AND data->'_trace'->>'id' = '<traceId>' ORDER BY seq`. An event without a trace uses its own event id. Commands and rows written by the database carry none. It is not the trace id of OpenTelemetry.
 - `waitMs` runs from publishing to the start of the attempt. It is `null` in inline mode.
 - Failed jobs that were in Redis before 11.H.1 keep their raw error text until they are removed.
 

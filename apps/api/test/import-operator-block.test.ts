@@ -7,6 +7,7 @@ import { ImportBlockRepository } from '../src/modules/shipping/application/resul
 import { queryOne } from '../src/shared/infrastructure/db/sql';
 import type { Tx } from '../src/shared/application/transaction';
 import { addMember, createUser, provisionTenant } from '../src/modules/tenancy/infrastructure/provisioning';
+import { FROM_REQUEST } from './support/audit-trace';
 import { approvedScenario } from './support/flows';
 import { adminPool, bearer, createHarness, login, type Harness } from './support/harness';
 import { createWorld, type TestUser, type World } from './support/world';
@@ -169,11 +170,11 @@ describe('operator block of the File B result import (11.B.5: OPR-04, 06–18, T
     expect(await imports()).toBe(before.imports);
     expect((await admin.query<{ n: number }>('SELECT count(*)::int AS n FROM stored_files WHERE tenant_id = $1', [world.a.id])).rows[0]!.n).toBe(files);
     const audit = (await refusals()).slice(before.refusals);
-    expect(audit).toEqual([{ actor_user_id: operator.id, data: { reason: 'OPERATOR_NOT_ALLOWED', actorKind: 'operator', assignmentId: assign.body.id } }]);
+    expect(audit).toEqual([{ actor_user_id: operator.id, data: { reason: 'OPERATOR_NOT_ALLOWED', actorKind: 'operator', assignmentId: assign.body.id, ...FROM_REQUEST } }]);
     // OPR-07 / OPR-09: a shop user (another account) is refused too while the delegation is effective.
     const u = await importAs(owner);
     expect([u.status, u.body.code]).toEqual([403, 'IDENTITY_UNVERIFIED']);
-    expect((await refusals()).at(-1)).toEqual({ actor_user_id: world.a.owner.id, data: { reason: 'IDENTITY_UNVERIFIED', actorKind: 'user', assignmentId: null } });
+    expect((await refusals()).at(-1)).toEqual({ actor_user_id: world.a.owner.id, data: { reason: 'IDENTITY_UNVERIFIED', actorKind: 'user', assignmentId: null, ...FROM_REQUEST } });
     expect(await imports()).toBe(before.imports);
     // OPR-11: the person is matched by users.id; a new email changes nothing.
     operator.email = `renamed.${randomBytes(3).toString('hex')}@example.test`;
@@ -196,7 +197,7 @@ describe('operator block of the File B result import (11.B.5: OPR-04, 06–18, T
     const asMember = (await login(h, operator, world.a.slug)).accessToken;
     const r = await importAs(asMember);
     expect([r.status, r.body.code]).toEqual([403, 'OPERATOR_NOT_ALLOWED']);
-    expect((await refusals()).at(-1)).toEqual({ actor_user_id: operator.id, data: { reason: 'OPERATOR_NOT_ALLOWED', actorKind: 'user', assignmentId: assign.body.id } });
+    expect((await refusals()).at(-1)).toEqual({ actor_user_id: operator.id, data: { reason: 'OPERATOR_NOT_ALLOWED', actorKind: 'user', assignmentId: assign.body.id, ...FROM_REQUEST } });
     await revoke(g.body.id);
     await admin.query("UPDATE operator_assignments SET status = 'ended' WHERE id = $1", [assign.body.id]);
   });

@@ -42,7 +42,7 @@ class FakeRunner extends TransactionRunner {
 }
 
 const databaseError = () => Object.assign(new pg.DatabaseError(SECRET, 1, 'error'), { code: '40P01', detail: SECRET, where: SECRET });
-const event = (over: Partial<OutboxEvent> = {}): OutboxEvent => ({ id: 'e-1', tenantId: 't-1', topic: 'test.topic', payload: { phone: PHONE }, attempts: 1, ...over });
+const event = (over: Partial<OutboxEvent> = {}): OutboxEvent => ({ id: 'e-1', tenantId: 't-1', topic: 'test.topic', payload: { phone: PHONE }, attempts: 1, traceId: null, ...over });
 
 describe('worker logs without personal data (ADR-022 WO-1)', async () => {
   const logs = await captureJobLogs({ application: true });
@@ -96,7 +96,7 @@ describe('worker logs without personal data (ADR-022 WO-1)', async () => {
       ['job.dead', '40P01'],
     ]);
     for (const l of lines) expectFields(l, JOB_FIELDS[l.event!]!);
-    expect(lines[0]).toMatchObject({ topic: 'test.topic', queue: 'inline', jobId: 'e-1', eventId: 'e-1', tenantId: 't-1', attempt: 1, maxAttempts: 8, waitMs: null });
+    expect(lines[0]).toMatchObject({ topic: 'test.topic', queue: 'inline', jobId: 'e-1', eventId: 'e-1', tenantId: 't-1', traceId: 'e-1', attempt: 1, maxAttempts: 8, waitMs: null });
     // The row was already done (or taken over): nothing runs again, so the line must not promise a retry.
     logs.clear();
     const gone = new FakeRunner(() => [{ status: null }]);
@@ -120,7 +120,7 @@ describe('worker logs without personal data (ADR-022 WO-1)', async () => {
   });
 
   it('a line is built from the list, whatever the caller passes', () => {
-    const ids = { topic: 'a.b', queue: 'q', jobId: 'j', eventId: 'e', tenantId: 't', attempt: 1, maxAttempts: 2, payload: SECRET } as JobIds;
+    const ids = { topic: 'a.b', queue: 'q', jobId: 'j', eventId: 'e', tenantId: 't', traceId: 'tr', attempt: 1, maxAttempts: 2, payload: SECRET } as JobIds;
     logs.log(jobFailed('job.dead', ids, { durationMs: 1, waitMs: 2 }, databaseError()));
     expectFields(logs.lines()[0], JOB_FIELDS['job.dead']!);
     expectClean();
@@ -142,7 +142,7 @@ describe('worker logs without personal data (ADR-022 WO-1)', async () => {
     }
     const tx = new FakeRunner((text) => (text.includes('outbox_claim') ? [event() as unknown as Record<string, unknown>] : [{ status: 'dead' }]));
     expect(await new OutboxRelay(tx, new Broken(), { log: logs.log }).runOnce()).toEqual({ claimed: 1, dispatched: 0, failed: 1 });
-    expectFields(logs.lines('relay.error')[0], ['event', 'topic', 'eventId', 'tenantId', 'errorClass', 'errorCode']);
+    expectFields(logs.lines('relay.error')[0], ['event', 'topic', 'eventId', 'tenantId', 'traceId', 'errorClass', 'errorCode']);
     expectClean();
   });
 

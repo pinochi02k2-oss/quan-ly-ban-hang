@@ -3,6 +3,7 @@ import type { INestApplication } from '@nestjs/common';
 import type { NestExpressApplication } from '@nestjs/platform-express';
 import type { NextFunction, Request, Response } from 'express';
 import { Logger } from 'nestjs-pino';
+import { runInTrace } from './shared/application/trace-context';
 import { API_PREFIX } from './shared/interface/openapi';
 import { ProblemDetailsFilter } from './shared/interface/problem-details.filter';
 
@@ -20,7 +21,7 @@ export function configureApp(app: INestApplication): INestApplication {
   express.useBodyParser('urlencoded', { limit: BODY_LIMIT, extended: false });
   app.useLogger(app.get(Logger));
   app.setGlobalPrefix(API_PREFIX, { exclude: ['health'] });
-  app.use((req: Request & { id?: string }, res: Response, next: NextFunction) => {
+  app.use((req: Request & { id?: string; traceId?: string }, res: Response, next: NextFunction) => {
     const incoming = req.header('x-request-id');
     req.id = incoming && REQUEST_ID.test(incoming) ? incoming : randomUUID();
     res.setHeader('X-Request-Id', req.id);
@@ -29,7 +30,10 @@ export function configureApp(app: INestApplication): INestApplication {
     res.setHeader('Cache-Control', 'no-store');
     // SR-02: TLS terminates in front of the API in production; browsers must never fall back to HTTP.
     if (process.env.NODE_ENV === 'production') res.setHeader('Strict-Transport-Security', 'max-age=31536000; includeSubDomains');
-    next();
+    // ADR-022 WO-2: the trace id is always ours. The client chooses X-Request-Id, so it may hold a phone number, and
+    // the trace reaches the audit log, where nothing can be erased.
+    req.traceId = randomUUID();
+    runInTrace({ traceId: req.traceId, eventId: null }, next);
   });
   app.useGlobalFilters(new ProblemDetailsFilter());
   app.enableShutdownHooks();

@@ -10,6 +10,7 @@ const eventRow = z.object({
   topic: z.string(),
   payload: z.record(z.string(), z.unknown()),
   attempts: z.number().int(),
+  traceId: z.string().nullable(),
 });
 
 /** What `last_error` keeps: the message with phones, e-mails and long digit runs masked (ADR-022 WO-1). A name or street is not recognised. */
@@ -21,7 +22,7 @@ export class OutboxStore {
 
   claim(limit: number, leaseSeconds: number): Promise<OutboxEvent[]> {
     return this.tx.withoutTenant((t) =>
-      queryMany(t, eventRow, 'SELECT id, tenant_id AS "tenantId", topic, payload, attempts FROM outbox_claim($1, $2)', [limit, leaseSeconds]),
+      queryMany(t, eventRow, 'SELECT id, tenant_id AS "tenantId", topic, payload, attempts, trace_id AS "traceId" FROM outbox_claim($1, $2)', [limit, leaseSeconds]),
     );
   }
 
