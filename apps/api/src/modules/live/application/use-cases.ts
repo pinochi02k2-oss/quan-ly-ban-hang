@@ -4,12 +4,13 @@ import { z } from 'zod';
 import type { AuthContext } from '../../../shared/domain/auth-context';
 import { Clock } from '../../../shared/application/clock';
 import { conflict, invalid, notFound } from '../../../shared/application/errors';
-import { TransactionRunner } from '../../../shared/application/transaction';
+import { TransactionRunner, type Tx } from '../../../shared/application/transaction';
 import { AuditLog } from '../../audit/application/audit-log.port';
 import { CatalogRepository } from '../../catalog/application/ports';
 import { SocialAccountRepository } from '../../integrations/application/ports';
 import { Outbox } from '../../outbox/application/outbox.port';
 import { fold } from '../domain/comment-parser';
+import { allowedVariants } from '../domain/review-variants';
 import { CommentProcessor, type Actor, type IntakeOutcome } from './comment-processor';
 import { LiveRepository, type CommentRow, type LineupRow, type LivestreamRow, type LivestreamStatus, type ParseStatus, type ReviewItemRow } from './ports';
 
@@ -319,7 +320,23 @@ export class ListReviewQueue {
   }
 }
 
-/** A person decides: create the order line the parser could not, or dismiss. AI never resolves (ADR-009). */
+/**
+ * The answer of a resolution. It is kept with the Idempotency-Key, where an erasure does not reach, so it holds ids and
+ * states only: never the buyer's name, the comment, the parse result or the note.
+ */
+export interface ReviewResolution {
+  id: string;
+  kind: ReviewItemRow['kind'];
+  status: ReviewItemRow['status'];
+  createdAt: Date;
+  resolvedAt: Date | null;
+  comment: Pick<CommentRow, 'id' | 'parseStatus' | 'customerId' | 'orderItemId'>;
+}
+
+/**
+ * A person decides: create the order line the parser could not, or dismiss. AI never resolves (ADR-009). The variant
+ * must be one of the parser's candidates, or in the livestream's lineup when there are none (ADR-016 §3.3 point 7).
+ */
 @Injectable()
 export class ResolveReviewItem {
   constructor(
@@ -327,9 +344,10 @@ export class ResolveReviewItem {
     private readonly live: LiveRepository,
     private readonly processor: CommentProcessor,
     private readonly audit: AuditLog,
+    private readonly catalog: CatalogRepository,
   ) {}
 
-  execute(auth: AuthContext, id: string, decision: { action: 'CREATE_ITEM'; variantId: string; quantity: number } | { action: 'DISMISS'; note: string | null }): Promise<ReviewView> {
+  execute(auth: AuthContext, id: string, decision: { action: 'CREATE_ITEM'; variantId: string; quantity: number } | { action: 'DISMISS'; note: string | null }): Promise<ReviewResolution> {
     return this.tx.inTenant(auth, async (t) => {
       const item = await this.live.getReview(t, id, true);
       if (!item) throw notFound();
@@ -341,6 +359,7 @@ export class ResolveReviewItem {
         if (item.kind !== 'COMMENT_PARSE' || comment.parseStatus === 'ORDERED') throw conflict('REVIEW_NOT_ORDERABLE');
         const live = await this.live.getLivestream(t, comment.livestreamId, true);
         if (!live) throw notFound();
+        await this.assertAllowed(t, live.id, comment.parseResult, decision.variantId);
         const done = await this.processor.orderLine(t, actor, live, comment, { variantId: decision.variantId, quantity: decision.quantity }, 'review');
         if (!done.ok) throw conflict(done.reason);
         await this.live.closeReview(t, id, { status: 'RESOLVED', resolution: decision, resolvedBy: auth.userId });
@@ -359,7 +378,26 @@ export class ResolveReviewItem {
       const after = await this.live.getReview(t, id);
       const c = await this.live.getComment(t, item.commentId);
       if (!after || !c) throw notFound();
-      return { ...after, comment: c };
+      return {
+        id: after.id,
+        kind: after.kind,
+        status: after.status,
+        createdAt: after.createdAt,
+        resolvedAt: after.resolvedAt,
+        comment: { id: c.id, parseStatus: c.parseStatus, customerId: c.customerId, orderItemId: c.orderItemId },
+      };
     });
+  }
+
+  private async assertAllowed(t: Tx, livestreamId: string, parseResult: unknown, variantId: string): Promise<void> {
+    const allowed = allowedVariants(parseResult);
+    if (allowed.by === 'CANDIDATES') {
+      if (allowed.variantIds.includes(variantId.toLowerCase())) return; // stored ids are lowercase
+    } else {
+      // Archived products and variants of the lineup pass here; orderLine refuses them as VARIANT_NOT_SELLABLE.
+      const variant = await this.catalog.getVariant(t, variantId);
+      if (variant && (await this.live.lineup(t, livestreamId)).some((l) => l.productId === variant.productId)) return;
+    }
+    throw conflict('REVIEW_VARIANT_NOT_ALLOWED', { allowed: allowed.by });
   }
 }

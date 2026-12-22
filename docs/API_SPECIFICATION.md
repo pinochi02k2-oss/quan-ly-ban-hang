@@ -70,7 +70,7 @@ Since 11.B.5 (O-42): `POST /service-authorizations` and `.../revoke` require `re
 | GET | /livestreams/:id/comments?status&limit | live.manage |
 | POST | /livestreams/:id/consolidate (MANUAL run; 409 LIVESTREAM_NOT_ENDED) · GET /livestreams/:id/consolidation-runs. The automatic run follows `livestream.ended` once | live.manage |
 | POST | /livestreams/:id/comments/import — `{comments:[…]}` or `{csv}` (header: comment_id, author_id, author_name, text, created_at); returns outcomes (new/duplicate/edited/edited_after_order) and ordered/review/noIntent counts. Comments take the social account's simulated flag; 409 SIMULATION_NOT_ALLOWED for a simulated account in a database labelled production | live.manage, IK |
-| GET | /review-queue?status · POST /review-queue/:id/resolve `{action: CREATE_ITEM, variantId, quantity}` or `{action: DISMISS}` (409 REVIEW_ALREADY_CLOSED) | orders.manage |
+| GET | /review-queue?status · POST /review-queue/:id/resolve `{action: CREATE_ITEM, variantId, quantity}` or `{action: DISMISS}` (Idempotency-Key required). The variant must be one of the comment's `parseResult.candidateVariantIds`, or in the livestream's lineup when there are none: else 409 REVIEW_VARIANT_NOT_ALLOWED with `meta.allowed` `CANDIDATES` or `LINEUP`. Other refusals: 409 REVIEW_ALREADY_CLOSED, REVIEW_NOT_ORDERABLE, VARIANT_NOT_SELLABLE, ORDER_NOT_DRAFT. The answer holds ids and states only | orders.manage, IK |
 
 ### Addresses [P7, step 7.2]
 | Method | Path | P |

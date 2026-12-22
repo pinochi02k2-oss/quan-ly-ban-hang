@@ -1,6 +1,6 @@
 # Phase 12 — 11.F part 1: review items accept only allowed variants (step plan)
 
-**Status:** D-1 to D-4 and D-6 approved as recommended by the coordinating session on 2026-12-22; D-5 approved subject to FQ-2; D-7 decided as **(b)**, in a pull request of its own that comes first. **No code before the founder answers FQ-1 and FQ-2, and before the D-7 fix is merged.** Code was read at `156cf00`. No test was run for this plan.
+**Status:** approved on 2026-12-22. The coordinating session approved D-1 to D-6 as recommended (a) and decided D-7 as (b), in a pull request of its own that comes first (`fix/idempotency-path-params`, `8ae6628`). The founder answered FQ-1 and FQ-2 the same day, relayed by the coordinating session: "Đồng ý cả hai", to both recommendations. Code was read at `156cf00`. No test was run for this plan.
 
 **Governing text:** [ADR-016](../ARCHITECTURE_DECISION_RECORDS/ADR-016-order-confirmation-post-submission-lock.md) §3.3 "Change requests and review items", point 7 (OPEN-10), and [PHASE_12_PLAN_PROPOSAL.md](PHASE_12_PLAN_PROPOSAL.md) §1, 11.F part 1.
 
@@ -103,10 +103,10 @@ A review item normally has no customer yet (`toReview` sets none), so the last c
 - **Why (b):** an option on one route would have to be removed again once the others are fixed, and payments and refunds need the fix more than this route does.
 - **How:** the request hash also covers the path parameters, on every route. The second call then gets `409 IDEMPOTENCY_CONFLICT`. Branch `fix/idempotency-path-params`.
 
-### For the founder
-These two concern what a seller can do. Neither blocks the plan's other parts.
-- **FQ-1. Keep the ADR's rule although it closes a way out after the livestream?** After the livestream has ended, a buyer without an order whose wanted variant is not a candidate can no longer be turned into a livestream order (§1). Recommended: **yes**, keep the accepted rule. Part 2 of 11.F builds separate orders from review items, and that is the place to add a proper route if sellers need one. Loosening the rule, for example "any lineup variant" or D-3 (b), would need a change of the ADR.
-- **FQ-2. Accepting an AI proposal may still choose a variant outside the candidates (D-5)?** Recommended: **yes** for now, recorded as a known limit. No real AI provider is connected.
+### Answered by the founder on 2026-12-22 ("Đồng ý cả hai")
+These two concern what a seller can do. **Both recommendations were accepted.**
+- **FQ-1. Keep the ADR's rule although it closes a way out after the livestream?** After the livestream has ended, a buyer without an order whose wanted variant is not a candidate can no longer be turned into a livestream order (§1). **Yes**, keep the accepted rule, also after a livestream has ended. Part 2 of 11.F builds separate orders from review items, and that is the place to add a proper route if sellers need one. Loosening the rule, for example "any lineup variant" or D-3 (b), would need a change of the ADR.
+- **FQ-2. Accepting an AI proposal may still choose a variant outside the candidates (D-5)?** **Yes** for now, as a known limit, recorded in `PROJECT_STATUS.md`. No real AI provider is connected.
 
 ---
 
@@ -133,7 +133,7 @@ LCK-08 (a resolved review item never adds a line to a locked order) belongs to t
 - No other test calls the route (searched).
 
 ### Where
-- The rules in `apps/api/test/live.test.ts` (database); the pure function in a no-database file, added to `vitest.nodb.config.ts`.
+- The rules in `apps/api/test/review-candidates.test.ts` (database, a file of its own); the pure function in a no-database file, added to `vitest.nodb.config.ts`.
 - Tests are written first. In this worktree only the no-database part can be run; the coordinating session runs the rest.
 
 ---
