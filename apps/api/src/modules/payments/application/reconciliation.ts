@@ -286,7 +286,11 @@ export class RejectReconciliationItem {
     private readonly audit: AuditLog,
   ) {}
 
-  /** Rejects a proposal. A payment the import itself recorded is rejected too; a staff-recorded one stays PENDING. */
+  /**
+   * Rejects a proposal. A payment the import itself recorded is rejected too; a staff-recorded one stays PENDING.
+   * ADR-016 D3 / OPEN-9: the user whose import recorded that payment cannot reject the proposal, whatever the
+   * payment's status (STEP_11C_PLAN.md D-2 (a)); a proposal over a staff-recorded payment never touches it.
+   */
   execute(auth: AuthContext, itemId: string, reason: string): Promise<ItemRow> {
     return this.tx.inTenant(auth, async (t) => {
       const item = await this.recon.getItem(t, itemId, true);
@@ -295,6 +299,7 @@ export class RejectReconciliationItem {
       if (item.orderId) await this.orders.getOrder(t, item.orderId, true);
       if (item.createdTransaction && item.transactionId) {
         const p = await this.payments.get(t, item.transactionId, true);
+        if (p?.recordedBy === auth.userId) throw forbidden('SEPARATION_OF_DUTIES');
         if (p?.status === 'PENDING') {
           await this.payments.setStatus(t, p.id, { status: 'REJECTED', reconciliationStatus: p.reconciliationStatus });
           await this.payments.addEvent(t, {
