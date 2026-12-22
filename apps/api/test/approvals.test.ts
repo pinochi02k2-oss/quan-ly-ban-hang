@@ -7,6 +7,7 @@ import { CreateBatchForRun, MarkStaleVersions } from '../src/modules/exports/app
 import { ineligibility, planDecision, sodCheck, type DecisionItem } from '../src/modules/exports/domain/approval';
 import { ConsolidateLivestream } from '../src/modules/live/application/consolidation';
 import { NotifyApprovalEvent } from '../src/modules/notifications/application/notifications';
+import { orderRef } from '../src/modules/payments/domain/vietqr';
 import { adminPool, bearer, createHarness, login, type Harness } from './support/harness';
 import { createWorld, type World } from './support/world';
 
@@ -264,6 +265,29 @@ describe('the approval gate on export versions (7.6, ORDER_APPROVAL §3–§6)',
     await h.app.get(MarkStaleVersions).execute(actor(), { orderId: s.deposit }, 'payment verified');
     expect((await approval(s.versionId)).request).toMatchObject({ status: 'CLOSED', closeReason: 'payment verified' });
     expect((await approval(s.versionId)).decision).toBeNull();
+  });
+
+  it('REC-07 a payment recorded by a bank statement is announced like one recorded by hand: the approved version becomes STALE, the decision is invalidated and the order waits for review', async () => {
+    const s = await scenario();
+    const r = await decide(s.versionId, { decision: 'APPROVE_ALL', contentHashSeen: (await version(s.versionId)).contentHash });
+    expect(r.status, JSON.stringify(r.body)).toBe(201);
+    // The buyer transfers the 300,000 the carrier would collect; the import records it as PENDING.
+    const run = await h
+      .http()
+      .post('/reconciliation/statements')
+      .set(bearer(owner))
+      .set('Idempotency-Key', randomUUID())
+      .send({ format: 'GENERIC_CSV', filename: 'sao-ke.csv', content: `date,amount,description,reference\n${new Date().toISOString()},300000,CK LSC ${orderRef(s.deposit)},FT${randomUUID().slice(0, 10)}` });
+    expect(run.status, JSON.stringify(run.body)).toBe(201);
+    const item = (run.body as { items: { status: string; orderId: string; transactionId: string; createdTransaction: boolean }[] }).items[0]!;
+    expect(item).toMatchObject({ status: 'PROPOSED', orderId: s.deposit, createdTransaction: true });
+    const events = await admin.query<{ payload: { orderId: string } }>("SELECT payload FROM outbox_events WHERE tenant_id = $1 AND topic = 'payment.recorded' AND payload->>'transactionId' = $2", [world.a.id, item.transactionId]);
+    expect(events.rows.map((e) => e.payload)).toEqual([{ transactionId: item.transactionId, orderId: s.deposit }]);
+    // What the worker does with that event.
+    expect(await h.app.get(MarkStaleVersions).execute(actor(), { orderId: events.rows[0]!.payload.orderId }, 'payment recorded')).toEqual({ stale: 1, regenerated: 1 });
+    expect((await approval(s.versionId)).decision).toMatchObject({ id: r.body.decision.id, effectiveState: 'INVALIDATED', invalidationCause: 'payment recorded' });
+    const v2 = (await h.http().get(`/export-versions/${await currentOf(s.batchId)}`).set(bearer(owner))).body as { items: { orderId: string; ineligibleReasons: string[] }[] };
+    expect(v2.items.find((i) => i.orderId === s.deposit)!.ineligibleReasons).toContain('PAYMENT_REVIEW_REQUIRED');
   });
 
   it('the database refuses a decision on a version that is not awaiting approval, even from a privileged connection', async () => {

@@ -242,8 +242,8 @@ describe('bank-statement reconciliation and VietQR through the API (FR-REC-1, FR
     expect(other.status, JSON.stringify(other.body)).toBe(200);
     expect(await itemStatus(created.id)).toBe('REJECTED');
     expect(await status(created.transactionId!)).toBe('REJECTED');
-    // Unchanged behaviour (follow-up F-1): this path writes no payment.rejected outbox event.
-    expect(await outboxRejected(created.transactionId!)).toBe(0);
+    // F-1: the rejected payment is announced once; the refused attempt before it announced nothing (REC-08).
+    expect(await outboxRejected(created.transactionId!)).toBe(1);
 
     // 2. D-2 (a): the importer is refused whatever the payment's status, also once someone else verified it.
     const o2 = await order();
@@ -266,6 +266,52 @@ describe('bank-statement reconciliation and VietQR through the API (FR-REC-1, FR
     expect(own.status, JSON.stringify(own.body)).toBe(200);
     expect(await itemStatus(third.id)).toBe('REJECTED');
     expect(await status(mine.transaction.id)).toBe('PENDING');
+  });
+
+  it('REC-08 the import and the item rejection announce exactly the payments they change: payment.recorded for each one the import records, payment.rejected for each one the rejection rejects', async () => {
+    const events = async (topic: string, transactionId: string) =>
+      (await admin.query<{ payload: unknown }>("SELECT payload FROM outbox_events WHERE tenant_id = $1 AND topic = $2 AND payload->>'transactionId' = $3", [world.a.id, topic, transactionId])).rows.map((e) => e.payload);
+    const recordedCount = async () => (await admin.query("SELECT 1 FROM outbox_events WHERE tenant_id = $1 AND topic = 'payment.recorded'", [world.a.id])).rowCount!;
+    const rejectItem = (id: string) => h.http().post(`/reconciliation/items/${id}/reject`).set(bearer(owner)).send({ reason: 'Sai đơn' });
+    const [o1, o2, o3] = [await order(), await order(), await order()];
+    const amount = uniqueAmount();
+    const byHand = ((await recordPending(o3, amount)).body as { transaction: { id: string } }).transaction.id;
+    const before = await recordedCount();
+    const rows = [
+      `${vnNow()},110000,LSC ${orderRef(o1)},FT${randomUUID().slice(0, 10)}`,
+      `${vnNow()},140000,LSC ${orderRef(o2)},FT${randomUUID().slice(0, 10)}`,
+      `${vnNow()},${amount},CHUYEN TIEN KHONG MA,FT${randomUUID().slice(0, 10)}`,
+      `${vnNow()},150000,CK LSC EEEEEEEEEE,FT${randomUUID().slice(0, 10)}`,
+    ];
+    const res = await upload(rows);
+    expect(res.status, JSON.stringify(res.body)).toBe(201);
+    const [a, b, c, d] = (res.body as RunView).items as [Item, Item, Item, Item];
+    expect([a, b, c, d].map((i) => [i.status, i.createdTransaction])).toEqual([
+      ['PROPOSED', true],
+      ['PROPOSED', true],
+      ['PROPOSED', false],
+      ['MISMATCH', false],
+    ]);
+    expect(await events('payment.recorded', a.transactionId!)).toEqual([{ transactionId: a.transactionId, orderId: o1 }]);
+    expect(await events('payment.recorded', b.transactionId!)).toEqual([{ transactionId: b.transactionId, orderId: o2 }]);
+    // A proposal over a payment recorded by hand and an unknown reference record nothing, so the import announced two payments.
+    expect(c.transactionId).toBe(byHand);
+    expect(await recordedCount()).toBe(before + 2);
+    // Lines already imported are skipped, and announce nothing again.
+    expect(((await upload([...rows, `${vnNow()},-1000,PHI,FT${randomUUID().slice(0, 10)}`])).body as RunView).run.duplicateCount).toBe(4);
+    expect(await recordedCount()).toBe(before + 2);
+
+    // The rejection rejects the payment the import recorded, and says so once.
+    expect((await rejectItem(a.id)).status).toBe(200);
+    expect(await events('payment.rejected', a.transactionId!)).toEqual([{ transactionId: a.transactionId, orderId: o1, paymentStatus: 'UNPAID' }]);
+    expect((await rejectItem(a.id)).body.code).toBe('ITEM_NOT_PROPOSED');
+    expect(await events('payment.rejected', a.transactionId!)).toHaveLength(1);
+    // A payment that was verified meanwhile, or that staff recorded, is left as it is: nothing to announce.
+    expect((await h.http().post(`/payments/${b.transactionId}/verify`).set(bearer(owner)).send({ evidenceRef: 'sao-ke.csv#line-3' })).status).toBe(200);
+    for (const item of [b, c]) {
+      expect((await rejectItem(item.id)).status).toBe(200);
+      expect(await events('payment.rejected', item.transactionId!)).toEqual([]);
+    }
   });
 
   it('REC-06 a malformed statement is refused with the line number; nothing is stored', async () => {

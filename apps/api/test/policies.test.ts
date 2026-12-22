@@ -162,6 +162,9 @@ describe('automation policies (6.9)', () => {
     expect(item).toMatchObject({ status: 'CONFIRMED', note: 'AUTO_VERIFIED_BY_POLICY' });
     const tx = await admin.query<{ status: string; reconciliation_status: string; verified_by: string }>('SELECT status, reconciliation_status, verified_by FROM payment_transactions WHERE id = $1', [item.transactionId]);
     expect(tx.rows[0]).toEqual({ status: 'VERIFIED', reconciliation_status: 'MATCHED', verified_by: world.a.owner.id });
+    // The payment the import created and verified is announced for both changes (REC-08).
+    const topics = await admin.query<{ topic: string }>("SELECT topic FROM outbox_events WHERE tenant_id = $1 AND payload->>'transactionId' = $2 ORDER BY topic", [world.a.id, item.transactionId]);
+    expect(topics.rows.map((r) => r.topic)).toEqual(['payment.recorded', 'payment.verified']);
     expect(await financial(o)).toMatchObject({ finalCod: '300000', paymentStatus: 'PARTIALLY_PAID' });
     // The owner uploads → the owner recorded it → it stays a proposal for someone else.
     const o2 = await order('500000', '0');
