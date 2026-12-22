@@ -115,7 +115,7 @@ Since 11.B.5 (O-42): `POST /service-authorizations` and `.../revoke` require `re
 | GET/POST | /payee-accounts (POST: tenant.settings_manage) | payments.read |
 | POST | /reconciliation/statements `{format: GENERIC_CSV, filename, content}` (409 STATEMENT_ALREADY_IMPORTED; 400 STATEMENT_FORMAT_INVALID with the line) · GET /reconciliation/runs/:id · GET /reconciliation/items?status | reconciliation.manage, IK |
 | POST | /reconciliation/items/:id/confirm (VERIFIED + MATCHED; 403 SEPARATION_OF_DUTIES) | payments.verify |
-| POST | /reconciliation/items/:id/reject (an import-created payment is rejected too; 403 SEPARATION_OF_DUTIES for the user whose import recorded it, ADR-016 D3, OPEN-9) | reconciliation.manage |
+| POST | /reconciliation/items/:id/reject (a PENDING import-created payment is rejected too: that also needs payments.verify, else 403 FORBIDDEN; 403 SEPARATION_OF_DUTIES for the user whose import recorded it, ADR-016 D3, OPEN-9) | reconciliation.manage |
 
 ### Export & approval [P7]
 | Method | Path | P |
