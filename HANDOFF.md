@@ -1,4 +1,4 @@
-# HANDOFF — LSC (2026-12-22, Phase 11 steps 11.B.1–11.B.11, the durable order hold (12b–12d), ROL-36, STP-08, web screens W1–W7, O-08, the ONE-13/18/22 work and `db:preflight-o08` merged; ONE-06 restore drill run locally; gate TRN-06 71 of 71 with limits; the R-13 switch stays off by founder decision until the drill runs on staging; staging on AWS Sydney written (images, OpenTofu, runbook), not yet applied while AWS verifies the account; lists of open holds and of results awaiting reconciliation merged; **Phase 11 (11.A + 11.B) accepted by the founder on 2026-12-21**; ADR-016 late-waybill amendment K-1…K-8 built and merged (migration 0055, LWK-01…19 ✅); image scan, SBOM and first-shop CLI merged; **Phase 12 plan approved by the founder on 2026-12-21**; its step 1, 11.C (the recorder cannot reject, migration 0056), merged; ADR proposals for 11.G and 11.H await the founder)
+# HANDOFF — LSC (2026-12-22, Phase 11 steps 11.B.1–11.B.11, the durable order hold (12b–12d), ROL-36, STP-08, web screens W1–W7, O-08, the ONE-13/18/22 work and `db:preflight-o08` merged; ONE-06 restore drill run locally; gate TRN-06 71 of 71 with limits; the R-13 switch stays off by founder decision until the drill runs on staging; staging on AWS Sydney written (images, OpenTofu, runbook), not yet applied while AWS verifies the account; lists of open holds and of results awaiting reconciliation merged; **Phase 11 (11.A + 11.B) accepted by the founder on 2026-12-21**; ADR-016 late-waybill amendment K-1…K-8 built and merged (migration 0055, LWK-01…19 ✅); image scan, SBOM and first-shop CLI merged; **Phase 12 plan approved by the founder on 2026-12-21**; its steps 11.C (migration 0056), 11.G and 11.F part 1 merged, with three fixes: idempotency keys, request logs and customer data erasure (migration 0057); ADR-016 §3.9 (11.G) and ADR-022 (11.H) accepted by the founder on 2026-12-22; 11.H not built)
 
 Multi-tenant livestream commerce platform for Vietnamese sellers. Not deployed; every external integration is a simulator. Details: `PROJECT_STATUS.md`, rules: `CLAUDE.md`.
 
@@ -540,7 +540,7 @@ Merged into `main` through PR #7 (`phase-11/counsel-round2`, 10 commits, +2117 l
      - **Follow-ups:**
        - the KEEP decision on the web hold screen (needs its own plan);
        - a new `stop_reason` (a schema change), so a follow-up opened before the adoption on a secondary parcel closes instead of being skipped on every tick.
-   - **Phase 12 plan approved by the founder (2026-12-21, "Duyệt theo đề xuất", Q1–Q10 as proposed; recorded in `docs/phase-12/PHASE_12_PLAN_PROPOSAL.md`).** This replaces the "awaiting founder approval" note above. Order: 11.C, 11.G, 11.F part 1, 11.H, 11.D, 11.E, 11.F part 2, 11.I (design only). New migrations run on disposable databases only; the matching ADR-021 text is the founder's own edit. The ADRs for 11.G and 11.H need the founder's acceptance before code.
+   - **Phase 12 plan approved by the founder (2026-12-21, "Duyệt theo đề xuất", Q1–Q10 as proposed; recorded in `docs/phase-12/PHASE_12_PLAN_PROPOSAL.md`).** This replaces the "awaiting founder approval" note above. Order: 11.C, 11.G, 11.F part 1, 11.H, 11.D, 11.E, 11.F part 2, 11.I (design only). New migrations run on disposable databases only; the matching ADR-021 text is the founder's own edit. The ADRs for 11.G and 11.H needed the founder's acceptance before code; it was given on 2026-12-22 (below).
    - **PR #126 (merge `863599f`): 11.C, the recorder of a payment cannot reject it (ADR-016 D3).**
      - `RejectPayment` (payments, refunds, reversals) refuses the recorder, and `RejectReconciliationItem` refuses the importer when the import created the payment: `403 SEPARATION_OF_DUTIES`.
      - Migration `0056`: the same rule in `payment_transactions_guard`, and a pinned `search_path`.
@@ -548,19 +548,40 @@ Merged into `main` through PR #7 (`phase-11/counsel-round2`, 10 commits, +2117 l
      - **Follow-ups, not built:**
        - F-1: rejecting a reconciliation item writes no `payment.rejected` event, so the worker does not re-check the order;
        - F-2: that route needs only `reconciliation.manage`, not `payments.verify`.
-   - **PR #127 (open when this was written): ADR proposals for 11.G (ADR-016 §3.9) and 11.H (ADR-022).** Documents only; nothing is accepted. The founder decides 3 questions (11.G §7) and 8 questions (11.H §7).
+   - **PRs #127 and #129 (merge `b32df41`), merged on the founder's "Cho merge": the ADR texts of 11.G and 11.H.** The founder accepted both on 2026-12-22 ("Duyệt cả hai"), every question as recommended.
+     - ADR-016 §3.9 (11.G): an imported comment takes the simulated flag of its social account.
+     - ADR-022 (11.H, worker operations): WO-0…WO-5 with option S3, in four steps, the queue routing last. Every schedule starts switched off. Switching one on in a real environment needs its own go-ahead, above all `privacy.retention`.
+   - **PR #130 (merge `0a17d50`): 11.G built.** No migration. SIMC-01…08 ✅; main checkout: API 959 passed / 6 skipped. Follow-up: `pg-integrations.ts:104` still reports every `42501` as `SIMULATION_NOT_ALLOWED`.
+   - **PR #131 (in `main` through #132): an `Idempotency-Key` belongs to the resource in the path.**
+     - Before, the same key and body for a second order got the first answer, and the second payment, refund or dispatch was lost. Now it is `409 IDEMPOTENCY_CONFLICT`.
+     - No migration. IDEM-08…10 ✅, seen failing on the old code; API 968 passed / 6 skipped.
+   - **PR #132 (merge `dfbe980`): 11.F part 1, a review item accepts only the parser's candidates or the lineup (ADR-016 §3.3 point 7).**
+     - Anything else is `409 REVIEW_VARIANT_NOT_ALLOWED`. The resolve route now needs an `Idempotency-Key`. No migration.
+     - The founder's answers (2026-12-22, "Đồng ý cả hai"): the rule also holds after a livestream has ended (FQ-1); accepting an AI proposal may still pick a variant outside the candidates, as a known limit (FQ-2).
+     - RVW-01 and RVW-04…08 ✅; API 986 passed / 6 skipped. Follow-up (web): `FileBPanel` needs `key={v.id}`, so that a new version gets a new key.
+   - **PR #133 (merge `1572685`): request logs hold no query values, `Referer` or cookies.**
+     - Before, a search by phone or name wrote it into the API's log. LOG-02 ✅; API 967 passed / 6 skipped before `main` was merged in, CI green on the merge.
+     - Limits: older log lines are not cleaned, and HTTP tracing spans must be cleaned before anyone sets `OTEL_EXPORTER_OTLP_ENDPOINT`.
+   - **PR #134: a customer erasure reaches every comment and stored answer of the buyer.** A repair of step 10.5, not step 11.I.
+     - Migration `0057`: a final redaction for comment edits and for comments already redacted, and the retention log category `IDEMPOTENCY_KEY`.
+     - An erased comment that the platform sends again stays erased. Expired idempotency keys are now deleted.
+     - DSR-04…10, RET-03, RET-04 and IDEM-11 ✅ (12 failed before the fix). Main checkout: db 286/286, API 998 passed / 6 skipped. `db:verify-migrations` not run.
+     - **For the founder and counsel, open:** may the platform's comment id stay after an erasure, and which free-text notes, bank descriptions and exported files must an erasure cover (`docs/phase-12/STEP_ERASURE_GAPS_PLAN.md` §4 and §7).
+     - Follow-up: the data export leaves out the buyer's comments that never became an order line.
    - **Next:**
-     1. AWS finishes verification (support case 179773690700824); the agent then runs the staging runbook within the grants.
+     1. AWS finishes verification (support case 179773690700824, opened 2026-12-20; reminder sent 2026-12-22, no reply yet); the agent then runs the staging runbook within the grants.
      2. On staging: the ONE-06 drill (§8), then the first shop (§6.1).
      3. The founder decides about R-13.
      4. The D2 jobs host.
-     5. Phase 12: the founder decides the 11.G and 11.H proposals; no code for either before that. 11.F part 1 comes after 11.G in the approved order.
+     5. Phase 12: 11.H in the four steps of ADR-022 §4. The plan of 11.H.1 (job logs without personal data, masked errors, stalled jobs, one database connection per job) is approved by the coordinating session; its code is not merged (branch `phase-12/11h1-worker-logs`). Then 11.D (a proof step first), 11.E, 11.F part 2 and 11.I (design only, waits for counsel).
+     6. Open question for the founder (11.H.1, FQ-1): may a worker log line also show five fixed connection codes, such as `ECONNREFUSED`? Without an answer they stay `UNCLASSIFIED`, as ADR-022 says.
    - **Still to plan:**
      - RT-1, which waits for a real carrier (B1/B2);
      - a CI job that pushes images (OIDC);
      - an index for the two lists, if the staging timing shows a need;
      - the late-waybill follow-ups above;
-     - the 11.C follow-ups F-1 and F-2 above.
+     - the 11.C follow-ups F-1 and F-2 above, and the follow-ups of #130, #132 and #134;
+     - a clean-up rule for finished outbox rows, needed before the schedules of 11.H.3 run for many shops (ADR-022 WO-4).
    - **Not done:** `db:preflight-o08` has been run only on disposable test databases, never on a persistent one.
    The three roles (11.B.2), the step-up storage (11.B.3), the channel (11.B.4), the import block (11.B.5), the placeholder foundation (11.B.6a), the File B start with the O-21 shared role lock (11.B.6b), the File B completion import (11.B.7), the R-12 rules (11.B.8a), the lookup schedule (11.B.8b), the resolution schema (11.B.9a) and ResolveCarrierOutcome (11.B.9b) exist; the hold resolution (12d) exists; the open decisions listed there still need the founder
 6. Phase 10 Part B: hosting, pen test, staging, counsel
@@ -572,6 +593,6 @@ Merged into `main` through PR #7 (`phase-11/counsel-round2`, 10 commits, +2117 l
 ## Commands
 `npm install` · `npm run db:local` · `npm run db:provision-role` · `npm run db:reset-app-password` · `npm run db:migrate:status` · `npm run db:migrate` · `npm run db:verify-migrations` (Windows only, disposable PostgreSQL 16.16) · `npm run db:seed` · `npm run dev` · `npm run ci`
 
-**Warning (2026-12-10):** nothing is held any more (PR #65), so on a persistent database `db:migrate`, `db:seed` and `db:local` would apply `0040`, `0041` (PR #67, merged) `0042` (PR #68, merged) `0043` (PR #69, merged) `0044` (PR #70, merged) `0045` (PR #71, merged), `0046` (PR #72, merged), `0047` (PR #74, merged), `0048` (PR #75, merged), `0049` (PR #76, merged) and `0050` (PR #77, merged). Neither is approved for `lsc_dev` or any persistent database (G-SCHEMA covers disposable databases only); the history below describes the time when `0040` was held.
+**Warning (2026-12-10):** nothing is held any more (PR #65), so on a persistent database `db:migrate`, `db:seed` and `db:local` would apply `0040`, `0041` (PR #67, merged) `0042` (PR #68, merged) `0043` (PR #69, merged) `0044` (PR #70, merged) `0045` (PR #71, merged), `0046` (PR #72, merged), `0047` (PR #74, merged), `0048` (PR #75, merged), `0049` (PR #76, merged), `0050` (PR #77, merged) and every later one (`0051` to `0057`). None of them is approved for `lsc_dev` or any persistent database (G-SCHEMA covers disposable databases only); the history below describes the time when `0040` was held.
 
 **Earlier warning:** since `55ec9b9`, `db:migrate` **refuses** while `0040` is pending: it applies nothing, whatever the database. `--stop-before-held` applies only the files before `0040`; it is not approval of `0040`. This protection is in the code, not a security boundary against `psql`, a restore or edited code, and `0040` is still **not approved** for any persistent database. Do not run `db:migrate` on `lsc_dev` (PostgreSQL 19) without founder approval: the runner's changes are untested there. Since `2b1fc0e` a new database also needs `npm run db:provision-role` first: without a compliant `lsc_app`, `db:migrate` refuses. `db:migrate:status` exits 0 also when part of its inspection failed: read its output, not its exit code.
