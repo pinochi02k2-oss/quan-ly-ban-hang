@@ -223,4 +223,147 @@ describe('payment ledger (L-1..L-7, COD-01..08 through the API)', () => {
     expect(s.reasonCodes).toContain('PENDING_TXN_IGNORED');
     expect(s.finalCod).toBe('600000');
   });
+
+  describe('D3: the recorder cannot reject (ADR-016 §3.2, 11.C)', () => {
+    let reviewer: string; // staff + finance_reviewer: holds payments.verify
+    let noVerify: string; // shop_admin: no payments.verify
+
+    beforeAll(async () => {
+      const fin = await admin.query<{ id: string }>("SELECT id FROM roles WHERE tenant_id = $1 AND code = 'finance_reviewer'", [world.a.id]);
+      await admin.query('INSERT INTO tenant_member_roles (tenant_id, membership_id, role_id) VALUES ($1, $2, $3) ON CONFLICT DO NOTHING', [world.a.id, world.a.staff.membershipId, fin.rows[0]!.id]);
+      reviewer = (await login(h, world.a.staff, world.a.slug)).accessToken;
+      noVerify = (await login(h, world.a.admin, world.a.slug)).accessToken;
+    });
+
+    const reject = (id: string, token: string) => h.http().post(`/payments/${id}/reject`).set(bearer(token)).send({ reason: 'Không thấy trong sao kê' });
+    const row = async (id: string) => (await admin.query<{ status: string; recorded_by: string }>('SELECT status, recorded_by FROM payment_transactions WHERE id = $1', [id])).rows[0]!;
+    const events = async (id: string) => (await admin.query<{ to_status: string; actor_user_id: string }>('SELECT to_status, actor_user_id FROM payment_transaction_events WHERE transaction_id = $1 ORDER BY created_at, id', [id])).rows;
+    const outboxRejected = async (id: string) => (await admin.query("SELECT 1 FROM outbox_events WHERE tenant_id = $1 AND topic = 'payment.rejected' AND payload->>'transactionId' = $2", [world.a.id, id])).rowCount;
+    const auditRejected = async (id: string) => (await admin.query("SELECT 1 FROM audit_logs WHERE tenant_id = $1 AND action = 'payment.rejected' AND entity_id = $2", [world.a.id, id])).rowCount;
+    /** A payment recorded by the owner, still PENDING. */
+    const ownersPayment = async (o: string, amount = '200000') => {
+      const r = await record(o, { amount }, owner);
+      expect(r.status, JSON.stringify(r.body)).toBe(201);
+      return (r.body as PaymentResult).transaction.id;
+    };
+    /** Runs `sql` in a transaction whose acting user (app.user_id) is `userId`, then rolls back; returns the error or null. */
+    const asUser = async (userId: string, sql: string, params: unknown[]): Promise<{ code?: string; message?: string } | null> => {
+      const c = await admin.connect();
+      try {
+        await c.query('BEGIN');
+        await c.query("SELECT set_config('app.tenant_id', $1, true), set_config('app.user_id', $2, true)", [world.a.id, userId]);
+        await c.query(sql, params);
+        return null;
+      } catch (err) {
+        return err as { code?: string; message?: string };
+      } finally {
+        await c.query('ROLLBACK');
+        c.release();
+      }
+    };
+
+    it('SOD-R01 the recorder, holding payments.verify, is refused SEPARATION_OF_DUTIES; the payment stays PENDING; no event, audit or outbox', async () => {
+      const o = await order();
+      const id = await ownersPayment(o);
+      const self = await reject(id, owner);
+      expect([self.status, self.body.code]).toEqual([403, 'SEPARATION_OF_DUTIES']);
+      expect((await row(id)).status).toBe('PENDING');
+      expect((await events(id)).map((e) => e.to_status)).toEqual(['PENDING']);
+      expect(await outboxRejected(id)).toBe(0);
+      expect(await auditRejected(id)).toBe(0);
+      expect(await summary(o)).toMatchObject({ finalCod: '800000', paymentStatus: 'PAYMENT_REVIEW_REQUIRED' });
+    });
+
+    it('SOD-R02 another reviewer rejects: REJECTED, the event actor is that reviewer, the COD follows (PAY-07), one payment.rejected', async () => {
+      const o = await order();
+      const id = await ownersPayment(o);
+      const r = await reject(id, reviewer);
+      expect(r.status, JSON.stringify(r.body)).toBe(200);
+      expect((r.body as PaymentResult).transaction.status).toBe('REJECTED');
+      expect((r.body as PaymentResult).financial).toMatchObject({ finalCod: '800000', paymentStatus: 'UNPAID' });
+      expect((await events(id)).map((e) => [e.to_status, e.actor_user_id])).toEqual([
+        ['PENDING', world.a.owner.id],
+        ['REJECTED', world.a.staff.id],
+      ]);
+      expect(await outboxRejected(id)).toBe(1);
+      expect(await auditRejected(id)).toBe(1);
+    });
+
+    it('SOD-R03 a user without payments.verify gets 403 FORBIDDEN, not SEPARATION_OF_DUTIES', async () => {
+      const id = await ownersPayment(await order());
+      const r = await reject(id, noVerify);
+      expect([r.status, r.body.code]).toEqual([403, 'FORBIDDEN']);
+      expect((await row(id)).status).toBe('PENDING');
+    });
+
+    it('SOD-R04 the same refusal on a DISPUTED transaction recorded by the caller; another reviewer may reject it', async () => {
+      const id = await ownersPayment(await order());
+      expect((await verify(id, reviewer)).status).toBe(200);
+      // No dispute route exists yet: the fixture moves VERIFIED -> DISPUTED directly (an allowed transition, L-1).
+      await admin.query("UPDATE payment_transactions SET status = 'DISPUTED' WHERE id = $1", [id]);
+      const self = await reject(id, owner);
+      expect([self.status, self.body.code]).toEqual([403, 'SEPARATION_OF_DUTIES']);
+      expect((await row(id)).status).toBe('DISPUTED');
+      const other = await reject(id, reviewer);
+      expect(other.status, JSON.stringify(other.body)).toBe(200);
+      expect((await row(id)).status).toBe('REJECTED');
+    });
+
+    it('SOD-R05 rejecting twice is 409 PAYMENT_NOT_PENDING, for the rejecter and for the recorder; history unchanged', async () => {
+      const id = await ownersPayment(await order());
+      expect((await reject(id, reviewer)).status).toBe(200);
+      const again = await reject(id, reviewer);
+      expect([again.status, again.body.code]).toEqual([409, 'PAYMENT_NOT_PENDING']);
+      const byRecorder = await reject(id, owner);
+      expect([byRecorder.status, byRecorder.body.code]).toEqual([409, 'PAYMENT_NOT_PENDING']);
+      expect((await events(id)).map((e) => e.to_status)).toEqual(['PENDING', 'REJECTED']);
+      expect(await outboxRejected(id)).toBe(1);
+    });
+
+    it('SOD-R06 database backstop: a move to REJECTED by the recorder is refused outside the use case; no user, or another user, is not', async () => {
+      const pending = await ownersPayment(await order());
+      const toRejected = "UPDATE payment_transactions SET status = 'REJECTED' WHERE id = $1";
+      const refused = await asUser(world.a.owner.id, toRejected, [pending]);
+      expect(refused).toMatchObject({ code: '23000' });
+      expect(refused?.message).toMatch(/^D3:/);
+      expect(await asUser('', toRejected, [pending])).toBeNull(); // a system actor: app_current_user() is NULL
+      expect(await asUser(world.a.staff.id, toRejected, [pending])).toBeNull();
+      // Other moves by the recorder are not this rule's business (L-4 still guards verified_by).
+      expect(await asUser(world.a.owner.id, "UPDATE payment_transactions SET status = 'FAILED' WHERE id = $1", [pending])).toBeNull();
+      expect(await asUser(world.a.owner.id, "UPDATE payment_transactions SET status = 'VERIFIED', verified_by = $2, verified_at = now() WHERE id = $1", [pending, world.a.staff.id])).toBeNull();
+      // From DISPUTED too.
+      const disputed = await ownersPayment(await order());
+      expect((await verify(disputed, reviewer)).status).toBe(200);
+      await admin.query("UPDATE payment_transactions SET status = 'DISPUTED' WHERE id = $1", [disputed]);
+      expect(await asUser(world.a.owner.id, toRejected, [disputed])).toMatchObject({ code: '23000', message: expect.stringMatching(/^D3:/) as unknown });
+      expect(await asUser(world.a.staff.id, toRejected, [disputed])).toBeNull();
+      // The L-1 checks of the same guard still fire.
+      expect(await asUser(world.a.staff.id, 'UPDATE payment_transactions SET amount = 1 WHERE id = $1', [pending])).toMatchObject({ code: '23000', message: expect.stringMatching(/immutable/) as unknown });
+      expect((await row(pending)).status).toBe('PENDING');
+    });
+
+    it('SOD-R07 a refund cannot be rejected or verified by its own recorder; another reviewer can reject it', async () => {
+      const o = await order();
+      const pay = await record(o, { amount: '800000', purpose: 'FULL' }, reviewer);
+      const payId = (pay.body as PaymentResult).transaction.id;
+      expect((await verify(payId, owner)).status).toBe(200);
+      const refund = await h
+        .http()
+        .post(`/payments/${payId}/refunds`)
+        .set(bearer(owner))
+        .set('Idempotency-Key', randomUUID())
+        .send({ method: 'BANK_TRANSFER', occurredAt: new Date().toISOString(), reason: 'Thiếu size', amount: '100000' });
+      expect(refund.status, JSON.stringify(refund.body)).toBe(201);
+      const refundId = (refund.body as PaymentResult).transaction.id;
+      const selfReject = await reject(refundId, owner);
+      expect([selfReject.status, selfReject.body.code]).toEqual([403, 'SEPARATION_OF_DUTIES']);
+      const selfVerify = await verify(refundId, owner);
+      expect([selfVerify.status, selfVerify.body.code]).toEqual([403, 'SEPARATION_OF_DUTIES']);
+      expect((await row(refundId)).status).toBe('PENDING');
+      const other = await reject(refundId, reviewer);
+      expect(other.status, JSON.stringify(other.body)).toBe(200);
+      expect((await row(refundId)).status).toBe('REJECTED');
+      expect((other.body as PaymentResult).financial).toMatchObject({ finalCod: '0', paymentStatus: 'FULLY_PAID' });
+    });
+  });
 });

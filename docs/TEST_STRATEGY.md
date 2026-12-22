@@ -355,7 +355,7 @@ Also executed in Phase 5 (all ✅ CI #4): OPS-09 (assignment rules), OPS-10 (ope
 | REC-02 | Amount + time proposal of an existing pending payment | P6 (6.8) |
 | REC-03 | Same file once; overlapping lines skipped (D-3) | P6 (6.8) |
 | REC-04 | Unknown ref → MISMATCH; several candidates → UNMATCHED; debits ignored | P6 (6.8) |
-| REC-05 | Rejecting a proposal rejects the import-created payment | P6 (6.8) |
+| REC-05 | Rejecting a proposal rejects the import-created payment (since 11.C rejected by another user than the importer, ADR-016 D3, SOD-R08) | P6 (6.8) |
 | REC-06 | Malformed statement refused with the line; nothing stored | P6 (6.8) |
 | POL-01 | Safe defaults for every key | P6 (6.9) |
 | POL-02 | Strict values: no unknown fields (no hard-rule override), no auto-verify without auto-match, unknown keys, permission | P6 (6.9) |
@@ -766,14 +766,14 @@ Phase 11 ([plan](phase-11/PHASE_11_PLAN.md)). All rows are 📝: specified, not 
 **D3 — the recorder cannot reject**
 | ID | Test | Status |
 |---|---|---|
-| SOD-R01 | User A records, A (holding `payments.verify`) rejects: `403 SEPARATION_OF_DUTIES`; the payment stays PENDING; no event | 📝 |
-| SOD-R02 | A records, B rejects: REJECTED; the event's actor is B; the COD follows (PAY-07) | 📝 |
-| SOD-R03 | A user without `payments.verify` rejects: `403 FORBIDDEN` (distinct from SOD-R01) | 📝 |
-| SOD-R04 | The same refusal on a DISPUTED transaction recorded by the caller | 📝 |
-| SOD-R05 | Rejecting twice: `409 PAYMENT_NOT_PENDING`; history unchanged | 📝 |
-| SOD-R06 | Database backstop: a move to REJECTED by the recorder (`app.user_id` = `recorded_by`) is refused even outside the use case; system actors (no user) are not | 📝 |
-| SOD-R07 | A refund transaction cannot be rejected or verified by its own recorder | 📝 |
-| SOD-R08 | `RejectReconciliationItem`: the user whose import recorded the proposal's payment gets `403 SEPARATION_OF_DUTIES`; another reviewer can reject; REC-05 still passes (T-4) | 📝 |
+| SOD-R01 | User A records, A (holding `payments.verify`) rejects: `403 SEPARATION_OF_DUTIES`; the payment stays PENDING; no event | ✅ main checkout 2026-12-22, disposable PostgreSQL 16.16, at 4358ddb (Phase 12, 11.C; 6 files 113/113, full API suite 946 passed, 6 skipped, 0 failed); `payments.test.ts` |
+| SOD-R02 | A records, B rejects: REJECTED; the event's actor is B; the COD follows (PAY-07) | ✅ main checkout 2026-12-22, disposable PostgreSQL 16.16, at 4358ddb (Phase 12, 11.C; 6 files 113/113, full API suite 946 passed, 6 skipped, 0 failed); `payments.test.ts` |
+| SOD-R03 | A user without `payments.verify` rejects: `403 FORBIDDEN` (distinct from SOD-R01) | ✅ main checkout 2026-12-22, disposable PostgreSQL 16.16, at 4358ddb (Phase 12, 11.C; 6 files 113/113, full API suite 946 passed, 6 skipped, 0 failed); `payments.test.ts` (the caller is a `shop_admin`) |
+| SOD-R04 | The same refusal on a DISPUTED transaction recorded by the caller | ✅ main checkout 2026-12-22, disposable PostgreSQL 16.16, at 4358ddb (Phase 12, 11.C; 6 files 113/113, full API suite 946 passed, 6 skipped, 0 failed); `payments.test.ts` (DISPUTED set by an SQL fixture: no dispute route exists) |
+| SOD-R05 | Rejecting twice: `409 PAYMENT_NOT_PENDING`; history unchanged | ✅ main checkout 2026-12-22, disposable PostgreSQL 16.16, at 4358ddb (Phase 12, 11.C; 6 files 113/113, full API suite 946 passed, 6 skipped, 0 failed); `payments.test.ts` |
+| SOD-R06 | Database backstop: a move to REJECTED by the recorder (`app.user_id` = `recorded_by`) is refused even outside the use case; system actors (no user) are not | ✅ main checkout 2026-12-22, disposable PostgreSQL 16.16, at 4358ddb (Phase 12, 11.C; 6 files 113/113, full API suite 946 passed, 6 skipped, 0 failed); `payments.test.ts` (direct SQL, acting user set per transaction) and `migration-0056.test.ts` (no database: the 0056 body is the 0015 body plus the D3 block); migration 0056 |
+| SOD-R07 | A refund transaction cannot be rejected or verified by its own recorder | ✅ main checkout 2026-12-22, disposable PostgreSQL 16.16, at 4358ddb (Phase 12, 11.C; 6 files 113/113, full API suite 946 passed, 6 skipped, 0 failed); `payments.test.ts` |
+| SOD-R08 | `RejectReconciliationItem`: the user whose import recorded the proposal's payment gets `403 SEPARATION_OF_DUTIES`; another reviewer can reject; REC-05 still passes (T-4) | ✅ main checkout 2026-12-22, disposable PostgreSQL 16.16, at 4358ddb (Phase 12, 11.C; 6 files 113/113, full API suite 946 passed, 6 skipped, 0 failed); `reconciliation.test.ts`; D-2 (a): the importer is refused whatever the payment's status, also after another user verified it; a proposal over a staff-recorded payment can be rejected by its recorder |
 
 ## 3. Test data
 - **Isolated worlds:** each test file builds its own (tenant A, tenant B, users per role) with random suffixes (existing `createWorld`), so files can run in parallel.

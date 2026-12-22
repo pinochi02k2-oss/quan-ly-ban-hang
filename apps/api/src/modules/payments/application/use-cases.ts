@@ -141,6 +141,7 @@ export class VerifyPayment {
   }
 }
 
+/** A finance reviewer rejects a pending (or disputed) transaction. Separation of duties (ADR-016 D3): never the recorder. */
 @Injectable()
 export class RejectPayment {
   constructor(
@@ -160,6 +161,8 @@ export class RejectPayment {
       const current = await this.payments.get(t, id, true);
       if (!current) throw notFound();
       if (current.status !== 'PENDING' && current.status !== 'DISPUTED') throw conflict('PAYMENT_NOT_PENDING', { status: current.status });
+      // ADR-016 D3: the recorder never rejects their own transaction (payments, refunds and reversals alike); 0056 is the backstop.
+      if (current.recordedBy === auth.userId) throw forbidden('SEPARATION_OF_DUTIES');
       await this.payments.setStatus(t, id, { status: 'REJECTED', reconciliationStatus: current.reconciliationStatus });
       await this.payments.addEvent(t, {
         tenantId: auth.tenantId,

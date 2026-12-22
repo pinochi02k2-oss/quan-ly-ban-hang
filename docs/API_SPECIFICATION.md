@@ -104,7 +104,7 @@ Since 11.B.5 (O-42): `POST /service-authorizations` and `.../revoke` require `re
 | POST | /orders/:id/confirm (409 ORDER_NOT_CONFIRMABLE with reasons) · /orders/:id/cancel (releases stock) — If-Match | orders.manage |
 | GET | /orders/:id/financial-summary | payments.read — the calculator output with reason codes, counted and ignored transactions |
 | POST/GET | /orders/:id/payments (POST: IK; PENDING; 409 DUPLICATE_PROVIDER_REF) | payments.record / payments.read |
-| POST | /payments/:id/verify (evidenceRef required → VERIFIED + MANUALLY_CONFIRMED; 403 SEPARATION_OF_DUTIES) · /payments/:id/reject | payments.verify |
+| POST | /payments/:id/verify (evidenceRef required → VERIFIED + MANUALLY_CONFIRMED; 403 SEPARATION_OF_DUTIES) · /payments/:id/reject (403 SEPARATION_OF_DUTIES for the recorder, ADR-016 D3) | payments.verify |
 | POST | /payments/:id/refunds (IK; REFUND or REVERSAL; 409 PAYMENT_NOT_COUNTED, REFUND_EXCEEDS_PAYMENT) | payments.reverse |
 
 ### Payments & reconciliation [P6]
@@ -115,7 +115,7 @@ Since 11.B.5 (O-42): `POST /service-authorizations` and `.../revoke` require `re
 | GET/POST | /payee-accounts (POST: tenant.settings_manage) | payments.read |
 | POST | /reconciliation/statements `{format: GENERIC_CSV, filename, content}` (409 STATEMENT_ALREADY_IMPORTED; 400 STATEMENT_FORMAT_INVALID with the line) · GET /reconciliation/runs/:id · GET /reconciliation/items?status | reconciliation.manage, IK |
 | POST | /reconciliation/items/:id/confirm (VERIFIED + MATCHED; 403 SEPARATION_OF_DUTIES) | payments.verify |
-| POST | /reconciliation/items/:id/reject (an import-created payment is rejected too) | reconciliation.manage |
+| POST | /reconciliation/items/:id/reject (an import-created payment is rejected too; 403 SEPARATION_OF_DUTIES for the user whose import recorded it, ADR-016 D3, OPEN-9) | reconciliation.manage |
 
 ### Export & approval [P7]
 | Method | Path | P |
