@@ -174,7 +174,8 @@ export function startEventWorker(
   worker.on('failed', (job, err) => {
     if (!job) return;
     const original = JobFailure.originalOf(err);
-    const final = job.attemptsMade >= (job.opts.attempts ?? 1);
+    // BullMQ can give a job up before its last attempt (stalled twice): only a finished job has `finishedOn` (F-9, WRK-04).
+    const final = job.finishedOn !== undefined || job.attemptsMade >= (job.opts.attempts ?? 1);
     log(jobFailed(final ? 'job.dead' : 'job.retry', idsOf(name, job.id ?? null, job, job.attemptsMade), timesOf(job), original));
     if (!final) return;
     const parsed = jobData.safeParse(job.data);
