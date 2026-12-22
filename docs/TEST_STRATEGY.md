@@ -804,6 +804,11 @@ Phase 11 ([plan](phase-11/PHASE_11_PLAN.md)). All rows are 📝: specified, not 
 | SIMC-07 | A row stored as `false` before the change, imported again: still one row, flag unchanged. The export version of that livestream is still simulated and is refused for a real carrier account | ✅ main checkout 2026-12-22, disposable PostgreSQL 16.16, at 7ecc80c (Phase 12, 11.G; 4 files 47/47, full API suite 959 passed, 6 skipped, 0 failed); `simulated-import.test.ts` (no adapter is bound for a real account, so the test uses a stand-in to reach the check) |
 | SIMC-08 | Webhook comments keep their flag (WHK-01 stays green) | ✅ main checkout 2026-12-22, disposable PostgreSQL 16.16, at 7ecc80c (Phase 12, 11.G; 4 files 47/47, full API suite 959 passed, 6 skipped, 0 failed); WHK-01 in `live.test.ts`, unchanged |
 
+**Request logs (SECURITY_AND_PRIVACY §3.4)**
+| ID | Test | Status |
+|---|---|---|
+| LOG-02 | Real log lines for `?phone=`, `?q=`, repeated and nested parameters, a value sent as a parameter name or cut by an unencoded `&`, a 500 and a 404 hold the path and the parameter names, never a value; a `Referer`, a cookie or an unknown header is not logged, and `Authorization` prints `[REDACTED]` | ✅ worktree 2026-12-22, no database (7 of 7 failed before the fix; 8 passed after, one added later); `request-log.test.ts` |
+
 ## 3. Test data
 - **Isolated worlds:** each test file builds its own (tenant A, tenant B, users per role) with random suffixes (existing `createWorld`), so files can run in parallel.
 - **Fixtures:** builders for orders and ledgers. Golden COD tables are kept as JSON fixtures shared by unit and E2E tests.

@@ -56,7 +56,7 @@ TLS 1.2+ everywhere. HSTS on the web app. Secure cookies (httpOnly, Secure, Same
 - **Uploads:** MIME sniffing, size limits, extension allow-list, malware-scan hook.
 - **Secrets:** a secret manager in staging/production; `.env` only locally, with generated values (git-ignored). CI secret scanning (gitleaks). Target: a pre-commit hook (not set up). One exception: `.gitleaks.toml` allowlists a `generic-api-key` false positive (a test-generated `randomUUID()` idempotency key in the Phase 11 K5 log, commit `ebbdca4`); commit, path and match must all hold. It is attached to the rule because 8.24.3 ignores `condition` on the global `[allowlist]`.
 - **Dependencies:** `npm audit` gate (high severity), Renovate, SBOM (software bill of materials) generation in CI.
-- **Logging:** structured logs with PII redaction (phone, address, email, tokens). The redaction itself is tested.
+- **Logging:** structured logs with PII redaction (phone, address, email, tokens). The redaction itself is tested. A request line holds the request id, method, path without its query, the query's parameter names (never a value; anything that is not `plain_name=…` prints as `[other]`), an allow-list of headers (no `Referer`, no cookies) and the client address. So a `?phone=` or `?q=` search leaves no customer data in the API's logs (LOG-02). This covers the API's logs only: traces, if an OpenTelemetry endpoint is configured, and an access log of a proxy or load balancer in front of it can hold the full URL and must be set up without the query string first.
 
 ### 3.5 Audit
 Hash chain per tenant (Phase 0). Covered actions:
