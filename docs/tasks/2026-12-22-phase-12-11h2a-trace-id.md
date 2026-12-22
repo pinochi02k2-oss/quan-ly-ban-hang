@@ -11,15 +11,21 @@ Date: 2026-12-22. Branch: `phase-12/11h2-trace-replay-health`, cut from `phase-1
 - **Replay:** `queue:replay` reads the dead job with the same schema as the worker, so a replayed event keeps its trace.
 - No use case, route or OpenAPI change.
 
-## Tests actually executed (in this worktree: no PostgreSQL, no Redis)
+## Tests actually executed
+In this worktree (no PostgreSQL, no Redis):
 - **Written first and seen failing:** seven tests and two whole files of the no-database suite failed before the code existed. One of the seven was a rule about reading migration files in a test; the test was changed to a fixed hash.
 - **After the code:** no-database suite 21 files, 266 tests passed. `tsc` (app and tests), `eslint`, the architecture check and `openapi:check` passed.
-- **NOT run:** every test that needs PostgreSQL or Redis: `trace.test.ts` (WRK-05 to 07), `migration-0058.test.ts` (WRK-08), the new test and the extended QUE-02 in `queue.test.ts`, and the four files whose exact audit comparisons gained the key. They were therefore not seen failing before the code either.
+
+Reported by the coordinating session, on `448ba3b`:
+- **CI run #605:** all five jobs green. API 108 files, 1042 of 1042 passed, none skipped, so the Redis tests ran (WRK-05 and WRK-07 on BullMQ, QUE-02 with the replay). db 286, web 33.
+- **Main checkout, disposable PostgreSQL 16.16:** `trace.test.ts`, `migration-0058.test.ts`, `trace-unit.test.ts` and `worker-logs-unit.test.ts`, 15 of 15 passed.
+- **Seven deliberate faults,** each noticed by `trace.test.ts` and then taken out: `Db` does not set the trace; the setting stays on the connection; the outbox does not store it; the inline mode opens no trace; a job uses its event id instead of the request's trace; a caller can write `_trace`; the client's `X-Request-Id` is used as the trace. The database tests were not seen failing before the code, so this takes that place for WRK-05 to WRK-07.
+- **Not broken on purpose:** the BullMQ worker, the replay (QUE-02) and migration `0058` (WRK-08). Their tests have only been seen passing.
 
 ## Review
 A read-only review by a subagent (Sonnet) read the code and traced the tests that cannot run here by hand. Three findings, all handled:
-1. **Bug:** the replay of a dead letter dropped the trace id, so the replayed job would have used the event's own id. Fixed; QUE-02 now asserts it (not run here, needs Redis).
+1. **Bug:** the replay of a dead letter dropped the trace id, so the replayed job would have used the event's own id. Fixed; QUE-02 now asserts it and passed in CI run #605.
 2. The check that nothing stays on the connection proved little, because every shop transaction sets the values again. WRK-07 now also reads the raw connections.
 3. This section was still empty.
 
-It found nothing else in the tests it traced. These fixes were not reviewed again.
+It found nothing else in the tests it traced. The coordinating session then read the diff of `src` and the migration and found nothing to change.

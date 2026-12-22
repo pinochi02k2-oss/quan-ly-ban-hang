@@ -1,6 +1,6 @@
 # Phase 12 — 11.H.2: trace id, replay from PostgreSQL, health report (step plan)
 
-**Status:** approved on 2026-12-22 ("Approve all"): D-1 to D-10 as recommended, D-1 with the two pull requests of FQ-1. 11.H.2a is being built; 11.H.2b waits for its merge. Code was read at `a41edf2`, BullMQ at 6.7.6. No test was run and nothing was reproduced for this plan. A read-only review (Sonnet) checked it against the code and the ADR; its findings are worked in, and the corrected text was not reviewed again.
+**Status:** approved on 2026-12-22 ("Approve all"): D-1 to D-10 as recommended, D-1 with the two pull requests of FQ-1. 11.H.2a is built and tested (`448ba3b`, not merged); 11.H.2b waits for its merge. Changed after the approval, on the coordinating session's decision of 2026-12-22: how `oldestWaitingSeconds` is counted (§4.6). Code was read at `a41edf2`, BullMQ at 6.7.6. No test was run and nothing was reproduced for this plan. A read-only review (Sonnet) checked it against the code and the ADR; its findings are worked in, and the corrected text was not reviewed again.
 
 **Governing text:** [ADR-022](../ARCHITECTURE_DECISION_RECORDS/ADR-022-worker-operations.md) (accepted 2026-12-22): WO-2, WO-5, the health report and the second part of F-9 (both in WO-1), §4 row 11.H.2, WR-7, tests WRK-05 to 08, 19 to 22, 25, 27, and QUE-02 rewritten.
 
@@ -201,7 +201,7 @@ In `BullmqDispatcher.dispatch`, after the job is added, and only when `attempts 
 | `deadEvents` | rows with status `dead` |
 | `stuckEvents` | `processing` and past the lease, as the ADR words it |
 | `reclaimedEvents` | `processing` and claimed more than once (`attempts > 1`). **An addition, see below** |
-| `oldestWaitingSeconds` | the longest time a `pending` row has been **due**. Not its age since creation, because a replayed event is old by nature |
+| `oldestWaitingSeconds` | the greatest age of a `pending` row: from `created_at` if it was never replayed (`replay_count = 0`), from `available_at` if it was, because a replayed event is old by nature |
 | `lookupsLate` | UNKNOWN rows whose lookup is more than 5 minutes late, or that have no lookup time |
 | `unknownOver1h`, `unknownOver25h` | UNKNOWN rows, by `uncertain_at` |
 | `requestingExpired` | REQUESTING rows whose lease has expired |
@@ -238,7 +238,7 @@ I found nothing else that departs from the accepted text. Five readings are clos
 - **The index (D-9)** and **`replay_operator_access`** are not named in §4, which says "functions for replay and health counts". I read both as part of that.
 - **The prefix (D-5)** changes the form of `last_error`. WO-1 says the database keeps a masked message, and it still does.
 - **D-6** refuses one case that WO-5 does not list.
-- **`oldestWaitingSeconds`** measures how long an event has been due, where WO-1 says "age of the oldest waiting event". The cost: an event that fails to publish again and again is made due later each time, so it looks young. It then shows in the `relay.error` lines.
+- **`oldestWaitingSeconds`** is the age since creation, as WO-1 says ("age of the oldest waiting event"), except for a replayed row, which counts from `available_at`. The first version of this plan counted every row from the time it was due. That would hide an event that fails to publish again and again, because `outbox_fail` moves `available_at` forward each time. No code inserts a future `available_at` today, so nothing is counted too early. What remains: a **replayed** event that keeps failing to publish still looks young; it shows in the `relay.error` lines.
 - **`reclaimedEvents`** is one count more than WO-1 lists. It is still a count, with no shop id.
 
 If you read any of these as a departure, it goes to the founder too.
@@ -258,7 +258,7 @@ Tests are written first and seen failing, as agreed after 11.H.1. "Database" row
 | WRK-19 | b | database | The carrier accepts, the answer is lost, the event dies, it is replayed: the first call to the carrier is a lookup, and `createOrder` ran once in total |
 | WRK-20 | b | database; second half **R** | Inline: an event that died on its last attempt is replayed and gets its full number of attempts. **R:** the same after Redis is emptied |
 | WRK-21 | b | database | An audit insert that fails leaves the row dead with `replay_count` unchanged. Refused, each with its code: every case the ADR lists, plus D-6 and an unknown topic. Two replays at once: one succeeds |
-| WRK-22 | b | database | One row for each case of §4.6, with the counts read while the relay is stopped and again after it has claimed the stuck row, including a row deferred by an hour every time; the output has only the listed fields; the worker's reporter and the command both print it |
+| WRK-22 | b | database | One row for each case of §4.6, with the counts read while the relay is stopped and again after it has claimed the stuck row, including a row deferred by an hour every time; an event that failed twice still shows its full age in `oldestWaitingSeconds`, and a replayed one counts from its replay; the output has only the listed fields; the worker's reporter and the command both print it |
 | WRK-25 | b | database | Two shops with dead events: only the given shop's rows; no message, no payload; an older row prints `UNKNOWN` |
 | WRK-27 | b | **R** | A failed job whose listener never ran: the next publish marks the event dead. A replayed job that waits, or runs past the lease, is left alone and completes. A late listener of the old job changes nothing |
 | QUE-02 | b | **R** | Death after the last attempt, replay through the new use case, job id `<id>-r1`, audit, completion |
