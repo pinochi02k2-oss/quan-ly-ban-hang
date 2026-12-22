@@ -11,9 +11,9 @@ import { bearer, type Harness } from './harness';
  * Shared Phase 7–8 flow: a livestream with three customers (fully paid and deposit with addresses, unpaid
  * without), ended and consolidated; v1 with its files and approval request; approved by the owner with
  * APPROVE_ALL (the unpaid order is rejected as ineligible). Everything goes through the public API or the
- * same use cases the outbox worker runs.
+ * same use cases the outbox worker runs. `beforeEnd` runs just before the livestream ends.
  */
-export async function approvedScenario(h: Harness, admin: pg.Pool, p: { tenantId: string; owner: string; staff: string; socialAccountId: string }) {
+export async function approvedScenario(h: Harness, admin: pg.Pool, p: { tenantId: string; owner: string; staff: string; socialAccountId: string; beforeEnd?: (live: string) => Promise<void> }) {
   const actor = { tenantId: p.tenantId, userId: null };
   const sfx = randomUUID().slice(0, 6);
   const product = (await h.http().post('/products').set(bearer(p.owner)).send({ name: `Áo ${sfx}`, variants: [{ sku: `AO-${sfx}`, price: '500000', sellableQty: 10 }] })).body as { id: string };
@@ -47,6 +47,7 @@ export async function approvedScenario(h: Harness, admin: pg.Pool, p: { tenantId
   }
   await pay(paid.id, '500000', 'FULL');
   await pay(deposit.id, '200000', 'DEPOSIT');
+  await p.beforeEnd?.(live);
   await h.http().post(`/livestreams/${live}/end`).set(bearer(p.owner));
   const run = await h.app.get(ConsolidateLivestream).execute(actor, live, 'LIVESTREAM_ENDED');
   const { batch } = await h.app.get(CreateBatchForRun).execute(actor, { runId: run.id, livestreamId: live });

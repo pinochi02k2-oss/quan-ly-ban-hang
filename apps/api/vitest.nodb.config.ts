@@ -22,6 +22,7 @@ export default defineConfig({
       'test/migration-hygiene.test.ts',
       'test/migration-0056.test.ts',
       'test/migration-plan.test.ts',
+      'test/simulated-import-unit.test.ts',
       'test/temp-shadowing.test.ts',
     ],
     pool: 'forks',

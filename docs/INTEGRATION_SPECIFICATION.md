@@ -202,6 +202,9 @@ type AiResult<T> = { ok: true; value: T; confidence: number; provider: string; m
 - **Credential vault:** secrets are write-only through the API, sealed with `CREDENTIAL_ENCRYPTION_KEY`, and readable only through `credential_reveal()`, which writes `credential_access_log`. Disconnecting an account revokes its secrets.
 
 ## 8. Simulators (ADR-010)
+- **Imported comments (11.G, ADR-016 §3.9):** a comment pasted as CSV or typed in takes the flag of its livestream's social account; the caller cannot choose it.
+  - Comments imported before 11.G keep the value they were stored with, so no gate may rely on the comment's flag. The export version, the banner and the refusal `SIMULATED_DATA_TO_REAL_CARRIER` read the account.
+  - In a database labelled `production`, importing into a simulated account is refused as a whole with `409 SIMULATION_NOT_ALLOWED`.
 - **Per port:** every port has a simulator.
 - **Failure injection:** simulators accept scenario headers or config: `timeout`, `5xx`, `malformed`, `duplicate_webhook`, `delayed_status`, `cod_mismatch`.
 - **Carriers:** the carrier simulator keeps an in-memory waybill store so that `findByClientCode` works. This is required by APR-05.
