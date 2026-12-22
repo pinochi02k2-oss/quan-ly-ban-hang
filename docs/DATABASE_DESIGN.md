@@ -36,7 +36,7 @@ Status: ✅ exists (Phase 0) · 🔁 rename (ADR-004) · 🆕 to create (phase n
 | service_authorizations | T | scopes text[], valid_from/until, status, granted_by, revoked_by/at, terms_version; CHECK valid_until > valid_from; since 0045 grant_reason, revoke_reason, previous_authorization_id (re-grant), never re-activated after revocation, valid_until never extended by an update, every write serialised with the File B result import (DB-14) | 🆕 P5, 0045 |
 | operator_assignments | T | (tenant_id, operator_id, service_authorization_id) FK; validity within the authorization (trigger) | 🆕 P5 |
 | break_glass_grants | T | requested_by, approved_by, reason, expires_at ≤ 2 h | 🆕 P10 |
-| idempotency_keys | T | UNIQUE(tenant_id, scope, key), request_hash, response jsonb, expires_at | 🆕 P5 |
+| idempotency_keys | T | UNIQUE(tenant_id, scope, key), request_hash, response_body jsonb (the whole answer in clear text; an erasure replaces an order's ship-to in it), expires_at (24 h; expired rows are deleted by the next new key of the shop, 50 at a time, by an erasure and by a retention run) | ✅ 0008 |
 | audit_logs | T **AO** | hash chain (seq, prev_hash, hash), actor_kind | 🔁 audit_events |
 | outbox_events | T | status, attempts, available_at | 🔁 outbox |
 
@@ -87,7 +87,7 @@ Status: ✅ exists (Phase 0) · 🔁 rename (ADR-004) · 🆕 to create (phase n
 | service_authorizations | T | scopes text[], valid_from/until, status, granted_by, revoked_by/at, terms_version; CHECK valid_until > valid_from; since 0045 grant_reason, revoke_reason, previous_authorization_id (re-grant), never re-activated after revocation, valid_until never extended by an update, every write serialised with the File B result import (DB-14) | 🆕 P5, 0045 |
 | operator_assignments | T | (tenant_id, operator_id, service_authorization_id) FK; validity within the authorization (trigger) | 🆕 P5 |
 | break_glass_grants | T | requested_by, approved_by, reason, expires_at ≤ 2 h | 🆕 P10 |
-| idempotency_keys | T | UNIQUE(tenant_id, scope, key), request_hash, response jsonb, expires_at | 🆕 P5 |
+| idempotency_keys | T | UNIQUE(tenant_id, scope, key), request_hash, response_body jsonb (the whole answer in clear text; an erasure replaces an order's ship-to in it), expires_at (24 h; expired rows are deleted by the next new key of the shop, 50 at a time, by an erasure and by a retention run) | ✅ 0008 |
 | audit_logs | T **AO** | hash chain (seq, prev_hash, hash), actor_kind | 🔁 audit_events |
 | outbox_events | T | status, attempts, available_at | 🔁 outbox |
 
@@ -101,8 +101,8 @@ Status: ✅ exists (Phase 0) · 🔁 rename (ADR-004) · 🆕 to create (phase n
 | webhook_events | T | provider, provider_event_id UNIQUE per (tenant, provider), social_account_id, event_type, sent_at, payload_hash, payload, is_simulated, status, processed_at. **Changed (6.3):** only verified, routed events are stored, so tenant_id is NOT NULL; unknown accounts and bad signatures are logged and rate-limited, never stored (flood protection) | ✅ 0016 |
 | livestreams | T | social_account_id, platform_live_id, title, status SCHEDULED/LIVE/ENDED, scheduled/started/ended_at, UNIQUE(tenant_id, social_account_id, platform_live_id); `orders.livestream_id` FK added | ✅ 0017 |
 , UNIQUE(tenant_id, livestream_id, live_code) | ✅ 0017 |
-| live_comments | T | livestream_id, platform, platform_comment_id, author_platform_id, author_name, raw_text, platform_created_at, received_at, ordering_source (PLATFORM \| ARRIVAL), order_key (generated), edit_seq, parse_status PENDING/NO_INTENT/NEEDS_REVIEW/ORDERED/DISMISSED, parse_result, customer_id, order_item_id, webhook_event_id, is_simulated (SIM-02 guard; the social account's flag since 11.G, older imported rows may hold `false` on a simulated account); UNIQUE(tenant_id, platform, platform_comment_id) | ✅ 0017 |
-| live_comment_edits | T **AO** | comment_id, edit_seq, previous_text, new_text, edited_at | ✅ 0017 |
+| live_comments | T | livestream_id, platform, platform_comment_id, author_platform_id, author_name, raw_text, platform_created_at, received_at, ordering_source (PLATFORM \| ARRIVAL), order_key (generated), edit_seq, parse_status PENDING/NO_INTENT/NEEDS_REVIEW/ORDERED/DISMISSED, parse_result, customer_id, order_item_id, webhook_event_id, is_simulated (SIM-02 guard; the social account's flag since 11.G, older imported rows may hold `false` on a simulated account); UNIQUE(tenant_id, platform, platform_comment_id); once `redacted_at` is set, text, author name, author id and parse result are final (triggers `live_comments_redaction`, `live_comments_redacted_final`) | ✅ 0017, 0037, 0057 |
+| live_comment_edits | T **AO** except one final redaction of both texts (trigger `live_comment_edits_redaction`; `lsc_app` may update only the texts and `redacted_at`) | comment_id, edit_seq, previous_text, new_text, edited_at, redacted_at | ✅ 0017, 0057 |
 | review_queue_items | T | kind COMMENT_PARSE/COMMENT_EDITED, comment_id, reasons, status OPEN/RESOLVED/DISMISSED, resolution, resolved_by; one OPEN item per (comment, kind). **Moved forward from P9** (the parser needs it); AI review items join it in P9 | ✅ 0017 |
 
 ### 2.3 Catalog, customers, risk
@@ -182,7 +182,7 @@ Status: ✅ exists (Phase 0) · 🔁 rename (ADR-004) · 🆕 to create (phase n
 | ai_review_items | T | request_id UNIQUE, task, subject, proposal (immutable), confidence, reason (LOW_CONFIDENCE / INVALID_OUTPUT), status OPEN→ACCEPTED/REJECTED once; an INVALID_OUTPUT can never be ACCEPTED (CHECK) | ✅ 0032 |
 | subscription_plans | G | code, name, orders_per_month / staff_seats / channels (NULL = no limit), price_vnd (NULL until the founder sets it), status; seeded: UNLIMITED only | ✅ 9.7 |
 | tenant_subscriptions / usage_records | T (usage **AO**) | plan, status (one ACTIVE per shop; new shops get UNLIMITED by trigger); metric ORDER_CREATED / MESSAGE_SENT / AI_REQUEST, quantity, source_ref (unique per metric), occurred_at — written only by database meters; seats and channels over the limit refused by trigger | ✅ 9.7 |
-| data_retention_records | T **AO** | entity, rule, executed_at, outcome | 🆕 P10 |
+| data_retention_records | T **AO** | category LIVE_COMMENT_TEXT / WEBHOOK_PAYLOAD / MESSAGE_BODY / IDEMPOTENCY_KEY, cutoff, affected, policy_version (NULL for IDEMPOTENCY_KEY: no policy period), run_at | ✅ 0037, 0057 |
 | dsr_requests | T | type (EXPORT/CORRECT/ERASE), subject, status, handled_by | 🆕 P10 |
 
 ## 3. Key invariants enforced in the database

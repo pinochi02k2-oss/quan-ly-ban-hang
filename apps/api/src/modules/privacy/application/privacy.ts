@@ -7,7 +7,7 @@ import { TransactionRunner, type Tx } from '../../../shared/application/transact
 import { AuditLog } from '../../audit/application/audit-log.port';
 import { PolicyReader } from '../../policies/application/policies';
 
-export type RetentionCategory = 'LIVE_COMMENT_TEXT' | 'WEBHOOK_PAYLOAD' | 'MESSAGE_BODY';
+export type RetentionCategory = 'LIVE_COMMENT_TEXT' | 'WEBHOOK_PAYLOAD' | 'MESSAGE_BODY' | 'IDEMPOTENCY_KEY';
 
 export interface CustomerExportRows {
   customer: { id: string; displayName: string; phoneEnc: string | null; note: string | null; status: string; erasedAt: Date | null; createdAt: Date };
@@ -51,12 +51,16 @@ export abstract class PrivacyRepository {
       customerId: string;
       addresses: { id: string; phoneEnc: string; phoneHmac: string; lineEnc: string }[];
       orders: { orderId: string; shipAddressEnc: string }[];
+      /** What replaces the person and the street in a stored answer (the parts of `shipTo` that name the buyer). */
+      shipToMark: Record<string, string>;
       messageBodyEnc: string;
     },
   ): Promise<Record<string, number>>;
   abstract redactCommentsBefore(tx: Tx, cutoff: Date): Promise<number>;
   abstract redactWebhooksBefore(tx: Tx, cutoff: Date): Promise<number>;
   abstract redactMessagesBefore(tx: Tx, cutoff: Date, bodyEnc: string): Promise<number>;
+  /** Deletes the shop's idempotency keys that have expired on the database clock, which is the cutoff returned. */
+  abstract deleteExpiredKeys(tx: Tx): Promise<{ cutoff: Date; affected: number }>;
   abstract recordRetention(tx: Tx, r: { tenantId: string; category: RetentionCategory; cutoff: Date; affected: number; policyVersion: number | null }): Promise<void>;
   abstract recordDsr(
     tx: Tx,
@@ -77,12 +81,14 @@ const months = (now: Date, n: number) => {
   d.setUTCMonth(d.getUTCMonth() - n);
   return d;
 };
+const SHIP_TO_MARK = { recipientName: '[đã xoá]', phone: '0000000000', line: '[đã xoá]' };
 const REDACTED_BODY = '[Nội dung đã xoá theo hạn lưu hoặc yêu cầu của khách]';
 
 /**
- * Retention (SECURITY_AND_PRIVACY §5), scheduled daily per shop: raw comment text and raw webhook payloads past
- * their period, and message bodies past theirs, are redacted once; every run is logged per category. Financial
- * records and the audit log are out of scope for jobs.
+ * Retention (SECURITY_AND_PRIVACY §5), meant to run daily per shop (not scheduled yet, ADR-022): comments with their
+ * edits and reviews, and raw webhook payloads past their period, and message bodies past theirs, are redacted once;
+ * expired idempotency keys are deleted; every run is logged per category. Financial records and the audit log are out
+ * of scope for jobs.
  */
 @Injectable()
 export class RunRetention {
@@ -112,6 +118,9 @@ export class RunRetention {
         out[category] = affected;
         await this.repo.recordRetention(t, { tenantId: actor.tenantId, category, cutoff, affected, policyVersion: policy.version });
       }
+      const keys = await this.repo.deleteExpiredKeys(t); // 24 h after the call, not a policy period
+      out.IDEMPOTENCY_KEY = keys.affected;
+      await this.repo.recordRetention(t, { tenantId: actor.tenantId, category: 'IDEMPOTENCY_KEY', ...keys, policyVersion: null });
       await this.audit.record(t, {
         tenantId: actor.tenantId,
         actorUserId: null,
@@ -254,10 +263,10 @@ export class EraseCustomer {
         shipAddressEnc: this.pii.seal(
           tenantId,
           'order.ship_address',
-          JSON.stringify({ recipientName: '[đã xoá]', phone: '0000000000', provinceCode: o.provinceCode, districtCode: null, wardCode: o.wardCode, line: '[đã xoá]' }),
+          JSON.stringify({ ...SHIP_TO_MARK, provinceCode: o.provinceCode, districtCode: null, wardCode: o.wardCode }),
         ),
       }));
-      const summary = await this.repo.erase(t, { customerId, addresses, orders, messageBodyEnc: this.pii.seal(tenantId, 'message.body', REDACTED_BODY) });
+      const summary = await this.repo.erase(t, { customerId, addresses, orders, shipToMark: SHIP_TO_MARK, messageBodyEnc: this.pii.seal(tenantId, 'message.body', REDACTED_BODY) });
       const dsrId = await this.repo.recordDsr(t, { tenantId, customerId, kind: 'ERASE', status: 'COMPLETED', refusalReason: null, summary, requestedBy: auth.userId });
       await this.audit.record(t, {
         tenantId,

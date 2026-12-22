@@ -207,6 +207,10 @@ export class PgLiveRepository extends LiveRepository {
     return queryOne(tx, commentRow, `${COMMENT_SELECT} WHERE platform = $1 AND platform_comment_id = $2${lock ? ' FOR UPDATE' : ''}`, [p, platformCommentId]);
   }
 
+  async isRedacted(tx: Tx, commentId: string): Promise<boolean> {
+    return (await queryOne(tx, z.object({ redacted: z.boolean() }), 'SELECT redacted_at IS NOT NULL AS redacted FROM live_comments WHERE id = $1', [commentId]))?.redacted ?? false;
+  }
+
   async applyEdit(tx: Tx, p: { tenantId: string; comment: CommentRow; newText: string; editedAt: Date; reparse: boolean }): Promise<void> {
     const seq = p.comment.editSeq + 1;
     await execute(tx, 'INSERT INTO live_comment_edits (tenant_id, comment_id, edit_seq, previous_text, new_text, edited_at) VALUES ($1, $2, $3, $4, $5, $6)', [
@@ -239,7 +243,7 @@ export class PgLiveRepository extends LiveRepository {
               order_item_id = CASE WHEN $6::boolean THEN $7 ELSE order_item_id END,
               processed_at = now()
         WHERE id = $1`,
-      [id, p.status, JSON.stringify(p.result ?? null), p.customerId !== undefined, p.customerId ?? null, p.orderItemId !== undefined, p.orderItemId ?? null],
+      [id, p.status, p.result === null || p.result === undefined ? null : JSON.stringify(p.result), p.customerId !== undefined, p.customerId ?? null, p.orderItemId !== undefined, p.orderItemId ?? null],
     );
   }
 
@@ -339,6 +343,10 @@ export class PgLiveRepository extends LiveRepository {
       'SELECT id, social_account_id AS "socialAccountId", event_type AS "eventType", payload, status, is_simulated AS "isSimulated" FROM webhook_events WHERE id = $1 FOR UPDATE',
       [id],
     );
+  }
+
+  async redactWebhookEvent(tx: Tx, id: string): Promise<void> {
+    await execute(tx, `UPDATE webhook_events SET payload = '{"redacted": true}'::jsonb, redacted_at = now() WHERE id = $1 AND redacted_at IS NULL`, [id]);
   }
 
   async markWebhookEvent(tx: Tx, id: string, status: 'processed' | 'failed'): Promise<void> {

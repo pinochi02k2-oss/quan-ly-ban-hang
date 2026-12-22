@@ -6,7 +6,7 @@
  * TEST_DATABASE_ADMIN_URL, a platform other than Windows and a missing or altered PostgreSQL 16.16 tree; nothing here
  * falls back to another server. It fails unless the last applied migration is exactly the expected one and no held
  * migration is in the history. Since the founder decision of 2026-12-10 (ADR-018) nothing is held, so the run applies
- * 0040, the Phase 11 migrations 0041 to 0055 (11.B.1 to the late-waybill keep) and the Phase 12 migration 0056 (11.C) to this disposable database and expects 0056 last;
+ * 0040, the Phase 11 migrations 0041 to 0055 (11.B.1 to the late-waybill keep) and the Phase 12 migrations 0056 (11.C) and 0057 (erasure repair) to this disposable database and expects 0057 last;
  * that is not approval of any of them for any persistent database.
  *
  * The final "OK:" line is printed only after the client and the server have both been stopped without an error: a
@@ -22,7 +22,7 @@ import { loadAdminUnits } from '../admin-units.ts';
 import { findStaleFunctions } from '../stale-functions.ts';
 
 const EXPECTED_SERVER_VERSION_NUM = '160016';
-const EXPECTED_LAST_MIGRATION = '0056_payment_reject_sod';
+const EXPECTED_LAST_MIGRATION = '0057_comment_redaction_final';
 const stem = (name: string) => name.replace(/\.sql$/, '');
 
 /** What a passed verification returns. Nothing is printed as a success until the cleanup has also succeeded. */
