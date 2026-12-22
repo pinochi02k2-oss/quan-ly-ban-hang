@@ -21,16 +21,31 @@ Date: 2026-12-22. Branch: `phase-12/11h1-worker-logs`, with `origin/main` (`1572
 - `tsc` (app and tests), `eslint`, the architecture check, `openapi:check` (no difference) and the documentation tests: passed.
 - **Except for the connection codes (seen failing first), the new unit tests were written after the code, not before.** This departs from plan §6. To show that they detect the faults, four were put back one at a time: no masking, a line that copies the whole job, a raw relay error, a raw error in the lookup command. Each made exactly one test fail.
 
-**Not run yet:** WRK-02, WRK-09 (inline half), WRK-28 and the full API suite (database); WRK-01, 03, 04, 09, 29, 30 and QUE-01 to 05 (Redis, CI only).
+## Database and Redis tests
+Run or read, and reported, by the coordinating session on 2026-12-22.
+- **CI run #594 at `6557499`** (job "verify", real Redis and PostgreSQL): 1015 of 1018 API tests passed, 3 failed, none skipped. The other jobs did not start, because they need "verify".
+  - **WRK-04** failed as intended (next section).
+  - **WRK-28** failed because of the test: a query without a shop filter also found shop B's shipment, and nothing in the flow produces `order.created`. The coordinating session corrected both lines (`0835612`).
+  - **`rbac.test.ts:54`** failed for a reason outside this step: it reads two audit rows without an order. It is fixed in another pull request.
+  - Passed: QUE-01 to 05, WRK-01, 02, 03, 09, 29 and 30.
+- **Main checkout, disposable PostgreSQL 16.16:** WRK-28 with its two corrections, `outbox.test.ts` and `followup.test.ts` passed.
+
+**Not run yet:** CI and the full API suite on the version with the fix.
 
 ## Proof of the stalled-job fix (D-7)
-Two pushes. The first has everything except the new condition in the listener, so WRK-04 should fail on CI. The second adds the condition. Results: not known yet.
+Two pushes. The first had everything except the new condition in the failure listener.
+- **Before the fix (CI #594):** WRK-04 timed out waiting for the row to become `dead`. Both worker crashes and the first stall line had already passed, so the row stayed `processing`: this is F-9.
+- **After it (`775d49d`):** not run yet.
 
 ## Review
 Sonnet, read-only, separate context. It traced the database and Redis tests against the code, the migrations and BullMQ 6.7.6.
 - **HIGH, fixed:** nestjs-pino keeps the first logger of a process, so the log lines of WRK-04, 28, 29 and 30 would have stayed empty. WRK-04 would then have failed for the wrong reason. A small test showed the problem before the correction and passed after it.
 - **LOW, fixed:** in inline mode a failure on a row that was already done was logged as `job.retry`; it is `job.dead` now.
-- No other fault found in the code, and the pending F-9 condition was judged correct. The corrections were not reviewed again.
+- No other fault found in the code, and the pending F-9 condition was judged correct.
+
+**Second review** (Sonnet, read-only, separate context), of everything after the first: the F-9 condition, the connection codes, `JobFailure`, the corrections, the WRK-28 lines and the merge of main. Nothing HIGH or MEDIUM. It followed every way BullMQ 6.7.6 reports a failed job and found none where a row is marked dead while the job would still run.
+- **LOW, fixed:** an error with a property that throws when read could have put its own raw text into Redis. A test failed before the correction and passes after it. This last correction was not reviewed again.
+- **LOW, not changed:** a row can still stay `processing` when the process or the database stops just as the job is given up. That is the second part of F-9 (11.H.2).
 
 ## Follow-ups, not changed
 - `queue-replay.ts` still prints a raw error, and the queues it opens (`dead-letters.ts`) have no `error` listener; the command is replaced later in 11.H.

@@ -331,19 +331,19 @@ Also executed in Phase 5 (all ✅ CI #4): OPS-09 (assignment rules), OPS-10 (ope
 **Worker operations (ADR-022, step 11.H.1).** Rows marked CI need Redis and run on GitHub CI only.
 | ID | Test | Status |
 |---|---|---|
-| WRK-01 | A success, a retry and a final failure write one line each with exactly the allowed fields | inline half ✅ 2026-12-22, no database; BullMQ half 📝 CI, not run yet |
-| WRK-02 | A real database error with a phone, an e-mail and an address in message and detail: none of them in any log line | 📝 database, not run yet |
-| WRK-03 | The same error: `last_error` masked; the Redis job and its dead-letter copy hold class and code only, also when completing the row is what fails | stored text ✅ 2026-12-22, no database; database and CI halves 📝 not run yet |
-| WRK-04 | A job whose worker dies twice is marked dead before its last attempt (F-9); `job.stalled` twice, `job.dead` once | 📝 CI, not run yet |
-| WRK-09 | Ten jobs at once finish on a pool of ten; with the old outer transaction the same setup hangs | 📝 inline half: database; BullMQ half: CI; not run yet |
+| WRK-01 | A success, a retry and a final failure write one line each with exactly the allowed fields | inline half ✅ 2026-12-22, no database; BullMQ half ✅ CI #594 2026-12-22 (`6557499`) |
+| WRK-02 | A real database error with a phone, an e-mail and an address in message and detail: none of them in any log line | ✅ CI #594 2026-12-22 (`6557499`), and on disposable PostgreSQL 16.16 |
+| WRK-03 | The same error: `last_error` masked; the Redis job and its dead-letter copy hold class and code only, also when completing the row is what fails | stored text ✅ 2026-12-22, no database; database and Redis halves ✅ CI #594 2026-12-22 (`6557499`) |
+| WRK-04 | A job whose worker dies twice is marked dead before its last attempt (F-9); `job.stalled` twice, `job.dead` once | ❌ as intended before the fix: CI #594 2026-12-22 (`6557499`), the row never became `dead`. With the fix: 📝 CI, not run yet |
+| WRK-09 | Ten jobs at once finish on a pool of ten; with the old outer transaction the same setup hangs | ✅ both halves, CI #594 2026-12-22 (`6557499`) |
 | WRK-24 | A relay error, a failed publish and a failing shop in the lookup command write class and code only | ✅ 2026-12-22, no database |
-| WRK-28 | The worker's real handler table finishes on a pool of one connection, every topic covered | 📝 database, not run yet |
-| WRK-29 | The database fails while a job is marked dead: the worker keeps running and logs `worker.error` | 📝 CI, not run yet |
-| WRK-30 | A job that fails for good after its row was completed: the row stays done, no dead-letter copy | 📝 CI, not run yet |
+| WRK-28 | The worker's real handler table finishes on a pool of one connection, every topic covered | ✅ 2026-12-22 on disposable PostgreSQL 16.16, after two corrections of the test itself (it failed on CI #594); 📝 CI, not run yet in this form |
+| WRK-29 | The database fails while a job is marked dead: the worker keeps running and logs `worker.error` | ✅ CI #594 2026-12-22 (`6557499`) |
+| WRK-30 | A job that fails for good after its row was completed: the row stays done, no dead-letter copy | ✅ CI #594 2026-12-22 (`6557499`) |
 
 The five connection codes of ADR-022 §7 row 9, and an error object for BullMQ that is never one of its control errors, are checked in the same unit file as WRK-01 (✅ 2026-12-22, no database).
 
-QUE-02 also checks the dead-letter copy, and the handler of QUE-03 opens its own transaction since 11.H.1; both changed forms have not run on CI yet.
+QUE-02 also checks the dead-letter copy, and the handler of QUE-03 opens its own transaction since 11.H.1; both changed forms ✅ CI #594 2026-12-22 (`6557499`), with QUE-01, 04 and 05.
 
 ### 2.5 Ingestion, orders, export, shipping, automation
 | ID | Test | Phase |
