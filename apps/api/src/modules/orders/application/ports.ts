@@ -84,8 +84,12 @@ export abstract class OrderRepository {
   abstract getOrders(tx: Tx, ids: readonly string[], lock?: boolean): Promise<OrderRow[]>;
   /** DRAFT and CONFIRMED orders (their payment summaries follow policy changes). */
   abstract openOrderIds(tx: Tx): Promise<string[]>;
-  /** Non-cancelled orders of a livestream, oldest first (the export scope, EXCEL §2.1). */
-  abstract livestreamOrders(tx: Tx, livestreamId: string): Promise<OrderRow[]>;
+  /**
+   * Non-cancelled orders of a livestream, oldest first (the export scope, EXCEL §2.1). `lock` first locks them by ascending id
+   * (R-05) FOR KEY SHARE, as the foreign key of an export item does: an edit or a payment of one of them (FOR UPDATE) waits for
+   * the commit, and what was written to it before is in the result. An order added meanwhile is not.
+   */
+  abstract livestreamOrders(tx: Tx, livestreamId: string, lock?: boolean): Promise<OrderRow[]>;
   abstract listOrders(tx: Tx, p: { status?: OrderStatus; customerId?: string; limit: number }): Promise<OrderRow[]>;
   /** Returns false on a version mismatch. Always bumps the version. */
   abstract updateOrder(

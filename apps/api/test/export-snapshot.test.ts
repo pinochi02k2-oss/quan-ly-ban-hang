@@ -232,6 +232,8 @@ describe('the frozen items of a livestream, rebuilt from live data (EXP-13, EXP-
       addressResult: 'VALID',
       exceptionCodes: [],
     });
+    // A new version is read from locked orders: the same content in the same order, or its own hash would never match again.
+    expect(await inTenant((tx) => h.app.get(SnapshotBuilder).buildLocked(tx, { tenantId: world.a.id }, live))).toEqual(items);
     // One order alone gives exactly what it gives among the others.
     const alone = await inTenant(async (tx) => {
       const out: (FrozenItem | undefined)[] = [];

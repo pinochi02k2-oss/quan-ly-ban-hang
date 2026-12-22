@@ -121,8 +121,10 @@ export class PgOrderRepository extends OrderRepository {
     return (await queryMany(tx, z.object({ id: z.string() }), "SELECT id FROM orders WHERE status IN ('DRAFT', 'CONFIRMED') ORDER BY created_at, id")).map((r) => r.id);
   }
 
-  livestreamOrders(tx: Tx, livestreamId: string): Promise<OrderRow[]> {
-    return queryMany(tx, orderRow, `${ORDER_SELECT} WHERE livestream_id = $1 AND status <> 'CANCELLED' ORDER BY created_at, id`, [livestreamId]);
+  livestreamOrders(tx: Tx, livestreamId: string, lock = false): Promise<OrderRow[]> {
+    // The rows are locked in the order the inner query returns them; outside it, "orders" is that query.
+    const scope = `SELECT * FROM orders WHERE livestream_id = $1 AND status <> 'CANCELLED'${lock ? ' ORDER BY id FOR KEY SHARE' : ''}`;
+    return queryMany(tx, orderRow, `WITH orders AS (${scope}) ${ORDER_SELECT} ORDER BY created_at, id`, [livestreamId]);
   }
 
   listOrders(tx: Tx, p: { status?: OrderStatus; customerId?: string; limit: number }): Promise<OrderRow[]> {

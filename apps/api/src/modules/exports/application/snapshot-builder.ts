@@ -29,6 +29,11 @@ export class SnapshotBuilder {
     return this.freeze(tx, auth, await this.orders.livestreamOrders(tx, livestreamId), forVersionId);
   }
 
+  /** The items of a new version: edits and payments of its orders wait until the commit (`livestreamOrders`). */
+  async buildLocked(tx: Tx, auth: TenantRef, livestreamId: string): Promise<FrozenItem[]> {
+    return this.freeze(tx, auth, await this.orders.livestreamOrders(tx, livestreamId, true), null);
+  }
+
   /** One order's frozen item from live data (the per-item recheck before a carrier call, ORDER_APPROVAL §7 layer 2). */
   async buildOrder(tx: Tx, auth: TenantRef, orderId: string, forVersionId: string | null): Promise<FrozenItem | undefined> {
     const o = await this.orders.getOrder(tx, orderId);
