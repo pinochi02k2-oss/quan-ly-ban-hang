@@ -302,15 +302,17 @@ export class OrderService {
     return w;
   }
 
+  /** The order's frozen delivery address, opened (personal data), or null when it has none. */
+  shipTo(auth: TenantRef, o: OrderRow): ShipTo | null {
+    if (!o.shipAddressEnc || !o.shipAddressId) return null;
+    return { addressId: o.shipAddressId, ...shipToSnapshot.parse(JSON.parse(this.pii.open(auth.tenantId, 'order.ship_address', o.shipAddressEnc))) };
+  }
+
   async view(tx: Tx, auth: TenantRef, id: string): Promise<OrderView | undefined> {
     const o = await this.orders.getOrder(tx, id);
     if (!o) return undefined;
     const items = await this.orders.itemsFor(tx, [o.id]);
     const ledger = await this.orders.ledgerFor(tx, [o.id]);
-    const shipTo: ShipTo | null =
-      o.shipAddressEnc && o.shipAddressId
-        ? { addressId: o.shipAddressId, ...shipToSnapshot.parse(JSON.parse(this.pii.open(auth.tenantId, 'order.ship_address', o.shipAddressEnc))) }
-        : null;
     return {
       id: o.id,
       customerId: o.customerId,
@@ -318,7 +320,7 @@ export class OrderService {
       source: o.source,
       sourceRef: o.sourceRef,
       status: o.status,
-      shipTo,
+      shipTo: this.shipTo(auth, o),
       shippingFee: o.shippingFee,
       orderDiscount: o.orderDiscount,
       notes: o.notes,

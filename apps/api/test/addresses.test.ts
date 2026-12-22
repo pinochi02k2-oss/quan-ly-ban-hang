@@ -1,7 +1,10 @@
 import { randomUUID } from 'node:crypto';
 import type pg from 'pg';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { AddressRepository, AddressValidator } from '../src/modules/orders/application/address-validation';
+import type { OrderService, ShipTo } from '../src/modules/orders/application/order-service';
 import { judgeAddress } from '../src/modules/orders/domain/address-judgement';
+import type { Tx } from '../src/shared/application/transaction';
 import { adminPool, bearer, createHarness, login, type Harness } from './support/harness';
 import { createWorld, type World } from './support/world';
 
@@ -37,6 +40,77 @@ describe('address judgement rules (pure)', () => {
   it('ADDR-04 a carrier without a mapping for the ward needs review (only when a carrier is asked for)', () => {
     expect(judgeAddress(a, { ...ok, carrierMapped: false })).toEqual({ result: 'NEEDS_REVIEW', reasons: ['CARRIER_MAPPING_MISSING'] });
     expect(judgeAddress(a, { ...ok, wardProvinceCode: null, carrierMapped: false }).reasons).toEqual(['WARD_UNKNOWN']);
+  });
+});
+
+describe('judging the addresses of many orders at once (no database)', () => {
+  const PROVINCES = new Map([['01', 'Thành phố Hà Nội'], ['79', 'Thành phố Hồ Chí Minh']]);
+  const WARDS = new Map([
+    ['00004', { provinceCode: '01', fullName: 'Phường Ba Đình' }],
+    [HCM_WARD, { provinceCode: '79', fullName: 'Phường Thủ Dầu Một' }],
+  ]);
+  const notUsed = () => Promise.reject(new Error('not used by judge'));
+
+  /** Records every read. The carrier has a mapping for ward 00004 only. */
+  class FakeAddresses extends AddressRepository {
+    readonly reads: string[] = [];
+    constructor(private readonly version: string | null) {
+      super();
+    }
+    override activeDataset() {
+      this.reads.push('dataset');
+      return Promise.resolve(this.version === null ? undefined : { version: this.version, readiness: 'NOT_VERIFIED' as const, provinceCount: 2, wardCount: 2 });
+    }
+    override provinceNames(_tx: Tx, version: string, codes: string[]) {
+      this.reads.push(`provinces ${version} ${codes.join(' ')}`);
+      return Promise.resolve(new Map([...PROVINCES].filter(([code]) => codes.includes(code))));
+    }
+    override wardsByCode(_tx: Tx, version: string, codes: string[]) {
+      this.reads.push(`wards ${version} ${codes.join(' ')}`);
+      return Promise.resolve(new Map([...WARDS].filter(([code]) => codes.includes(code))));
+    }
+    override carrierWards(_tx: Tx, carrierCode: string, version: string, wardCodes: string[]) {
+      this.reads.push(`mapping ${carrierCode} ${version} ${wardCodes.join(' ')}`);
+      return Promise.resolve(new Set(wardCodes.filter((code) => code === '00004')));
+    }
+    override provinces = notUsed;
+    override wards = notUsed;
+    override insertLog = notUsed;
+    override latestLog = notUsed;
+  }
+
+  const to = (over: Partial<ShipTo>): ShipTo => ({ addressId: 'a', recipientName: 'Người nhận', phone: '0912345678', provinceCode: '01', districtCode: null, wardCode: '00004', line: '5 Hàng Bài', ...over });
+  const HCM = to({ provinceCode: '79', wardCode: HCM_WARD });
+  const judge = async (repo: FakeAddresses, addresses: (ShipTo | null)[], carrierCode?: string) =>
+    (await new AddressValidator(repo, {} as OrderService).judge({} as Tx, addresses, carrierCode)).map((j) => [j.result, j.reasons.join(), j.provinceName, j.wardName, j.datasetVersion]);
+
+  it('ADDR-09 one answer per address, in the given order, from one read of each kind and each code asked once', async () => {
+    const repo = new FakeAddresses('v1');
+    expect(await judge(repo, [HCM, null, to({}), to({ wardCode: HCM_WARD }), to({ provinceCode: '99', wardCode: '99999' }), to({})])).toEqual([
+      ['VALID', '', 'Thành phố Hồ Chí Minh', 'Phường Thủ Dầu Một', 'v1'],
+      ['INVALID', 'ADDRESS_MISSING', null, null, 'v1'],
+      ['VALID', '', 'Thành phố Hà Nội', 'Phường Ba Đình', 'v1'],
+      ['INVALID', 'WARD_NOT_IN_PROVINCE', 'Thành phố Hà Nội', 'Phường Thủ Dầu Một', 'v1'],
+      ['INVALID', 'PROVINCE_UNKNOWN,WARD_UNKNOWN', null, null, 'v1'],
+      ['VALID', '', 'Thành phố Hà Nội', 'Phường Ba Đình', 'v1'],
+    ]);
+    expect(repo.reads).toEqual(['dataset', 'provinces v1 79 01 99', `wards v1 ${HCM_WARD} 00004 99999`]); // no carrier asked for: no mapping read, no reason about one
+  });
+
+  it('ADDR-09 for a carrier, only the wards without a mapping need review; without an active dataset every address does, and nothing else is read', async () => {
+    const mapped = new FakeAddresses('v1');
+    expect((await judge(mapped, [to({}), HCM, null], 'GHN')).map(([result, reasons]) => [result, reasons])).toEqual([
+      ['VALID', ''],
+      ['NEEDS_REVIEW', 'CARRIER_MAPPING_MISSING'],
+      ['INVALID', 'ADDRESS_MISSING'],
+    ]);
+    expect(mapped.reads.at(-1)).toBe(`mapping GHN v1 00004 ${HCM_WARD}`);
+    const none = new FakeAddresses(null);
+    expect(await judge(none, [to({}), null], 'GHN')).toEqual([
+      ['NEEDS_REVIEW', 'DATASET_UNAVAILABLE', null, null, null],
+      ['INVALID', 'ADDRESS_MISSING', null, null, null],
+    ]);
+    expect(none.reads).toEqual(['dataset']);
   });
 });
 

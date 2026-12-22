@@ -3,9 +3,11 @@ import { appendFileSync, writeFileSync } from 'node:fs';
 import { cpus, totalmem } from 'node:os';
 import { performance } from 'node:perf_hooks';
 import type pg from 'pg';
-import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
 import { GenerateExportFiles } from '../../src/modules/exports/application/files';
-import { CreateBatchForRun } from '../../src/modules/exports/application/versions';
+import { SnapshotBuilder } from '../../src/modules/exports/application/snapshot-builder';
+import { CreateBatchForRun, MarkStaleVersions } from '../../src/modules/exports/application/versions';
+import type { FrozenItem } from '../../src/modules/exports/domain/snapshot';
 import { signSimulatedWebhook } from '../../src/modules/integrations/infrastructure/adapters/facebook-page-sim/webhook-source';
 import { ConsolidateLivestream } from '../../src/modules/live/application/consolidation';
 import { ProcessWebhookEvent } from '../../src/modules/live/application/use-cases';
@@ -215,5 +217,21 @@ describe('load: NFR-2 comment ingestion and NFR-3 Excel files', () => {
     expect(rows.SHOP_SUMMARY, 'File A rows').toBeGreaterThanOrEqual(2000);
     expect(rows.CARRIER_IMPORT, 'File B rows (shippable orders)').toBeGreaterThanOrEqual(2000);
     expect((t2 - t1) / 1000, 'File A/B generation time').toBeLessThan(60);
+  });
+
+  it('LOAD-03 an order or payment event re-checks the unchanged version of 2,000+ orders in < 3 s', async () => {
+    // The worker does this for every such event while it holds the batch. A bank statement import sends one per payment.
+    const orderId = (await admin.query<{ id: string }>('SELECT id FROM orders WHERE livestream_id = $1 ORDER BY id LIMIT 1', [liveId])).rows[0]!.id;
+    const rebuild = vi.spyOn(h.app.get(SnapshotBuilder), 'build');
+    const t0 = performance.now();
+    const outcome = await h.app.get(MarkStaleVersions).execute({ tenantId: world.a.id, userId: null }, { orderId }, 'load test');
+    const seconds = (performance.now() - t0) / 1000;
+    const rebuilt = await Promise.all(rebuild.mock.results.map((r) => r.value as Promise<FrozenItem[]>));
+    rebuild.mockRestore();
+    Object.assign(results, { load03: { orders: rebuilt[0]?.length, recheckSeconds: +seconds.toFixed(2) } });
+    expect(rebuilt, 'one rebuild').toHaveLength(1);
+    expect(rebuilt[0]!.length, 'of the whole livestream').toBeGreaterThanOrEqual(2000);
+    expect(outcome, 'nothing changed: the version stays').toEqual({ stale: 0, regenerated: 0 });
+    expect(seconds, 'one re-check').toBeLessThan(3);
   });
 });
