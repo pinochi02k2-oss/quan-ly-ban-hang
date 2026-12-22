@@ -18,8 +18,14 @@ Date: 2026-12-22. Branch: `phase-12/11g-simulated-import`, from `docs/phase-12-a
 - `tsc` (app and tests), `eslint` on the changed files, the architecture check and the documentation tests: passed.
 - `openapi:check`: up to date, so `api-types.ts` needs no regeneration.
 
-## Not run
-- `simulated-import.test.ts`, `live.test.ts` and every other test that needs PostgreSQL. The coordinating session runs them in the main checkout. The database tests were never seen failing, because this worktree has no PostgreSQL.
+## Database tests (main checkout)
+Run and reported by the coordinating session on 2026-12-22 at `7ecc80c`, on disposable PostgreSQL 16.16:
+- `simulated-import.test.ts`, `live.test.ts`, `dispatch.test.ts`, `submission.test.ts`: 4 files, 47/47 passed.
+- Full API suite: 97 files passed, 1 skipped; 959 tests passed, 6 skipped, 0 failed.
+- `packages/db` was not rerun, because nothing changed there.
+- The database tests were never seen failing before the change, because this worktree has no PostgreSQL. The two no-database tests were.
+
+After that run, `docs/phase-12-adr-acceptance` (`acac9ca`) was merged into this branch, which changed only `HANDOFF.md`, and the results were recorded. No code changed after `7ecc80c`.
 
 ## Review
 Sonnet, read-only, separate context: "Ready with fixes", no HIGH or MEDIUM finding. It read the database tests against the code and found nothing that should make them fail. It also checked the acceptance commit `3acb36f`. Four LOW findings, all fixed: a contradiction in `PROJECT_STATUS.md`; the SIMC-07 set-up now asserts that it changed a row; stale wording in the proposal's status line; acceptance criteria and risks added to the plan. The fixes were not reviewed again.
