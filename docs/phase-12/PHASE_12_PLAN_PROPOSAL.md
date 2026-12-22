@@ -1,6 +1,8 @@
 # Phase 12 — The rest of ADR-016 (parts 11.C–11.I): plan proposal
 
-**Status: PROPOSAL, awaiting founder approval.** Written 2026-12-21 by the engineering agent. Nothing here is decided, granted or started. Implementation starts only after the founder approves this plan, and then each step's detailed plan, as in Phase 11.
+**Status: APPROVED by the founder on 2026-12-21 ("Duyệt theo đề xuất"), Q1–Q10 as proposed.** Written 2026-12-21 by the engineering agent; the coordinating session relayed the approval the same day. As §6 says, the approval fixes the scope, the order and the answers Q1–Q10. It does not by itself approve any code, migration, ADR text or deploy. Each step still gets a detailed plan, approved before its code (the founder delegated technical step-plan approval to the coordinating session). Step 1 (11.C): [STEP_11C_PLAN.md](STEP_11C_PLAN.md).
+
+**Pending founder edit:** Q3 extends the standing G-SCHEMA grant (disposable databases only) to migrations 0056 onward. Recording that in ADR-021 is the founder's own edit and has not been made. Until then the Q3 answer stands as recorded here.
 
 **Why this phase exists.** On 2026-12-21 the founder accepted Phase 11 as 11.A + 11.B and moved the unbuilt parts 11.C–11.I to a new phase with its own plan (`docs/phase-11/PHASE_11_REPORT.md` §10, item 2 (a)). The parts keep their Phase 11 names below so that ADR-016, `PHASE_11_PLAN.md` and `TEST_STRATEGY.md` §2.6 stay readable. Proposal question Q1 asks whether to rename them.
 
