@@ -1,4 +1,4 @@
-# HANDOFF — LSC (2026-12-21, Phase 11 steps 11.B.1–11.B.11, the durable order hold (12b–12d), ROL-36, STP-08, web screens W1–W7, O-08, the ONE-13/18/22 work and `db:preflight-o08` merged; ONE-06 restore drill run locally; gate TRN-06 71 of 71 with limits; the R-13 switch stays off by founder decision until the drill runs on staging; staging on AWS Sydney written (images, OpenTofu, runbook), not yet applied while AWS verifies the account; lists of open holds and of results awaiting reconciliation merged; **Phase 11 (11.A + 11.B) accepted by the founder on 2026-12-21**; ADR-016 late-waybill amendment K-1…K-8 built and merged (migration 0055, LWK-01…19 ✅); image scan, SBOM and first-shop CLI merged; Phase 12 plan proposed, awaiting approval)
+# HANDOFF — LSC (2026-12-22, Phase 11 steps 11.B.1–11.B.11, the durable order hold (12b–12d), ROL-36, STP-08, web screens W1–W7, O-08, the ONE-13/18/22 work and `db:preflight-o08` merged; ONE-06 restore drill run locally; gate TRN-06 71 of 71 with limits; the R-13 switch stays off by founder decision until the drill runs on staging; staging on AWS Sydney written (images, OpenTofu, runbook), not yet applied while AWS verifies the account; lists of open holds and of results awaiting reconciliation merged; **Phase 11 (11.A + 11.B) accepted by the founder on 2026-12-21**; ADR-016 late-waybill amendment K-1…K-8 built and merged (migration 0055, LWK-01…19 ✅); image scan, SBOM and first-shop CLI merged; **Phase 12 plan approved by the founder on 2026-12-21**; its step 1, 11.C (the recorder cannot reject, migration 0056), merged; ADR proposals for 11.G and 11.H await the founder)
 
 Multi-tenant livestream commerce platform for Vietnamese sellers. Not deployed; every external integration is a simulator. Details: `PROJECT_STATUS.md`, rules: `CLAUDE.md`.
 
@@ -540,17 +540,27 @@ Merged into `main` through PR #7 (`phase-11/counsel-round2`, 10 commits, +2117 l
      - **Follow-ups:**
        - the KEEP decision on the web hold screen (needs its own plan);
        - a new `stop_reason` (a schema change), so a follow-up opened before the adoption on a secondary parcel closes instead of being skipped on every tick.
+   - **Phase 12 plan approved by the founder (2026-12-21, "Duyệt theo đề xuất", Q1–Q10 as proposed; recorded in `docs/phase-12/PHASE_12_PLAN_PROPOSAL.md`).** This replaces the "awaiting founder approval" note above. Order: 11.C, 11.G, 11.F part 1, 11.H, 11.D, 11.E, 11.F part 2, 11.I (design only). New migrations run on disposable databases only; the matching ADR-021 text is the founder's own edit. The ADRs for 11.G and 11.H need the founder's acceptance before code.
+   - **PR #126 (merge `863599f`): 11.C, the recorder of a payment cannot reject it (ADR-016 D3).**
+     - `RejectPayment` (payments, refunds, reversals) refuses the recorder, and `RejectReconciliationItem` refuses the importer when the import created the payment: `403 SEPARATION_OF_DUTIES`.
+     - Migration `0056`: the same rule in `payment_transactions_guard`, and a pinned `search_path`.
+     - Tests SOD-R01…R08 ✅. Main checkout: db 286/286, API 946 passed / 6 skipped; CI 5/5 green. `db:verify-migrations` not run.
+     - **Follow-ups, not built:**
+       - F-1: rejecting a reconciliation item writes no `payment.rejected` event, so the worker does not re-check the order;
+       - F-2: that route needs only `reconciliation.manage`, not `payments.verify`.
+   - **PR #127 (open when this was written): ADR proposals for 11.G (ADR-016 §3.9) and 11.H (ADR-022).** Documents only; nothing is accepted. The founder decides 3 questions (11.G §7) and 8 questions (11.H §7).
    - **Next:**
      1. AWS finishes verification (support case 179773690700824); the agent then runs the staging runbook within the grants.
      2. On staging: the ONE-06 drill (§8), then the first shop (§6.1).
      3. The founder decides about R-13.
      4. The D2 jobs host.
-     5. The founder approves or changes the Phase 12 plan proposal.
+     5. Phase 12: the founder decides the 11.G and 11.H proposals; no code for either before that. 11.F part 1 comes after 11.G in the approved order.
    - **Still to plan:**
      - RT-1, which waits for a real carrier (B1/B2);
      - a CI job that pushes images (OIDC);
      - an index for the two lists, if the staging timing shows a need;
-     - the late-waybill follow-ups above.
+     - the late-waybill follow-ups above;
+     - the 11.C follow-ups F-1 and F-2 above.
    - **Not done:** `db:preflight-o08` has been run only on disposable test databases, never on a persistent one.
    The three roles (11.B.2), the step-up storage (11.B.3), the channel (11.B.4), the import block (11.B.5), the placeholder foundation (11.B.6a), the File B start with the O-21 shared role lock (11.B.6b), the File B completion import (11.B.7), the R-12 rules (11.B.8a), the lookup schedule (11.B.8b), the resolution schema (11.B.9a) and ResolveCarrierOutcome (11.B.9b) exist; the hold resolution (12d) exists; the open decisions listed there still need the founder
 6. Phase 10 Part B: hosting, pen test, staging, counsel
