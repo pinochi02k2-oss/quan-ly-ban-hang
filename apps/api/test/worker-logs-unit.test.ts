@@ -59,6 +59,13 @@ describe('worker logs without personal data (ADR-022 WO-1)', async () => {
     expect(describeError(databaseError())).toEqual({ errorClass: 'DatabaseError', errorCode: '40P01' });
     expect(describeError(new Odd(SECRET))).toEqual({ errorClass: 'Odd', errorCode: 'UNCLASSIFIED' });
     expect(describeError(conflict(SECRET))).toEqual({ errorClass: 'AppError', errorCode: 'UNCLASSIFIED' });
+    // An error that cannot even be read must not replace the clean one: its text would reach Redis.
+    const unreadable = Object.defineProperty(new Error('x'), 'code', {
+      get: () => {
+        throw new Error(SECRET);
+      },
+    });
+    expect(describeError(unreadable)).toEqual({ errorClass: 'Error', errorCode: 'UNCLASSIFIED' });
     expect(describeError(SECRET)).toEqual({ errorClass: 'NonError', errorCode: 'UNCLASSIFIED' });
   });
 

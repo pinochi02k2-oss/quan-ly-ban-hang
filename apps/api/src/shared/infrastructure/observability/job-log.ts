@@ -14,15 +14,24 @@ const CLASS_NAME = /^[A-Za-z_$][\w$]{0,63}$/;
 const APP_CODE = /^[A-Z][A-Z0-9_]{1,63}$/;
 const SQLSTATE = /^[0-9A-Z]{5}$/;
 /** A lost connection: exactly these five constants of Node.js (founder decision FQ-1, 2026-12-22). */
-const CONNECTION_CODES: ReadonlySet<unknown> = new Set(['ECONNREFUSED', 'ECONNRESET', 'ETIMEDOUT', 'ENOTFOUND', 'EPIPE']);
+const CONNECTION_CODES: ReadonlySet<string> = new Set(['ECONNREFUSED', 'ECONNRESET', 'ETIMEDOUT', 'ENOTFOUND', 'EPIPE']);
 
-/** The class name, and an application code, an SQLSTATE or a connection code; anything else is UNCLASSIFIED. */
+/** The class name, and an application code, an SQLSTATE or a connection code; anything else is UNCLASSIFIED. Never throws. */
 export function describeError(err: unknown): ErrorSummary {
+  try {
+    return readError(err);
+  } catch {
+    return { errorClass: 'Error', errorCode: 'UNCLASSIFIED' }; // e.g. a property that throws when it is read
+  }
+}
+
+function readError(err: unknown): ErrorSummary {
   const name = err instanceof Error ? err.constructor.name : 'NonError';
   const errorClass = CLASS_NAME.test(name) ? name : 'Error';
   if (err instanceof AppError && APP_CODE.test(err.code)) return { errorClass, errorCode: err.code };
   if (err instanceof pg.DatabaseError && err.code !== undefined && SQLSTATE.test(err.code)) return { errorClass, errorCode: err.code };
-  if (err instanceof Error && 'code' in err && CONNECTION_CODES.has(err.code)) return { errorClass, errorCode: String(err.code) };
+  const code: unknown = err instanceof Error && 'code' in err ? err.code : undefined;
+  if (typeof code === 'string' && CONNECTION_CODES.has(code)) return { errorClass, errorCode: code };
   return { errorClass, errorCode: 'UNCLASSIFIED' };
 }
 
