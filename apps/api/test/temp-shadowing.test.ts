@@ -227,7 +227,10 @@ describe('migration 0040, source level (no database)', () => {
   });
 
   it('SHD-08 no later migration redefines or alters any of the twelve functions', () => {
-    const touched = new RegExp(`\\bFUNCTION\\s+(?:public\\.)?(${[...Object.keys(RESTATED), ...ALTERED, ...SESSION].join('|')})\\b`, 'i');
+    // A new trigger that only calls one of them (EXECUTE FUNCTION, as in 0057) changes no function. GRANT EXECUTE ON FUNCTION still counts.
+    const touched = new RegExp(`(?<!\\bEXECUTE\\s+)\\bFUNCTION\\s+(?:public\\.)?(${[...Object.keys(RESTATED), ...ALTERED, ...SESSION].join('|')})\\b`, 'i');
+    for (const s of ['CREATE OR REPLACE FUNCTION redaction_once() RETURNS trigger', 'ALTER FUNCTION public.redaction_once() RESET ALL', 'DROP FUNCTION redaction_once()', 'GRANT EXECUTE ON FUNCTION redaction_once() TO PUBLIC']) expect(s).toMatch(touched);
+    expect('CREATE TRIGGER t BEFORE UPDATE ON x FOR EACH ROW EXECUTE FUNCTION redaction_once()').not.toMatch(touched);
     for (const file of files.filter((f) => f > REMEDIATION)) {
       expect(statements(read(file)).filter((s) => touched.test(s)), file).toEqual([]);
     }

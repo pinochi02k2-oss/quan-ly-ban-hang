@@ -116,6 +116,8 @@ export abstract class LiveRepository {
   abstract insertComment(tx: Tx, c: NewComment): Promise<string | undefined>;
   abstract getComment(tx: Tx, id: string, lock?: boolean): Promise<CommentRow | undefined>;
   abstract findComment(tx: Tx, platform: SocialPlatform, platformCommentId: string, lock?: boolean): Promise<CommentRow | undefined>;
+  /** The text was removed by an erasure or by retention; it must not come back. */
+  abstract isRedacted(tx: Tx, commentId: string): Promise<boolean>;
   /** Appends to live_comment_edits and updates the text; `reparse` puts the comment back to PENDING. */
   abstract applyEdit(tx: Tx, p: { tenantId: string; comment: CommentRow; newText: string; editedAt: Date; reparse: boolean }): Promise<void>;
   /** PENDING comments in replay order: platform time (or flagged arrival time), then platform id. */
@@ -141,5 +143,7 @@ export abstract class LiveRepository {
   abstract liveOrderIds(tx: Tx, livestreamId: string): Promise<string[]>;
 
   abstract getWebhookEvent(tx: Tx, id: string): Promise<WebhookEventRow | undefined>;
+  /** Replaces the payload by a marker, once. */
+  abstract redactWebhookEvent(tx: Tx, id: string): Promise<void>;
   abstract markWebhookEvent(tx: Tx, id: string, status: 'processed' | 'failed'): Promise<void>;
 }

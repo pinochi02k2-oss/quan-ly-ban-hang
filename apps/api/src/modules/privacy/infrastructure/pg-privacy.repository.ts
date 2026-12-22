@@ -7,6 +7,15 @@ import { PrivacyRepository, type CustomerExportRows, type RetentionCategory } fr
 
 const COMMENT_MARK = '[đã xoá]';
 const AUTHOR_MARK = '[ẩn]';
+/**
+ * The customer's comments ($1): those that became an order line, and every other one written by one of their identities.
+ * Compared inside the platform (a shop's TikTok account is TIKTOK_SHOP, its buyers are TIKTOK). Must run before the
+ * identities are replaced.
+ */
+const COMMENT_OF_CUSTOMER = `(live_comments.customer_id = $1 OR EXISTS (
+  SELECT 1 FROM customer_identities i
+   WHERE i.customer_id = $1 AND i.platform_user_id = live_comments.author_platform_id
+     AND i.platform = CASE live_comments.platform WHEN 'TIKTOK_SHOP' THEN 'TIKTOK' ELSE live_comments.platform END))`;
 const FINAL_SHIPMENT = "('DELIVERED', 'RETURNED', 'CANCELLED')";
 
 /** Reads and redacts one customer's or one period's personal data (RLS scopes every statement to the shop). */
@@ -146,6 +155,7 @@ export class PgPrivacyRepository extends PrivacyRepository {
       customerId: string;
       addresses: { id: string; phoneEnc: string; phoneHmac: string; lineEnc: string }[];
       orders: { orderId: string; shipAddressEnc: string }[];
+      shipToMark: Record<string, string>;
       messageBodyEnc: string;
     },
   ): Promise<Record<string, number>> {
@@ -161,21 +171,29 @@ export class PgPrivacyRepository extends PrivacyRepository {
     }
     out.orderAddresses = 0;
     for (const o of p.orders) out.orderAddresses += await count('UPDATE orders SET ship_address_enc = $2, ship_phone_hmac = NULL WHERE id = $1', [o.orderId, o.shipAddressEnc]);
+    // Payloads and comments are found through the identities, so they come first.
+    out.webhookPayloads = await count(
+      `UPDATE webhook_events SET payload = '{"redacted": true}'::jsonb, redacted_at = now()
+        WHERE redacted_at IS NULL
+          AND (id IN (SELECT webhook_event_id FROM live_comments WHERE webhook_event_id IS NOT NULL AND ${COMMENT_OF_CUSTOMER})
+            OR EXISTS (SELECT 1 FROM customer_identities i JOIN social_accounts a ON a.id = webhook_events.social_account_id
+                        WHERE i.customer_id = $1 AND i.platform_user_id = webhook_events.payload->'data'->>'authorId'
+                          AND i.platform = CASE a.platform WHEN 'TIKTOK_SHOP' THEN 'TIKTOK' ELSE a.platform END))`,
+      [c],
+    );
+    Object.assign(out, await this.redactComments(tx, COMMENT_OF_CUSTOMER, c));
     out.identities = await count(
       "UPDATE customer_identities SET platform_user_id = 'erased:' || id, display_name = NULL, redacted_at = now() WHERE customer_id = $1 AND redacted_at IS NULL",
       [c],
     );
-    out.webhookPayloads = await count(
-      `UPDATE webhook_events SET payload = '{"redacted": true}'::jsonb, redacted_at = now()
-        WHERE redacted_at IS NULL AND id IN (SELECT webhook_event_id FROM live_comments WHERE customer_id = $1 AND webhook_event_id IS NOT NULL)`,
-      [c],
-    );
-    out.comments = await count('UPDATE live_comments SET raw_text = $2, author_name = $3, redacted_at = now() WHERE customer_id = $1 AND redacted_at IS NULL', [
-      c,
-      COMMENT_MARK,
-      AUTHOR_MARK,
-    ]);
     out.messages = await count('UPDATE messages SET body_enc = $2, redacted_at = now() WHERE customer_id = $1 AND redacted_at IS NULL', [c, p.messageBodyEnc]);
+    // The stored answer of an order call keeps its row, so a retry is still answered and never makes a second order. After the messages, as in a retention run.
+    out.storedAnswers = await count(
+      `UPDATE idempotency_keys SET response_body = jsonb_set(response_body, '{shipTo}', (response_body->'shipTo') || $2::jsonb)
+        WHERE response_body->>'id' = ANY($1::text[]) AND jsonb_typeof(response_body->'shipTo') = 'object'`,
+      [p.orders.map((o) => o.orderId), JSON.stringify(p.shipToMark)],
+    );
+    out.expiredKeys = (await this.deleteExpiredKeys(tx)).affected;
     out.riskReasons = await count('UPDATE customer_risk_events SET reason = NULL, redacted_at = now() WHERE customer_id = $1 AND redacted_at IS NULL', [c]);
     out.customer = await count(
       "UPDATE customers SET display_name = 'Khách đã xoá', phone_enc = NULL, phone_hmac = NULL, note = NULL, status = 'archived', erased_at = now(), version = version + 1 WHERE id = $1 AND erased_at IS NULL",
@@ -185,14 +203,55 @@ export class PgPrivacyRepository extends PrivacyRepository {
   }
 
   async redactCommentsBefore(tx: Tx, cutoff: Date): Promise<number> {
-    return (
+    return (await this.redactComments(tx, 'received_at < $1', cutoff)).comments;
+  }
+
+  /**
+   * Redacts the comments that match `where` (one parameter, $1) and everything that repeats them. The author id goes
+   * too: it can be the buyer's name (`name:…`), and a later erasure skips a comment that is already redacted. Without
+   * the text nobody can decide a review, so open ones are closed. An ORDERED comment keeps its line and customer.
+   */
+  private async redactComments(tx: Tx, where: string, param: unknown): Promise<{ comments: number; commentEdits: number; reviewItems: number }> {
+    const idRow = z.object({ id: z.string() });
+    const ids = (
       await queryMany(
         tx,
-        z.object({ id: z.string() }),
-        'UPDATE live_comments SET raw_text = $2, author_name = $3, redacted_at = now() WHERE received_at < $1 AND redacted_at IS NULL RETURNING id',
-        [cutoff, COMMENT_MARK, AUTHOR_MARK],
+        idRow,
+        `UPDATE live_comments SET raw_text = $2, author_name = $3, author_platform_id = 'erased:' || id, parse_result = NULL, redacted_at = now(),
+                parse_status = CASE WHEN parse_status IN ('PENDING', 'NEEDS_REVIEW') THEN 'DISMISSED' ELSE parse_status END
+          WHERE redacted_at IS NULL AND ${where} RETURNING id`,
+        [param, COMMENT_MARK, AUTHOR_MARK],
       )
-    ).length;
+    ).map((r) => r.id);
+    const edits = await queryMany(
+      tx,
+      idRow,
+      'UPDATE live_comment_edits SET previous_text = $2, new_text = $2, redacted_at = now() WHERE comment_id = ANY($1::uuid[]) AND redacted_at IS NULL RETURNING id',
+      [ids, COMMENT_MARK],
+    );
+    const reviews = await queryMany(
+      tx,
+      idRow,
+      `UPDATE review_queue_items
+          SET resolution = CASE WHEN status = 'OPEN' THEN '{"reason": "comment_redacted"}'::jsonb ELSE jsonb_set(resolution, '{note}', to_jsonb($2::text)) END,
+              resolved_at = coalesce(resolved_at, now()),
+              status = CASE WHEN status = 'OPEN' THEN 'DISMISSED' ELSE status END
+        WHERE comment_id = ANY($1::uuid[]) AND (status = 'OPEN' OR jsonb_typeof(resolution->'note') = 'string') RETURNING id`,
+      [ids, COMMENT_MARK],
+    );
+    return { comments: ids.length, commentEdits: edits.length, reviewItems: reviews.length };
+  }
+
+  /** The database clock decides, never the caller's date: deleting a valid key would let a retry record a payment twice. */
+  async deleteExpiredKeys(tx: Tx): Promise<{ cutoff: Date; affected: number }> {
+    const r = await queryOne(
+      tx,
+      z.object({ cutoff: z.date(), affected: z.number() }),
+      'WITH gone AS (DELETE FROM idempotency_keys WHERE expires_at < now() RETURNING 1) SELECT now() AS cutoff, (SELECT count(*)::int FROM gone) AS affected',
+      [],
+    );
+    if (!r) throw new Error('expired key deletion returned no row');
+    return r;
   }
 
   async redactWebhooksBefore(tx: Tx, cutoff: Date): Promise<number> {

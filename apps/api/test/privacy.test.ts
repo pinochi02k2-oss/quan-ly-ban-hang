@@ -132,19 +132,19 @@ describe('data-subject requests and retention (10.5)', () => {
     const cod = await money();
     const orders = (await admin.query<{ n: number }>('SELECT count(*)::int AS n FROM orders WHERE tenant_id = $1', [world.a.id])).rows[0]!.n;
     const run = (now: Date) => h.app.get(RunRetention).execute({ tenantId: world.a.id }, now);
-    expect(await run(new Date())).toEqual({ LIVE_COMMENT_TEXT: 0, WEBHOOK_PAYLOAD: 0, MESSAGE_BODY: 0 }); // nothing is old yet
+    expect(await run(new Date())).toEqual({ LIVE_COMMENT_TEXT: 0, WEBHOOK_PAYLOAD: 0, MESSAGE_BODY: 0, IDEMPOTENCY_KEY: 0 }); // nothing is old yet
     const later = new Date(Date.now() + 25 * 31 * 86_400_000); // 25 months on: past every default period
     const r = await run(later);
     expect(r.LIVE_COMMENT_TEXT).toBeGreaterThan(0);
     expect(r.MESSAGE_BODY).toBeGreaterThanOrEqual(0);
-    expect(await run(later)).toEqual({ LIVE_COMMENT_TEXT: 0, WEBHOOK_PAYLOAD: 0, MESSAGE_BODY: 0 }); // once
+    expect(await run(later)).toEqual({ LIVE_COMMENT_TEXT: 0, WEBHOOK_PAYLOAD: 0, MESSAGE_BODY: 0, IDEMPOTENCY_KEY: 0 }); // once
     expect((await admin.query('SELECT count(*)::int AS n FROM live_comments WHERE tenant_id = $1 AND redacted_at IS NULL', [world.a.id])).rows[0].n).toBe(0);
     const logs = (
       await admin.query<{ category: string; affected: number }>('SELECT category, affected FROM data_retention_records WHERE tenant_id = $1 ORDER BY run_at, category', [
         world.a.id,
       ])
     ).rows;
-    expect(logs).toHaveLength(9);
+    expect(logs).toHaveLength(12); // three runs, four categories
     expect(await money()).toBe(cod);
     expect((await admin.query<{ n: number }>('SELECT count(*)::int AS n FROM orders WHERE tenant_id = $1', [world.a.id])).rows[0]!.n).toBe(orders);
     // A redacted message body is final.

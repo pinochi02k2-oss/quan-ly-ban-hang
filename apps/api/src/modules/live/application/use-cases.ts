@@ -260,7 +260,7 @@ export class ProcessWebhookEvent {
       // KEY SHARE lock on the livestream through the foreign key; two webhooks doing that and then asking
       // FOR UPDATE deadlock each other (found by LOAD-01 with 4 concurrent consumers).
       await this.live.getLivestream(t, row.id, true);
-      await this.processor.intake(
+      const { redacted } = await this.processor.intake(
         t,
         actor,
         {
@@ -276,6 +276,7 @@ export class ProcessWebhookEvent {
         },
         new Date(this.clock.now()),
       );
+      if (redacted) await this.live.redactWebhookEvent(t, e.id);
       await this.processor.processPending(t, actor, row.id);
       await this.live.markWebhookEvent(t, e.id, 'processed');
       return 'processed';

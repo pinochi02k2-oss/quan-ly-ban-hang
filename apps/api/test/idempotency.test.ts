@@ -119,4 +119,27 @@ describe('Idempotency-Key (API_SPECIFICATION §1)', () => {
     const again = await h.http().post('/idem-test/ok').set(bearer(tokenA)).set('Idempotency-Key', key).send({});
     expect([first.status, again.status]).toEqual([200, 200]);
   });
+
+  it('IDEM-11 a new key removes expired keys of its own shop only; an expired key can be used again; parallel calls do not fail', async () => {
+    const add = async (tenantId: string, expiry: string) => {
+      const key = `old-${randomUUID()}`;
+      await admin.query(
+        `INSERT INTO idempotency_keys (tenant_id, scope, key, request_hash, status, response_status, response_body, completed_at, expires_at)
+         VALUES ($1, 'POST /api/v1/idem-test/things', $2, 'h', 'completed', 201, '{}'::jsonb, now(), now() + $3::interval)`,
+        [tenantId, key, expiry],
+      );
+      return key;
+    };
+    const left = async (keys: string[]) => (await admin.query<{ key: string }>('SELECT key FROM idempotency_keys WHERE key = ANY($1)', [keys])).rows.map((r) => r.key).sort();
+    const reused = await add(world.a.id, '-1 minute');
+    const again = await post(tokenA, reused, { x: 1 }); // control: works before the fix too
+    expect(again.status).toBe(201);
+    expect(again.headers['idempotent-replayed']).toBeUndefined();
+
+    const expired = await Promise.all(Array.from({ length: 5 }, () => add(world.a.id, '-1 minute')));
+    const kept = [await add(world.a.id, '1 hour'), await add(world.b.id, '-1 minute')];
+    const results = await Promise.all(Array.from({ length: 8 }, () => post(tokenA, `k-${randomUUID()}`, { x: 2 })));
+    for (const r of results) expect.soft(r.status, JSON.stringify(r.body)).toBe(201);
+    expect(await left([...expired, ...kept])).toEqual([...kept].sort());
+  });
 });
