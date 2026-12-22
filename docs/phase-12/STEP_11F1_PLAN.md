@@ -1,6 +1,6 @@
 # Phase 12 — 11.F part 1: review items accept only allowed variants (step plan)
 
-**Status:** proposed on 2026-12-22 for the coordinating session, which approves technical plans. **Plan only; no code is written.** Code was read at `156cf00`. No test was run for this plan.
+**Status:** D-1 to D-4 and D-6 approved as recommended by the coordinating session on 2026-12-22; D-5 approved subject to FQ-2; D-7 decided as **(b)**, in a pull request of its own that comes first. **No code before the founder answers FQ-1 and FQ-2, and before the D-7 fix is merged.** Code was read at `156cf00`. No test was run for this plan.
 
 **Governing text:** [ADR-016](../ARCHITECTURE_DECISION_RECORDS/ADR-016-order-confirmation-post-submission-lock.md) §3.3 "Change requests and review items", point 7 (OPEN-10), and [PHASE_12_PLAN_PROPOSAL.md](PHASE_12_PLAN_PROPOSAL.md) §1, 11.F part 1.
 
@@ -59,7 +59,7 @@ A review item normally has no customer yet (`toReview` sets none), so the last c
    - without: the variant's product must be in `livestream_items` of this livestream.
    - Otherwise `409 REVIEW_VARIANT_NOT_ALLOWED`, and nothing is written.
    - No new lock is taken, so the known lock cycle with an import (ADR-016 §6, CONS-1) is neither better nor worse.
-3. **`@Idempotent()`** on the route, tied to the item in the path (D-7), with an example header for the cross-tenant probe. It applies to `DISMISS` too, because the decorator covers the route.
+3. **`@Idempotent()`** on the route, with an example header for the cross-tenant probe. It applies to `DISMISS` too, because the decorator covers the route. The key is tied to the item by the D-7 fix, which this step needs first.
 4. **A smaller response** (D-6), so that the idempotency store keeps no buyer data.
 
 **Error codes**
@@ -94,14 +94,14 @@ A review item normally has no customer yet (`toReview` sets none), so the last c
 | D-4 | No candidate list, or an unreadable one | (a) treat as "none", so the lineup applies; (b) refuse | **(a)**. It covers late comments; the variant is still limited to this livestream |
 | D-5 | Accepting an AI proposal (`ApplyAiReview`) | (a) leave it; (b) apply the candidate rule there too | **(a)**. The person accepts a proposal there and sends no variant; the rule parser picks it from the lineup. **But it closes the same review item, and the line can lie outside the original candidates.** The ADR says the chosen variant "must be one of" them, so exempting this path is a reading, not its text: see FQ-2 |
 | D-6 | What the idempotency store keeps | (a) the route answers with the item's `id`, `kind`, `status`, `createdAt` and `resolvedAt`, and the comment's `id`, `parseStatus`, `customerId` and `orderItemId`. It drops `reasons`, `resolvedBy`, `resolution` (which holds the free-text note) and the rest of the comment; (b) keep the full answer | **(a)**. See the note below |
-| D-7 | One key used for two different items | (a) document it only; (b) fix the shared interceptor for every route now; (c) an option of the decorator, used only on this route, that puts the path's id into the request hash | **(c)**, and plan the other routes separately. See the note below |
+| D-7 | One key used for two different items | (a) document it only; (b) fix the shared interceptor for every route, in a pull request before this step; (c) an option of the decorator, used only on this route, that puts the path's id into the request hash | **Decided: (b)** (the plan had recommended (c)). See the note below |
 
 **Note on D-6.** `@Idempotent()` stores the whole answer in `idempotency_keys.response_body`. Today's answer holds the buyer's name, the comment text and the parse result, which can contain a phone number. Rows are marked to expire after 24 hours, but **no job deletes expired rows** (one goes only when the same key is used again), and the erasure of a buyer's data does not touch this table. Keeping the full answer would therefore leave buyer data beyond an erasure. The response shape changes, but no client reads it.
 
 **Note on D-7.** The key's scope and request hash use the route pattern (`/review-queue/:id/resolve`), not the item's id (`idempotency.interceptor.ts:35`; `idempotency.ts`, `begin`). If a client sends the same key and the same body for two items, for example two dismissals, the second gets the stored answer of the first and **its own item stays open**.
-- Without (c), this step would bring that fault to a route that does not have it today. With (c), the second call gets `409 IDEMPOTENCY_CONFLICT`.
-- **Every other idempotent route with an id in its path has the fault now**, payments and refunds on an order included: the same key and amount for two orders would record only the first. It was read in the code, not reproduced. A correct client uses a new key per action.
-- Those routes stay untouched here, because they carry money and carrier calls. They need their own plan and tests (§7).
+- **Every idempotent route with an id in its path has the fault now**, payments and refunds included: the same key and amount for two orders would record only the first. The coordinating session confirmed it in the code.
+- **Why (b):** an option on one route would have to be removed again once the others are fixed, and payments and refunds need the fix more than this route does.
+- **How:** the request hash also covers the path parameters, on every route. The second call then gets `409 IDEMPOTENCY_CONFLICT`. Branch `fix/idempotency-path-params`.
 
 ### For the founder
 These two concern what a seller can do. Neither blocks the plan's other parts.
@@ -133,14 +133,13 @@ LCK-08 (a resolved review item never adds a line to a locked order) belongs to t
 - No other test calls the route (searched).
 
 ### Where
-- The rules in `apps/api/test/live.test.ts` (database); the decorator option in `apps/api/test/idempotency.test.ts`; the pure function in a no-database file, added to `vitest.nodb.config.ts`.
+- The rules in `apps/api/test/live.test.ts` (database); the pure function in a no-database file, added to `vitest.nodb.config.ts`.
 - Tests are written first. In this worktree only the no-database part can be run; the coordinating session runs the rest.
 
 ---
 
 ## 5. Files expected to change
 - `live/application/use-cases.ts`, a new file in `live/domain`, `live/interface/http/live.controller.ts`;
-- `shared/interface/idempotency.interceptor.ts` and `shared/application/idempotency.ts` (the option of D-7; the default stays as it is);
 - the tests above;
 - `API_SPECIFICATION.md` (route, new code), `AUTOMATION_WORKFLOWS.md` §1, `TEST_STRATEGY.md` (RVW rows), `PROJECT_STATUS.md`, a Task Record.
 
@@ -153,16 +152,16 @@ No permission, role, audit action, outbox topic or web change.
 | A crash after the commit and before the answer is stored leaves the key "in progress" for up to 24 hours | Existing behaviour of all idempotent routes. A new key gets `REVIEW_ALREADY_CLOSED`, which shows that the work was done |
 | Items opened before the deploy | They carry the same candidate list, which the parser has stored since its first version (`4287f00`). No conversion is needed |
 | A person cannot tell which variants are allowed | `GET /review-queue` returns the parse result with the candidates; the error says which rule applied |
-| The change to the shared interceptor affects other routes | The option is off by default, and IDEM-01 to 07 stay unchanged |
+| This step is built before the D-7 fix is merged | It must not be: a second dismissal with a reused key would be lost silently. RVW-04 tests it |
 
 **Rollback:** revert the code. No data changes shape, apart from stored idempotency answers, which no code reads by field.
 
-**Acceptance:** RVW-01 and RVW-04 to RVW-08, REV-01 and IDEM-01 to 07 and the full API suite pass on PostgreSQL; `openapi:check` shows no difference.
+**Acceptance:** RVW-01 and RVW-04 to RVW-08, REV-01 and the full API suite pass on PostgreSQL; `openapi:check` shows no difference.
 
 ## 7. Follow-ups found, not in this step
 All were read in the code; none was reproduced.
-1. **Idempotency keys are not tied to the resource in the path** on the other routes, payments, refunds and carrier routes included (D-7). It should be planned soon.
+1. **Idempotency keys are not tied to the resource in the path** (D-7). Being fixed first, in its own pull request.
 2. **Expired idempotency answers are never cleaned up,** and an erasure does not touch them. `POST /orders` already stores the buyer's name, phone and address this way (`shipTo`), in clear text. The other routes were not surveyed.
 3. **An erasure leaves comment data behind.** It replaces a comment's text and author name, but not `parse_result`, which can hold the phone number, nor the old and new texts in `live_comment_edits` (`pg-privacy.repository.ts:155–185`).
 
-Points 2 and 3 belong with the retention work of 11.I, but they already affect erasures done today.
+Points 2 and 3 already affect erasures done today. The coordinating session is putting them to the founder as a separate task.
