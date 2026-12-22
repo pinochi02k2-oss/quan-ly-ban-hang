@@ -1091,6 +1091,26 @@ On 2026-11-29 `lsc_dev` had no service authorization and no result import. No en
 #### D2.8 — Retention policy (OPEN-8)
 The retention, anonymisation and erasure policy (OPEN-8) is a design deliverable with counsel input (T-10). Erasure pseudonymises; it never deletes money, payments or the audit chain.
 
+### 3.9 Simulated flag on imported comments (11.G, post-E2E audit item D)
+Founder Decision of 2026-12-22. The founder approved this text as recommended ("Duyệt cả hai", relayed by the coordinating session). It was proposed in `docs/phase-12/ADR-016_11G_SIMULATED_CSV_PROPOSAL.md`, accepted as committed at `e207213`; that document holds today's behaviour, the options, the risks and the test rows SIMC-01 … 08. The three answers:
+1. G-1 … G-6 are accepted as this section.
+2. Comments imported before the change are left as they are (G-4).
+3. Comments typed by hand into a simulated livestream count as simulated (G-1).
+
+- **G-1. Rule.** A comment is simulated when the social account of its livestream is simulated. `ImportComments` stores `account.isSimulated` on every comment it creates, for the CSV form and the JSON form alike.
+  - The caller cannot choose the flag: neither form gains a field or a column for it.
+  - A comment without a platform id keeps `platform = 'MANUAL'` and still takes the account's flag. A comment typed by hand into a simulated livestream is therefore simulated.
+  - An account of platform `MANUAL` is never simulated (`MANUAL_ACCOUNTS_ARE_REAL`), so its comments stay real.
+- **G-2. Webhooks** are unchanged. With `NODE_ENV=production` no webhook source is bound (`integrations.module.ts:17–18`). That holds for production and for staging.
+- **G-3. The account stays the authority.** The export version, the banner and the refusal `SIMULATED_DATA_TO_REAL_CARRIER` keep reading the account. No gate may start relying on the comment's flag, because older rows can be wrong (G-4).
+- **G-4. Existing rows are not changed.**
+  - A comment imported before this step keeps its stored value. On a simulated account, that value may be `false` although the comment is simulated.
+  - Importing the same comment again does not correct it: a known comment id inserts nothing (`ON CONFLICT DO NOTHING`), and an edit changes only the text and the parse state.
+- **G-5. Production refusal.**
+  - In a database labelled `production`, importing into a simulated account is refused with `409 SIMULATION_NOT_ALLOWED`. The whole import rolls back: no comment, customer, order or audit row remains.
+  - The database trigger stays the guard. The repository translates only that trigger's refusal, recognised by its message as well as its code (`0011:17`); any other `42501` (row-level security, a missing grant) stays an internal error, so a permission fault is never reported as a simulator refusal.
+- **G-6. No migration, route, permission or web change.** Order, stock and money rules do not depend on the flag.
+
 ## 4. Consequences and alternatives
 - **Schema (planned, forward-only):**
   - `orders.content_version`, `content_tx`, `version_tx`, the backfill and the triggers of §3.1;
