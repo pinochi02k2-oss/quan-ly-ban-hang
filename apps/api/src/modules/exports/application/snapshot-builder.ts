@@ -42,14 +42,14 @@ export class SnapshotBuilder {
   private async freeze(tx: Tx, auth: TenantRef, orders: OrderRow[], forVersionId: string | null): Promise<FrozenItem[]> {
     const ids = orders.map((o) => o.id);
     const policy = await this.service.financialPolicy(tx);
-    const itemsOf = byOrder(await this.orders.itemsFor(tx, ids));
-    const ledgerOf = byOrder(await this.orders.ledgerFor(tx, ids));
+    const itemsOf = Map.groupBy(await this.orders.itemsFor(tx, ids), (i) => i.orderId);
+    const ledgerOf = Map.groupBy(await this.orders.ledgerFor(tx, ids), (l) => l.orderId);
     const shipTos = orders.map((o) => this.service.shipTo(auth, o));
     const judgements = await this.addresses.judge(tx, shipTos);
     const carrierLocked = await this.exports.carrierLockedOrders(tx, ids, forVersionId);
     return orders.map((o, n) => {
-      const items = itemsOf(o.id);
-      const s = this.service.summarize(o, items, ledgerOf(o.id), policy);
+      const items = itemsOf.get(o.id) ?? [];
+      const s = this.service.summarize(o, items, ledgerOf.get(o.id) ?? [], policy);
       const shipTo = shipTos[n];
       const address = judgements[n]!;
       const active = items.filter((i) => i.status === 'ACTIVE');
@@ -94,15 +94,4 @@ export class SnapshotBuilder {
       };
     });
   }
-}
-
-/** Splits rows read for many orders by their order, keeping their sequence; an order without rows gets an empty list. */
-function byOrder<T extends { orderId: string }>(rows: readonly T[]): (orderId: string) => T[] {
-  const groups = new Map<string, T[]>();
-  for (const r of rows) {
-    const group = groups.get(r.orderId);
-    if (group) group.push(r);
-    else groups.set(r.orderId, [r]);
-  }
-  return (orderId) => groups.get(orderId) ?? [];
 }

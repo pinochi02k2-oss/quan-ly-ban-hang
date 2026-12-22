@@ -112,6 +112,11 @@ export class PgOrderRepository extends OrderRepository {
     return queryOne(tx, orderRow, `${ORDER_SELECT} WHERE id = $1${lock ? ' FOR UPDATE' : ''}`, [id]);
   }
 
+  async getOrders(tx: Tx, ids: readonly string[], lock = false): Promise<OrderRow[]> {
+    if (ids.length === 0) return [];
+    return queryMany(tx, orderRow, `${ORDER_SELECT} WHERE id = ANY($1::uuid[]) ORDER BY id${lock ? ' FOR UPDATE' : ''}`, [ids]);
+  }
+
   async openOrderIds(tx: Tx): Promise<string[]> {
     return (await queryMany(tx, z.object({ id: z.string() }), "SELECT id FROM orders WHERE status IN ('DRAFT', 'CONFIRMED') ORDER BY created_at, id")).map((r) => r.id);
   }
@@ -233,28 +238,37 @@ export class PgOrderRepository extends OrderRepository {
     );
   }
 
-  async saveSummary(tx: Tx, tenantId: string, orderId: string, s: FinancialSummary): Promise<void> {
+  async saveSummaries(tx: Tx, tenantId: string, summaries: ReadonlyMap<string, FinancialSummary>): Promise<void> {
+    if (summaries.size === 0) return;
     await execute(
       tx,
       `INSERT INTO order_payment_summaries (tenant_id, order_id, calc_version, merchandise_total, net_verified_paid, outstanding_merchandise,
                                             final_cod, payment_status, blocks_submission, reason_codes, input_hash, computed_at)
-       VALUES ($1, $2, $3, $4::numeric, $5::numeric, $6::numeric, $7::numeric, $8, $9, $10, $11, now())
+       SELECT $1, s.*, now()
+         FROM jsonb_to_recordset($2::jsonb) AS s(order_id uuid, calc_version text, merchandise_total numeric, net_verified_paid numeric, outstanding_merchandise numeric,
+                                                 final_cod numeric, payment_status text, blocks_submission boolean, reason_codes text[], input_hash text)
+        ORDER BY s.order_id
        ON CONFLICT (tenant_id, order_id) DO UPDATE SET calc_version = EXCLUDED.calc_version, merchandise_total = EXCLUDED.merchandise_total,
          net_verified_paid = EXCLUDED.net_verified_paid, outstanding_merchandise = EXCLUDED.outstanding_merchandise, final_cod = EXCLUDED.final_cod,
          payment_status = EXCLUDED.payment_status, blocks_submission = EXCLUDED.blocks_submission, reason_codes = EXCLUDED.reason_codes,
          input_hash = EXCLUDED.input_hash, computed_at = now()`,
       [
         tenantId,
-        orderId,
-        s.calcVersion,
-        s.merchandiseTotal.toString(),
-        s.netVerifiedPaid.toString(),
-        s.outstandingMerchandise.toString(),
-        s.finalCod.toString(),
-        s.paymentStatus,
-        s.blocksSubmission,
-        s.reasonCodes,
-        s.inputHash,
+        JSON.stringify(
+          [...summaries].map(([orderId, s]) => ({
+            order_id: orderId,
+            calc_version: s.calcVersion,
+            // Decimal strings, which numeric reads exactly.
+            merchandise_total: s.merchandiseTotal.toString(),
+            net_verified_paid: s.netVerifiedPaid.toString(),
+            outstanding_merchandise: s.outstandingMerchandise.toString(),
+            final_cod: s.finalCod.toString(),
+            payment_status: s.paymentStatus,
+            blocks_submission: s.blocksSubmission,
+            reason_codes: s.reasonCodes,
+            input_hash: s.inputHash,
+          })),
+        ),
       ],
     );
   }
