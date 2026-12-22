@@ -18,6 +18,7 @@ comment.received
 - **🔒 One comment never creates more than one order item.** Enforced by a unique key on `order_items.source_comment_id`.
 - **Implemented (6.4, RULES-1):**
   - **Parser:** `modules/live/domain/comment-parser.ts`, pure and deterministic. A comment naming several codes, a cancel word, an unknown code next to a purchase word, a quantity above 10, or an ambiguous variant goes to review. It never guesses.
+  - **Resolving a review item (Phase 12, 11.F part 1; ADR-016 §3.3 point 7):** a person may choose only one of the parser's candidate variants, or, when it gave none, a variant from the livestream's lineup, also after the livestream has ended. Known limit (founder, 2026-12-22): accepting an AI proposal does not check the candidates; its variant always comes from the lineup.
   - **Draft orders:** one per (customer, livestream), keyed `live:<livestream>:<customer>`.
   - **Processing order:** PENDING comments are processed under a livestream row lock, in `order_key` order (platform time, or arrival time flagged ARRIVAL).
   - **Late arrivals:** a comment that *arrives* after later-timestamped comments were processed is waitlisted at first. Consolidation (7.1) then reallocates stock among DRAFT orders strictly by platform time, so it gets its unit back. CONFIRMED orders keep what they hold.

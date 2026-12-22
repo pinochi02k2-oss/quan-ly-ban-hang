@@ -34,10 +34,14 @@ export class Idempotency {
     private readonly store: IdempotencyStore,
   ) {}
 
-  async begin(scope: TenantScope & { userId: string }, route: string, key: string | undefined, body: unknown): Promise<BeginResult> {
+  /**
+   * `route` is the route pattern; `params` are the values in the path. Both go into the hash with the body, so a key used
+   * on one resource never answers for another: the second one gets IDEMPOTENCY_CONFLICT.
+   */
+  async begin(scope: TenantScope & { userId: string }, route: string, params: Record<string, unknown>, key: string | undefined, body: unknown): Promise<BeginResult> {
     if (!key) throw invalid('IDEMPOTENCY_KEY_REQUIRED');
     if (!KEY.test(key)) throw invalid('IDEMPOTENCY_KEY_INVALID');
-    const requestHash = createHash('sha256').update(`${route}\n${stableJson(body)}`).digest('hex');
+    const requestHash = createHash('sha256').update(`${route}\n${stableJson(params)}\n${stableJson(body)}`).digest('hex');
     const r = await this.tx.inTenant(scope, (t) =>
       this.store.begin(t, { tenantId: scope.tenantId, scope: route, key, requestHash, userId: scope.userId, ttlSeconds: TTL_SECONDS }),
     );
