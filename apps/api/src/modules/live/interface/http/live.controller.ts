@@ -158,10 +158,12 @@ export class LiveController {
     return { items: await this.listReview.execute(auth, parseInput(reviewQuery, query)) };
   }
 
+  /** CREATE_ITEM takes a candidate of the parser, or a variant of the lineup when there are none (409 REVIEW_VARIANT_NOT_ALLOWED). */
   @Post('review-queue/:id/resolve')
   @HttpCode(200)
+  @Idempotent()
   @ApiZodBody(resolveBody)
-  @TenantResource('review_item', { exampleBody: { action: 'DISMISS' } })
+  @TenantResource('review_item', { exampleBody: { action: 'DISMISS' }, exampleHeaders: { 'Idempotency-Key': 'xt-probe-review' } })
   @RequirePermission('orders.manage')
   resolve(@Auth() auth: AuthContext, @Param('id', ParseUUIDPipe) id: string, @Body() body: unknown) {
     return this.resolveReview.execute(auth, id, parseInput(resolveBody, body));

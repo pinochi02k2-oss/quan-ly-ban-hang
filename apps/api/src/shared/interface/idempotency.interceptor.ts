@@ -9,7 +9,11 @@ import { unauthenticated } from '../application/errors';
 
 export const IDEMPOTENT = 'lsc:idempotent';
 
-/** Requires an Idempotency-Key header; repeats replay the first response (API_SPECIFICATION.md §1). */
+/**
+ * Requires an Idempotency-Key header; repeats replay the first response (API_SPECIFICATION.md §1). A repeat has the same
+ * route, path parameters and body. The query string and headers are not covered, so what an idempotent route does must not
+ * depend on them (IDEM-10).
+ */
 export const Idempotent = () => SetMetadata(IDEMPOTENT, true);
 
 @Injectable()
@@ -37,7 +41,7 @@ export class IdempotencyInterceptor implements NestInterceptor {
     const status =
       this.reflector.get<number | undefined>(HTTP_CODE_METADATA, context.getHandler()) ?? (req.method === 'POST' ? 201 : 200);
 
-    const begun = await this.idempotency.begin(scope, route, key, req.body);
+    const begun = await this.idempotency.begin(scope, route, req.params, key, req.body);
     if (begun.kind === 'replay') {
       res.setHeader('Idempotent-Replayed', 'true');
       res.status(begun.status);

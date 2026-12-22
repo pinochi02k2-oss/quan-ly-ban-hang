@@ -12,7 +12,7 @@ Version 1.0 · 2026-11-27 · REST over HTTPS, JSON · OpenAPI **3.0** (what @nes
 | Time | ISO 8601 UTC (`2026-11-27T03:15:00.000Z`). Platform timestamps in separate fields |
 | IDs | UUID strings. Unknown or foreign IDs → **404** (never 403, to avoid leaking existence) |
 | Pagination | Cursor-based: `?limit=50&cursor=…`, response `{ items, nextCursor }` |
-| Idempotency | `Idempotency-Key` header **required** on POSTs that create orders, payments, refunds, batches, decisions or carrier jobs. Same key + same body → same response. Same key + different body → 409 `IDEMPOTENCY_CONFLICT` |
+| Idempotency | `Idempotency-Key` header **required** on POSTs that create orders, payments, refunds, batches, decisions or carrier jobs. Same key + same path + same body → same response. Same key on the same route with a different body, **or for another resource in the path** (another order, payment or version) → 409 `IDEMPOTENCY_CONFLICT`, and nothing is done. The query string and other headers are not covered; what such a route does never depends on them. Use a new key for each action |
 | Concurrency | Mutable resources return `ETag: "<version>"`. Updates require `If-Match`; a mismatch → 412 `VERSION_CONFLICT` |
 | Rate limits | 429 with `Retry-After`. The login and MFA limits are stricter |
 | Language | `Accept-Language: vi` (default) or `en` for messages; codes are language-neutral |
@@ -70,7 +70,7 @@ Since 11.B.5 (O-42): `POST /service-authorizations` and `.../revoke` require `re
 | GET | /livestreams/:id/comments?status&limit | live.manage |
 | POST | /livestreams/:id/consolidate (MANUAL run; 409 LIVESTREAM_NOT_ENDED) · GET /livestreams/:id/consolidation-runs. The automatic run follows `livestream.ended` once | live.manage |
 | POST | /livestreams/:id/comments/import — `{comments:[…]}` or `{csv}` (header: comment_id, author_id, author_name, text, created_at); returns outcomes (new/duplicate/edited/edited_after_order) and ordered/review/noIntent counts. Comments take the social account's simulated flag; 409 SIMULATION_NOT_ALLOWED for a simulated account in a database labelled production | live.manage, IK |
-| GET | /review-queue?status · POST /review-queue/:id/resolve `{action: CREATE_ITEM, variantId, quantity}` or `{action: DISMISS}` (409 REVIEW_ALREADY_CLOSED) | orders.manage |
+| GET | /review-queue?status · POST /review-queue/:id/resolve `{action: CREATE_ITEM, variantId, quantity}` or `{action: DISMISS}` (Idempotency-Key required). The variant must be one of the comment's `parseResult.candidateVariantIds`, or in the livestream's lineup when there are none: else 409 REVIEW_VARIANT_NOT_ALLOWED with `meta.allowed` `CANDIDATES` or `LINEUP`. Other refusals: 409 REVIEW_ALREADY_CLOSED, REVIEW_NOT_ORDERABLE, VARIANT_NOT_SELLABLE, ORDER_NOT_DRAFT. The answer holds ids and states only | orders.manage, IK |
 
 ### Addresses [P7, step 7.2]
 | Method | Path | P |
