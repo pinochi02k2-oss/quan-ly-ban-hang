@@ -28,8 +28,13 @@ The request hash of an `Idempotency-Key` covered the route pattern (`POST /order
 - **After it:** no-database suite 17 files, 237 tests passed.
 - `tsc` (app and tests), `eslint` on the changed files, the architecture check, `openapi:check` (no difference, so `api-types.ts` stays) and the documentation tests: passed.
 
-## Not run yet
-The database tests: the three new IDEM-08 tests (two in `payments.test.ts`, one in `dispatch.test.ts`), `idempotency.test.ts` and the full API suite. The coordinating session runs them in the main checkout, the three new ones also against the code before the fix.
+## Database tests (main checkout)
+Run and reported by the coordinating session on 2026-12-22 at `8ae6628`, on disposable PostgreSQL 16.16:
+- **The fault, shown on PostgreSQL:** with the path parameters left out of the hash (a temporary one-line edit of the interceptor, reverted), the three IDEM-08 tests failed. The second payment and the second refund got 201 and the second dispatch 202, all replayed, instead of 409.
+- **With the fix:** `payments.test.ts`, `dispatch.test.ts`, `idempotency.test.ts` and `idempotency-params-unit.test.ts`: 4 files, 37/37 passed.
+- **Full API suite:** 98 files passed, 1 skipped; 968 tests passed, 6 skipped, 0 failed.
+
+After that run, `origin/main` (`0a17d50`, with 11.G) was merged into this branch. It changed no file here. Only documentation changed after `8ae6628`.
 
 ## Review
 Sonnet, read-only, separate context: "Ready with fixes", nothing HIGH; it confirmed the fix and read the database tests against the code. Fixed: IDEM-10 now inspects every use of the decorator, custom parameter decorators and headers; wording in the docs. These fixes were not reviewed again.
