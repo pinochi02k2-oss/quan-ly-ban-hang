@@ -30,12 +30,14 @@ Run or read, and reported, by the coordinating session on 2026-12-22.
   - Passed: QUE-01 to 05, WRK-01, 02, 03, 09, 29 and 30.
 - **Main checkout, disposable PostgreSQL 16.16:** WRK-28 with its two corrections, `outbox.test.ts` and `followup.test.ts` passed.
 
-**Not run yet:** CI and the full API suite on the version with the fix.
+- **CI run #596 at `99fe97e`, with the fix:** all five jobs passed. Job "verify": API 105 files, 1030 of 1030 tests, none skipped; db 286 of 286; the third report (10 files) 33 of 33. "e2e", "images", "load" and "mutation" passed too. This is also the full API suite; it was not repeated locally.
+
+After that run, only documentation changed.
 
 ## Proof of the stalled-job fix (D-7)
 Two pushes. The first had everything except the new condition in the failure listener.
 - **Before the fix (CI #594):** WRK-04 timed out waiting for the row to become `dead`. Both worker crashes and the first stall line had already passed, so the row stayed `processing`: this is F-9.
-- **After it (`775d49d`):** not run yet.
+- **After it (`775d49d`, CI #596 at `99fe97e`):** WRK-04 passed.
 
 ## Review
 Sonnet, read-only, separate context. It traced the database and Redis tests against the code, the migrations and BullMQ 6.7.6.
@@ -44,7 +46,7 @@ Sonnet, read-only, separate context. It traced the database and Redis tests agai
 - No other fault found in the code, and the pending F-9 condition was judged correct.
 
 **Second review** (Sonnet, read-only, separate context), of everything after the first: the F-9 condition, the connection codes, `JobFailure`, the corrections, the WRK-28 lines and the merge of main. Nothing HIGH or MEDIUM. It followed every way BullMQ 6.7.6 reports a failed job and found none where a row is marked dead while the job would still run.
-- **LOW, fixed:** an error with a property that throws when read could have put its own raw text into Redis. A test failed before the correction and passes after it. This last correction was not reviewed again.
+- **LOW, fixed:** an error with a property that throws when read could have put its own raw text into Redis. A test failed before the correction and passes after it. The coordinating session read this last correction and all code changes since `6557499`, and had no finding.
 - **LOW, not changed:** a row can still stay `processing` when the process or the database stops just as the job is given up. That is the second part of F-9 (11.H.2).
 
 ## Follow-ups, not changed
