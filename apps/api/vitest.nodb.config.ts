@@ -7,7 +7,7 @@ import { defineConfig } from 'vitest/config';
  */
 export default defineConfig({
   envDir: false,
-  // As in vitest.config.ts: decorators need it (request-log.test.ts starts a NestJS application).
+  // As in vitest.config.ts: a test that loads controllers needs their decorators.
   plugins: [swc.vite({ module: { type: 'es6' } })],
   test: {
     include: [
@@ -18,6 +18,7 @@ export default defineConfig({
       'test/e2e-env-contract.test.ts',
       'test/e2e-guard.test.ts',
       'test/held-barrier-child.test.ts',
+      'test/idempotency-params-unit.test.ts',
       'test/leftovers.test.ts',
       'test/migrate-cli-args.test.ts',
       'test/migration-held.test.ts',
@@ -26,6 +27,7 @@ export default defineConfig({
       'test/migration-0056.test.ts',
       'test/migration-plan.test.ts',
       'test/request-log.test.ts',
+      'test/review-candidates-unit.test.ts',
       'test/simulated-import-unit.test.ts',
       'test/temp-shadowing.test.ts',
     ],

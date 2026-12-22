@@ -149,12 +149,12 @@ describe('livestreams, comment intake and comment → order (FR-LIVE, FR-CMT-1..
     const open = ((await h.http().get('/review-queue').set(bearer(owner))).body.items as { id: string; reasons: string[]; comment: { platformCommentId: string } }[]).filter((q) => q.comment.platformCommentId.endsWith(live.id));
     const ambiguous = open.find((q) => q.comment.platformCommentId === `r1-${live.id}`)!;
     expect(ambiguous.reasons).toEqual(['VARIANT_AMBIGUOUS']);
-    const resolved = await h.http().post(`/review-queue/${ambiguous.id}/resolve`).set(bearer(owner)).send({ action: 'CREATE_ITEM', variantId: live.doL, quantity: 1 });
+    const resolved = await h.http().post(`/review-queue/${ambiguous.id}/resolve`).set(bearer(owner)).set('Idempotency-Key', randomUUID()).send({ action: 'CREATE_ITEM', variantId: live.doL, quantity: 1 });
     expect(resolved.status, JSON.stringify(resolved.body)).toBe(200);
     expect(resolved.body).toMatchObject({ status: 'RESOLVED', comment: { parseStatus: 'ORDERED' } });
-    expect((await h.http().post(`/review-queue/${ambiguous.id}/resolve`).set(bearer(owner)).send({ action: 'DISMISS' })).body.code).toBe('REVIEW_ALREADY_CLOSED');
+    expect((await h.http().post(`/review-queue/${ambiguous.id}/resolve`).set(bearer(owner)).set('Idempotency-Key', randomUUID()).send({ action: 'DISMISS' })).body.code).toBe('REVIEW_ALREADY_CLOSED');
     const multi = open.find((q) => q.comment.platformCommentId === `r2-${live.id}`)!;
-    const dismissed = await h.http().post(`/review-queue/${multi.id}/resolve`).set(bearer(owner)).send({ action: 'DISMISS', note: 'Khách hỏi giá' });
+    const dismissed = await h.http().post(`/review-queue/${multi.id}/resolve`).set(bearer(owner)).set('Idempotency-Key', randomUUID()).send({ action: 'DISMISS', note: 'Khách hỏi giá' });
     expect(dismissed.body).toMatchObject({ status: 'DISMISSED', comment: { parseStatus: 'DISMISSED' } });
   });
 

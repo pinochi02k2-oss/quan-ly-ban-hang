@@ -86,6 +86,22 @@ describe('dispatch of an approved version and retry of failed items only (8.3)',
     expect(events.slice(-2)).toEqual(['SUBMITTING', 'SUBMITTED']);
   });
 
+  it('IDEM-08 one Idempotency-Key for two versions: the second dispatch is a conflict and starts nothing; the first still replays', async () => {
+    const [a, b, key] = [await scenario(), await scenario(), randomUUID()];
+    const rounds = async (versionId: string) => (await admin.query('SELECT 1 FROM carrier_dispatches WHERE version_id = $1', [versionId])).rowCount;
+    const first = await dispatch(a.versionId, owner, key);
+    expect(first.status, JSON.stringify(first.body)).toBe(202);
+    const untouched = await status(b.versionId);
+    const other = await dispatch(b.versionId, owner, key);
+    expect([other.status, other.body.code, other.headers['idempotent-replayed']]).toEqual([409, 'IDEMPOTENCY_CONFLICT', undefined]);
+    expect([await rounds(a.versionId), await rounds(b.versionId), await status(b.versionId)]).toEqual([1, 0, untouched]);
+    const replay = await dispatch(a.versionId, owner, key);
+    expect([replay.headers['idempotent-replayed'], replay.body.dispatchId]).toEqual(['true', first.body.dispatchId]);
+    const second = await dispatch(b.versionId);
+    expect(second.status, JSON.stringify(second.body)).toBe(202);
+    for (const r of [first, second]) await drain(r.body.dispatchId as string);
+  });
+
   it('APR-06 a failing item ends the round PARTIALLY_SUBMITTED; retry-failed resubmits only that item; the succeeded one is never called again', async () => {
     const s = await scenario();
     // Since 11.B.8a (W-1, R-12) a 5xx is possibly accepted: the item is UNKNOWN and only looked up. Since 11.B.8b the
