@@ -1,6 +1,8 @@
 # Phase 12 — Fix: customer data that survives an erasure (step plan)
 
-**Status: PROPOSED.** No code before the coordinating session decides §4. Code was read at `b32df41`. No test was run, and no gap below was reproduced yet: each comes from reading the code, and the first commit after the go-ahead is tests that must fail. A read-only Sonnet check of the first text found no HIGH, 7 MEDIUM and 8 LOW points; they are worked in, and the revised text was not checked again.
+**Status: D-0 to D-9 approved as recommended by the coordinating session on 2026-12-22.** The founder started this task from the card that described the gaps. FQ-1 and FQ-2 go to the founder as input for counsel and block nothing. **Phase 12 Q8 ("no erasure code") still holds for 11.I:** this step repairs 10.5 only, with no new policy, period or partial erasure.
+
+Code was read at `b32df41`; the branch is based on `0a17d50`. The gaps come from reading the code; the first commit is tests that must fail. A read-only Sonnet check of the first text of this plan found no HIGH, 7 MEDIUM and 8 LOW points; they are worked in, and the revised text was not checked again.
 
 **What this is.** A repair of the erasure and retention built in step 10.5 (`SECURITY_AND_PRIVACY.md` §5). It is not step 11.I: there is no new policy, no partial erasure (O-05, O-16), no new period and no new route. The Phase 12 plan says "No erasure code in Phase 12" for 11.I (Q8), so this fix needs the coordinating session's explicit yes as separate work (D-0).
 
@@ -59,7 +61,7 @@ The free text and the bank descriptions are copies of columns that an erasure ke
    - `live_comments`: `raw_text` and `author_name` markers as today, `author_platform_id = 'erased:' || id`, `parse_result = NULL`. Status PENDING or NEEDS_REVIEW becomes DISMISSED; ORDERED and its line stay;
    - `live_comment_edits`: both texts become the marker, `redacted_at` is set;
    - `review_queue_items`: an open item is closed as DISMISSED with the reason `comment_redacted`; an existing `note` becomes the marker.
-3. **Webhook payloads by author** (G-6): events whose payload names one of the customer's author ids **on the platform of the event's social account**, besides those found through comments.
+3. **Webhook payloads by author** (G-6): events whose payload names one of the customer's author ids **on the platform of the event's social account**, besides those found through comments. Only the payload's author-id field is compared, never its whole text.
 4. **No way back** (G-5): `intake` answers `duplicate` for a redacted comment and writes nothing (it reads `redacted_at` separately, so the comment and review answers do not change); the payload of that new event is redacted in the same transaction. The database refuses a change of the redacted columns too (§3).
 5. **Idempotent answers in an erasure** (G-8, G-10): in rows whose stored body is one of the orders the erasure redacts (the same list of order ids) and has a `shipTo`, `shipTo` gets the same marker the order gets. If 11.I later keeps some orders, their stored answers follow. The row stays, so a replay still answers and never runs the request again.
 6. **Removal of expired rows** (G-9), three callers of one delete. All compare `expires_at` with the **database clock**, never with the `now` that a caller of `RunRetention` can pass; otherwise a date in the future would delete valid keys, and a retry could record a payment twice:
@@ -110,15 +112,15 @@ Database tests in `apps/api/test/`. Each new row must fail before the fix, excep
 
 | Row | File | What it proves |
 |---|---|---|
-| DSR-04 | `privacy.test.ts` | A customer with an ordered comment, one with only a phone number (NO_INTENT) and one waiting for review; one entered without an author id. After the erasure none keeps name, text, phone or author id, `parse_result` is NULL, the open review is closed, and the ordered line stays. Another customer's comments are unchanged |
-| DSR-05 | `privacy.test.ts` | Edited comments, before and after the order: both texts of every edit are markers. Another customer's edits are unchanged |
-| DSR-06 | `privacy.test.ts` | Webhook comments: payloads of the first event, an edit, a repeated delivery and an event without a livestream are redacted. An author with the same id on another platform is unchanged |
-| DSR-07 | `privacy.test.ts` | The same comment delivered again after the erasure, with the old text and with a new one: nothing comes back, no edit row, no new customer, and the new payload is redacted |
-| DSR-08 | `privacy.test.ts` | `POST /orders` with a key, cancel, erase, same key again: `Idempotent-Replayed`, markers in `shipTo`, still one order. Control, passes today: a payment's stored answer still replays and no second payment appears |
-| DSR-09 | `privacy.test.ts` | **Sweep:** after an erasure, every column of every table in `public`, cast to text, is searched for the test buyer's unique name, phone, address line and comment words, with and without accents and in lower case (`name:` ids have none): nothing is found. The buyer's data enters only through the paths in scope. Not covered: encrypted values and stored files (`bytea`). A new table is covered only when the test's flow writes to it |
-| DSR-10 | `privacy.test.ts` | At the database: a redacted comment or edit cannot be changed back (`23000`); an edit row cannot be changed without a redaction; `lsc_app` cannot change its other columns or delete it |
-| RET-03 | `privacy.test.ts` | Retention treats old comments like DSR-04 and DSR-05, leaves newer ones alone, and does nothing the second time. ORDERED comments keep their line and customer |
-| RET-04 | `privacy.test.ts` | Retention deletes the expired keys of its own shop only, keeps valid and running ones **even when the run is given a date in the future**, and logs `IDEMPOTENCY_KEY` with the count |
+| DSR-04 | `erasure.test.ts` (new) | A customer with an ordered comment, one with only a phone number (NO_INTENT) and one waiting for review; one entered without an author id. After the erasure none keeps name, text, phone or author id, `parse_result` is NULL, the open review is closed, and the ordered line stays. Another customer's comments are unchanged |
+| DSR-05 | `erasure.test.ts` (new) | Edited comments, before and after the order: both texts of every edit are markers. Another customer's edits are unchanged |
+| DSR-06 | `erasure.test.ts` (new) | Webhook comments: payloads of the first event, an edit, a repeated delivery and an event without a livestream are redacted. An author with the same id on another platform is unchanged |
+| DSR-07 | `erasure.test.ts` (new) | The same comment arriving again after the erasure, by webhook **and by import**, with the old text and with a new one: nothing comes back, no edit row, no new customer, and the new payload is redacted |
+| DSR-08 | `erasure.test.ts` (new) | `POST /orders` with a key, cancel, erase, same key again: `Idempotent-Replayed`, markers in `shipTo`, still one order. Control, passes today: a payment's stored answer still replays and no second payment appears |
+| DSR-09 | `erasure.test.ts` (new) | **Sweep:** after an erasure, every column of every table in `public`, cast to text, is searched for the test buyer's unique name, phone, address line and comment words, with and without accents and in lower case (`name:` ids have none): nothing is found. The buyer's data enters only through the paths in scope. Not covered: encrypted values and stored files (`bytea`). A new table is covered only when the test's flow writes to it |
+| DSR-10 | `erasure.test.ts` (new) | At the database: a redacted comment or edit cannot be changed back (`23000`); an edit row cannot be changed without a redaction; `lsc_app` cannot change its other columns or delete it |
+| RET-03 | `erasure.test.ts` (new) | Retention treats old comments like DSR-04 and DSR-05, leaves newer ones alone, and does nothing the second time. ORDERED comments keep their line and customer |
+| RET-04 | `erasure.test.ts` (new) | Retention deletes the expired keys of its own shop only, keeps valid and running ones **even when the run is given a date in the future**, and logs `IDEMPOTENCY_KEY` with the count |
 | IDEM-11 | `idempotency.test.ts` | A new key removes expired rows of the same shop only, never a valid one; two calls at once do not fail. Control, passes today: an expired key can be used again |
 
 **Tests that change, and why**
@@ -135,7 +137,7 @@ Database tests in `apps/api/test/`. Each new row must fail before the fix, excep
 |---|---|---|
 | R-1 | Too much is erased: people sharing a name-only identity | They are one customer in LSC today (D-1). Documented, not changed |
 | R-2 | Deadlock: the erasure takes comments and review items, an import takes the livestream, comments and review items | A cycle already exists (ADR-016 §6, CONS-1). PostgreSQL ends one side and the whole erasure rolls back, so it is never half done. It can be repeated |
-| R-3 | A comment is imported, or an order answer is stored, while the erasure runs | The window exists today and stays small. The stored answer would go within a day by G-9's fix. The erasure does not lock the livestreams |
+| R-3 | A comment is imported, or an order answer is stored, while the erasure runs | The window exists today and stays small. The stored answer would go with the removal of expired rows (R-8). The erasure does not lock the livestreams |
 | R-4 | `begin` gets slower | At most 50 rows by the index on `expires_at`, locked rows skipped |
 | R-5 | The payload search reads every webhook event of the shop | An erasure is rare. No index now |
 | R-6 | **Comments no rule here can find:** other people's comments that mention the buyer; comments pasted without an author id when the buyer is known by a platform id (or the reverse); all unordered comments of a customer created by hand without an identity; a webhook event whose payload has no author id | Stated as limits in `SECURITY_AND_PRIVACY.md`. Retention reaches them at the end of the period, once it is scheduled. Matching by name or phone would erase other people's data |
@@ -163,8 +165,8 @@ Also: the **data export** (DSR-01) has the same gap as G-1. It leaves out the bu
 ---
 
 ## 8. Steps
-1. Go-ahead on §4.
+1. Go-ahead on §4: given.
 2. Tests only, one commit; the coordinating session runs them and confirms they fail.
 3. Migration and code; docs: `SECURITY_AND_PRIVACY.md` §5 (also corrected: the retention job is not scheduled today), `DATABASE_DESIGN.md`, `TEST_STRATEGY.md`; Task Record.
 4. Checks without a database, read-only Sonnet review, push.
-5. The coordinating session runs `privacy`, `idempotency`, `live`, `ai-comments`, `rls`, `function-privileges`, `temp-shadowing-runtime`, `migration-plan` and `migration-0042` tests, then opens the pull request.
+5. The coordinating session runs `erasure`, `privacy`, `idempotency`, `live`, `ai-comments`, `rls`, `function-privileges`, `temp-shadowing-runtime`, `migration-plan` and `migration-0042` tests, then opens the pull request.
