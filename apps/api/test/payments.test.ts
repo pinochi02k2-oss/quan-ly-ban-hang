@@ -214,6 +214,39 @@ describe('payment ledger (L-1..L-7, COD-01..08 through the API)', () => {
     expect((await record(o, { amount: '1', occurredAt: new Date(Date.now() + 3_600_000).toISOString() })).status).toBe(400);
   });
 
+  it('IDEM-08 one Idempotency-Key for the same payment on two orders: the second is a conflict, not lost behind the first answer', async () => {
+    const [a, b, key] = [await order(), await order(), randomUUID()];
+    const body = { amount: '50000', method: 'CASH', purpose: 'DEPOSIT', occurredAt: new Date().toISOString() };
+    const send = (orderId: string, k = key) => h.http().post(`/orders/${orderId}/payments`).set(bearer(staff)).set('Idempotency-Key', k).send(body);
+    const recorded = async () => (await admin.query<{ order_id: string }>('SELECT order_id FROM payment_transactions WHERE order_id = ANY($1)', [[a, b]])).rows.map((r) => r.order_id);
+    const first = await send(a);
+    expect(first.status, JSON.stringify(first.body)).toBe(201);
+    const other = await send(b);
+    expect([other.status, other.body.code, other.headers['idempotent-replayed']]).toEqual([409, 'IDEMPOTENCY_CONFLICT', undefined]);
+    expect(await recorded()).toEqual([a]);
+    const replay = await send(a);
+    expect([replay.headers['idempotent-replayed'], (replay.body as PaymentResult).transaction.id]).toEqual(['true', (first.body as PaymentResult).transaction.id]);
+    expect((await send(b, randomUUID())).status).toBe(201);
+    expect((await recorded()).sort()).toEqual([a, b].sort());
+  });
+
+  it('IDEM-08 one Idempotency-Key for the same refund of two payments: the second is a conflict, not lost behind the first answer', async () => {
+    const paid = async () => (await recordAndVerify(await order(), { amount: '800000', purpose: 'FULL' })).transaction.id;
+    const [a, b, key] = [await paid(), await paid(), randomUUID()];
+    const body = { amount: '100000', method: 'BANK_TRANSFER', occurredAt: new Date().toISOString(), reason: 'Thiếu size' };
+    const send = (paymentId: string, k = key) => h.http().post(`/payments/${paymentId}/refunds`).set(bearer(owner)).set('Idempotency-Key', k).send(body);
+    const refunded = async () => (await admin.query<{ p: string }>('SELECT original_transaction_id AS p FROM payment_transactions WHERE original_transaction_id = ANY($1)', [[a, b]])).rows.map((r) => r.p);
+    const first = await send(a);
+    expect(first.status, JSON.stringify(first.body)).toBe(201);
+    const other = await send(b);
+    expect([other.status, other.body.code, other.headers['idempotent-replayed']]).toEqual([409, 'IDEMPOTENCY_CONFLICT', undefined]);
+    expect(await refunded()).toEqual([a]);
+    const replay = await send(a);
+    expect([replay.headers['idempotent-replayed'], (replay.body as PaymentResult).transaction.id]).toEqual(['true', (first.body as PaymentResult).transaction.id]);
+    expect((await send(b, randomUUID())).status).toBe(201);
+    expect((await refunded()).sort()).toEqual([a, b].sort());
+  });
+
   it('PAY-10 the financial summary explains itself: counted and ignored transactions with reasons', async () => {
     const o = await order();
     const counted = await recordAndVerify(o, { amount: '200000' });

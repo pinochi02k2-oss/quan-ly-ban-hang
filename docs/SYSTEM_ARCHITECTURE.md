@@ -77,7 +77,7 @@ Every queue has a dead-letter queue, alerting on its depth, and an audited manua
 - **Idempotency:**
   - HTTP: the `Idempotency-Key` header is required on every POST that creates money, orders, batches or decisions;
   - jobs: business keys;
-  - both are stored in `idempotency_keys` (tenant, key, request hash, response, expiry).
+  - both are stored in `idempotency_keys` (tenant, key, request hash, response, expiry). The hash covers the route pattern, the path parameters and the body.
 - **Time:** stored in UTC and displayed in the tenant timezone. Platform timestamps are kept as `platform_created_at`, separate from `received_at`.
 - **Configuration:** validated with Zod at boot. Production refuses simulators and the superuser DB URL.
 - **Feature flags:** per tenant and per environment.
