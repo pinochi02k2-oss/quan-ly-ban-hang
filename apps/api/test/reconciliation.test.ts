@@ -242,8 +242,8 @@ describe('bank-statement reconciliation and VietQR through the API (FR-REC-1, FR
     expect(other.status, JSON.stringify(other.body)).toBe(200);
     expect(await itemStatus(created.id)).toBe('REJECTED');
     expect(await status(created.transactionId!)).toBe('REJECTED');
-    // Unchanged behaviour (follow-up F-1): this path writes no payment.rejected outbox event.
-    expect(await outboxRejected(created.transactionId!)).toBe(0);
+    // F-1: the rejected payment is announced once; the refused attempt before it announced nothing (REC-08).
+    expect(await outboxRejected(created.transactionId!)).toBe(1);
 
     // 2. D-2 (a): the importer is refused whatever the payment's status, also once someone else verified it.
     const o2 = await order();
@@ -266,6 +266,100 @@ describe('bank-statement reconciliation and VietQR through the API (FR-REC-1, FR
     expect(own.status, JSON.stringify(own.body)).toBe(200);
     expect(await itemStatus(third.id)).toBe('REJECTED');
     expect(await status(mine.transaction.id)).toBe('PENDING');
+  });
+
+  it('REC-08 the import and the item rejection announce exactly the payments they change: payment.recorded for each one the import records, payment.rejected for each one the rejection rejects', async () => {
+    const events = async (topic: string, transactionId: string) =>
+      (await admin.query<{ payload: unknown }>("SELECT payload FROM outbox_events WHERE tenant_id = $1 AND topic = $2 AND payload->>'transactionId' = $3", [world.a.id, topic, transactionId])).rows.map((e) => e.payload);
+    const recordedCount = async () => (await admin.query("SELECT 1 FROM outbox_events WHERE tenant_id = $1 AND topic = 'payment.recorded'", [world.a.id])).rowCount!;
+    const rejectItem = (id: string) => h.http().post(`/reconciliation/items/${id}/reject`).set(bearer(owner)).send({ reason: 'Sai đơn' });
+    const [o1, o2, o3] = [await order(), await order(), await order()];
+    const amount = uniqueAmount();
+    const byHand = ((await recordPending(o3, amount)).body as { transaction: { id: string } }).transaction.id;
+    const before = await recordedCount();
+    const rows = [
+      `${vnNow()},110000,LSC ${orderRef(o1)},FT${randomUUID().slice(0, 10)}`,
+      `${vnNow()},140000,LSC ${orderRef(o2)},FT${randomUUID().slice(0, 10)}`,
+      `${vnNow()},${amount},CHUYEN TIEN KHONG MA,FT${randomUUID().slice(0, 10)}`,
+      `${vnNow()},150000,CK LSC EEEEEEEEEE,FT${randomUUID().slice(0, 10)}`,
+    ];
+    const res = await upload(rows);
+    expect(res.status, JSON.stringify(res.body)).toBe(201);
+    const [a, b, c, d] = (res.body as RunView).items as [Item, Item, Item, Item];
+    expect([a, b, c, d].map((i) => [i.status, i.createdTransaction])).toEqual([
+      ['PROPOSED', true],
+      ['PROPOSED', true],
+      ['PROPOSED', false],
+      ['MISMATCH', false],
+    ]);
+    expect(await events('payment.recorded', a.transactionId!)).toEqual([{ transactionId: a.transactionId, orderId: o1 }]);
+    expect(await events('payment.recorded', b.transactionId!)).toEqual([{ transactionId: b.transactionId, orderId: o2 }]);
+    // A proposal over a payment recorded by hand and an unknown reference record nothing, so the import announced two payments.
+    expect(c.transactionId).toBe(byHand);
+    expect(await recordedCount()).toBe(before + 2);
+    // Lines already imported are skipped, and announce nothing again.
+    expect(((await upload([...rows, `${vnNow()},-1000,PHI,FT${randomUUID().slice(0, 10)}`])).body as RunView).run.duplicateCount).toBe(4);
+    expect(await recordedCount()).toBe(before + 2);
+
+    // The rejection rejects the payment the import recorded, and says so once.
+    expect((await rejectItem(a.id)).status).toBe(200);
+    expect(await events('payment.rejected', a.transactionId!)).toEqual([{ transactionId: a.transactionId, orderId: o1, paymentStatus: 'UNPAID' }]);
+    expect((await rejectItem(a.id)).body.code).toBe('ITEM_NOT_PROPOSED');
+    expect(await events('payment.rejected', a.transactionId!)).toHaveLength(1);
+    // A payment that was verified meanwhile, or that staff recorded, is left as it is: nothing to announce.
+    expect((await h.http().post(`/payments/${b.transactionId}/verify`).set(bearer(owner)).send({ evidenceRef: 'sao-ke.csv#line-3' })).status).toBe(200);
+    for (const item of [b, c]) {
+      expect((await rejectItem(item.id)).status).toBe(200);
+      expect(await events('payment.rejected', item.transactionId!)).toEqual([]);
+    }
+  });
+
+  it('REC-09 rejecting an item needs payments.verify when it rejects a payment, as POST /payments/:id/reject; an item that leaves its payment alone needs reconciliation.manage only (F-2)', async () => {
+    const shopAdmin = (await login(h, world.a.admin, world.a.slug)).accessToken;
+    const permissions = ((await h.http().get('/me').set(bearer(shopAdmin))).body as { permissions: string[] }).permissions;
+    expect([permissions.includes('reconciliation.manage'), permissions.includes('payments.verify')]).toEqual([true, false]);
+    const rejectItem = (id: string, token: string) => h.http().post(`/reconciliation/items/${id}/reject`).set(bearer(token)).send({ reason: 'Sai đơn' });
+    const state = async (item: Item) =>
+      (
+        await admin.query(
+          `SELECT i.status AS item, p.status AS payment,
+                  (SELECT count(*)::int FROM payment_transaction_events e WHERE e.transaction_id = p.id) AS events,
+                  (SELECT count(*)::int FROM audit_logs a WHERE a.tenant_id = i.tenant_id AND a.action = 'reconciliation.match_rejected' AND a.entity_id = i.id::text) AS audits,
+                  (SELECT count(*)::int FROM outbox_events o WHERE o.tenant_id = i.tenant_id AND o.topic = 'payment.rejected' AND o.payload->>'transactionId' = p.id::text) AS announced
+             FROM reconciliation_items i JOIN payment_transactions p ON p.id = i.transaction_id WHERE i.id = $1`,
+          [item.id],
+        )
+      ).rows[0] as unknown;
+    const importLine = async (orderId: string, token: string) => {
+      const item = ((await upload([`${vnNow()},160000,LSC ${orderRef(orderId)},FT${randomUUID().slice(0, 10)}`], token)).body as RunView).items[0]!;
+      expect(item).toMatchObject({ status: 'PROPOSED', createdTransaction: true });
+      return item;
+    };
+    const untouched = { item: 'PROPOSED', payment: 'PENDING', events: 1, audits: 0, announced: 0 };
+
+    // The payment was recorded by someone else's import, or by the caller's own: FORBIDDEN either way, and nothing is written.
+    for (const importer of [reviewer, shopAdmin]) {
+      const item = await importLine(await order(), importer);
+      const viaPayment = await h.http().post(`/payments/${item.transactionId}/reject`).set(bearer(shopAdmin)).send({ reason: 'Sai đơn' });
+      expect([viaPayment.status, viaPayment.body.code]).toEqual([403, 'FORBIDDEN']);
+      const viaItem = await rejectItem(item.id, shopAdmin);
+      expect([viaItem.status, viaItem.body.code]).toEqual([403, 'FORBIDDEN']);
+      expect(await state(item)).toEqual(untouched);
+      expect((await rejectItem(item.id, owner)).status).toBe(200);
+      expect(await state(item)).toEqual({ item: 'REJECTED', payment: 'REJECTED', events: 2, audits: 1, announced: 1 });
+    }
+
+    // The rejection leaves these payments alone: one was verified meanwhile, one was recorded by hand.
+    const verified = await importLine(await order(), reviewer);
+    expect((await h.http().post(`/payments/${verified.transactionId}/verify`).set(bearer(owner)).send({ evidenceRef: 'sao-ke.csv#line-2' })).status).toBe(200);
+    expect((await rejectItem(verified.id, shopAdmin)).status).toBe(200);
+    expect(await state(verified)).toEqual({ item: 'REJECTED', payment: 'VERIFIED', events: 2, audits: 1, announced: 0 });
+    const amount = uniqueAmount();
+    await recordPending(await order(), amount);
+    const byHand = ((await upload([`${vnNow()},${amount},CHUYEN TIEN KHONG MA,FT${randomUUID().slice(0, 10)}`])).body as RunView).items[0]!;
+    expect(byHand).toMatchObject({ status: 'PROPOSED', matchRule: 'AMOUNT_TIME', createdTransaction: false });
+    expect((await rejectItem(byHand.id, shopAdmin)).status).toBe(200);
+    expect(await state(byHand)).toEqual({ item: 'REJECTED', payment: 'PENDING', events: 1, audits: 1, announced: 0 });
   });
 
   it('REC-06 a malformed statement is refused with the line number; nothing is stored', async () => {

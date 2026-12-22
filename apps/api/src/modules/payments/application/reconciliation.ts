@@ -11,7 +11,7 @@ import { Outbox } from '../../outbox/application/outbox.port';
 import { PolicyReader, type EffectivePolicy } from '../../policies/application/policies';
 import { parseGenericCsv, StatementFormatError, type StatementLine } from '../domain/bank-statement';
 import { findOrderRef, orderRef, vietQrPayload } from '../domain/vietqr';
-import { PaymentRepository } from './ports';
+import { PaymentRepository, type PaymentRow } from './ports';
 import { ReconciliationRepository, type ItemRow, type ItemStatus, type MatchRule, type PayeeRow, type RunRow } from './reconciliation-ports';
 
 /** Window for amount + time matching when the description carries no order reference. */
@@ -206,6 +206,8 @@ export class ImportBankStatement {
         reason: 'recorded from bank statement',
         evidenceRef: `statement:${runId}#line-${line.lineNo}`,
       });
+      // As RecordPayment: the worker re-checks the order's export version and its post-submission COD (COD-12, REC-07).
+      await this.outbox.enqueue(t, auth.tenantId, 'payment.recorded', { transactionId: txId, orderId: o.id });
       return { status: 'PROPOSED', matchRule: 'ORDER_REF', note: null, orderId: o.id, transactionId: txId, createdTransaction: true };
     }
     const from = new Date(line.occurredAt.getTime() - AMOUNT_TIME_WINDOW_MS);
@@ -284,12 +286,15 @@ export class RejectReconciliationItem {
     private readonly orders: OrderRepository,
     private readonly service: OrderService,
     private readonly audit: AuditLog,
+    private readonly outbox: Outbox,
   ) {}
 
   /**
    * Rejects a proposal. A payment the import itself recorded is rejected too; a staff-recorded one stays PENDING.
    * ADR-016 D3 / OPEN-9: the user whose import recorded that payment cannot reject the proposal, whatever the
    * payment's status (STEP_11C_PLAN.md D-2 (a)); a proposal over a staff-recorded payment never touches it.
+   * Rejecting the payment needs `payments.verify` here too, checked first as the route of RejectPayment does (REC-09);
+   * a rejection that leaves the payment alone needs the route's `reconciliation.manage` only.
    */
   execute(auth: AuthContext, itemId: string, reason: string): Promise<ItemRow> {
     return this.tx.inTenant(auth, async (t) => {
@@ -297,8 +302,10 @@ export class RejectReconciliationItem {
       if (!item) throw notFound();
       if (item.status !== 'PROPOSED') throw conflict('ITEM_NOT_PROPOSED', { status: item.status });
       if (item.orderId) await this.orders.getOrder(t, item.orderId, true);
+      let rejected: PaymentRow | undefined;
       if (item.createdTransaction && item.transactionId) {
         const p = await this.payments.get(t, item.transactionId, true);
+        if (p?.status === 'PENDING' && !auth.permissions.has('payments.verify')) throw forbidden();
         if (p?.recordedBy === auth.userId) throw forbidden('SEPARATION_OF_DUTIES');
         if (p?.status === 'PENDING') {
           await this.payments.setStatus(t, p.id, { status: 'REJECTED', reconciliationStatus: p.reconciliationStatus });
@@ -313,11 +320,14 @@ export class RejectReconciliationItem {
             reason: `statement match rejected: ${reason}`,
             evidenceRef: null,
           });
+          rejected = p;
         }
       }
       await this.recon.decide(t, itemId, { status: 'REJECTED', decidedBy: auth.userId, note: reason.slice(0, 200) });
-      if (item.orderId) await this.service.refresh(t, auth, item.orderId);
+      const summary = item.orderId ? await this.service.refresh(t, auth, item.orderId) : undefined;
       await this.audit.record(t, { tenantId: auth.tenantId, actorUserId: auth.userId, action: 'reconciliation.match_rejected', entityType: 'reconciliation_item', entityId: itemId, data: { reason, transactionId: item.transactionId } });
+      // As RejectPayment, and only when a payment was rejected here: the worker re-checks the order (REC-08).
+      if (rejected) await this.outbox.enqueue(t, auth.tenantId, 'payment.rejected', { transactionId: rejected.id, orderId: rejected.orderId, paymentStatus: summary?.paymentStatus });
       const after = await this.recon.getItem(t, itemId);
       if (!after) throw notFound();
       return after;

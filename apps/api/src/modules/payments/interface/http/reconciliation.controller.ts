@@ -83,7 +83,10 @@ export class ReconciliationController {
     return this.confirmItem.execute(auth, id);
   }
 
-  /** REJECTED; an import-created payment is rejected too. 403 SEPARATION_OF_DUTIES for the user whose import recorded it (ADR-016 D3, OPEN-9). */
+  /**
+   * REJECTED; a PENDING import-created payment is rejected too, and that needs payments.verify as well (403 FORBIDDEN).
+   * 403 SEPARATION_OF_DUTIES for the user whose import recorded it (ADR-016 D3, OPEN-9).
+   */
   @Post('reconciliation/items/:id/reject')
   @HttpCode(200)
   @ApiZodBody(rejectBody)
