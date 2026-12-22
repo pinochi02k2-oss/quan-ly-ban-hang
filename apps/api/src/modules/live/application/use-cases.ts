@@ -207,7 +207,8 @@ export class ImportComments {
             rawText: c.text,
             platformCreatedAt: c.platformCreatedAt,
             webhookEventId: null,
-            isSimulated: false,
+            // G-1 (ADR-016 §3.9): the account decides, never the caller.
+            isSimulated: account.isSimulated,
           },
           new Date(this.clock.now()),
         );

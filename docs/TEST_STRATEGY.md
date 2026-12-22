@@ -775,6 +775,18 @@ Phase 11 ([plan](phase-11/PHASE_11_PLAN.md)). All rows are 📝: specified, not 
 | SOD-R07 | A refund transaction cannot be rejected or verified by its own recorder | ✅ main checkout 2026-12-22, disposable PostgreSQL 16.16, at 4358ddb (Phase 12, 11.C; 6 files 113/113, full API suite 946 passed, 6 skipped, 0 failed); `payments.test.ts` |
 | SOD-R08 | `RejectReconciliationItem`: the user whose import recorded the proposal's payment gets `403 SEPARATION_OF_DUTIES`; another reviewer can reject; REC-05 still passes (T-4) | ✅ main checkout 2026-12-22, disposable PostgreSQL 16.16, at 4358ddb (Phase 12, 11.C; 6 files 113/113, full API suite 946 passed, 6 skipped, 0 failed); `reconciliation.test.ts`; D-2 (a): the importer is refused whatever the payment's status, also after another user verified it; a proposal over a staff-recorded payment can be rejected by its recorder |
 
+**11.G — simulated flag on imported comments (§3.9)**
+| ID | Test | Status |
+|---|---|---|
+| SIMC-01 | CSV import into a simulated account: every new comment has `is_simulated = true`, and `GET /livestreams/:id/comments` returns it | 📝 Written — not run on a database (Phase 12, 11.G); `simulated-import.test.ts`; the part without a database is ✅ locally 2026-12-22 (`simulated-import-unit.test.ts`) |
+| SIMC-02 | The JSON form, with and without a platform id, on a simulated account: `true` for both | 📝 Written — not run on a database (Phase 12, 11.G); `simulated-import.test.ts`; the part without a database is ✅ locally 2026-12-22 (`simulated-import-unit.test.ts`) |
+| SIMC-03 | Import into a `MANUAL` account: `false` | 📝 Written — not run on a database (Phase 12, 11.G); `simulated-import.test.ts`; the part without a database is ✅ locally 2026-12-22 (`simulated-import-unit.test.ts`) |
+| SIMC-04 | A simulated flag sent in the JSON body or as a CSV column has no effect | 📝 Written — not run on a database (Phase 12, 11.G); `simulated-import.test.ts` |
+| SIMC-05 | Database labelled `production` with a simulated account already present: `409 SIMULATION_NOT_ALLOWED`; no comment, customer, order, audit or outbox row remains | 📝 Written — not run on a database (Phase 12, 11.G); `simulated-import.test.ts`; the part without a database is ✅ locally 2026-12-22 (`simulated-import-unit.test.ts`) |
+| SIMC-06 | Another `42501` during the insert is not reported as `SIMULATION_NOT_ALLOWED` | 📝 Written — not run on a database (Phase 12, 11.G); `simulated-import.test.ts`; the part without a database is ✅ locally 2026-12-22 (`simulated-import-unit.test.ts`) |
+| SIMC-07 | A row stored as `false` before the change, imported again: still one row, flag unchanged. The export version of that livestream is still simulated and is refused for a real carrier account | 📝 Written — not run on a database (Phase 12, 11.G); `simulated-import.test.ts` (no adapter is bound for a real account, so the test uses a stand-in to reach the check) |
+| SIMC-08 | Webhook comments keep their flag (WHK-01 stays green) | 📝 Not run since the change (Phase 12, 11.G); WHK-01 in `live.test.ts`, unchanged |
+
 ## 3. Test data
 - **Isolated worlds:** each test file builds its own (tenant A, tenant B, users per role) with random suffixes (existing `createWorld`), so files can run in parallel.
 - **Fixtures:** builders for orders and ledgers. Golden COD tables are kept as JSON fixtures shared by unit and E2E tests.

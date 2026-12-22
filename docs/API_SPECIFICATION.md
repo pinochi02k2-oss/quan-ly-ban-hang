@@ -69,7 +69,7 @@ Since 11.B.5 (O-42): `POST /service-authorizations` and `.../revoke` require `re
 | GET/POST | /livestreams · GET /livestreams/:id · POST /livestreams/:id/start · /end (409 INVALID_LIVESTREAM_TRANSITION) · POST /livestreams/:id/items (live code → product; 409 LIVE_CODE_TAKEN) | live.manage |
 | GET | /livestreams/:id/comments?status&limit | live.manage |
 | POST | /livestreams/:id/consolidate (MANUAL run; 409 LIVESTREAM_NOT_ENDED) · GET /livestreams/:id/consolidation-runs. The automatic run follows `livestream.ended` once | live.manage |
-| POST | /livestreams/:id/comments/import — `{comments:[…]}` or `{csv}` (header: comment_id, author_id, author_name, text, created_at); returns outcomes (new/duplicate/edited/edited_after_order) and ordered/review/noIntent counts | live.manage, IK |
+| POST | /livestreams/:id/comments/import — `{comments:[…]}` or `{csv}` (header: comment_id, author_id, author_name, text, created_at); returns outcomes (new/duplicate/edited/edited_after_order) and ordered/review/noIntent counts. Comments take the social account's simulated flag; 409 SIMULATION_NOT_ALLOWED for a simulated account in a database labelled production | live.manage, IK |
 | GET | /review-queue?status · POST /review-queue/:id/resolve `{action: CREATE_ITEM, variantId, quantity}` or `{action: DISMISS}` (409 REVIEW_ALREADY_CLOSED) | orders.manage |
 
 ### Addresses [P7, step 7.2]

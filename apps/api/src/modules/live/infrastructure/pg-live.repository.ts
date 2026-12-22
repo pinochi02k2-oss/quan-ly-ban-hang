@@ -110,6 +110,14 @@ function pgCode(err: unknown): string | undefined {
   return typeof err === 'object' && err !== null && 'code' in err && typeof err.code === 'string' ? err.code : undefined;
 }
 
+/**
+ * True only for the refusal of forbid_simulated_in_production() (0011, 0040). It shares SQLSTATE 42501 with row-level
+ * security and missing grants, which must stay internal errors (G-5, ADR-016 §3.9), so the message is checked too.
+ */
+function isSimulationGuardRefusal(err: unknown): boolean {
+  return pgCode(err) === '42501' && err instanceof Error && err.message.startsWith('simulated data is not allowed in production');
+}
+
 @Injectable()
 export class PgLiveRepository extends LiveRepository {
   async createLivestream(tx: Tx, p: { tenantId: string; socialAccountId: string; platformLiveId: string | null; title: string; scheduledAt: Date | null; createdBy: string }): Promise<string> {
@@ -174,16 +182,21 @@ export class PgLiveRepository extends LiveRepository {
   }
 
   async insertComment(tx: Tx, c: NewComment): Promise<string | undefined> {
-    const r = await queryOne(
-      tx,
-      idRow,
-      `INSERT INTO live_comments (tenant_id, livestream_id, platform, platform_comment_id, author_platform_id, author_name, raw_text,
-                                  platform_created_at, ordering_source, webhook_event_id, is_simulated)
-       VALUES ($1, $2, $3, $4, $5, $6, $7, $8, CASE WHEN $8::timestamptz IS NULL THEN 'ARRIVAL' ELSE 'PLATFORM' END, $9, $10)
-       ON CONFLICT (tenant_id, platform, platform_comment_id) DO NOTHING RETURNING id`,
-      [c.tenantId, c.livestreamId, c.platform, c.platformCommentId, c.authorPlatformId, c.authorName, c.rawText, c.platformCreatedAt, c.webhookEventId, c.isSimulated],
-    );
-    return r?.id;
+    try {
+      const r = await queryOne(
+        tx,
+        idRow,
+        `INSERT INTO live_comments (tenant_id, livestream_id, platform, platform_comment_id, author_platform_id, author_name, raw_text,
+                                    platform_created_at, ordering_source, webhook_event_id, is_simulated)
+         VALUES ($1, $2, $3, $4, $5, $6, $7, $8, CASE WHEN $8::timestamptz IS NULL THEN 'ARRIVAL' ELSE 'PLATFORM' END, $9, $10)
+         ON CONFLICT (tenant_id, platform, platform_comment_id) DO NOTHING RETURNING id`,
+        [c.tenantId, c.livestreamId, c.platform, c.platformCommentId, c.authorPlatformId, c.authorName, c.rawText, c.platformCreatedAt, c.webhookEventId, c.isSimulated],
+      );
+      return r?.id;
+    } catch (err) {
+      if (isSimulationGuardRefusal(err)) throw conflict('SIMULATION_NOT_ALLOWED');
+      throw err;
+    }
   }
 
   getComment(tx: Tx, id: string, lock = false): Promise<CommentRow | undefined> {
