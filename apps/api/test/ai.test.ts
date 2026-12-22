@@ -5,10 +5,11 @@ import type pg from 'pg';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { ProposeWithAi } from '../src/modules/ai/application/ai';
 import { AiProviders } from '../src/modules/ai/application/ports';
-import { decide, maskPii } from '../src/modules/ai/domain/guardrails';
+import { decide } from '../src/modules/ai/domain/guardrails';
 import { ORDER_INTENT } from '../src/modules/ai/domain/tasks';
 import type { BoundAiProviders } from '../src/modules/ai/infrastructure/providers';
 import { TransactionRunner } from '../src/shared/application/transaction';
+import { maskPii } from '../src/shared/domain/mask-pii';
 import { adminPool, bearer, createHarness, login, type Harness } from './support/harness';
 import { createWorld, type World } from './support/world';
 

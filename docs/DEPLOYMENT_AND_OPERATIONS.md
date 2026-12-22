@@ -65,6 +65,22 @@ Secrets: secret manager + KMS · Observability: OTel collector → logs/metrics/
   - webhook signature failures spike;
   - backup failure.
 
+### Worker logs (ADR-022 WO-1, 11.H.1)
+One JSON line for each job attempt that ends. **Never logged:** payload, error message, stack, database detail.
+
+| `event` | Meaning | Fields besides `topic`, `queue`, `jobId`, `eventId`, `tenantId`, `attempt`, `maxAttempts` |
+|---|---|---|
+| `job.completed` | The handler finished | `durationMs`, `waitMs` |
+| `job.retry` | The attempt failed; it runs again | the same, and `errorClass`, `errorCode` |
+| `job.dead` | Failed for good (runbook 4) | the same, and `errorClass`, `errorCode` |
+| `job.stalled` | The worker running it disappeared or froze | none |
+| `relay.error` | The relay could not read the outbox or publish an event | `errorClass`, `errorCode`; for one event only `topic`, `eventId`, `tenantId` with them |
+| `worker.error` | A queue connection failed, or a dead job could not be recorded | only `queue`, `errorClass`, `errorCode` |
+
+- `errorCode` is an application code or an SQLSTATE; for a lost connection it is one of `ECONNREFUSED`, `ECONNRESET`, `ETIMEDOUT`, `ENOTFOUND`, `EPIPE`. Anything else is `UNCLASSIFIED`.
+- `waitMs` runs from publishing to the start of the attempt. It is `null` in inline mode.
+- Failed jobs that were in Redis before 11.H.1 keep their raw error text until they are removed.
+
 ## 5. Backup and recovery
 - PITR ≥ 14 days; daily snapshots kept 35 days; object storage versioning + 30-day deletion protection.
 - Targets: **RPO ≤ 5 min, RTO ≤ 4 h** (pilot).
@@ -113,9 +129,9 @@ The handlers exist and are tested. **The schedules are not wired yet** (for `car
 | `carrier.lookups_due` | 30 s (founder decision 11.B.8b Q3) | `RunDueLookups`: due lookups of UNKNOWN carrier rows, never a send (ADR-016 N-3) | `npm run carrier:lookups -- [--tenant <slug>]` (founder decision 11.B.8b Q4). It compiles first; a cron every 30 s should run the built `dist/cli/carrier-lookups.js` under a non-overlapping lock (for example `flock`). Two runs at once are safe (SKIP LOCKED, the claim token), only wasteful. A REQUESTING row left by a crash is not UNKNOWN: this job does not claim it, and a dispatch or "retry failed" looks it up |
 
 ### 8.1 Wiring `carrier.lookups_due` (configuration only; nothing here has been run against a real environment)
-Status: the use case (`RunDueLookups`) and the schedule rules are built and tested (11.B.8b); the CLI wrapper `carrier-lookups.ts` has no test of its own. **No scheduler is installed anywhere.** Until one is, an UNKNOWN carrier row is looked up only when someone calls the dispatch again or runs the CLI by hand, and the 24-hour threshold (NR-2, `LOOKUP_THRESHOLD_MS`) is never reached by itself. This section is for whoever deploys; it does not change code.
+Status: the use case (`RunDueLookups`) and the schedule rules are built and tested (11.B.8b); the per-shop loop of the CLI `carrier-lookups.ts` is tested (WRK-24, 11.H.1), its start-up only by the CI smoke test. **No scheduler is installed anywhere.** Until one is, an UNKNOWN carrier row is looked up only when someone runs the CLI by hand, or when the `carrier.submit_item` event of the same item is redelivered or replayed (it looks up first). A new dispatch or "Retry failed" does not pick UNKNOWN rows up (ADR-022 §1). So the row can wait without limit, and the 24-hour threshold (NR-2, `LOOKUP_THRESHOLD_MS`) is never reached by itself. This section is for whoever deploys; it does not change code.
 
-**What runs.** `npm run carrier:lookups -- [--tenant <slug>]` (built form, run from `apps/api` after `npm run build -w @lsc/api`: `node --env-file-if-exists=../../.env dist/cli/carrier-lookups.js`; `--env-file-if-exists` ignores a missing file silently, so a wrong working directory shows up only as "Invalid configuration" at start). For each shop it runs `RunDueLookups`: it claims at most 50 due UNKNOWN rows (`LOOKUPS_PER_RUN`), looks each up, never sends. A failure before the per-shop loop (no `DATABASE_ADMIN_URL`, no shop) prints a plain error and exits 1; otherwise one JSON line per shop on stdout (`claimed`, `outcomes`, `versionsSubmitted`); a failing shop is a JSON line with `error` on stderr and the exit code is 1, the other shops still run.
+**What runs.** `npm run carrier:lookups -- [--tenant <slug>]` (built form, run from `apps/api` after `npm run build -w @lsc/api`: `node --env-file-if-exists=../../.env dist/cli/carrier-lookups.js`; `--env-file-if-exists` ignores a missing file silently, so a wrong working directory shows up only as "Invalid configuration" at start). For each shop it runs `RunDueLookups`: it claims at most 50 due UNKNOWN rows (`LOOKUPS_PER_RUN`), looks each up, never sends. A failure before the per-shop loop (no `DATABASE_ADMIN_URL`, no shop) prints one fixed sentence (any other start error: class and code only) and exits 1; otherwise one JSON line per shop on stdout (`tenantId`, `claimed`, `outcomes`, `versionsSubmitted`); a failing shop is a JSON line with `tenantId`, `errorClass` and `errorCode` on stderr and the exit code is 1, the other shops still run.
 
 **Interval and overlap.** Every 30 s (`LOOKUP_JOB_INTERVAL_MS`, founder decision 11.B.8b Q3). Each row is claimed with SKIP LOCKED and a 2-minute lease, so two overlapping runs, or a run and a dispatch, never look up the same row at once; a lease lapses by itself if a run dies. Overlap is therefore safe, but run one at a time anyway to avoid piling up processes.
 
@@ -135,7 +151,7 @@ Status: the use case (`RunDueLookups`) and the schedule rules are built and test
 - Windows Task Scheduler: one task, repeat every 1 minute (its minimum) with "do not start a new instance"; the finest period is then 60 s, which is slower than the decision (the schedule slots start at 30 s, so the first lookups are late by up to a minute). Prefer Linux for production.
 
 **Signals to watch (no alert exists yet; each is a task for the monitoring work).**
-- The unit failed or exit code 1 (a shop errored); the `error` lines on stderr.
+- The unit failed or exit code 1 (a shop errored); the `errorCode` lines on stderr.
 - No run for more than 2 minutes (the timer stopped).
 - `outcomes.ERROR` greater than 0 repeatedly: a row whose lookup keeps failing; it is deferred one hour (`LOOKUP_DEFER_MS`) and the rows behind it continue.
 - Rows in `UNKNOWN_NEEDS_RECONCILIATION` older than 24 hours, or any `MANUAL_RECONCILIATION` row: a person must resolve them (`ResolveCarrierOutcome`; the batch page lists manual rows).
@@ -162,8 +178,9 @@ Each runbook names its signal, its first actions and its exit. Every operator ac
 4. **Dead-lettered event:**
    - **Signal:** DLQ > 0 for 10 minutes.
    - **Actions:**
-     1. read the job's last error in the `<queue>-dlq` queue and fix the cause;
-     2. replay: `npm run queue:replay -- --queue <name> --event <event-id> --actor <operator user id> --reason "<why it is safe now>"`.
+     1. find the `job.dead` line in the worker's log (`eventId`, `errorClass`, `errorCode`), read the masked message in `outbox_events.last_error` of that event, and fix the cause. The copy in the `<queue>-dlq` queue holds only class and code (11.H.1);
+     2. check the row itself: `SELECT status FROM outbox_events WHERE id = '<event-id>'`. A `job.dead` line can belong to an event that is `done`: the work finished and the job failed only afterwards. Then nothing is replayed, and there is no copy in the DLQ (WRK-30);
+     3. if the row is `dead`, replay: `npm run queue:replay -- --queue <name> --event <event-id> --actor <operator user id> --reason "<why it is safe now>"`.
    - **Why replay is safe:** handlers are idempotent. The replay is audited (`queue.dead_letter_replayed`).
 5. **Redis outage:**
    - **Behaviour:** the API keeps serving, and rate limits fall back to per-instance memory (FAIL-03).

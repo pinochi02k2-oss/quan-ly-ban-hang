@@ -1,6 +1,6 @@
 # Phase 12 — 11.H.1: job logs, masked errors, stalled jobs, one connection per job (step plan)
 
-**Status:** approved on 2026-12-22 ("Approve all"): D-1 to D-8 as recommended. FQ-1 was not part of that answer and is still open, so connection errors stay `UNCLASSIFIED`. Code was read at `e3f23d4`, BullMQ at 6.7.6. No test was run and nothing was reproduced for this plan. A read-only review (Sonnet) checked it against the code; its findings are worked in, and the corrected text was not reviewed again.
+**Status:** approved on 2026-12-22 ("Approve all"): D-1 to D-8 as recommended. The founder answered FQ-1 on the same day with "Đồng ý". The coordinating session's conditions are in §10. Code was read at `e3f23d4`, BullMQ at 6.7.6. No test was run and nothing was reproduced for this plan. A read-only review (Sonnet) checked it against the code; its findings are worked in, and the corrected text was not reviewed again.
 
 **Governing text:** [ADR-022](../ARCHITECTURE_DECISION_RECORDS/ADR-022-worker-operations.md) (accepted 2026-12-22): WO-1, WO-3 point 1, §4 row 11.H.1, tests WRK-01, 02, 03, 04, 09, 24.
 
@@ -110,7 +110,7 @@ Written through a small function type `JobLog`, so tests can pass their own. The
 
 **Error class and code**
 - **Class:** the constructor's name, not `err.name` (for a database error that is only `error`).
-- **Code:** the code of an `AppError`, if it looks like a constant (`A–Z`, digits, `_`), or the SQLSTATE of a `pg` `DatabaseError`. **Anything else is `UNCLASSIFIED`,** including `RetryLaterError` and connection errors (FQ-1).
+- **Code:** the code of an `AppError`, if it looks like a constant (`A–Z`, digits, `_`), or the SQLSTATE of a `pg` `DatabaseError`. **Anything else is `UNCLASSIFIED`,** including `RetryLaterError`. Since FQ-1 was answered, the five connection codes listed there are shown too.
 
 **Other lines**
 - `relay.error`, with class and code only. It replaces the raw relay error. For a failed publish (N-3) it also has `topic`, `eventId` and `tenantId`.
@@ -173,7 +173,7 @@ That branch changes `logging.ts` for request lines. This step **does not edit `l
 ### For the founder
 Everything above stays inside ADR-022's text. One optional question would depart from it, and the step does not wait for it:
 
-- **FQ-1. May a log line also show a short fixed list of connection codes?** The ADR says that anything but an application code or SQLSTATE is `UNCLASSIFIED`. So "database unreachable" and "Redis unreachable" look like any unknown error, just when someone needs to know. The list would be `ECONNREFUSED`, `ECONNRESET`, `ETIMEDOUT`, `ENOTFOUND` and `EPIPE`: constants of Node.js without personal data. **Recommendation: yes**, as a one-line addition to WO-1. Without an answer they stay `UNCLASSIFIED`.
+- **FQ-1. May a log line also show a short fixed list of connection codes?** The ADR says that anything but an application code or SQLSTATE is `UNCLASSIFIED`. So "database unreachable" and "Redis unreachable" look like any unknown error, just when someone needs to know. The list would be `ECONNREFUSED`, `ECONNRESET`, `ETIMEDOUT`, `ENOTFOUND` and `EPIPE`: constants of Node.js without personal data. **Recommendation: yes**, as a one-line addition to WO-1. **Answer (founder, 2026-12-22): "Đồng ý"** to "Cho log ghi thêm 5 mã lỗi mất kết nối?". Exactly these five, compared for equality; everything else stays `UNCLASSIFIED`.
 
 ---
 
@@ -233,3 +233,12 @@ Everything above stays inside ADR-022's text. One optional question would depart
 1. `queue-replay.ts` prints a raw error when it fails. The command is replaced in 11.H.2.
 2. `Db` reports a dropped idle connection with its raw message (`db.ts`, `emitWarning`). It is not a job path, and the message comes from the driver.
 3. OpenTelemetry spans, if switched on, can hold SQL errors. Already noted by `fix/request-log-query`.
+
+## 10. Conditions of the approval (coordinating session, 2026-12-22)
+1. The base is `origin/main` at `1572685`. Main is merged again when the erasure fix is in.
+2. Every BullMQ object has an `error` listener: the workers, the dispatcher's queues, and the queue that makes the dead-letter copy.
+3. `JobFailure` has a fixed name and never looks like a BullMQ control error; one test checks it.
+4. Runbook 4 says that a `job.dead` line can belong to an event that is `done`.
+5. `DEPLOYMENT_AND_OPERATIONS` §8.1 no longer says that a new dispatch picks UNKNOWN rows up.
+6. D-7 without a draft pull request: the first part is pushed, and nothing more until the coordinating session has read that CI run.
+7. Local tests first and seen failing; the coordinating session runs the database rows and the full suite.

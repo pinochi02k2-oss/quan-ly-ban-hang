@@ -8,8 +8,9 @@ import { Logger } from 'nestjs-pino';
 import { AppModule } from './app.module';
 import { loadConfig } from './config';
 import { BullmqDispatcher, QUEUES, redisConnection, startEventWorker, type QueueSettings } from './modules/outbox/infrastructure/bullmq';
-import { InlineDispatcher, OutboxRelay } from './modules/outbox/infrastructure/outbox-relay';
+import { InlineDispatcher, OutboxRelay, relayTurn } from './modules/outbox/infrastructure/outbox-relay';
 import { TransactionRunner } from './shared/application/transaction';
+import { jobLogTo } from './shared/infrastructure/observability/job-log';
 import { buildHandlers } from './worker-handlers';
 
 async function main() {
@@ -18,30 +19,28 @@ async function main() {
   app.useLogger(app.get(Logger));
   app.enableShutdownHooks();
   const log = app.get(Logger);
+  const jobLog = jobLogTo(log);
   const tx = app.get(TransactionRunner);
   const handlers = buildHandlers(app);
 
   const workers: Worker[] = [];
   let dispatcher: BullmqDispatcher | InlineDispatcher;
   if (config.REDIS_URL) {
-    const settings: QueueSettings = { connection: redisConnection(config.REDIS_URL) };
+    const settings: QueueSettings = { connection: redisConnection(config.REDIS_URL), log: jobLog };
     dispatcher = new BullmqDispatcher(settings);
     for (const q of QUEUES) workers.push(startEventWorker(q, tx, handlers, settings));
     log.log(`Outbox relay + ${workers.length} BullMQ workers started`);
   } else {
-    dispatcher = new InlineDispatcher(tx, handlers);
+    dispatcher = new InlineDispatcher(tx, handlers, undefined, jobLog);
     log.warn('REDIS_URL not set: running outbox handlers inline (development only)');
   }
-  const relay = new OutboxRelay(tx, dispatcher);
+  const relay = new OutboxRelay(tx, dispatcher, { log: jobLog });
 
   let stopping = false;
   process.on('SIGINT', () => (stopping = true));
   process.on('SIGTERM', () => (stopping = true));
   while (!stopping) {
-    const r = await relay.runOnce().catch((err: unknown) => {
-      log.error({ err }, 'outbox relay error');
-      return { claimed: 0, dispatched: 0, failed: 0 };
-    });
+    const r = await relayTurn(relay, jobLog);
     if (r.claimed === 0) await new Promise((res) => setTimeout(res, 1000));
   }
   await Promise.all(workers.map((w) => w.close()));
