@@ -47,7 +47,12 @@ Date: 2026-12-22. Branch: `claude/dazzling-carson-1db547`. Plan: [STEP_11C_PLAN.
   - `api-types.ts` regenerated: no difference.
   - No-database suite: 15 files, 226 tests passed. Before the rename to `0057_later.sql`, one test failed because it added a synthetic `0056_later.sql` next to the real 0056.
 - **Review:** a separate-context Sonnet review (read-only) found no blocker and five minor points (status legend, status date, the F-2 gap in the financial rule, this file list, a stronger SOD-R08 refusal assertion); all five were fixed before the commit.
-- **Not run here:** `payments.test.ts`, `reconciliation.test.ts`, the migration tests on a database, SHD, RLS-11/12, and the full suite. The coordinating session runs them in the main checkout on disposable PostgreSQL 16.16. The SOD rows stay "Written — not run" until that run and GitHub CI are green.
+- **In the main checkout**, run by the coordinating session on 2026-12-22 at `4358ddb` with disposable PostgreSQL 16.16:
+  - `payments.test.ts`, `reconciliation.test.ts`, `migration-0042.test.ts`, `migration-0056.test.ts`, `temp-shadowing-runtime.test.ts`, `function-privileges.test.ts`: 6 files, 113/113 passed.
+  - `packages/db`: 286/286 passed.
+  - Full API suite: 95 files passed, 1 skipped; 946 tests passed, 6 skipped, 0 failed.
+  - **Not run:** `db:verify-migrations` (the guard hook refuses `npm run db:*`). Migration 0056 was applied only by the test databases.
+- **Before that run** (historical): `payments.test.ts`, `reconciliation.test.ts`, the migration tests on a database, SHD, RLS-11/12, and the full suite. The coordinating session runs them in the main checkout on disposable PostgreSQL 16.16. After that run the SOD rows were flipped to ✅ (docs-only commit); GitHub CI on PR #126 decides the merge.
 
 ## Follow-ups (not in 11.C, scheduled by the coordinating session)
 - **F-1:** `RejectReconciliationItem` writes no `payment.rejected` outbox event, and the import writes no `payment.recorded` for the payment it creates. Risk: the worker does not re-check the export version or the post-submission COD after such a rejection.
