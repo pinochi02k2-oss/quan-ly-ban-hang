@@ -48,7 +48,7 @@ describe('RBAC and member role management', () => {
     expect(res.status).toBe(200);
     expect(res.body.roles).toEqual(['auditor', 'order_staff']);
     const audit = await admin.query(
-      "SELECT actor_user_id, data FROM audit_logs WHERE tenant_id = $1 AND action = 'membership.roles_changed' AND entity_id = $2",
+      "SELECT actor_user_id, data FROM audit_logs WHERE tenant_id = $1 AND action = 'membership.roles_changed' AND entity_id = $2 ORDER BY seq",
       [world.a.id, world.a.staff.membershipId],
     );
     expect(audit.rows.at(-1)).toMatchObject({ actor_user_id: world.a.owner.id, data: { before: ['order_staff'], after: ['auditor', 'order_staff'] } });
