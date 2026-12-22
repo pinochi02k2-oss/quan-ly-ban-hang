@@ -23,8 +23,16 @@ Date: 2026-12-22. Branch: `phase-12/11f-1-review-candidates`, with `fix/idempote
 - **After it:** no-database suite 18 files, 245 tests passed.
 - `tsc` (app and tests), `eslint` on the changed files, the architecture check, `openapi:check` (no difference, so `api-types.ts` stays) and the documentation tests: passed.
 
-## Not run yet
-`review-candidates.test.ts`, `live.test.ts`, the cross-tenant test and the full API suite. The coordinating session runs them in the main checkout.
+## Database tests (main checkout)
+Run and reported by the coordinating session on 2026-12-22 at `bd52fbb`, on disposable PostgreSQL 16.16:
+- `review-candidates.test.ts`, `review-candidates-unit.test.ts`, `live.test.ts`, `payments.test.ts`, `dispatch.test.ts`: 5 files, 52/52 passed.
+- Full API suite, which includes the cross-tenant test: 100 files passed, 1 skipped; 986 tests passed, 6 skipped, 0 failed.
+- The database tests were never seen failing before the change, because this worktree has no PostgreSQL. The no-database test was.
+
+After that run, the idempotency branch (`c90a46b`) was merged in and the results were recorded. Only documentation changed after `bd52fbb`.
 
 ## Review
 Sonnet, read-only, separate context: "Ready with fixes", nothing HIGH and no defect in the rule. It traced every database test against the code and expects all to pass. Fixed: claims in the RVW rows, a variant of another shop and an archived lineup variant in the tests, a stricter stand-in, clearer webhook assertions, the API table. Not changed: an id sent in capitals is still stored as sent, as before. The fixes were not reviewed again.
+
+## Follow-up, not changed
+- **File B panel (web):** `FileBPanel` can keep its Idempotency-Key when the batch gets a new current version. Since the idempotency fix the API answers with `409 IDEMPOTENCY_CONFLICT` and the screen asks for a reload; before, it showed the old version's success. `key={v.id}` on the panel (`apps/web/src/app/app/batches/[id]/page.tsx`) would avoid it.
