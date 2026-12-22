@@ -1,6 +1,6 @@
 # Phase 12, step 1 — 11.C: the recorder cannot reject (detailed plan)
 
-**Status: PLAN, awaiting approval by the coordinating session** (the founder delegated technical step-plan approval to it). No code, migration or test is changed by this document. Written 2026-12-22 at `origin/main` `ae1ba6d`.
+**Status: APPROVED on 2026-12-22 by the coordinating session** (under the founder's delegation of technical step-plan approval), at commit `eefaeb5`, with D-1 to D-7 as recommended. D-2 (a) stands as the ADR's literal text, and its trade-off (the harmless case is refused too) is accepted. F-1 and F-2 stay out of 11.C as follow-ups. REC-05 may change its rejecter to the owner, with no assertion weakened. Written 2026-12-22 at `origin/main` `ae1ba6d`.
 
 **Governing text:**
 - [ADR-016](../ARCHITECTURE_DECISION_RECORDS/ADR-016-order-confirmation-post-submission-lock.md): D3, OPEN-9, T-4, §3.2 "Recorder cannot reject (D3)" items 1–5.
@@ -139,8 +139,8 @@ The tests below are written and seen failing before the use-case and migration c
 
 ## 6. Observed but not in this step (follow-ups for the coordinating session)
 
-- **F-1 — `RejectReconciliationItem` writes no `payment.rejected` outbox event** when it rejects the import-created payment, while `RejectPayment` does, and the worker reacts to `payment.rejected` (`worker.ts:61`: stale versions and the post-submission check). The import also writes no `payment.recorded` for the payment it creates. This predates 11.C and changes worker behaviour, so it needs its own small step and test row.
-- **F-2 — `POST /reconciliation/items/:id/reject` needs `reconciliation.manage`, not `payments.verify`.** A user with `reconciliation.manage` alone can therefore reject an import-created payment, which `POST /payments/:id/reject` would refuse with `403 FORBIDDEN`. ADR-016 D3 does not cover this; it needs a decision.
+- **F-1 — `RejectReconciliationItem` writes no `payment.rejected` outbox event** (risk: after such a rejection the worker does not re-check the order's export version or post-submission COD, so a stale snapshot may not be marked stale) when it rejects the import-created payment, while `RejectPayment` does, and the worker reacts to `payment.rejected` (`worker.ts:61`: stale versions and the post-submission check). The import also writes no `payment.recorded` for the payment it creates. This predates 11.C and changes worker behaviour, so it needs its own small step and test row.
+- **F-2 — `POST /reconciliation/items/:id/reject` needs `reconciliation.manage`, not `payments.verify`** (risk: a user without `payments.verify` can reject an import-created payment, which bypasses the gate of `RejectPayment`). A user with `reconciliation.manage` alone can therefore reject an import-created payment, which `POST /payments/:id/reject` would refuse with `403 FORBIDDEN`. ADR-016 D3 does not cover this; it needs a decision.
 
 ---
 

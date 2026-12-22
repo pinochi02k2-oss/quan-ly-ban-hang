@@ -209,12 +209,63 @@ describe('bank-statement reconciliation and VietQR through the API (FR-REC-1, FR
     const o = await order();
     const res = await upload([`${vnNow()},100000,LSC ${orderRef(o)},FT${randomUUID().slice(0, 10)}`]);
     const item = (res.body as RunView).items[0]!;
-    const rejected = await h.http().post(`/reconciliation/items/${item.id}/reject`).set(bearer(reviewer)).send({ reason: 'Sai đơn' });
+    // D3 (11.C): the reviewer imported the line and so recorded its payment; someone else rejects it (SOD-R08).
+    const rejected = await h.http().post(`/reconciliation/items/${item.id}/reject`).set(bearer(owner)).send({ reason: 'Sai đơn' });
     expect(rejected.status).toBe(200);
     expect(rejected.body.status).toBe('REJECTED');
     const tx = await admin.query('SELECT status FROM payment_transactions WHERE id = $1', [item.transactionId]);
     expect(tx.rows[0]).toEqual({ status: 'REJECTED' });
     expect(await financial(o)).toMatchObject({ finalCod: '800000', paymentStatus: 'UNPAID' });
+  });
+
+  it('SOD-R08 the user whose import recorded the proposal\'s payment cannot reject it; another reviewer can; a staff-recorded payment is not concerned (OPEN-9, T-4)', async () => {
+    const rejectItem = (id: string, token: string) => h.http().post(`/reconciliation/items/${id}/reject`).set(bearer(token)).send({ reason: 'Sai đơn' });
+    const status = async (id: string) => (await admin.query<{ status: string }>('SELECT status FROM payment_transactions WHERE id = $1', [id])).rows[0]!.status;
+    const itemStatus = async (id: string) => (await admin.query<{ status: string }>('SELECT status FROM reconciliation_items WHERE id = $1', [id])).rows[0]!.status;
+    const outboxRejected = async (id: string) => (await admin.query("SELECT 1 FROM outbox_events WHERE tenant_id = $1 AND topic = 'payment.rejected' AND payload->>'transactionId' = $2", [world.a.id, id])).rowCount;
+
+    // 1. The reviewer imports; the import records the payment with recorded_by = the reviewer.
+    const o1 = await order();
+    const first = (await upload([`${vnNow()},120000,LSC ${orderRef(o1)},FT${randomUUID().slice(0, 10)}`])).body as RunView;
+    const created = first.items[0]!;
+    expect(created).toMatchObject({ status: 'PROPOSED', createdTransaction: true });
+    const recorder = await admin.query<{ recorded_by: string }>('SELECT recorded_by FROM payment_transactions WHERE id = $1', [created.transactionId]);
+    expect(recorder.rows[0]!.recorded_by).toBe(world.a.staff.id);
+    const self = await rejectItem(created.id, reviewer);
+    expect([self.status, self.body.code]).toEqual([403, 'SEPARATION_OF_DUTIES']);
+    expect(await itemStatus(created.id)).toBe('PROPOSED');
+    expect(await status(created.transactionId!)).toBe('PENDING');
+    // Nothing was written by the refusal: no audit of the item, and the payment has only its PENDING event.
+    expect((await admin.query("SELECT 1 FROM audit_logs WHERE tenant_id = $1 AND action = 'reconciliation.match_rejected' AND entity_id = $2", [world.a.id, created.id])).rowCount).toBe(0);
+    expect((await admin.query<{ to_status: string }>('SELECT to_status FROM payment_transaction_events WHERE transaction_id = $1', [created.transactionId])).rows.map((e) => e.to_status)).toEqual(['PENDING']);
+    const other = await rejectItem(created.id, owner);
+    expect(other.status, JSON.stringify(other.body)).toBe(200);
+    expect(await itemStatus(created.id)).toBe('REJECTED');
+    expect(await status(created.transactionId!)).toBe('REJECTED');
+    // Unchanged behaviour (follow-up F-1): this path writes no payment.rejected outbox event.
+    expect(await outboxRejected(created.transactionId!)).toBe(0);
+
+    // 2. D-2 (a): the importer is refused whatever the payment's status, also once someone else verified it.
+    const o2 = await order();
+    const second = ((await upload([`${vnNow()},130000,LSC ${orderRef(o2)},FT${randomUUID().slice(0, 10)}`])).body as RunView).items[0]!;
+    expect(second).toMatchObject({ status: 'PROPOSED', createdTransaction: true });
+    const verified = await h.http().post(`/payments/${second.transactionId}/verify`).set(bearer(owner)).send({ evidenceRef: 'sao-ke.csv#line-2' });
+    expect(verified.status, JSON.stringify(verified.body)).toBe(200);
+    const late = await rejectItem(second.id, reviewer);
+    expect([late.status, late.body.code]).toEqual([403, 'SEPARATION_OF_DUTIES']);
+    expect(await itemStatus(second.id)).toBe('PROPOSED');
+    expect(await status(second.transactionId!)).toBe('VERIFIED');
+
+    // 3. An item that points at a payment recorded by hand (created_transaction = false) never touches it: its recorder may reject the item.
+    const o3 = await order();
+    const amount = uniqueAmount();
+    const mine = (await recordPending(o3, amount, reviewer)).body as { transaction: { id: string } };
+    const third = ((await upload([`${vnNow()},${amount},CHUYEN TIEN KHONG MA,FT${randomUUID().slice(0, 10)}`])).body as RunView).items[0]!;
+    expect(third).toMatchObject({ status: 'PROPOSED', matchRule: 'AMOUNT_TIME', transactionId: mine.transaction.id, createdTransaction: false });
+    const own = await rejectItem(third.id, reviewer);
+    expect(own.status, JSON.stringify(own.body)).toBe(200);
+    expect(await itemStatus(third.id)).toBe('REJECTED');
+    expect(await status(mine.transaction.id)).toBe('PENDING');
   });
 
   it('REC-06 a malformed statement is refused with the line number; nothing is stored', async () => {

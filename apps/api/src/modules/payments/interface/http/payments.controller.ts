@@ -92,6 +92,7 @@ export class PaymentsController {
     return this.verifyPayment.execute(auth, id, parseInput(verifyBody, body));
   }
 
+  /** REJECTED; the payment then counts for nothing. 403 SEPARATION_OF_DUTIES for the person who recorded it (ADR-016 D3). */
   @Post('payments/:id/reject')
   @HttpCode(200)
   @ApiZodBody(rejectBody)
