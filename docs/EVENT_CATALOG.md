@@ -190,9 +190,9 @@ Sources: the AST scan of `outbox.enqueue` (24 distinct literal names) plus 6 nam
 | `order.created` | modules/orders/application/use-cases.ts | worker.ts handler | none found | INVENTORY |
 | `order.late_waybill_kept` | modules/shipping/application/adopt-late-waybill.ts | worker.ts handler: the post-submission COD check of the order (N-2, ADR-016 K-6) | `{ orderId, adoptionId, shipmentId, codChangeAcknowledged }` | INVENTORY |
 | `carrier.absence_declaration_incident` | modules/shipping/application/adopt-late-waybill.ts | worker.ts handler (no-op until the web screens) | `{ orderId, sourceResultId, carrierCode, absenceVerifiedAt, adoptionId, evidenceGrade }` (ADR-016 K-5, Q11) | INVENTORY |
-| `payment.recorded` | modules/payments/application/use-cases.ts | worker.ts handler | none found | INVENTORY |
+| `payment.recorded` | modules/payments/application/reconciliation.ts<br>modules/payments/application/use-cases.ts | worker.ts handler | none found | INVENTORY |
 | `payment.refund_recorded` | modules/payments/application/use-cases.ts | worker.ts handler | none found | INVENTORY |
-| `payment.rejected` | modules/payments/application/use-cases.ts | worker.ts handler | none found | INVENTORY |
+| `payment.rejected` | modules/payments/application/reconciliation.ts<br>modules/payments/application/use-cases.ts | worker.ts handler | none found | INVENTORY |
 | `payment.verified` | modules/payments/application/reconciliation.ts<br>modules/payments/application/use-cases.ts | worker.ts handler | none found | INVENTORY |
 | `policy.activated` | modules/policies/application/policies.ts | worker.ts handler | none found | INVENTORY |
 | `shipment.exception_opened` | modules/shipping/application/tracking.ts | worker.ts handler | none found | INVENTORY |
