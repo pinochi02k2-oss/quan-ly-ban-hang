@@ -100,7 +100,7 @@ describe('WRK-28 every handler finishes on one database connection', () => {
     expect(version.rows).toEqual([{ status: 'PENDING_APPROVAL' }]);
     const results = async () => (await admin.query<{ status: string }>('SELECT status FROM carrier_batch_results WHERE version_id = $1 ORDER BY status', [s.versionId])).rows.map((r) => r.status);
     expect(await results()).toEqual(['SUCCEEDED', 'UNKNOWN_NEEDS_RECONCILIATION']);
-    const shipment = (await admin.query<{ id: string; waybill: string }>('SELECT id, waybill FROM shipments')).rows;
+    const shipment = (await admin.query<{ id: string; waybill: string }>('SELECT id, waybill FROM shipments WHERE tenant_id = $1', [world.a.id])).rows;
     expect(shipment).toHaveLength(1);
 
     // The scheduled topics. Their use cases count the errors of single rows and carry on, so the results are checked.
@@ -122,6 +122,7 @@ describe('WRK-28 every handler finishes on one database connection', () => {
     const orderId = s.orders.paid;
     const nothing = { webhookEventId: randomUUID(), decisionId: randomUUID(), versionId: randomUUID() };
     const rest: Record<string, Record<string, unknown>> = {
+      'order.created': { orderId },
       'order.confirmed': { orderId },
       'order.cancelled': { orderId },
       'payment.rejected': { orderId },
