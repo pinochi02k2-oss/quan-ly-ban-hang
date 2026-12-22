@@ -1,6 +1,6 @@
 # ADR-022 (proposal) — Worker: job logs, trace id, queue routing, schedules, dead-letter replay (11.H)
 
-**Status: PROPOSED, awaiting founder acceptance.** Written 2026-12-22 for Phase 12 step 11.H (answer Q4 of `PHASE_12_PLAN_PROPOSAL.md`). Nothing here is built.
+**Status: ACCEPTED by the founder on 2026-12-22** ("Duyệt cả hai", relayed by the coordinating session; all eight questions as recommended). The binding text is [ADR-022](../ARCHITECTURE_DECISION_RECORDS/ADR-022-worker-operations.md); this file is kept as the proposal, unchanged except for this line. Written 2026-12-22 for Phase 12 step 11.H (answer Q4 of `PHASE_12_PLAN_PROPOSAL.md`). Nothing here is built.
 
 - **Number:** ADR-022 is the next free number. The last ADR is 021, and no file or branch history in the repository mentions ADR-022. On acceptance this text moves to `docs/ARCHITECTURE_DECISION_RECORDS/ADR-022-worker-operations.md`, and the README gets its row.
 - **Effect on accepted ADRs (their text is not edited):**

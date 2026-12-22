@@ -25,5 +25,6 @@ An ADR records one significant decision: its context, the decision itself, the a
 | [019](ADR-019-non-transactional-migrations-and-concurrent-indexes.md) | Non-transactional migration steps and `CREATE INDEX CONCURRENTLY` (draft; nothing decided) | Proposed | 2026-12-04 |
 | [020](ADR-020-postgresql-18-ci-leg.md) | PostgreSQL 18.7 as a CI qualification leg, with PostgreSQL 16 kept required (adjusts only the 16-only clause of ADR-018) | Accepted (2026-12-07; gates 2 to 8 open) | 2026-12-04 |
 | [021](ADR-021-ai-agent-permission-policy.md) | AI agent permission policy: levels P0–P4, workspace, delivery and merge permissions, approval gates (no runtime permission granted; OP-2 and OP-3 implemented and verified 2026-12-10) | Accepted (2026-12-07) | 2026-12-07 |
+| [022](ADR-022-worker-operations.md) | Worker: job logs without personal data, trace id, queue routing, schedules through the outbox, dead-letter replay from PostgreSQL (replaces ADR-008 decision 4, narrows decision 3; nothing built yet) | Accepted (2026-12-22) | 2026-12-22 |
 
 Template: Context → Decision → Alternatives → Consequences → Verification.

@@ -1,6 +1,6 @@
 # ADR-016 section proposal: simulated flag on imported comments (11.G)
 
-**Status: PROPOSED, awaiting founder acceptance.** Written 2026-12-22 for Phase 12 step 11.G (answer Q4 of `PHASE_12_PLAN_PROPOSAL.md`). Nothing here is built. ADR-016 itself is not edited: on acceptance, the text of part 2 is copied into ADR-016 as a new §3.9.
+**Status: ACCEPTED by the founder on 2026-12-22** ("Duyệt cả hai", relayed by the coordinating session; all three questions as recommended). The binding text is ADR-016 §3.9; this file is kept as the background, unchanged except for this line. Written 2026-12-22 for Phase 12 step 11.G (answer Q4 of `PHASE_12_PLAN_PROPOSAL.md`). Nothing here is built. ADR-016 itself is not edited: on acceptance, the text of part 2 is copied into ADR-016 as a new §3.9.
 
 All names, codes and test IDs are proposals until the step plan fixes them. Code was read at `ae1ba6d`; no test was run for this document.
 
