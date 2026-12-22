@@ -25,7 +25,12 @@ Date: 2026-12-22. Branch: `fix/erasure-gaps`, from `origin/main` at `0a17d50`. P
 - **Before the fix**, by the coordinating session in the main checkout (disposable PostgreSQL) at `7dff8bc`: 12 failed, 7 passed. All 11 tests of `erasure.test.ts` and IDEM-11 failed, each on an assertion about the gap; no set-up failure was seen.
   - In DSR-10, the proof that a redaction could be undone is that five updates of a redacted comment succeeded. The failures on `live_comment_edits` (`42501`, no `redacted_at` column) show only that the grant and the column were missing.
 - **After the fix**, in this worktree (no PostgreSQL): typecheck passed; `eslint` on the API and `packages/db` sources and the changed tests: no findings; no-database suite 16 files, 231 tests passed. After merging `origin/main` at `dfbe980` (11.F part 1, the idempotency path fix): typecheck and `eslint` clean, 18 files, 245 tests passed. A read-only Sonnet review, which walked through the SQL and the tests by reading, found no HIGH, one MEDIUM (a kept place missing from SECURITY_AND_PRIVACY §5) and eight LOW points. Fixed: the MEDIUM, the lock order in the erasure, a hard limit for the batch, and the wording of docs and the migration header.
-- **Not run here:** every database test, and therefore migration 0057 itself and all new SQL. To run: `erasure`, `privacy`, `idempotency`, `live`, `ai-comments`, `rls`, `function-privileges`, `temp-shadowing-runtime`, `migration-plan`, `migration-0042`, then the full suite.
+- **After the fix, on the database**, by the coordinating session in the main checkout on 2026-12-22 at `873b547` (disposable PostgreSQL 16.16, migration 0057 applied there):
+  - full API suite: 101 files passed, 1 skipped; 998 tests passed, 6 skipped, 0 failed. It holds every file named in step 5 of the plan;
+  - `packages/db`: 8 files, 286/286 passed.
+  - `db:verify-migrations` was not run.
+- After that run, `origin/main` (`1572685`, the request-log fix) was merged in without a conflict, and these results were recorded. The database tests were not repeated on that merge; CI runs them.
+- **SHD-08 checked** by the coordinating session: the changed pattern lets only `EXECUTE FUNCTION …` in a trigger pass, and the controls cover the four forms that must stay forbidden.
 
 ## Limits and follow-ups
 - The plan's table of stored answers missed one: resolving a review stored the whole comment, name and text included. 11.F part 1 (merged) reduced that answer to ids and states, so nothing was needed here.
