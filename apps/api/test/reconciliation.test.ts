@@ -314,6 +314,54 @@ describe('bank-statement reconciliation and VietQR through the API (FR-REC-1, FR
     }
   });
 
+  it('REC-09 rejecting an item needs payments.verify when it rejects a payment, as POST /payments/:id/reject; an item that leaves its payment alone needs reconciliation.manage only (F-2)', async () => {
+    const shopAdmin = (await login(h, world.a.admin, world.a.slug)).accessToken;
+    const permissions = ((await h.http().get('/me').set(bearer(shopAdmin))).body as { permissions: string[] }).permissions;
+    expect([permissions.includes('reconciliation.manage'), permissions.includes('payments.verify')]).toEqual([true, false]);
+    const rejectItem = (id: string, token: string) => h.http().post(`/reconciliation/items/${id}/reject`).set(bearer(token)).send({ reason: 'Sai đơn' });
+    const state = async (item: Item) =>
+      (
+        await admin.query(
+          `SELECT i.status AS item, p.status AS payment,
+                  (SELECT count(*)::int FROM payment_transaction_events e WHERE e.transaction_id = p.id) AS events,
+                  (SELECT count(*)::int FROM audit_logs a WHERE a.tenant_id = i.tenant_id AND a.action = 'reconciliation.match_rejected' AND a.entity_id = i.id::text) AS audits,
+                  (SELECT count(*)::int FROM outbox_events o WHERE o.tenant_id = i.tenant_id AND o.topic = 'payment.rejected' AND o.payload->>'transactionId' = p.id::text) AS announced
+             FROM reconciliation_items i JOIN payment_transactions p ON p.id = i.transaction_id WHERE i.id = $1`,
+          [item.id],
+        )
+      ).rows[0] as unknown;
+    const importLine = async (orderId: string, token: string) => {
+      const item = ((await upload([`${vnNow()},160000,LSC ${orderRef(orderId)},FT${randomUUID().slice(0, 10)}`], token)).body as RunView).items[0]!;
+      expect(item).toMatchObject({ status: 'PROPOSED', createdTransaction: true });
+      return item;
+    };
+    const untouched = { item: 'PROPOSED', payment: 'PENDING', events: 1, audits: 0, announced: 0 };
+
+    // The payment was recorded by someone else's import, or by the caller's own: FORBIDDEN either way, and nothing is written.
+    for (const importer of [reviewer, shopAdmin]) {
+      const item = await importLine(await order(), importer);
+      const viaPayment = await h.http().post(`/payments/${item.transactionId}/reject`).set(bearer(shopAdmin)).send({ reason: 'Sai đơn' });
+      expect([viaPayment.status, viaPayment.body.code]).toEqual([403, 'FORBIDDEN']);
+      const viaItem = await rejectItem(item.id, shopAdmin);
+      expect([viaItem.status, viaItem.body.code]).toEqual([403, 'FORBIDDEN']);
+      expect(await state(item)).toEqual(untouched);
+      expect((await rejectItem(item.id, owner)).status).toBe(200);
+      expect(await state(item)).toEqual({ item: 'REJECTED', payment: 'REJECTED', events: 2, audits: 1, announced: 1 });
+    }
+
+    // The rejection leaves these payments alone: one was verified meanwhile, one was recorded by hand.
+    const verified = await importLine(await order(), reviewer);
+    expect((await h.http().post(`/payments/${verified.transactionId}/verify`).set(bearer(owner)).send({ evidenceRef: 'sao-ke.csv#line-2' })).status).toBe(200);
+    expect((await rejectItem(verified.id, shopAdmin)).status).toBe(200);
+    expect(await state(verified)).toEqual({ item: 'REJECTED', payment: 'VERIFIED', events: 2, audits: 1, announced: 0 });
+    const amount = uniqueAmount();
+    await recordPending(await order(), amount);
+    const byHand = ((await upload([`${vnNow()},${amount},CHUYEN TIEN KHONG MA,FT${randomUUID().slice(0, 10)}`])).body as RunView).items[0]!;
+    expect(byHand).toMatchObject({ status: 'PROPOSED', matchRule: 'AMOUNT_TIME', createdTransaction: false });
+    expect((await rejectItem(byHand.id, shopAdmin)).status).toBe(200);
+    expect(await state(byHand)).toEqual({ item: 'REJECTED', payment: 'PENDING', events: 1, audits: 1, announced: 0 });
+  });
+
   it('REC-06 a malformed statement is refused with the line number; nothing is stored', async () => {
     const res = await upload([`${vnNow()},150000,ok,FT1`, `32/13/2026,100,bad,FT2`]);
     expect(res.status).toBe(400);
