@@ -574,7 +574,7 @@ Merged into `main` through PR #7 (`phase-11/counsel-round2`, 10 commits, +2117 l
      3. The founder decides about R-13.
      4. The D2 jobs host.
      5. Phase 12: 11.H in the four steps of ADR-022 §4. The plan of 11.H.1 (job logs without personal data, masked errors, stalled jobs, one database connection per job) is approved by the coordinating session; its code is not merged (branch `phase-12/11h1-worker-logs`). Then 11.D (a proof step first), 11.E, 11.F part 2 and 11.I (design only, waits for counsel).
-     6. Open question for the founder (11.H.1, FQ-1): may a worker log line also show five fixed connection codes, such as `ECONNREFUSED`? Without an answer they stay `UNCLASSIFIED`, as ADR-022 says.
+     6. Founder decision of 2026-12-22 for 11.H.1 (FQ-1, "Đồng ý"): a worker log line may also show five fixed connection codes, `ECONNREFUSED`, `ECONNRESET`, `ETIMEDOUT`, `ENOTFOUND` and `EPIPE`. Any other unknown code stays `UNCLASSIFIED`. The addition goes into ADR-022 WO-1 with the 11.H.1 pull request.
    - **Still to plan:**
      - RT-1, which waits for a real carrier (B1/B2);
      - a CI job that pushes images (OIDC);
