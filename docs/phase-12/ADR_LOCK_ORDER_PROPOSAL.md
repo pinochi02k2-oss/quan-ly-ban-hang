@@ -2,7 +2,7 @@
 
 **Status:** Proposed 2026-12-23 by the coordinating session. **Not accepted, and nothing of it is in the code.** It changes how audit entries are written, one lock of ADR-016 §3.4, and the lock order around comments and stock. That needs the founder's acceptance. No migration, no deploy, and the R-13 switch stays off.
 
-**Basis:** the code with PRs #142 to #144, which are not merged yet (`ffab0bb`). A prototype of LO-1 and LO-2 was only used for the measurements below; it is in no commit. Three independent reviews read the proposal and the code. Their findings are worked in.
+**Basis:** the code with PRs #142 to #144 (`ffab0bb`), merged on 2026-12-23 (`acc8c60`). A prototype of LO-1 and LO-2 was only used for the measurements below; it is in no commit. Three independent reviews read the proposal and the code. Their findings are worked in.
 
 ---
 
@@ -16,7 +16,7 @@ ADR-016 §6 lists such findings:
 |---|---|---|
 | DL-1, DL-2 | Check of export versions | Fixed by PR #141 |
 | REC-1 | Bank statement import | Closed by PR #140, except for one rare case that its Task Record names |
-| CONS-1a, 1c, 1d | Comments and consolidation | Fixed in PR #142, except for rare cases that its Task Record names. Not merged yet |
+| CONS-1a, 1c, 1d | Comments and consolidation | Fixed by PR #142, except for rare cases that its Task Record names |
 | CONS-1b | Comments against any other change that takes the same product | **Open** |
 | CONS-1e | A comment that arrives again while its review is being resolved | **Open** |
 
@@ -114,7 +114,7 @@ The figures come from one local machine. The prototype did not contain the three
 
 ## 5. Risks
 
-1. **There may be another gap.** The recording shows only what the tests run. The step repeats it on the code as it is then, and checks every use case that is new in the list. Until PR #142, consolidation relied on the audit lock as well: with LO-1 it would have overruled changes by staff more often. So PR #142 must be merged first.
+1. **There may be another gap.** The recording shows only what the tests run. The step repeats it on the code as it is then, and checks every use case that is new in the list. Until PR #142, consolidation relied on the audit lock as well: with LO-1 it would have overruled changes by staff more often. That is why PR #142 had to come first.
 2. **An error in an entry shows up at the end** of the transaction, not at the call. The error has to name the action of the entry; this is still to be built. A message is delivered before that point. This is harmless only while all channels are simulated.
 3. **Some tests lose part of their meaning,** because they would pass even without the fixes they were written for. Seven check when the audit lock is taken (STP-08 in three files, EXP-15, EXP-17, CON-07, CON-08). Four force a deadlock that needs the early lock (the three cases of EXP-18, the first case of CON-09). LOR-01 below takes over that proof. The scripts in `apps/api/test/concurrency` describe the code of their time and stay as they are.
 4. **Memory.** An import of 10,000 lines keeps its entries until the commit: a few megabytes.
@@ -123,7 +123,7 @@ The figures come from one local machine. The prototype did not contain the three
 
 ## 6. Steps and tests
 
-0. **PR #142** is merged.
+0. **PR #142:** merged on 2026-12-23.
 1. **LO-1 with its three fixes, and LO-2,** in one PR. The prototype of LO-1 and LO-2 had about 40 lines of code; the fixes come on top. It is best done before 11.D: the proof that 11.D needs first (Phase 12 plan, Q5) then has one lock less to follow.
 2. **LO-3,** with a step plan of its own. 11.D does not depend on it.
 
@@ -149,4 +149,4 @@ The figures come from one local machine. The prototype did not contain the three
 1. **LO-1,** audit entries written last, with its three fixes? Recommended: **yes**.
 2. **LO-2,** the weaker lock in the step-up, with the one term in ADR-016 §3.4? Recommended: **yes**.
 3. **LO-3,** the two rules for comments, orders and stock, with their price? Recommended: **yes**.
-4. **Notes in ADR-016 §6** that DL-1, DL-2, REC-1, CONS-1a, 1c and 1d are fixed, with the rare cases that are left, once PR #142 is merged? Recommended: **yes**.
+4. **Notes in ADR-016 §6** that DL-1, DL-2, REC-1, CONS-1a, 1c and 1d are fixed, with the rare cases that are left? Recommended: **yes**.
