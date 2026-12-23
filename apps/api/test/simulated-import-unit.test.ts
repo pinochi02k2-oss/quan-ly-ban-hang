@@ -24,6 +24,7 @@ async function importWith(account: { platform: string; isSimulated: boolean }, c
     { getLivestream: async () => ({ id: 'live-1', status: 'LIVE', socialAccountId: 'acc-1' }) } as unknown as Args[1],
     { get: async () => ({ id: 'acc-1', ...account }) } as unknown as Args[2],
     {
+      holdBuyers: async () => [],
       intake: async (_t: unknown, _actor: unknown, c: Omit<NewComment, 'tenantId'>) => {
         seen.push(c);
         return { outcome: 'new', commentId: 'c' };

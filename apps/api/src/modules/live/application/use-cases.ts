@@ -192,29 +192,23 @@ export class ImportComments {
       const account = await this.accounts.get(t, row.socialAccountId);
       if (!account) throw notFound();
       const actor: Actor = { tenantId: auth.tenantId, userId: auth.userId };
-      const outcomes: IntakeOutcome[] = [];
-      for (const c of comments) {
+      const incoming = comments.map((c) => ({
+        livestreamId,
         // Without a platform id the comment is a manual one; the author is keyed by name within the shop.
-        const platform = c.platformCommentId ? account.platform : 'MANUAL';
-        const r = await this.processor.intake(
-          t,
-          actor,
-          {
-            livestreamId,
-            platform,
-            platformCommentId: c.platformCommentId ?? `manual:${randomUUID()}`,
-            authorPlatformId: c.authorPlatformId ?? `name:${fold(c.authorName).trim().replace(/\s+/g, ' ')}`,
-            authorName: c.authorName,
-            rawText: c.text,
-            platformCreatedAt: c.platformCreatedAt,
-            webhookEventId: null,
-            // G-1 (ADR-016 §3.9): the account decides, never the caller.
-            isSimulated: account.isSimulated,
-          },
-          new Date(this.clock.now()),
-        );
-        outcomes.push(r.outcome);
-      }
+        platform: c.platformCommentId ? account.platform : ('MANUAL' as const),
+        platformCommentId: c.platformCommentId ?? `manual:${randomUUID()}`,
+        authorPlatformId: c.authorPlatformId ?? `name:${fold(c.authorName).trim().replace(/\s+/g, ' ')}`,
+        authorName: c.authorName,
+        rawText: c.text,
+        platformCreatedAt: c.platformCreatedAt,
+        webhookEventId: null,
+        // G-1 (ADR-016 §3.9): the account decides, never the caller.
+        isSimulated: account.isSimulated,
+      }));
+      // Before the first comment is stored: an erasure cannot see them until the commit, so it has to wait for it.
+      await this.processor.holdBuyers(t, incoming);
+      const outcomes: IntakeOutcome[] = [];
+      for (const c of incoming) outcomes.push((await this.processor.intake(t, actor, c, new Date(this.clock.now()))).outcome);
       const stats = await this.processor.processPending(t, actor, livestreamId);
       return { outcomes, ...stats };
     });

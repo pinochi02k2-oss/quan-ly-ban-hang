@@ -90,24 +90,24 @@ export class PgCustomerRepository extends CustomerRepository {
     return r.id;
   }
 
-  async findByIdentity(tx: Tx, platform: IdentityPlatform, platformUserId: string): Promise<string | undefined> {
-    const r = await queryOne(tx, z.object({ customerId: z.string() }), 'SELECT customer_id AS "customerId" FROM customer_identities WHERE platform = $1 AND platform_user_id = $2', [
-      platform,
-      platformUserId,
-    ]);
-    return r?.customerId;
+  hold(tx: Tx, id: string): Promise<{ erased: boolean } | undefined> {
+    return queryOne(tx, z.object({ erased: z.boolean() }), 'SELECT erased_at IS NOT NULL AS erased FROM customers WHERE id = $1 FOR KEY SHARE', [id]);
   }
 
-  async findByIdentities(tx: Tx, identities: readonly { platform: IdentityPlatform; platformUserId: string }[]): Promise<string[]> {
+  async holdByIdentities(tx: Tx, identities: readonly { platform: IdentityPlatform; platformUserId: string }[]): Promise<string[]> {
     if (identities.length === 0) return [];
     const rows = await queryMany(
       tx,
-      z.object({ customerId: z.string() }),
-      `SELECT DISTINCT i.customer_id AS "customerId" FROM unnest($1::text[], $2::text[]) AS p(platform, user_id)
-         JOIN customer_identities i ON i.platform = p.platform AND i.platform_user_id = p.user_id`,
+      idRow,
+      // A row that had to be waited for is checked again: an erasure that has finished meanwhile takes it out.
+      `SELECT c.id FROM customers c
+        WHERE c.erased_at IS NULL
+          AND c.id IN (SELECT i.customer_id FROM unnest($1::text[], $2::text[]) AS p(platform, user_id)
+                         JOIN customer_identities i ON i.platform = p.platform AND i.platform_user_id = p.user_id)
+        ORDER BY c.id FOR KEY SHARE`,
       [identities.map((i) => i.platform), identities.map((i) => i.platformUserId)],
     );
-    return rows.map((r) => r.customerId);
+    return rows.map((r) => r.id);
   }
 
   getCustomer(tx: Tx, id: string): Promise<CustomerRow | undefined> {

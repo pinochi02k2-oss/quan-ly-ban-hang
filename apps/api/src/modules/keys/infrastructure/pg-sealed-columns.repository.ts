@@ -34,8 +34,8 @@ export class PgSealedColumnRepository extends SealedColumnRepository {
     );
   }
 
-  async rewrite(tx: Tx, column: string, id: string, sealed: string): Promise<void> {
+  async rewrite(tx: Tx, column: string, read: { id: string; sealed: string }, sealed: string): Promise<boolean> {
     const c = byName(column);
-    await execute(tx, `UPDATE ${c.table} SET ${c.column} = $2 WHERE id = $1`, [id, sealed]);
+    return (await execute(tx, `UPDATE ${c.table} SET ${c.column} = $3 WHERE id = $1 AND ${c.column} = $2`, [read.id, read.sealed, sealed])) === 1;
   }
 }

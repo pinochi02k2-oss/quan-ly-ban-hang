@@ -5,6 +5,7 @@ import { invalid, notFound } from '../../../shared/application/errors';
 import { containsContactData } from '../../../shared/domain/contact-data';
 import { TransactionRunner, type Tx } from '../../../shared/application/transaction';
 import { AuditLog } from '../../audit/application/audit-log.port';
+import { holdCustomer } from '../../customers/application/hold-customer';
 import { CustomerRepository } from '../../customers/application/ports';
 import { PolicyReader } from '../../policies/application/policies';
 import { assess, eventForShipmentStatus, windowStart, type Assessment, type RiskEvent, type RiskKind } from '../domain/assessment';
@@ -105,7 +106,7 @@ export class RecordUnreachable {
   execute(auth: AuthContext, customerId: string, p: { orderId: string | null; reason: string }): Promise<{ id: string }> {
     if (containsContactData(p.reason)) throw invalid('CONTACT_DATA_IN_NOTE');
     return this.tx.inTenant(auth, async (t) => {
-      if (!(await this.customers.getCustomer(t, customerId))) throw notFound();
+      await holdCustomer(this.customers, t, customerId);
       if (p.orderId && (await this.repo.orderCustomer(t, p.orderId)) !== customerId) throw invalid('ORDER_NOT_OF_CUSTOMER', { orderId: p.orderId });
       const id = await record(t, this.repo, this.audit, {
         tenantId: auth.tenantId,
