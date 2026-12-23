@@ -5,11 +5,11 @@ import { expect } from 'vitest';
 export function lockProbe(admin: pg.Pool) {
   return {
     /** Runs `during` while another transaction holds what `lock` selects, then commits that transaction. */
-    holding: async (lock: string, id: string, during: (holder: number, tx: pg.PoolClient) => Promise<void>): Promise<void> => {
+    holding: async (lock: string, id: string, during: (holder: number, tx: pg.PoolClient) => Promise<void>, strength: 'UPDATE' | 'KEY SHARE' = 'UPDATE'): Promise<void> => {
       const tx = await admin.connect();
       try {
         await tx.query('BEGIN');
-        expect((await tx.query(`${lock} = $1 FOR UPDATE`, [id])).rowCount).toBe(1);
+        expect((await tx.query(`${lock} = $1 FOR ${strength}`, [id])).rowCount).toBe(1);
         await during((await tx.query<{ pid: number }>('SELECT pg_backend_pid() AS pid')).rows[0]!.pid, tx);
         await tx.query('COMMIT');
       } finally {

@@ -40,6 +40,8 @@ export interface MessageRow {
   isSimulated: boolean;
   createdAt: Date;
   decidedAt: Date | null;
+  /** When an erasure or a retention run replaced the text. */
+  redactedAt: Date | null;
 }
 
 export abstract class MessagingRepository {
@@ -61,7 +63,7 @@ export abstract class MessagingRepository {
   abstract listTemplates(tx: Tx, p: { includeArchived: boolean }): Promise<TemplateRow[]>;
   abstract insertMessage(
     tx: Tx,
-    p: Omit<MessageRow, 'id' | 'status' | 'sentBy' | 'sentAutomatically' | 'refusalReason' | 'isSimulated' | 'createdAt' | 'decidedAt'> & { tenantId: string },
+    p: Omit<MessageRow, 'id' | 'status' | 'sentBy' | 'sentAutomatically' | 'refusalReason' | 'isSimulated' | 'createdAt' | 'decidedAt' | 'redactedAt'> & { tenantId: string },
   ): Promise<string>;
   abstract getMessage(tx: Tx, id: string, lock?: boolean): Promise<MessageRow | undefined>;
   abstract decideMessage(

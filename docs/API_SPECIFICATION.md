@@ -98,6 +98,8 @@ Since 11.B.5 (O-42): `POST /service-authorizations` and `.../revoke` require `re
 | GET/POST | /products · GET/PATCH /products/:id (If-Match) · POST /products/:id/variants · PATCH /variants/:id (If-Match) | catalog.read / catalog.manage |
 | GET/POST | /customers (list: masked phones; `?phone=` exact match in any spelling, `?q=` name) · GET /customers/:id (clear PII, audited) · PATCH /customers/:id (If-Match) | customers.manage |
 | POST | /customers/:id/identities (409 IDENTITY_ALREADY_LINKED) · POST /customers/:id/addresses · PATCH /addresses/:id (If-Match) | customers.manage |
+| POST | /customers/:id/dsr/export (customers.manage) · /customers/:id/dsr/erase `{confirm: true}` → COMPLETED, or REFUSED with OPEN_ORDERS / ALREADY_ERASED (both recorded); 409 CUSTOMER_BUSY: somebody is working on this customer's data right now, nothing changed or recorded, ask again | customers.manage / tenant.settings_manage |
+| — | **An erased customer:** a change, an identity, an address, a consent, a risk event, an order or a message for them answers 409 CUSTOMER_ERASED. A draft message whose text was erased or has expired: 409 MESSAGE_REDACTED on send; it can be cancelled | — |
 | GET | /customers/:id/history | orders.read |
 | GET/POST | /orders (POST: IK; 201 created, 200 = existing order for the same source + sourceRef) · GET /orders/:id · PATCH /orders/:id (If-Match) | orders.read / orders.manage |
 | POST/PATCH | POST /orders/:id/items · PATCH /order-items/:id · POST /order-items/:id/remove — If-Match = the **order** version; 409 INSUFFICIENT_STOCK, COMMENT_ALREADY_ORDERED | orders.manage |

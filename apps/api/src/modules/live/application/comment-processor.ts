@@ -74,17 +74,20 @@ export class CommentProcessor {
   async resolveCustomer(tx: Tx, actor: Actor, c: CommentRow): Promise<string> {
     if (c.customerId) return c.customerId;
     const platform = IDENTITY_PLATFORM[c.platform];
-    const found = await this.customers.findByIdentity(tx, platform, c.authorPlatformId);
-    if (found) return found;
+    const [known] = await this.holdBuyers(tx, [c]);
+    if (known) return known;
     const id = await this.customers.createCustomer(tx, { tenantId: actor.tenantId, displayName: c.authorName, phone: null, note: null, createdBy: actor.userId });
     await this.customers.linkIdentity(tx, { tenantId: actor.tenantId, customerId: id, platform, platformUserId: c.authorPlatformId, displayName: c.authorName });
     await this.audit.record(tx, { tenantId: actor.tenantId, actorUserId: actor.userId, action: 'customer.created', entityType: 'customer', entityId: id, data: { source: 'live_comment', commentId: c.id, identities: [platform] } });
     return id;
   }
 
-  /** The customers of these comments, as far as they exist yet. */
-  private knownBuyers(tx: Tx, comments: readonly CommentRow[]): Promise<string[]> {
-    return this.customers.findByIdentities(tx, comments.map((c) => ({ platform: IDENTITY_PLATFORM[c.platform], platformUserId: c.authorPlatformId })));
+  /**
+   * The customers who wrote these comments, as far as they exist, held so that an erasure waits. A flow with several comments
+   * holds them all at once, before it writes an order or an audit entry (STEP_ERASURE_RACE_PLAN §2.2).
+   */
+  holdBuyers(tx: Tx, comments: readonly Pick<CommentRow, 'platform' | 'authorPlatformId'>[]): Promise<string[]> {
+    return this.customers.holdByIdentities(tx, comments.map((c) => ({ platform: IDENTITY_PLATFORM[c.platform], platformUserId: c.authorPlatformId })));
   }
 
   /** Puts one order line for a comment into the customer's live draft order. */
@@ -121,7 +124,8 @@ export class CommentProcessor {
     if (!live) throw new Error(`livestream ${livestreamId} not found`);
     const stats = { ordered: 0, review: 0, noIntent: 0 };
     const pending = await this.live.pendingComments(tx, livestreamId);
-    await this.orders.lockLiveOrders(tx, livestreamId, lockAllOrders ? undefined : await this.knownBuyers(tx, pending));
+    const buyers = await this.holdBuyers(tx, pending);
+    await this.orders.lockLiveOrders(tx, livestreamId, lockAllOrders ? undefined : buyers);
     if (pending.length === 0) return stats;
     const lineup = await this.lineup(tx, livestreamId);
     for (const c of pending) {

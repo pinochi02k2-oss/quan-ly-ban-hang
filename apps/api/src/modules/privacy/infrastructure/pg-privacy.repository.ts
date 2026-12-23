@@ -1,9 +1,10 @@
 import { notSecondaryShipment } from '../../../shared/infrastructure/db/secondary-shipment';
 import { Injectable } from '@nestjs/common';
 import { z } from 'zod';
+import { conflict } from '../../../shared/application/errors';
 import type { Tx } from '../../../shared/application/transaction';
 import { execute, queryMany, queryOne } from '../../../shared/infrastructure/db/sql';
-import { PrivacyRepository, type CustomerExportRows, type RetentionCategory } from '../application/privacy';
+import { PrivacyRepository, type CustomerExportRows, type ErasureRows, type RetentionCategory } from '../application/privacy';
 
 const COMMENT_MARK = '[đã xoá]';
 const AUTHOR_MARK = '[ẩn]';
@@ -16,6 +17,11 @@ const COMMENT_OF_CUSTOMER = `(live_comments.customer_id = $1 OR EXISTS (
   SELECT 1 FROM customer_identities i
    WHERE i.customer_id = $1 AND i.platform_user_id = live_comments.author_platform_id
      AND i.platform = CASE live_comments.platform WHEN 'TIKTOK_SHOP' THEN 'TIKTOK' ELSE live_comments.platform END))`;
+/** The webhook payloads of the customer ($1): of their comments, and every other one that names one of their identities. */
+const EVENT_OF_CUSTOMER = `(id IN (SELECT webhook_event_id FROM live_comments WHERE webhook_event_id IS NOT NULL AND ${COMMENT_OF_CUSTOMER})
+  OR EXISTS (SELECT 1 FROM customer_identities i JOIN social_accounts a ON a.id = webhook_events.social_account_id
+              WHERE i.customer_id = $1 AND i.platform_user_id = webhook_events.payload->'data'->>'authorId'
+                AND i.platform = CASE a.platform WHEN 'TIKTOK_SHOP' THEN 'TIKTOK' ELSE a.platform END))`;
 const FINAL_SHIPMENT = "('DELIVERED', 'RETURNED', 'CANCELLED')";
 
 /** Reads and redacts one customer's or one period's personal data (RLS scopes every statement to the shop). */
@@ -144,17 +150,33 @@ export class PgPrivacyRepository extends PrivacyRepository {
     return r?.n ?? 0;
   }
 
-  shipSnapshots(tx: Tx, customerId: string): Promise<{ orderId: string; provinceCode: string; wardCode: string }[]> {
-    return queryMany(
-      tx,
-      z.object({ orderId: z.string(), provinceCode: z.string(), wardCode: z.string() }),
-      'SELECT id AS "orderId", ship_province_code AS "provinceCode", ship_ward_code AS "wardCode" FROM orders WHERE customer_id = $1 AND ship_address_enc IS NOT NULL',
-      [customerId],
-    );
+  lockCustomer(tx: Tx, customerId: string): Promise<{ erased: boolean } | undefined> {
+    return queryOne(tx, z.object({ erased: z.boolean() }), 'SELECT erased_at IS NOT NULL AS erased FROM customers WHERE id = $1 FOR UPDATE', [customerId]);
   }
 
-  async addressIds(tx: Tx, customerId: string): Promise<string[]> {
-    return (await queryMany(tx, z.object({ id: z.string() }), 'SELECT id FROM customer_addresses WHERE customer_id = $1', [customerId])).map((r) => r.id);
+  async lockForErasure(tx: Tx, customerId: string): Promise<ErasureRows> {
+    const lock = async (rows: string, param: unknown = customerId) =>
+      (await queryMany(tx, z.object({ id: z.string() }), `SELECT id FROM ${rows} FOR NO KEY UPDATE NOWAIT`, [param])).map((r) => r.id);
+    try {
+      const addressIds = await lock('customer_addresses WHERE customer_id = $1');
+      // Also the orders without a ship-to, so that nobody gives them one meanwhile. FOR UPDATE, because a new export version
+      // reads the ship-to while it holds the order FOR KEY SHARE.
+      const orders = await queryMany(
+        tx,
+        z.object({ orderId: z.string(), provinceCode: z.string().nullable(), wardCode: z.string().nullable() }),
+        'SELECT id AS "orderId", ship_province_code AS "provinceCode", ship_ward_code AS "wardCode" FROM orders WHERE customer_id = $1 FOR UPDATE NOWAIT',
+        [customerId],
+      );
+      const webhookEventIds = await lock(`webhook_events WHERE redacted_at IS NULL AND ${EVENT_OF_CUSTOMER}`);
+      const commentIds = await lock(`live_comments WHERE redacted_at IS NULL AND ${COMMENT_OF_CUSTOMER}`);
+      await lock('review_queue_items WHERE comment_id = ANY($1::uuid[])', commentIds);
+      await lock('messages WHERE customer_id = $1 AND redacted_at IS NULL');
+      const shipTos = orders.flatMap(({ orderId, provinceCode, wardCode }) => (provinceCode && wardCode ? [{ orderId, provinceCode, wardCode }] : []));
+      return { addressIds, shipTos, webhookEventIds, commentIds };
+    } catch (err) {
+      if (typeof err === 'object' && err !== null && 'code' in err && err.code === '55P03') throw conflict('CUSTOMER_BUSY');
+      throw err;
+    }
   }
 
   async erase(
@@ -163,6 +185,8 @@ export class PgPrivacyRepository extends PrivacyRepository {
       customerId: string;
       addresses: { id: string; phoneEnc: string; phoneHmac: string; lineEnc: string }[];
       orders: { orderId: string; shipAddressEnc: string }[];
+      webhookEventIds: string[];
+      commentIds: string[];
       shipToMark: Record<string, string>;
       messageBodyEnc: string;
     },
@@ -179,17 +203,8 @@ export class PgPrivacyRepository extends PrivacyRepository {
     }
     out.orderAddresses = 0;
     for (const o of p.orders) out.orderAddresses += await count('UPDATE orders SET ship_address_enc = $2, ship_phone_hmac = NULL WHERE id = $1', [o.orderId, o.shipAddressEnc]);
-    // Payloads and comments are found through the identities, so they come first.
-    out.webhookPayloads = await count(
-      `UPDATE webhook_events SET payload = '{"redacted": true}'::jsonb, redacted_at = now()
-        WHERE redacted_at IS NULL
-          AND (id IN (SELECT webhook_event_id FROM live_comments WHERE webhook_event_id IS NOT NULL AND ${COMMENT_OF_CUSTOMER})
-            OR EXISTS (SELECT 1 FROM customer_identities i JOIN social_accounts a ON a.id = webhook_events.social_account_id
-                        WHERE i.customer_id = $1 AND i.platform_user_id = webhook_events.payload->'data'->>'authorId'
-                          AND i.platform = CASE a.platform WHEN 'TIKTOK_SHOP' THEN 'TIKTOK' ELSE a.platform END))`,
-      [c],
-    );
-    Object.assign(out, await this.redactComments(tx, COMMENT_OF_CUSTOMER, c));
+    out.webhookPayloads = await count(`UPDATE webhook_events SET payload = '{"redacted": true}'::jsonb, redacted_at = now() WHERE id = ANY($1::uuid[]) AND redacted_at IS NULL`, [p.webhookEventIds]);
+    Object.assign(out, await this.redactComments(tx, 'id = ANY($1::uuid[])', p.commentIds));
     out.identities = await count(
       "UPDATE customer_identities SET platform_user_id = 'erased:' || id, display_name = NULL, redacted_at = now() WHERE customer_id = $1 AND redacted_at IS NULL",
       [c],
@@ -203,6 +218,7 @@ export class PgPrivacyRepository extends PrivacyRepository {
     );
     out.expiredKeys = (await this.deleteExpiredKeys(tx)).affected;
     out.riskReasons = await count('UPDATE customer_risk_events SET reason = NULL, redacted_at = now() WHERE customer_id = $1 AND redacted_at IS NULL', [c]);
+    // Last: from here on the database refuses a change of the addresses (0060).
     out.customer = await count(
       "UPDATE customers SET display_name = 'Khách đã xoá', phone_enc = NULL, phone_hmac = NULL, note = NULL, status = 'archived', erased_at = now(), version = version + 1 WHERE id = $1 AND erased_at IS NULL",
       [c],
@@ -255,7 +271,10 @@ export class PgPrivacyRepository extends PrivacyRepository {
     const r = await queryOne(
       tx,
       z.object({ cutoff: z.date(), affected: z.number() }),
-      'WITH gone AS (DELETE FROM idempotency_keys WHERE expires_at < now() RETURNING 1) SELECT now() AS cutoff, (SELECT count(*)::int FROM gone) AS affected',
+      // Two erasures have each changed their own stored answers by now, so neither may wait for a key of the other.
+      `WITH old AS MATERIALIZED (SELECT id FROM idempotency_keys WHERE expires_at < now() FOR UPDATE SKIP LOCKED),
+            gone AS (DELETE FROM idempotency_keys k USING old WHERE k.id = old.id RETURNING 1)
+       SELECT now() AS cutoff, (SELECT count(*)::int FROM gone) AS affected`,
       [],
     );
     if (!r) throw new Error('expired key deletion returned no row');
