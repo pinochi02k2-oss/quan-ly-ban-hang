@@ -4,6 +4,7 @@ import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
 import { lookupsThenHealth } from '../src/cli/lookups-loop';
 import { AuditLog } from '../src/modules/audit/application/audit-log.port';
 import type { OutboxHandlers } from '../src/modules/outbox/application/outbox-dispatcher.port';
+import { OutboxOperations } from '../src/modules/outbox/application/outbox-operations.port';
 import { InlineDispatcher, OutboxRelay } from '../src/modules/outbox/infrastructure/outbox-relay';
 import { OutboxStore } from '../src/modules/outbox/infrastructure/outbox-store';
 import { DispatchRepository } from '../src/modules/shipping/application/dispatch-ports';
@@ -135,6 +136,10 @@ describe('replay, list of dead events and health report', () => {
     for (const [off, on] of [
       ["UPDATE tenant_members SET status = 'disabled' WHERE user_id = $1", "UPDATE tenant_members SET status = 'active' WHERE user_id = $1"],
       ["UPDATE users SET status = 'disabled' WHERE id = $1", "UPDATE users SET status = 'active' WHERE id = $1"],
+      [
+        "UPDATE tenants SET status = 'suspended' WHERE id = (SELECT tenant_id FROM tenant_members WHERE user_id = $1)",
+        "UPDATE tenants SET status = 'active' WHERE id = (SELECT tenant_id FROM tenant_members WHERE user_id = $1)",
+      ],
     ] as const) {
       await admin.query(off, [world.a.staff.id]);
       await refused(ask(own, { actorUserId: world.a.staff.id }), 'ACTOR_NOT_AUTHORIZED', off);
@@ -164,6 +169,8 @@ describe('replay, list of dead events and health report', () => {
     await refused(ask(own, asOperator), 'ACTOR_NOT_AUTHORIZED', 'a disabled operator');
     await admin.query("UPDATE users SET status = 'active' WHERE id = $1", [operator]);
 
+    // From here on the operator may replay. That gives nothing to anybody else.
+    await refused(ask(own, { actorUserId: world.b.owner.id }), 'ACTOR_NOT_AUTHORIZED', "another shop's owner, beside a valid operator");
     const second = await event(world.a.id, 'order.changed');
     expect(await ask(second, asOperator)).toMatchObject({ replay: 1 });
     expect((await audits(second))[0]).toMatchObject({ actor_user_id: operator, data: { actorKind: 'operator', assignmentId: assignment } });
@@ -191,6 +198,9 @@ describe('replay, list of dead events and health report', () => {
       ],
     });
     expect(JSON.stringify(list)).not.toContain('Lê Lợi');
+    // The limit cuts the list, not the count.
+    const newest = await db.inTenant({ tenantId: world.a.id }, (t) => h.app.get(OutboxOperations).listDead(t, 1));
+    expect([newest.count, newest.events.map((e) => e.id)]).toEqual([2, [recent]]);
     const keysOfB = async () => (await admin.query('SELECT 1 FROM tenant_data_keys WHERE tenant_id = $1', [world.b.id])).rowCount;
     const keysBefore = await keysOfB();
     expect((await h.app.get(ListDeadEvents).execute(world.b.id)).events.map((e) => e.id)).toEqual([ofB]);

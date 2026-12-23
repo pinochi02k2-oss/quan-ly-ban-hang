@@ -323,7 +323,7 @@ Also executed in Phase 5 (all ✅ CI #4): OPS-09 (assignment rules), OPS-10 (ope
 | ANC-03 (10.7) | A cut tail passes the recomputation, but the anchored event is missing | P10 (10.7) |
 | ANC-04 (10.7) | Production refuses the simulated anchor store and defaults to disabled; the disabled path; anchor and tenant-path validation | P10 (10.7) |
 | QUE-01 | Relay crash between publish and mark → no duplicate job (BullMQ jobId = event ID) | ✅ CI #4 2026-11-27 |
-| QUE-02 | DLQ after max attempts; audited manual replay | ✅ CI #4 2026-11-27; rewritten for the replay from PostgreSQL (11.H.2b), new form not run yet: needs Redis (CI) |
+| QUE-02 | DLQ after max attempts; audited manual replay | ✅ CI #4 2026-11-27; rewritten for the replay from PostgreSQL (11.H.2b): ✅ 2026-12-23, CI run #614 (PostgreSQL and Redis) |
 | QUE-03 | Job re-establishes the tenant context; a payload for tenant B can't touch A | ✅ CI #4 2026-11-27 |
 | QUE-04 | Scheduled job runs once per schedule under multiple workers | ✅ CI #4 2026-11-27 |
 | QUE-05 | Redis loss → jobs rebuilt from the outbox | ✅ CI #4 2026-11-27; since 2026-12-12 the whole file runs on a database of its own (run #446 showed 3104 foreign due rows and 2781 failed jobs on the shared one); not run locally (no Redis), GitHub CI only; the isolated form is not yet proven there |
@@ -349,16 +349,16 @@ Also executed in Phase 5 (all ✅ CI #4): OPS-09 (assignment rules), OPS-10 (ope
 | WRK-07 | Two jobs at once never exchange ids; an event without one uses its own; nothing stays on the connection; a caller's own `_trace` is dropped; events enqueued together carry the trace too | ✅ 2026-12-22, CI run #605 (PostgreSQL and Redis); the last part: main checkout 2026-12-23, disposable PostgreSQL 16.16 |
 | WRK-08 | The statements of the code before 0058, on a connection that was already open, still enqueue, claim, complete, fail, kill and reopen events after it | ✅ 2026-12-22, CI run #605 |
 
-**Replay and health report (ADR-022 WO-1 and WO-5, step 11.H.2b).** "Not run yet" means written on a machine without PostgreSQL and Redis.
+**Replay and health report (ADR-022 WO-1 and WO-5, step 11.H.2b).** CI run #614 (`1a8153f`) had PostgreSQL and Redis. The main checkout has no Redis.
 | ID | Test | Status |
 |---|---|---|
-| WRK-08 (0059) | The statements of the code before 0059 still work after it on an open connection; replay only in the event's own shop; `outbox_dead` refuses another replay number | not run yet: PostgreSQL |
-| WRK-19 | The carrier accepted, the answer was lost, the event died: its replay makes one lookup and no second create | not run yet: PostgreSQL |
-| WRK-20 | A replayed event gets its full number of attempts, inline and on BullMQ (there with QUE-02), also after Redis lost its data | not run yet: PostgreSQL, Redis |
-| WRK-21 | Every refusal changes nothing; a failing audit insert leaves the event dead; of two replays at once one succeeds | not run yet: PostgreSQL |
-| WRK-22 | Every count of the health report; the worker and the lookup command both print it, without a shop id; an error is one clean line | without a database ✅ 2026-12-23; counts not run yet: PostgreSQL |
-| WRK-25 | The list of dead events: one shop, newest first, no message or payload, `UNKNOWN` for an older row; an unknown shop is refused in fixed words | not run yet: PostgreSQL |
-| WRK-27 | F-9: a finally failed job whose row stayed `processing` is marked dead at the next publish; a waiting or running replayed job is left alone; a late listener changes nothing | with a stub queue ✅ 2026-12-23; not run yet: Redis |
+| WRK-08 (0059) | The statements of the code before 0059 still work after it on an open connection; replay only in the event's own shop; `outbox_dead` refuses another replay number | ✅ 2026-12-23, main checkout, disposable PostgreSQL 16.16, and CI run #614 |
+| WRK-19 | The carrier accepted, the answer was lost, the event died: its replay makes one lookup and no second create | ✅ 2026-12-23, main checkout, disposable PostgreSQL 16.16, and CI run #614 |
+| WRK-20 | A replayed event gets its full number of attempts, inline and on BullMQ (there with QUE-02), also after Redis lost its data | inline ✅ 2026-12-23, main checkout, disposable PostgreSQL 16.16, and CI run #614; BullMQ ✅ CI run #614 |
+| WRK-21 | Every refusal changes nothing, also in a suspended shop and for somebody else while an operator may replay; a failing audit insert leaves the event dead; of two replays at once one succeeds | ✅ 2026-12-23, main checkout, disposable PostgreSQL 16.16, and CI run #614; the suspended shop and the somebody else: main checkout only |
+| WRK-22 | Every count of the health report; the worker and the lookup command both print it, without a shop id; an error is one clean line | without a database ✅ 2026-12-23; counts ✅ 2026-12-23, main checkout, disposable PostgreSQL 16.16, and CI run #614 |
+| WRK-25 | The list of dead events: one shop, newest first, cut at its limit, no message or payload, `UNKNOWN` for an older row; an unknown shop is refused in fixed words | ✅ 2026-12-23, main checkout, disposable PostgreSQL 16.16, and CI run #614; the limit: main checkout only |
+| WRK-27 | F-9: a finally failed job whose row stayed `processing` is marked dead at the next publish; a waiting or running replayed job is left alone; a late listener changes nothing | with a stub queue ✅ 2026-12-23; with Redis ✅ CI run #614 |
 
 The same unit file checks that the topic table equals the worker's handler table and that the commands print no raw error (✅ 2026-12-23, no database).
 

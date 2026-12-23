@@ -32,11 +32,24 @@ In this worktree (no PostgreSQL, no Redis):
 - The commands' usage and configuration refusals were tried by hand (exit 2 and 1).
 - The new tests were written before the code, but were not run before it. The older tests whose expectations change (stored error text, migration list) failed first, as expected.
 
-**Not run here:** `worker-operations.test.ts`, `migration-0059.test.ts`, `migration-0058.test.ts`, `migration-0042.test.ts`, `outbox.test.ts`, `function-privileges.test.ts` (PostgreSQL) and `queue.test.ts` (Redis). So migration `0059` has not been applied to any database yet.
+**Not run in this worktree:** `worker-operations.test.ts`, `migration-0059.test.ts`, `migration-0058.test.ts`, `migration-0042.test.ts`, `outbox.test.ts`, `function-privileges.test.ts` (PostgreSQL) and `queue.test.ts` (Redis).
+
+By the coordinating session, 2026-12-23:
+- **CI run #614** on `1a8153f`: all five jobs green, with PostgreSQL and Redis.
+- **After 11.H.2a, `main` and PR #142 were merged in** (main checkout, disposable PostgreSQL 16.16): full API suite 1087 passed, 0 failed, 16 skipped (no Redis here).
+- **43 deliberate faults,** one at a time, each kept in memory only: in the SQL functions, the replay, the actor's rights, the list, the health report, the relay's F-9 part and the commands. 40 were noticed at once. Three were not, although the code was right:
+  - `replay_operator_access` answering for any user, not only for the transaction's own;
+  - a member of a suspended shop allowed to replay;
+  - the list of dead events without its limit.
+
+  WRK-21 and WRK-25 now cover all three, and notice each fault.
+- **Not broken on purpose:** the parts that need a real Redis (QUE-02 and WRK-27 on BullMQ). WRK-27 with a stub queue was.
 
 ## Review
-A read-only review by a subagent (Sonnet) traced the database and Redis tests by hand and found no error in the migration. Its findings, all worked in and not reviewed again:
+A read-only review by a subagent (Sonnet) traced the database and Redis tests by hand and found no error in the migration. Its findings, all worked in:
 1. WRK-20 did not cover a Redis that lost its data; QUE-02 now empties both queues before the second replay.
 2. A mistyped shop id would have ended in a foreign-key error of the key ring, and listing could have created a missing data key; see "Different from the plan".
 3. WRK-27 on Redis covered a waiting replayed job only; it now also covers one that runs past its lease.
 4. This section and the one above were still empty.
+
+The coordinating session then read the migration, the code, the tests and the docs, and found no defect in them. It found the three missing test cases named above.
