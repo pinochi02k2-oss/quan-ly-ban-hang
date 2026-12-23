@@ -7,7 +7,7 @@ import { TransactionRunner, type Tx } from '../../../shared/application/transact
 import { AuditLog } from '../../audit/application/audit-log.port';
 import { Outbox } from '../../outbox/application/outbox.port';
 import { ineligibility } from '../domain/approval';
-import { contentHash, itemHash, type FrozenRow } from '../domain/snapshot';
+import { contentHash, itemHash, type FrozenItem, type FrozenRow } from '../domain/snapshot';
 import { ApprovalLifecycle } from './approval-lifecycle';
 import { Money } from '../../../shared/domain/money';
 import { ExportRepository, LIVE_STATUSES, type BatchRow, type BatchSummary, type VersionStatus, type StoredItem, type VersionEventRow, type VersionRow } from './ports';
@@ -60,9 +60,16 @@ export class VersionService {
     return contentHash(await this.builder.build(tx, actor, livestreamId, versionId));
   }
 
-  /** Generates v(n+1) for a locked batch and makes it current; the previous current version is SUPERSEDED. */
-  async generate(tx: Tx, actor: Actor, batch: BatchRow, reason: string): Promise<VersionRow> {
-    const items = await this.builder.build(tx, actor, batch.livestreamId, null);
+  /**
+   * What the next version of a locked batch holds. It locks the orders, so it comes before the transaction's first audit
+   * record: the shop's audit lock is always the last one taken, or two transactions can wait for each other (ADR-016 §6, DL-1).
+   */
+  nextItems(tx: Tx, actor: Actor, batch: BatchRow): Promise<FrozenItem[]> {
+    return this.builder.buildLocked(tx, actor, batch.livestreamId);
+  }
+
+  /** Generates v(n+1) for a locked batch from its `nextItems` and makes it current; the previous current version is SUPERSEDED. */
+  async generate(tx: Tx, actor: Actor, batch: BatchRow, items: FrozenItem[], reason: string): Promise<VersionRow> {
     const hash = contentHash(items);
     const calcVersion = items[0]?.money.calcVersion ?? 'FIN-1';
     const versionNo = await this.repo.nextVersionNo(tx, batch.id);
@@ -137,7 +144,7 @@ export class CreateBatchForRun {
       const batch = id ? await this.repo.getBatch(t, id, true) : await this.repo.batchForRun(t, p.runId);
       if (!batch) throw notFound();
       if (!id) return { batch, created: false };
-      await this.versions.generate(t, actor, batch, 'generated after consolidation');
+      await this.versions.generate(t, actor, batch, await this.versions.nextItems(t, actor, batch), 'generated after consolidation');
       const after = await this.repo.getBatch(t, batch.id);
       if (!after) throw notFound();
       return { batch: after, created: true };
@@ -149,6 +156,8 @@ export class CreateBatchForRun {
  * Invalidation (ORDER_APPROVAL §6, EXCEL §6, ORD-02): after an order, ledger or policy change,
  * recompute each affected current version from live data; if the content hash moved, mark it STALE and
  * generate the next version automatically. Idempotent: an unchanged version is left alone.
+ * Each batch has its own transaction, so no lock of one batch is held while the next is awaited (ADR-016 §6, DL-2). A failure
+ * leaves the batches before it done; the next attempt finds them unchanged.
  */
 @Injectable()
 export class MarkStaleVersions {
@@ -160,29 +169,34 @@ export class MarkStaleVersions {
     private readonly lifecycle: ApprovalLifecycle,
   ) {}
 
-  execute(actor: Actor, scope: { orderId: string } | { all: true }, cause: string): Promise<{ stale: number; regenerated: number }> {
-    return this.tx.inTenant(actor, async (t) => {
-      let candidates: (VersionRow & { livestreamId: string })[];
-      if ('orderId' in scope) {
-        const live = await this.repo.livestreamOfOrder(t, scope.orderId);
-        candidates = live ? await this.repo.liveCurrentVersions(t, live) : [];
-      } else candidates = await this.repo.liveCurrentVersions(t);
-      const result = { stale: 0, regenerated: 0 };
-      for (const c of candidates) {
-        const batch = await this.repo.getBatch(t, c.batchId, true);
-        const current = batch?.currentVersionId ? await this.repo.getVersion(t, batch.currentVersionId, true) : undefined;
-        if (!batch || !current || !LIVE_STATUSES.includes(current.status)) continue;
-        if ((await this.versions.liveHash(t, actor, batch.livestreamId, current.id)) === current.contentHash) continue;
-        await this.repo.setStatus(t, current.id, 'STALE');
-        await this.repo.addEvent(t, { tenantId: actor.tenantId, versionId: current.id, fromStatus: current.status, toStatus: 'STALE', reason: cause, actorUserId: actor.userId });
-        await this.lifecycle.versionLeaving(t, actor, current, cause);
-        await this.outbox.enqueue(t, actor.tenantId, 'export.version_stale', { versionId: current.id, batchId: batch.id, wasStatus: current.status, cause });
-        result.stale++;
-        await this.versions.generate(t, actor, { ...batch, currentVersionId: current.id }, `regenerated after: ${cause}`);
-        result.regenerated++;
-      }
-      return result;
+  async execute(actor: Actor, scope: { orderId: string } | { all: true }, cause: string): Promise<{ stale: number; regenerated: number }> {
+    const candidates = await this.tx.inTenant(actor, async (t) => {
+      if ('all' in scope) return this.repo.liveCurrentVersions(t);
+      const live = await this.repo.livestreamOfOrder(t, scope.orderId);
+      return live ? this.repo.liveCurrentVersions(t, live) : [];
     });
+    const result = { stale: 0, regenerated: 0 };
+    for (const c of candidates) {
+      if (!(await this.tx.inTenant(actor, (t) => this.recheck(t, actor, c.batchId, cause)))) continue;
+      result.stale++;
+      result.regenerated++;
+    }
+    return result;
+  }
+
+  /** One batch. True when its current version no longer matched the live data, so the next one took its place. */
+  private async recheck(t: Tx, actor: Actor, batchId: string, cause: string): Promise<boolean> {
+    const batch = await this.repo.getBatch(t, batchId, true);
+    const current = batch?.currentVersionId ? await this.repo.getVersion(t, batch.currentVersionId, true) : undefined;
+    if (!batch || !current || !LIVE_STATUSES.includes(current.status)) return false;
+    if ((await this.versions.liveHash(t, actor, batch.livestreamId, current.id)) === current.contentHash) return false;
+    const items = await this.versions.nextItems(t, actor, batch);
+    await this.repo.setStatus(t, current.id, 'STALE');
+    await this.repo.addEvent(t, { tenantId: actor.tenantId, versionId: current.id, fromStatus: current.status, toStatus: 'STALE', reason: cause, actorUserId: actor.userId });
+    await this.lifecycle.versionLeaving(t, actor, current, cause);
+    await this.outbox.enqueue(t, actor.tenantId, 'export.version_stale', { versionId: current.id, batchId: batch.id, wasStatus: current.status, cause });
+    await this.versions.generate(t, actor, { ...batch, currentVersionId: current.id }, items, `regenerated after: ${cause}`);
+    return true;
   }
 }
 
@@ -198,7 +212,8 @@ export class RegenerateVersion {
     return this.tx.inTenant(auth, async (t) => {
       const batch = await this.repo.getBatch(t, batchId, true);
       if (!batch) throw notFound();
-      return this.versions.generate(t, { tenantId: auth.tenantId, userId: auth.userId }, batch, 'regenerated by staff');
+      const actor = { tenantId: auth.tenantId, userId: auth.userId };
+      return this.versions.generate(t, actor, batch, await this.versions.nextItems(t, actor, batch), 'regenerated by staff');
     });
   }
 }

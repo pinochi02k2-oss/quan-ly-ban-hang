@@ -1,10 +1,11 @@
+import { randomUUID } from 'node:crypto';
 import { Injectable } from '@nestjs/common';
 import { z } from 'zod';
 import { Money } from '../../../shared/domain/money';
 import { conflict } from '../../../shared/application/errors';
 import type { Tx } from '../../../shared/application/transaction';
 import { execute, queryMany, queryOne } from '../../../shared/infrastructure/db/sql';
-import { PaymentRepository, type NewPaymentRow, type PaymentEventRow, type PaymentRow, type ReconciliationStatus, type TransactionStatus } from '../application/ports';
+import { PaymentRepository, type NewPaymentEventRow, type NewPaymentRow, type PaymentEventRow, type PaymentRow, type ReconciliationStatus, type TransactionStatus } from '../application/ports';
 
 const txStatus = z.enum(['PENDING', 'VERIFIED', 'FAILED', 'REJECTED', 'DISPUTED']);
 const recon = z.enum(['UNRECONCILED', 'MATCHED', 'MISMATCH', 'MANUALLY_CONFIRMED']);
@@ -58,35 +59,41 @@ function pgCode(err: unknown): string | undefined {
 @Injectable()
 export class PgPaymentRepository extends PaymentRepository {
   async insert(tx: Tx, p: NewPaymentRow): Promise<string> {
+    const id = randomUUID();
+    await this.insertMany(tx, [{ ...p, id }]);
+    return id;
+  }
+
+  async insertMany(tx: Tx, payments: readonly (NewPaymentRow & { id: string })[]): Promise<void> {
+    if (payments.length === 0) return;
     try {
-      const r = await queryOne(
+      await execute(
         tx,
-        z.object({ id: z.string() }),
-        `INSERT INTO payment_transactions (tenant_id, order_id, customer_id, provider, provider_transaction_ref, amount, method, type, purpose,
+        `INSERT INTO payment_transactions (id, tenant_id, order_id, customer_id, provider, provider_transaction_ref, amount, method, type, purpose,
                                            occurred_at, original_transaction_id, evidence_ref, note, recorded_by)
-         VALUES ($1, $2, $3, $4, $5, $6::numeric, $7, $8, $9, $10, $11, $12, $13, $14) RETURNING id`,
+         SELECT * FROM unnest($1::uuid[], $2::uuid[], $3::uuid[], $4::uuid[], $5::text[], $6::text[], $7::numeric[], $8::text[], $9::text[], $10::text[],
+                              $11::timestamptz[], $12::uuid[], $13::text[], $14::text[], $15::uuid[])`,
         [
-          p.tenantId,
-          p.orderId,
-          p.customerId,
-          p.provider,
-          p.providerRef,
-          p.amount.toString(),
-          p.method,
-          p.type,
-          p.purpose,
-          p.occurredAt,
-          p.originalTransactionId,
-          p.evidenceRef,
-          p.note,
-          p.recordedBy,
+          payments.map((p) => p.id),
+          payments.map((p) => p.tenantId),
+          payments.map((p) => p.orderId),
+          payments.map((p) => p.customerId),
+          payments.map((p) => p.provider),
+          payments.map((p) => p.providerRef),
+          payments.map((p) => p.amount.toString()),
+          payments.map((p) => p.method),
+          payments.map((p) => p.type),
+          payments.map((p) => p.purpose),
+          payments.map((p) => p.occurredAt),
+          payments.map((p) => p.originalTransactionId),
+          payments.map((p) => p.evidenceRef),
+          payments.map((p) => p.note),
+          payments.map((p) => p.recordedBy),
         ],
       );
-      if (!r) throw new Error('payment insert returned no id');
-      return r.id;
     } catch (err) {
-      if (pgCode(err) === '23505') throw conflict('DUPLICATE_PROVIDER_REF', { provider: p.provider });
-      if (pgCode(err) === '23514' && p.originalTransactionId) throw conflict('REFUND_EXCEEDS_PAYMENT');
+      if (pgCode(err) === '23505') throw conflict('DUPLICATE_PROVIDER_REF', { provider: payments[0]!.provider });
+      if (pgCode(err) === '23514' && payments.some((p) => p.originalTransactionId)) throw conflict('REFUND_EXCEEDS_PAYMENT');
       throw err;
     }
   }
@@ -123,12 +130,27 @@ export class PgPaymentRepository extends PaymentRepository {
     );
   }
 
-  async addEvent(tx: Tx, e: Omit<PaymentEventRow, 'id' | 'createdAt'> & { tenantId: string }): Promise<void> {
+  addEvent(tx: Tx, e: NewPaymentEventRow): Promise<void> {
+    return this.addEvents(tx, [e]);
+  }
+
+  async addEvents(tx: Tx, events: readonly NewPaymentEventRow[]): Promise<void> {
+    if (events.length === 0) return;
     await execute(
       tx,
       `INSERT INTO payment_transaction_events (tenant_id, transaction_id, from_status, to_status, from_reconciliation, to_reconciliation, actor_user_id, reason, evidence_ref)
-       VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9)`,
-      [e.tenantId, e.transactionId, e.fromStatus, e.toStatus, e.fromReconciliation, e.toReconciliation, e.actorUserId, e.reason, e.evidenceRef],
+       SELECT * FROM unnest($1::uuid[], $2::uuid[], $3::text[], $4::text[], $5::text[], $6::text[], $7::uuid[], $8::text[], $9::text[])`,
+      [
+        events.map((e) => e.tenantId),
+        events.map((e) => e.transactionId),
+        events.map((e) => e.fromStatus),
+        events.map((e) => e.toStatus),
+        events.map((e) => e.fromReconciliation),
+        events.map((e) => e.toReconciliation),
+        events.map((e) => e.actorUserId),
+        events.map((e) => e.reason),
+        events.map((e) => e.evidenceRef),
+      ],
     );
   }
 

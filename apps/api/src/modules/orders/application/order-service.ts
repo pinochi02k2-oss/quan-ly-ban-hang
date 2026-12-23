@@ -273,11 +273,25 @@ export class OrderService {
 
   /** Recomputes the summary of an order and stores the projection (same transaction as the change). */
   async refresh(tx: Tx, auth: TenantRef, orderId: string): Promise<FinancialSummary> {
-    const o = await this.orders.getOrder(tx, orderId);
-    if (!o) throw new Error(`order ${orderId} vanished during refresh`);
-    const s = this.summarize(o, await this.orders.itemsFor(tx, [orderId]), await this.orders.ledgerFor(tx, [orderId]), await this.financialPolicy(tx));
-    await this.orders.saveSummary(tx, auth.tenantId, orderId, s);
+    const s = (await this.refreshAll(tx, auth, [orderId])).get(orderId);
+    if (!s) throw new Error(`order ${orderId} vanished during refresh`);
     return s;
+  }
+
+  /**
+   * As `refresh`, with the same few statements for any number of orders. The caller holds their row locks: a payment or an
+   * edit that came between the reads and the write would otherwise be missing from the stored summary.
+   */
+  async refreshAll(tx: Tx, auth: TenantRef, orderIds: readonly string[]): Promise<Map<string, FinancialSummary>> {
+    if (orderIds.length === 0) return new Map();
+    const orders = await this.orders.getOrders(tx, orderIds);
+    const ids = orders.map((o) => o.id);
+    const itemsOf = Map.groupBy(await this.orders.itemsFor(tx, ids), (i) => i.orderId);
+    const ledgerOf = Map.groupBy(await this.orders.ledgerFor(tx, ids), (l) => l.orderId);
+    const policy = await this.financialPolicy(tx);
+    const summaries = new Map(orders.map((o) => [o.id, this.summarize(o, itemsOf.get(o.id) ?? [], ledgerOf.get(o.id) ?? [], policy)]));
+    await this.orders.saveSummaries(tx, auth.tenantId, summaries);
+    return summaries;
   }
 
   financialView(s: FinancialSummary): FinancialView {
@@ -302,15 +316,17 @@ export class OrderService {
     return w;
   }
 
+  /** The order's frozen delivery address, opened (personal data), or null when it has none. */
+  shipTo(auth: TenantRef, o: OrderRow): ShipTo | null {
+    if (!o.shipAddressEnc || !o.shipAddressId) return null;
+    return { addressId: o.shipAddressId, ...shipToSnapshot.parse(JSON.parse(this.pii.open(auth.tenantId, 'order.ship_address', o.shipAddressEnc))) };
+  }
+
   async view(tx: Tx, auth: TenantRef, id: string): Promise<OrderView | undefined> {
     const o = await this.orders.getOrder(tx, id);
     if (!o) return undefined;
     const items = await this.orders.itemsFor(tx, [o.id]);
     const ledger = await this.orders.ledgerFor(tx, [o.id]);
-    const shipTo: ShipTo | null =
-      o.shipAddressEnc && o.shipAddressId
-        ? { addressId: o.shipAddressId, ...shipToSnapshot.parse(JSON.parse(this.pii.open(auth.tenantId, 'order.ship_address', o.shipAddressEnc))) }
-        : null;
     return {
       id: o.id,
       customerId: o.customerId,
@@ -318,7 +334,7 @@ export class OrderService {
       source: o.source,
       sourceRef: o.sourceRef,
       status: o.status,
-      shipTo,
+      shipTo: this.shipTo(auth, o),
       shippingFee: o.shippingFee,
       orderDiscount: o.orderDiscount,
       notes: o.notes,

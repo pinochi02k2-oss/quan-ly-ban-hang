@@ -29,6 +29,7 @@ export default defineConfig({
       'test/request-log.test.ts',
       'test/review-candidates-unit.test.ts',
       'test/simulated-import-unit.test.ts',
+      'test/statement-matching-unit.test.ts',
       'test/temp-shadowing.test.ts',
       'test/worker-logs-unit.test.ts',
     ],

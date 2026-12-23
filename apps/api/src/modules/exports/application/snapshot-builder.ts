@@ -2,7 +2,7 @@ import { Injectable } from '@nestjs/common';
 import type { Tx } from '../../../shared/application/transaction';
 import { AddressValidator } from '../../orders/application/address-validation';
 import { OrderService, type TenantRef } from '../../orders/application/order-service';
-import { OrderRepository } from '../../orders/application/ports';
+import { OrderRepository, type OrderRow } from '../../orders/application/ports';
 import { orderRef } from '../../payments/application/order-financials';
 import { exceptionCodes, type FrozenItem } from '../domain/snapshot';
 import { ExportRepository } from './ports';
@@ -26,30 +26,38 @@ export class SnapshotBuilder {
    * submissions do not count towards ALREADY_SUBMITTED, so a version never looks changed because it was submitted.
    */
   async build(tx: Tx, auth: TenantRef, livestreamId: string, forVersionId: string | null): Promise<FrozenItem[]> {
-    const ids = await this.orders.livestreamOrderIds(tx, livestreamId);
-    const policy = await this.service.financialPolicy(tx);
-    const out: FrozenItem[] = [];
-    for (const id of ids) {
-      const item = await this.item(tx, auth, id, policy, forVersionId);
-      if (item) out.push(item);
-    }
-    return out;
+    return this.freeze(tx, auth, await this.orders.livestreamOrders(tx, livestreamId), forVersionId);
+  }
+
+  /** The items of a new version: edits and payments of its orders wait until the commit (`livestreamOrders`). */
+  async buildLocked(tx: Tx, auth: TenantRef, livestreamId: string): Promise<FrozenItem[]> {
+    return this.freeze(tx, auth, await this.orders.livestreamOrders(tx, livestreamId, true), null);
   }
 
   /** One order's frozen item from live data (the per-item recheck before a carrier call, ORDER_APPROVAL §7 layer 2). */
   async buildOrder(tx: Tx, auth: TenantRef, orderId: string, forVersionId: string | null): Promise<FrozenItem | undefined> {
-    return this.item(tx, auth, orderId, await this.service.financialPolicy(tx), forVersionId);
+    const o = await this.orders.getOrder(tx, orderId);
+    return o && (await this.freeze(tx, auth, [o], forVersionId))[0];
   }
 
-  private async item(tx: Tx, auth: TenantRef, id: string, policy: Awaited<ReturnType<OrderService['financialPolicy']>>, forVersionId: string | null): Promise<FrozenItem | undefined> {
-    {
-      const o = await this.orders.getOrder(tx, id);
-      const view = await this.service.view(tx, auth, id);
-      if (!o || !view) return undefined;
-      const items = await this.orders.itemsFor(tx, [id]);
-      const s = this.service.summarize(o, items, await this.orders.ledgerFor(tx, [id]), policy);
-      const address = await this.addresses.judgeOrder(tx, auth, id);
-      const active = view.items.filter((i) => i.status === 'ACTIVE');
+  /**
+   * The items of these orders, in the same order. The worker rebuilds a whole livestream for every order and payment
+   * event while it holds the batch, so the number of statements does not depend on the number of orders (EXP-14).
+   */
+  private async freeze(tx: Tx, auth: TenantRef, orders: OrderRow[], forVersionId: string | null): Promise<FrozenItem[]> {
+    const ids = orders.map((o) => o.id);
+    const policy = await this.service.financialPolicy(tx);
+    const itemsOf = Map.groupBy(await this.orders.itemsFor(tx, ids), (i) => i.orderId);
+    const ledgerOf = Map.groupBy(await this.orders.ledgerFor(tx, ids), (l) => l.orderId);
+    const shipTos = orders.map((o) => this.service.shipTo(auth, o));
+    const judgements = await this.addresses.judge(tx, shipTos);
+    const carrierLocked = await this.exports.carrierLockedOrders(tx, ids, forVersionId);
+    return orders.map((o, n) => {
+      const items = itemsOf.get(o.id) ?? [];
+      const s = this.service.summarize(o, items, ledgerOf.get(o.id) ?? [], policy);
+      const shipTo = shipTos[n];
+      const address = judgements[n]!;
+      const active = items.filter((i) => i.status === 'ACTIVE');
       const money = {
         merchandiseTotal: s.merchandiseTotal.toString(),
         verifiedDeposits: s.verifiedDeposits.toString(),
@@ -62,22 +70,22 @@ export class SnapshotBuilder {
         reasonCodes: [...s.reasonCodes],
       };
       return {
-        orderId: id,
-        orderVersion: view.version,
+        orderId: o.id,
+        orderVersion: o.version,
         row: {
-          orderRef: orderRef(id),
-          customerName: view.shipTo?.recipientName ?? '',
-          phone: view.shipTo?.phone ?? '',
-          provinceCode: view.shipTo?.provinceCode ?? '',
+          orderRef: orderRef(o.id),
+          customerName: shipTo?.recipientName ?? '',
+          phone: shipTo?.phone ?? '',
+          provinceCode: shipTo?.provinceCode ?? '',
           provinceName: address.provinceName ?? '',
-          districtCode: view.shipTo?.districtCode ?? '',
-          wardCode: view.shipTo?.wardCode ?? '',
+          districtCode: shipTo?.districtCode ?? '',
+          wardCode: shipTo?.wardCode ?? '',
           wardName: address.wardName ?? '',
-          addressLine: view.shipTo?.line ?? '',
+          addressLine: shipTo?.line ?? '',
           products: active.map((i) => i.productName),
           variants: active.map((i) => i.sku),
           quantities: active.map((i) => i.quantity),
-          deliveryNotes: view.notes ?? '',
+          deliveryNotes: o.notes ?? '',
           shippingPreference: '',
         },
         money,
@@ -85,10 +93,10 @@ export class SnapshotBuilder {
         exceptionCodes: exceptionCodes({
           addressResult: address.result,
           money,
-          hasWaitlistedItems: view.items.some((i) => i.status === 'WAITLISTED'),
-          carrierLocked: await this.exports.orderCarrierLocked(tx, id, forVersionId),
+          hasWaitlistedItems: items.some((i) => i.status === 'WAITLISTED'),
+          carrierLocked: carrierLocked.has(o.id),
         }),
       };
-    }
+    });
   }
 }

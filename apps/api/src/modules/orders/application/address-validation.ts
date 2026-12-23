@@ -3,7 +3,7 @@ import type { AuthContext } from '../../../shared/domain/auth-context';
 import { notFound } from '../../../shared/application/errors';
 import { TransactionRunner, type Tx } from '../../../shared/application/transaction';
 import { judgeAddress, type AddressReason, type AddressResult } from '../domain/address-judgement';
-import { OrderService, type TenantRef } from './order-service';
+import { OrderService, type ShipTo, type TenantRef } from './order-service';
 
 export interface DatasetInfo {
   version: string;
@@ -29,12 +29,22 @@ export abstract class AddressRepository {
   abstract activeDataset(tx: Tx): Promise<DatasetInfo | undefined>;
   abstract provinces(tx: Tx, version: string): Promise<{ code: string; fullName: string }[]>;
   abstract wards(tx: Tx, version: string, provinceCode: string): Promise<{ code: string; fullName: string }[]>;
-  abstract provinceExists(tx: Tx, version: string, code: string): Promise<boolean>;
-  abstract wardProvince(tx: Tx, version: string, wardCode: string): Promise<string | null>;
-  abstract carrierMapped(tx: Tx, carrierCode: string, version: string, wardCode: string): Promise<boolean>;
-  abstract unitNames(tx: Tx, version: string, provinceCode: string, wardCode: string): Promise<{ province: string | null; ward: string | null }>;
+  /** Full names by code; a code the dataset does not have is absent. */
+  abstract provinceNames(tx: Tx, version: string, codes: string[]): Promise<Map<string, string>>;
+  /** By ward code, whatever province the caller expects it in; a code the dataset does not have is absent. */
+  abstract wardsByCode(tx: Tx, version: string, codes: string[]): Promise<Map<string, { provinceCode: string; fullName: string }>>;
+  /** Of these wards, the ones the carrier has a mapping for. */
+  abstract carrierWards(tx: Tx, carrierCode: string, version: string, wardCodes: string[]): Promise<Set<string>>;
   abstract insertLog(tx: Tx, l: Omit<ValidationLog, 'id' | 'validatedAt'> & { tenantId: string }): Promise<ValidationLog>;
   abstract latestLog(tx: Tx, orderId: string): Promise<ValidationLog | undefined>;
+}
+
+export interface AddressJudgement {
+  result: AddressResult;
+  reasons: AddressReason[];
+  datasetVersion: string | null;
+  provinceName: string | null;
+  wardName: string | null;
 }
 
 /**
@@ -49,11 +59,13 @@ export class AddressValidator {
   ) {}
 
   async validateOrder(tx: Tx, auth: TenantRef, orderId: string, p: { runId?: string | null; carrierCode?: string | null } = {}): Promise<ValidationLog> {
-    const j = await this.judgeOrder(tx, auth, orderId, p.carrierCode ?? null);
+    const order = await this.service.view(tx, auth, orderId);
+    if (!order) throw notFound();
+    const j = (await this.judge(tx, [order.shipTo], p.carrierCode ?? null))[0]!;
     return this.repo.insertLog(tx, {
       tenantId: auth.tenantId,
       orderId,
-      orderVersion: j.orderVersion,
+      orderVersion: order.version,
       runId: p.runId ?? null,
       datasetVersion: j.datasetVersion,
       carrierCode: p.carrierCode ?? null,
@@ -62,26 +74,30 @@ export class AddressValidator {
     });
   }
 
-  /** The same judgement without writing a log (staleness checks recompute it repeatedly). */
-  async judgeOrder(
-    tx: Tx,
-    auth: TenantRef,
-    orderId: string,
-    carrierCode: string | null = null,
-  ): Promise<{ result: AddressResult; reasons: AddressReason[]; datasetVersion: string | null; orderVersion: number; provinceName: string | null; wardName: string | null }> {
-    const order = await this.service.view(tx, auth, orderId);
-    if (!order) throw notFound();
+  /**
+   * The same judgement for many addresses, in the given order (null: an order without one), without writing a log.
+   * Staleness checks recompute it for a whole livestream again and again, so the number of reads never grows with the
+   * number of addresses.
+   */
+  async judge(tx: Tx, addresses: readonly (ShipTo | null)[], carrierCode: string | null = null): Promise<AddressJudgement[]> {
     const dataset = await this.repo.activeDataset(tx);
-    const a = order.shipTo;
-    const facts = {
-      datasetVersion: dataset?.version ?? null,
-      provinceKnown: Boolean(dataset && a && (await this.repo.provinceExists(tx, dataset.version, a.provinceCode))),
-      wardProvinceCode: dataset && a ? await this.repo.wardProvince(tx, dataset.version, a.wardCode) : null,
-      ...(carrierCode && dataset && a ? { carrierMapped: await this.repo.carrierMapped(tx, carrierCode, dataset.version, a.wardCode) } : {}),
-    };
-    const judged = judgeAddress(a ? { provinceCode: a.provinceCode, districtCode: a.districtCode, wardCode: a.wardCode, line: a.line } : null, facts);
-    const names = dataset && a ? await this.repo.unitNames(tx, dataset.version, a.provinceCode, a.wardCode) : { province: null, ward: null };
-    return { ...judged, datasetVersion: dataset?.version ?? null, orderVersion: order.version, provinceName: names.province, wardName: names.ward };
+    const distinct = (code: (a: ShipTo) => string) => [...new Set(addresses.flatMap((a) => (a ? [code(a)] : [])))];
+    const wardCodes = distinct((a) => a.wardCode);
+    const provinces = dataset ? await this.repo.provinceNames(tx, dataset.version, distinct((a) => a.provinceCode)) : undefined;
+    const wards = dataset ? await this.repo.wardsByCode(tx, dataset.version, wardCodes) : undefined;
+    const mapped = dataset && carrierCode ? await this.repo.carrierWards(tx, carrierCode, dataset.version, wardCodes) : undefined;
+    return addresses.map((a) => {
+      const province = a ? provinces?.get(a.provinceCode) : undefined;
+      const ward = a ? wards?.get(a.wardCode) : undefined;
+      const judged = judgeAddress(a, {
+        datasetVersion: dataset?.version ?? null,
+        provinceKnown: province !== undefined,
+        wardProvinceCode: ward?.provinceCode ?? null,
+        // Left out when no carrier was asked for: `false` would mean "this carrier has no mapping".
+        ...(a && mapped ? { carrierMapped: mapped.has(a.wardCode) } : {}),
+      });
+      return { ...judged, datasetVersion: dataset?.version ?? null, provinceName: province ?? null, wardName: ward?.fullName ?? null };
+    });
   }
 }
 

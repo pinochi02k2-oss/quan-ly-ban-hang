@@ -191,6 +191,40 @@ describe('customer data left by an erasure or a retention run', () => {
     expect.soft(await editsOf((await comment(other.ids.ordered)).id)).toEqual([{ previous_text: 'B7', new_text: `B7 ${WORDS}` }]);
   });
 
+  it('DSR-11 the data export holds every comment of the buyer, ordered or not, with both texts of each edit, and nobody else\'s; after the erasure only a mark is left', async () => {
+    const a = await buyer();
+    const someone = { name: 'Mùng Thị Quyên', phone: '0965432187', line: LINE, words: 'cam sành' };
+    const other = await buyer(someone);
+    for (const b of [a, other]) expect(await importOne({ platformCommentId: b.ids.phone, authorPlatformId: b.author, text: `${WORDS} nhé` })).toBe('edited');
+    const exported = async () => {
+      const r = await h.http().post(`/customers/${a.customerId}/dsr/export`).set(bearer(staff));
+      expect(r.status, JSON.stringify(r.body)).toBe(200);
+      const summary = (await admin.query<{ summary: Record<string, number> }>('SELECT summary FROM dsr_requests WHERE id = $1', [(r.body as { dsrId: string }).dsrId])).rows[0]!.summary;
+      return { ...(r.body as { comments: { rawText: string; authorName: string; authorKnownByNameOnly: boolean; redactedAt: string | null; edits: { previousText: string; newText: string; editedAt: string }[] }[] }), summary };
+    };
+    const before = await exported();
+    expect(before.comments.map((c) => [c.rawText, c.authorName])).toEqual(['B7', `${WORDS} nhé`, `A12 ${WORDS} ${PHONE}`, `A12 B7 ${WORDS}`].map((text) => [text, NAME]));
+    expect(before.comments.map((c) => c.edits)).toEqual([[], [{ previousText: `${WORDS} ${PHONE}`, newText: `${WORDS} nhé`, editedAt: expect.any(String) }], [], []]);
+    expect(before.comments.map((c) => c.authorKnownByNameOnly)).toEqual([false, false, false, false]);
+    expect(before.summary).toMatchObject({ comments: 4, commentEdits: 1 });
+    expect(JSON.stringify(before)).not.toMatch(new RegExp(`${someone.name}|${someone.phone}|${someone.words}`));
+
+    // An erasure cuts the link between the buyer and a comment that never became an order, so only the ordered one is left.
+    await erase(a.customerId);
+    const after = await exported();
+    expect(after.comments).toEqual([expect.objectContaining({ rawText: COMMENT_MARK, authorName: '[ẩn]', redactedAt: expect.any(String), edits: [] })]);
+    expect(JSON.stringify(after)).not.toMatch(new RegExp(`${NAME}|${WORDS}|${PHONE}`));
+  });
+
+  it('DSR-11 a comment entered without an author id is marked in the export: another person of the same name may have written it', async () => {
+    const name = `Quàng Thị ${randomUUID().slice(0, 8)}`;
+    expect(await importOne({ authorName: name, text: 'B7' })).toBe('new');
+    expect(await importOne({ authorName: name, text: WORDS })).toBe('new');
+    const r = await h.http().post(`/customers/${await customerOf('MANUAL', `name:${fold(name)}`)}/dsr/export`).set(bearer(staff));
+    expect(r.status, JSON.stringify(r.body)).toBe(200);
+    expect((r.body as { comments: { rawText: string; authorKnownByNameOnly: boolean }[] }).comments.map((c) => [c.rawText, c.authorKnownByNameOnly])).toEqual([['B7', true], [WORDS, true]]);
+  });
+
   it('DSR-06 every webhook payload of the author is redacted; the same id on another platform or inside another text is not', async () => {
     const author = `psid-${randomUUID()}`;
     const commentId = `c-${randomUUID()}`;

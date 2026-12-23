@@ -80,10 +80,16 @@ export abstract class OrderRepository {
   abstract findBySource(tx: Tx, source: OrderSource, sourceRef: string): Promise<OrderRow | undefined>;
   /** `lock` takes a row lock so concurrent edits of one order run one after another. */
   abstract getOrder(tx: Tx, id: string, lock?: boolean): Promise<OrderRow | undefined>;
+  /** The orders by id; `lock` takes their row locks in that order. */
+  abstract getOrders(tx: Tx, ids: readonly string[], lock?: boolean): Promise<OrderRow[]>;
   /** DRAFT and CONFIRMED orders (their payment summaries follow policy changes). */
   abstract openOrderIds(tx: Tx): Promise<string[]>;
-  /** Non-cancelled orders of a livestream, oldest first (the export scope, EXCEL §2.1). */
-  abstract livestreamOrderIds(tx: Tx, livestreamId: string): Promise<string[]>;
+  /**
+   * Non-cancelled orders of a livestream, oldest first (the export scope, EXCEL §2.1). `lock` first locks them by ascending id
+   * (R-05) FOR KEY SHARE, as the foreign key of an export item does: an edit or a payment of one of them (FOR UPDATE) waits for
+   * the commit, and what was written to it before is in the result. An order added meanwhile is not.
+   */
+  abstract livestreamOrders(tx: Tx, livestreamId: string, lock?: boolean): Promise<OrderRow[]>;
   abstract listOrders(tx: Tx, p: { status?: OrderStatus; customerId?: string; limit: number }): Promise<OrderRow[]>;
   /** Returns false on a version mismatch. Always bumps the version. */
   abstract updateOrder(
@@ -113,6 +119,6 @@ export abstract class OrderRepository {
 
   /** The payment ledger of the given orders (all statuses), as calculator input. Read-only here. */
   abstract ledgerFor(tx: Tx, orderIds: string[]): Promise<(LedgerTransaction & { orderId: string })[]>;
-  /** Upserts the order_payment_summaries projection (FINANCIAL §4). */
-  abstract saveSummary(tx: Tx, tenantId: string, orderId: string, s: FinancialSummary): Promise<void>;
+  /** Upserts the order_payment_summaries projection (FINANCIAL §4) of the given orders (by order id). */
+  abstract saveSummaries(tx: Tx, tenantId: string, summaries: ReadonlyMap<string, FinancialSummary>): Promise<void>;
 }
