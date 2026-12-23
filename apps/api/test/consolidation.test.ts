@@ -1,19 +1,21 @@
 import { randomUUID } from 'node:crypto';
-import type pg from 'pg';
-import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import pg from 'pg';
+import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
 import { ConsolidateLivestream } from '../src/modules/live/application/consolidation';
+import { RefreshOrderSummaries } from '../src/modules/orders/application/use-cases';
+import { orderRef } from '../src/modules/payments/domain/vietqr';
 import { adminPool, bearer, createHarness, login, type Harness } from './support/harness';
+import { lockProbe } from './support/locks';
 import { createWorld, type World } from './support/world';
 
 describe('post-livestream consolidation (7.1, EXCEL §2, AUTOMATION_WORKFLOWS §3)', () => {
-  let admin: pg.Pool;
+  const admin: pg.Pool = adminPool();
   let h: Harness;
   let world: World;
   let owner: string;
   let accountId: string;
 
   beforeAll(async () => {
-    admin = adminPool();
     world = await createWorld(admin, 'cons');
     h = await createHarness();
     owner = (await login(h, world.a.owner, world.a.slug)).accessToken;
@@ -74,6 +76,9 @@ describe('post-livestream consolidation (7.1, EXCEL §2, AUTOMATION_WORKFLOWS §
       { comment: `late-${live}`, status: 'WAITLISTED' },
     ]);
     expect(await stockOf(variant)).toEqual({ sellable: 0, reserved: '1' });
+    // The address check is logged for the version that the reallocation made.
+    const logged = await admin.query('SELECT l.order_version = o.version AS current FROM address_validation_logs l JOIN orders o ON o.id = l.order_id WHERE l.run_id = $1', [run.id]);
+    expect(logged.rows).toEqual([{ current: true }, { current: true }]);
     const again = await consolidate(live);
     expect(again.id).toBe(run.id); // idempotent
     expect((await h.http().get(`/livestreams/${live}/consolidation-runs`).set(bearer(owner))).body.items).toHaveLength(1);
@@ -128,15 +133,224 @@ describe('post-livestream consolidation (7.1, EXCEL §2, AUTOMATION_WORKFLOWS §
     expect(await allocation(variant)).toEqual([{ comment: `pend-${live}`, status: 'ACTIVE' }]);
   });
 
-  it('CON-05 every order of the livestream gets a fresh payment summary', async () => {
+  it('CON-05 every order of the livestream that is not cancelled gets a fresh payment summary and one logged address check', async () => {
     const { live } = await setup(3);
-    await comment(live, 'sum-1', `s1-${live}`, Date.now() - 60_000);
-    await comment(live, 'sum-2', `s2-${live}`, Date.now() - 50_000);
-    await admin.query('DELETE FROM order_payment_summaries WHERE order_id IN (SELECT id FROM orders WHERE livestream_id = $1)', [live]);
+    for (const [i, buyer] of ['sum-1', 'sum-2', 'sum-3'].entries()) await comment(live, buyer, `${buyer}-${live}`, Date.now() - 60_000 + i * 1000);
+    const orders = (await admin.query<{ id: string; customerId: string; version: number }>('SELECT id, customer_id AS "customerId", version FROM orders WHERE livestream_id = $1 ORDER BY created_at', [live])).rows;
+    const [first, second, third] = orders as [(typeof orders)[0], (typeof orders)[0], (typeof orders)[0]];
+    const address = (await h.http().post(`/customers/${first.customerId}/addresses`).set(bearer(owner)).send({ recipientName: 'A', phone: '0912345678', provinceCode: '01', wardCode: '00004', line: '1 Phố Huế' })).body as { id: string };
+    expect((await h.http().patch(`/orders/${first.id}`).set(bearer(owner)).set('If-Match', `"${first.version}"`).send({ addressId: address.id })).status).toBe(200);
+    expect((await h.http().post(`/orders/${third.id}/cancel`).set(bearer(owner)).set('If-Match', `"${third.version}"`).send({ reason: 'Khách đổi ý' })).status).toBe(200);
+    await admin.query('DELETE FROM order_payment_summaries WHERE order_id = ANY($1)', [orders.map((o) => o.id)]);
     await end(live);
     const run = await consolidate(live);
-    expect(run.stats).toMatchObject({ orders: 2 });
-    const n = await admin.query('SELECT 1 FROM order_payment_summaries s JOIN orders o ON o.id = s.order_id WHERE o.livestream_id = $1', [live]);
-    expect(n.rowCount).toBe(2);
+    expect(run.stats).toMatchObject({ orders: 2, addresses: { VALID: 1, NEEDS_REVIEW: 0, INVALID: 1 } });
+    const summaries = await admin.query<{ id: string; total: string }>('SELECT order_id AS id, merchandise_total::text AS total FROM order_payment_summaries WHERE order_id = ANY($1)', [orders.map((o) => o.id)]);
+    expect(new Map(summaries.rows.map((r) => [r.id, r.total]))).toEqual(new Map([[first.id, '200000'], [second.id, '200000']]));
+    const logs = await admin.query('SELECT order_id, order_version, result, reasons, dataset_version, carrier_code FROM address_validation_logs WHERE run_id = $1 ORDER BY result DESC', [run.id]);
+    expect(logs.rows).toEqual([
+      { order_id: first.id, order_version: first.version + 1, result: 'VALID', reasons: [], dataset_version: 'vnpd-v5.2.0', carrier_code: null },
+      { order_id: second.id, order_version: second.version, result: 'INVALID', reasons: ['ADDRESS_MISSING'], dataset_version: 'vnpd-v5.2.0', carrier_code: null },
+    ]);
+
+    const nobody = (await setup(1)).live; // nobody ordered: consolidated as well
+    await end(nobody);
+    expect(await consolidate(nobody)).toMatchObject({ status: 'COMPLETED', stats: { orders: 0, addresses: { VALID: 0, NEEDS_REVIEW: 0, INVALID: 0 } } });
+  });
+
+  /** ADR-016 X-2: the livestream, then its orders by ascending id, before any order, stock or audit entry is written. */
+  describe('locks the orders first', { timeout: 60_000 }, () => {
+    const { holding, waitsFor, auditLocks, isFree } = lockProbe(admin);
+
+    /** One comment "chốt B7" of each buyer, written in this order. */
+    const batch = (live: string, buyers: string[]) =>
+      h
+        .http()
+        .post(`/livestreams/${live}/comments/import`)
+        .set(bearer(owner))
+        .set('Idempotency-Key', randomUUID())
+        .send({ comments: buyers.map((b, i) => ({ platformCommentId: randomUUID(), authorPlatformId: b, authorName: b, text: 'chốt B7', platformCreatedAt: new Date(Date.now() - 60_000 + i * 1000).toISOString() })) })
+        .then((r) => r);
+    const orderOf = async (live: string, buyer: string) =>
+      (
+        await admin.query<{ id: string; version: number; customerId: string; itemId: string; buyer: string }>(
+          `SELECT o.id, o.version, o.customer_id AS "customerId", oi.id AS "itemId", i.platform_user_id AS buyer FROM orders o
+             JOIN customer_identities i ON i.customer_id = o.customer_id JOIN order_items oi ON oi.order_id = o.id WHERE o.livestream_id = $1 AND i.platform_user_id = $2`,
+          [live, buyer],
+        )
+      ).rows[0]!;
+    /** The orders of three buyers by ascending id. The oldest has the highest id, so no order by id comes about by chance. */
+    const threeOrders = async (live: string) => {
+      expect((await batch(live, ['Lan', 'Mai', 'Hoa'])).status).toBe(200);
+      const [low, middle, high] = (await Promise.all(['Lan', 'Mai', 'Hoa'].map((b) => orderOf(live, b)))).sort((a, b) => (a.id < b.id ? -1 : 1)) as [Order, Order, Order];
+      for (const [i, o] of [high, middle, low].entries()) await admin.query('UPDATE orders SET created_at = now() - make_interval(mins => $2) WHERE id = $1', [o.id, 3 - i]);
+      await admin.query('ANALYZE orders');
+      return { low, middle, high };
+    };
+    type Order = Awaited<ReturnType<typeof orderOf>>;
+    /** An action of staff on an order, through the API. */
+    const staff = (method: 'post' | 'patch', url: string, version: number, body: object) => h.http()[method](url).set(bearer(owner)).set('If-Match', `"${version}"`).send(body).then((r) => r);
+    const addLine = (o: Order, variantId: string) => staff('post', `/orders/${o.id}/items`, o.version, { variantId, quantity: 1 });
+    const statuses = (p: Promise<{ status: number }>[]) => Promise.all(p.map(async (r) => (await r).status));
+
+    it.each([
+      { what: 'confirms the order that has the unit', buyer: 'late', act: (o: Order) => staff('post', `/orders/${o.id}/confirm`, o.version, {}), lines: ['WAITLISTED', 'ACTIVE'] },
+      { what: 'cancels the order that waits for the unit', buyer: 'early', act: (o: Order) => staff('post', `/orders/${o.id}/cancel`, o.version, { reason: 'Khách đổi ý' }), lines: ['WAITLISTED', 'ACTIVE'] },
+      { what: 'removes the line that waits for the unit', buyer: 'early', act: (o: Order) => staff('post', `/order-items/${o.itemId}/remove`, o.version, {}), lines: ['REMOVED', 'ACTIVE'] },
+    ])('CON-06 staff $what while consolidation waits for that order: consolidation goes by the order as it is then', async ({ buyer, act, lines }) => {
+      const { live, variant } = await setup(1);
+      const t0 = Date.now() - 120_000;
+      await comment(live, 'late', `late-${live}`, t0 + 30_000); // arrives first and takes the only unit
+      await comment(live, 'early', `early-${live}`, t0); // written first: consolidation would give it the unit
+      const { id, version, customerId } = await orderOf(live, buyer);
+      const address = (await h.http().post(`/customers/${customerId}/addresses`).set(bearer(owner)).send({ recipientName: 'A', phone: '0912345678', provinceCode: '01', wardCode: '00004', line: '1 Phố Huế' })).body as { id: string };
+      expect((await staff('patch', `/orders/${id}`, version, { addressId: address.id })).status).toBe(200);
+      await end(live);
+      const order = await orderOf(live, buyer);
+      let acting!: ReturnType<typeof act>;
+      let consolidating!: ReturnType<typeof consolidate>;
+      await holding('SELECT 1 FROM order_payment_summaries WHERE order_id', id, async (holder) => {
+        acting = act(order);
+        const actor = await waitsFor(holder); // it has changed the order and has not committed
+        consolidating = consolidate(live);
+        await waitsFor(actor);
+      });
+      expect((await acting).status).toBe(200);
+      expect((await consolidating).stats).toMatchObject({ reallocation: { promoted: 0, demoted: 0, shortfalls: 0 } });
+      expect((await allocation(variant)).map((a) => a.status)).toEqual(lines);
+      expect(await stockOf(variant)).toEqual({ sellable: 0, reserved: '1' });
+    });
+
+    it('CON-07 consolidation locks every order of the livestream by ascending id, also when there is nothing to reallocate', async () => {
+      const { live } = await setup(5);
+      const { low, middle, high } = await threeOrders(live);
+      await end(live);
+      let consolidating!: ReturnType<typeof consolidate>;
+      await holding('SELECT 1 FROM orders WHERE id', middle.id, async (holder) => {
+        consolidating = consolidate(live);
+        expect(await auditLocks(await waitsFor(holder))).toBe(0);
+        expect({ low: await isFree('orders', low.id), high: await isFree('orders', high.id) }).toEqual({ low: false, high: true });
+      });
+      expect(await consolidating).toMatchObject({ status: 'COMPLETED', stats: { orders: 3 } });
+    });
+
+    it('CON-08 comment processing locks the orders its buyers already have by ascending id, before it takes stock or writes an audit entry', async () => {
+      const { live, variant } = await setup(9);
+      const { low, middle, high } = await threeOrders(live);
+      let importing!: ReturnType<typeof batch>;
+      await holding('SELECT 1 FROM orders WHERE id', middle.id, async (holder) => {
+        importing = batch(live, [`new-${live}`, high.buyer, middle.buyer, low.buyer]);
+        expect(await auditLocks(await waitsFor(holder))).toBe(0);
+        expect({ low: await isFree('orders', low.id), high: await isFree('orders', high.id), stock: await isFree('product_variants', variant) }).toEqual({ low: false, high: true, stock: true });
+      });
+      expect((await importing).body).toMatchObject({ ordered: 4 });
+      expect(await stockOf(variant)).toEqual({ sellable: 2, reserved: '7' });
+      // The orders of buyers who wrote nothing stay free.
+      await holding('SELECT 1 FROM orders WHERE id', middle.id, async (holder) => {
+        importing = batch(live, [middle.buyer]);
+        await waitsFor(holder);
+        expect({ low: await isFree('orders', low.id), high: await isFree('orders', high.id) }).toEqual({ low: true, high: true });
+      });
+      expect((await importing).body).toMatchObject({ ordered: 1 });
+    });
+
+    it('CON-09 comments of a new buyer and of a buyer whose order is being edited: both finish (CONS-1a)', async () => {
+      const { live } = await setup(9);
+      await batch(live, ['Lan']);
+      const order = await orderOf(live, 'Lan');
+      let editing!: ReturnType<typeof staff>;
+      let importing!: ReturnType<typeof batch>;
+      await holding('SELECT 1 FROM order_payment_summaries WHERE order_id', order.id, async (holder) => {
+        editing = staff('patch', `/orders/${order.id}`, order.version, { notes: 'Gọi trước' });
+        const editor = await waitsFor(holder); // it holds the order; its audit record comes next
+        importing = batch(live, [`new-${live}`, 'Lan']);
+        await waitsFor(editor);
+      });
+      expect(await statuses([editing, importing])).toEqual([200, 200]);
+    });
+
+    it('CON-09 comments that take a product and then wait for an order, while staff adds that product to the order: both finish (CONS-1c)', async () => {
+      const { live, variant } = await setup(9);
+      await batch(live, ['Lan']);
+      const order = await orderOf(live, 'Lan');
+      let adding!: ReturnType<typeof addLine>;
+      let importing!: ReturnType<typeof batch>;
+      await holding('SELECT 1 FROM product_variants WHERE id', variant, async (holder) => {
+        importing = batch(live, [`new-${live}`, 'Lan']);
+        const importer = await waitsFor(holder);
+        adding = addLine(order, variant);
+        await waitsFor(importer);
+      });
+      // The comment came first and changed the order, so staff has to look at it again.
+      expect(await statuses([importing, adding])).toEqual([200, 412]);
+    });
+
+    it('CON-09 consolidation and an edit that holds an order and has yet to write its summary: both finish (CONS-1d)', async () => {
+      const { live } = await setup(9);
+      const other = (await setup(9)).variant;
+      await batch(live, ['Lan']);
+      await end(live);
+      let adding!: ReturnType<typeof addLine>;
+      let consolidating!: ReturnType<typeof consolidate>;
+      const order = await orderOf(live, 'Lan');
+      await holding('SELECT 1 FROM product_variants WHERE id', other, async (holder) => {
+        adding = addLine(order, other);
+        const editor = await waitsFor(holder); // it holds the order; its summary comes next
+        consolidating = consolidate(live);
+        await waitsFor(editor);
+      });
+      expect([await statuses([adding]), (await consolidating).status]).toEqual([[201], 'COMPLETED']);
+    });
+
+    it('CON-09 the new summaries after a policy change and a consolidation of the same orders: both finish', async () => {
+      const { live } = await setup(9);
+      const { middle } = await threeOrders(live);
+      await end(live);
+      let refreshing!: Promise<number>;
+      let consolidating!: ReturnType<typeof consolidate>;
+      await holding('SELECT 1 FROM order_payment_summaries WHERE order_id', middle.id, async (holder) => {
+        refreshing = h.app.get(RefreshOrderSummaries).execute(world.a.id);
+        const refresher = await waitsFor(holder);
+        consolidating = consolidate(live);
+        await waitsFor(refresher);
+      });
+      const [refreshed, run] = await Promise.all([refreshing, consolidating]);
+      expect([refreshed >= 3, run.status]).toEqual([true, 'COMPLETED']);
+    });
+
+    it('CON-09 comments and a bank statement about the same orders, each in its own order: both finish (CNF-24)', async () => {
+      const { live } = await setup(9);
+      const { low, middle, high } = await threeOrders(live);
+      const content = ['date,amount,description,reference', ...[high, low, middle].map((o, i) => `${new Date().toISOString()},${200_000 + i},CK LSC ${orderRef(o.id)},FT${i}-${live}`)].join('\n');
+      const upload = () => h.http().post('/reconciliation/statements').set(bearer(owner)).set('Idempotency-Key', randomUUID()).send({ format: 'GENERIC_CSV', filename: 'sao-ke.csv', content }).then((r) => r);
+      let uploading!: ReturnType<typeof upload>;
+      let importing!: ReturnType<typeof batch>;
+      await holding('SELECT 1 FROM orders WHERE id', middle.id, async (holder) => {
+        uploading = upload();
+        const uploader = await waitsFor(holder); // it holds the lowest order; the highest comes last
+        importing = batch(live, [high.buyer, low.buyer]);
+        await waitsFor(uploader);
+      });
+      expect(await statuses([uploading, importing])).toEqual([201, 200]);
+    });
+
+    it('CON-10 a consolidation that moves no stock takes the same number of statements for one order and for many', async () => {
+      const count = async (buyers: string[]) => {
+        const { live } = await setup(50);
+        expect((await batch(live, buyers)).status).toBe(200);
+        await end(live);
+        const query = vi.spyOn(pg.Client.prototype, 'query');
+        try {
+          return { stats: (await consolidate(live)).stats, statements: query.mock.calls.length };
+        } finally {
+          query.mockRestore();
+        }
+      };
+      const one = await count(['Lan']);
+      const many = await count(Array.from({ length: 12 }, (_, i) => `buyer-${i}`));
+      expect([one.stats, many.stats]).toMatchObject([{ orders: 1 }, { orders: 12 }]);
+      expect(one.statements).toBeGreaterThan(0);
+      expect(many.statements).toBe(one.statements);
+    });
   });
 });

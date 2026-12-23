@@ -93,11 +93,19 @@ export class PgPrivacyRepository extends PrivacyRepository {
       'SELECT order_id AS "orderId", amount::text, method, status, occurred_at AS "occurredAt" FROM payment_transactions WHERE customer_id = $1 ORDER BY occurred_at',
       p,
     );
+    // Every comment an erasure would reach, not only those that became an order line.
     const comments = await queryMany(
       tx,
-      z.object({ rawText: z.string(), authorName: z.string(), receivedAt: z.date(), redactedAt: z.date().nullable() }),
-      'SELECT raw_text AS "rawText", author_name AS "authorName", received_at AS "receivedAt", redacted_at AS "redactedAt" FROM live_comments WHERE customer_id = $1 ORDER BY received_at',
+      z.object({ id: z.string(), rawText: z.string(), authorName: z.string(), authorKnownByNameOnly: z.boolean(), receivedAt: z.date(), redactedAt: z.date().nullable() }),
+      `SELECT id, raw_text AS "rawText", author_name AS "authorName", author_platform_id LIKE 'name:%' AS "authorKnownByNameOnly", received_at AS "receivedAt", redacted_at AS "redactedAt"
+         FROM live_comments WHERE ${COMMENT_OF_CUSTOMER} ORDER BY received_at, id`,
       p,
+    );
+    const edits = await queryMany(
+      tx,
+      z.object({ commentId: z.string(), previousText: z.string(), newText: z.string(), editedAt: z.date() }),
+      'SELECT comment_id AS "commentId", previous_text AS "previousText", new_text AS "newText", edited_at AS "editedAt" FROM live_comment_edits WHERE comment_id = ANY($1::uuid[]) ORDER BY edit_seq',
+      [comments.map((c) => c.id)],
     );
     const messages = await queryMany(
       tx,
@@ -118,7 +126,7 @@ export class PgPrivacyRepository extends PrivacyRepository {
       consents,
       orders: orderRows.map((o) => ({ ...o, items: items.filter((i) => i.orderId === o.id).map(({ orderId: _o, ...i }) => i) })),
       payments,
-      comments,
+      comments: comments.map(({ id, ...c }) => ({ ...c, edits: edits.filter((e) => e.commentId === id).map(({ commentId: _c, ...e }) => e) })),
       messages,
       riskEvents,
     };

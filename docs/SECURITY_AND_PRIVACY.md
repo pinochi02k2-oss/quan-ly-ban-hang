@@ -111,6 +111,9 @@ Hash chain per tenant (Phase 0). Covered actions:
   - Orders, payments, approvals, export snapshots and the audit log are never touched by jobs.
 - **DSR export:** `POST /customers/:id/dsr/export` (customers.manage) returns one JSON package with the data decrypted. The request is recorded in `dsr_requests` (counts only) and audited.
   - Deviation: JSON only, no XLSX.
+  - Comments: every one the buyer wrote, ordered or not, with both texts of each edit, which is the set an erasure reaches. After an erasure only the ordered ones are still linked to the customer, as markers.
+  - A comment entered without an author id is marked `authorKnownByNameOnly`: it was matched by name, ignoring accents, capitals and extra spaces ("Lan" and "Lân" are the same), so another person may have written it. **Check these before the package leaves the shop.**
+  - The package holds the customer's record, identities, addresses, consents, orders with ship-to and lines, payments, comments, messages and risk events. **Everything else stays out**, among it: shipments and tracking; export snapshots and Excel files; bank statement lines; notes and reasons written by staff (orders, payments, reviews, approvals, shipments); AI proposals; uploaded evidence; and raw webhook payloads. Most payloads repeat a comment, but one that could not be processed has no comment, so its text is nowhere in the package. Whether an answer to a buyer must hold any of these is open for counsel.
 - **DSR correction:** the ordinary customer and address updates.
 - **DSR erase:** `POST /customers/:id/dsr/erase` (tenant.settings_manage, `confirm: true`) pseudonymises the customer.
   - Refused while an order is open (not cancelled and without a final shipment), with `OPEN_ORDERS`, and when the customer is already erased.

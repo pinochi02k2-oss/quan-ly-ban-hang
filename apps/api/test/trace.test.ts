@@ -104,6 +104,8 @@ describe('one trace id from the request to the audit log', () => {
     const traced = await runInTrace({ traceId: T, eventId: null }, enqueue);
     const plain = await enqueue();
     expect((await events(world.b.id)).map((e) => [e.id, e.trace_id])).toEqual(expect.arrayContaining([[traced, T], [plain, null]]));
+    await runInTrace({ traceId: T, eventId: null }, () => db.inTenant({ tenantId: world.b.id }, (t) => outbox.enqueueAll(t, world.b.id, 'test.trace_many', [{ n: 1 }, { n: 2 }])));
+    expect((await events(world.b.id)).filter((e) => e.topic === 'test.trace_many').map((e) => e.trace_id)).toEqual([T, T]); // events enqueued together
 
     let arrived = 0;
     let open!: () => void;

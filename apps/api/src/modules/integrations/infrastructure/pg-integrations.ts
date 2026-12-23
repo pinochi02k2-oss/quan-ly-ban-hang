@@ -4,6 +4,7 @@ import { z } from 'zod';
 import { APP_CONFIG, type AppConfig } from '../../../config';
 import { conflict } from '../../../shared/application/errors';
 import type { Tx } from '../../../shared/application/transaction';
+import { isSimulationGuardRefusal } from '../../../shared/infrastructure/db/simulation-guard';
 import { execute, queryMany, queryOne } from '../../../shared/infrastructure/db/sql';
 import { SecretBox } from '../../../shared/infrastructure/security/secretbox';
 import {
@@ -101,7 +102,7 @@ export class PgSocialAccountRepository extends SocialAccountRepository {
     } catch (err) {
       // Deliberately generic: do not reveal which shop holds the account.
       if (pgCode(err) === '23505') throw conflict('SOCIAL_ACCOUNT_UNAVAILABLE');
-      if (pgCode(err) === '42501') throw conflict('SIMULATION_NOT_ALLOWED');
+      if (isSimulationGuardRefusal(err)) throw conflict('SIMULATION_NOT_ALLOWED');
       throw err;
     }
   }

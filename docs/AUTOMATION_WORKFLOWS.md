@@ -20,7 +20,7 @@ comment.received
   - **Parser:** `modules/live/domain/comment-parser.ts`, pure and deterministic. A comment naming several codes, a cancel word, an unknown code next to a purchase word, a quantity above 10, or an ambiguous variant goes to review. It never guesses.
   - **Resolving a review item (Phase 12, 11.F part 1; ADR-016 §3.3 point 7):** a person may choose only one of the parser's candidate variants, or, when it gave none, a variant from the livestream's lineup, also after the livestream has ended. Known limit (founder, 2026-12-22): accepting an AI proposal does not check the candidates; its variant always comes from the lineup.
   - **Draft orders:** one per (customer, livestream), keyed `live:<livestream>:<customer>`.
-  - **Processing order:** PENDING comments are processed under a livestream row lock, in `order_key` order (platform time, or arrival time flagged ARRIVAL).
+  - **Processing order:** PENDING comments are processed under a livestream row lock, in `order_key` order (platform time, or arrival time flagged ARRIVAL). Since 2026-12-23 the orders that their buyers already have in this livestream are locked first, by ascending id, before any stock or audit entry is written (X-2, ADR-016 §3.1; CON-08).
   - **Late arrivals:** a comment that *arrives* after later-timestamped comments were processed is waitlisted at first. Consolidation (7.1) then reallocates stock among DRAFT orders strictly by platform time, so it gets its unit back. CONFIRMED orders keep what they hold.
   - **AI extraction:** not built (Phase 9). Uncertain comments go to the review queue.
 - Defaults: `t_high = 0.90`, `t_low = 0.60` (per tenant).
@@ -38,6 +38,7 @@ financial summary recomputed on every ledger event ─► payment status (FINANC
 1. The trigger is `livestream.ended`: either platform end, or staff pressing "End".
 2. The consolidation job runs (idempotent per livestream + run). It:
    - waits for in-flight comment processing to drain, with a configurable grace period (default 2 min);
+   - locks every order of the livestream before it reads one (since 2026-12-23; X-2, ADR-016 §3.1). A change by staff is either finished before that, and counts, or it waits until the run is stored (CON-06, CON-07);
    - collects orders, recomputes financial summaries and validates addresses;
    - creates merge proposals (if the policy allows).
 3. It generates version v1, File A and File B (EXCEL spec), then notifies the approver(s).
@@ -202,7 +203,7 @@ Channels: in-app + email (MVP); others via adapters later.
   - `approval` {sodWaiver} (7.6): SoD-2 waiver for single-person shops. Every approval made under it records `sod_waived`. It can never skip the approval itself.
 - **Lifecycle:** each change is a new version, PROPOSED by `tenant.settings_manage`, and ACTIVE only after the **shop owner** approves it (an operator never can). Values are immutable and history is kept.
 - **Hard rules:** schemas are strict, so no key can override a 🔒 rule. Fully paid ⇒ COD 0 holds whatever `shipping_fee` says (COD-13).
-- **Effect:** `OrderService` reads the active policy for every calculation. The stored payment summaries of open orders are recomputed by the `policy.activated` consumer.
+- **Effect:** `OrderService` reads the active policy for every calculation. The stored payment summaries of open orders are recomputed by the `policy.activated` consumer, 500 orders at a time, each part with its orders locked (POL-08, POL-09).
 - **Auto-verify** is attributed to the approving owner. It never applies when that owner recorded the payment (SoD), and never to amount/time guesses.
 - Other keys (`consolidation.*`, `ai.*`, `messaging.*`, `followup.*`, `risk.*`) arrive with their phases.
 

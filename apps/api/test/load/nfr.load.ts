@@ -3,14 +3,17 @@ import { appendFileSync, writeFileSync } from 'node:fs';
 import { cpus, totalmem } from 'node:os';
 import { performance } from 'node:perf_hooks';
 import type pg from 'pg';
-import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
 import { GenerateExportFiles } from '../../src/modules/exports/application/files';
-import { CreateBatchForRun } from '../../src/modules/exports/application/versions';
+import { SnapshotBuilder } from '../../src/modules/exports/application/snapshot-builder';
+import { CreateBatchForRun, MarkStaleVersions } from '../../src/modules/exports/application/versions';
+import type { FrozenItem } from '../../src/modules/exports/domain/snapshot';
 import { signSimulatedWebhook } from '../../src/modules/integrations/infrastructure/adapters/facebook-page-sim/webhook-source';
 import { ConsolidateLivestream } from '../../src/modules/live/application/consolidation';
 import { ProcessWebhookEvent } from '../../src/modules/live/application/use-cases';
 import { CustomerRepository } from '../../src/modules/customers/application/ports';
 import { CustomerPii } from '../../src/modules/customers/application/use-cases';
+import { orderRef } from '../../src/modules/payments/domain/vietqr';
 import { PiiCipher } from '../../src/shared/application/pii';
 import { TransactionRunner } from '../../src/shared/application/transaction';
 import { adminPool, bearer, createHarness, login, type Harness } from '../support/harness';
@@ -32,7 +35,7 @@ const pct = (xs: number[], p: number) => {
   return s[Math.min(s.length - 1, Math.ceil((p / 100) * s.length) - 1)] ?? 0;
 };
 
-describe('load: NFR-2 comment ingestion and NFR-3 Excel files', () => {
+describe('load: NFR-2 comment ingestion, NFR-3 Excel files and bank statements', () => {
   let admin: pg.Pool;
   let h: Harness;
   let world: World;
@@ -215,5 +218,73 @@ describe('load: NFR-2 comment ingestion and NFR-3 Excel files', () => {
     expect(rows.SHOP_SUMMARY, 'File A rows').toBeGreaterThanOrEqual(2000);
     expect(rows.CARRIER_IMPORT, 'File B rows (shippable orders)').toBeGreaterThanOrEqual(2000);
     expect((t2 - t1) / 1000, 'File A/B generation time').toBeLessThan(60);
+  });
+
+  it('LOAD-03 an order or payment event re-checks the unchanged version of 2,000+ orders in < 3 s', async () => {
+    // The worker does this for every such event while it holds the batch. A bank statement import sends one per payment.
+    const orderId = (await admin.query<{ id: string }>('SELECT id FROM orders WHERE livestream_id = $1 ORDER BY id LIMIT 1', [liveId])).rows[0]!.id;
+    const rebuild = vi.spyOn(h.app.get(SnapshotBuilder), 'build');
+    const t0 = performance.now();
+    const outcome = await h.app.get(MarkStaleVersions).execute({ tenantId: world.a.id, userId: null }, { orderId }, 'load test');
+    const seconds = (performance.now() - t0) / 1000;
+    const rebuilt = await Promise.all(rebuild.mock.results.map((r) => r.value as Promise<FrozenItem[]>));
+    rebuild.mockRestore();
+    Object.assign(results, { load03: { orders: rebuilt[0]?.length, recheckSeconds: +seconds.toFixed(2) } });
+    expect(rebuilt, 'one rebuild').toHaveLength(1);
+    expect(rebuilt[0]!.length, 'of the whole livestream').toBeGreaterThanOrEqual(2000);
+    expect(outcome, 'nothing changed: the version stays').toEqual({ stale: 0, regenerated: 0 });
+    expect(seconds, 'one re-check').toBeLessThan(3);
+  });
+
+  it('LOAD-04 a bank statement of 10,000 lines in a shop of 20,000 orders: < 15 s when the lines name orders, < 5 s when they do not', async () => {
+    const LINES = 10_000;
+    const shop = world.b;
+    await admin.query("INSERT INTO tenant_member_roles (tenant_id, membership_id, role_id) SELECT $1, $2, id FROM roles WHERE tenant_id = $1 AND code = 'finance_reviewer'", [shop.id, shop.staff.membershipId]);
+    const importer = (await login(h, shop.staff, shop.slug)).accessToken;
+    const orders = await admin.query<{ id: string }>(
+      `WITH p AS (SELECT c.id AS customer, v.id AS variant FROM customers c, product_variants v WHERE c.tenant_id = $1 AND v.tenant_id = $1 LIMIT 1),
+            o AS (INSERT INTO orders (tenant_id, customer_id, source) SELECT $1, customer, 'MANUAL' FROM p, generate_series(1, 20000) RETURNING id),
+            i AS (INSERT INTO order_items (tenant_id, order_id, variant_id, sku, product_name, quantity, unit_price) SELECT $1, o.id, variant, 'AO', 'Áo', 1, 150000 FROM o, p)
+       SELECT id FROM o`,
+      [shop.id],
+    );
+    // Payments recorded by hand so far, and the statistics of that time: the first large statement of a shop.
+    await admin.query(
+      `INSERT INTO payment_transactions (tenant_id, order_id, customer_id, amount, method, type, purpose, occurred_at, evidence_ref, recorded_by)
+       SELECT tenant_id, id, customer_id, 70000, 'BANK_TRANSFER', 'PAYMENT', 'DEPOSIT', now(), 'by hand', $2 FROM orders WHERE tenant_id = $1 LIMIT 300`,
+      [shop.id, shop.admin.id],
+    );
+    await admin.query('ANALYZE orders, payment_transactions, reconciliation_items');
+    const load04: Record<string, unknown> = { orders: orders.rows.length };
+    Object.assign(results, { load04 });
+    const at = new Date().toISOString();
+    const statement = async (kind: string, lines: string[]) => {
+      const t0 = performance.now();
+      const res = await h
+        .http()
+        .post('/reconciliation/statements')
+        .set(bearer(importer))
+        .set('Idempotency-Key', randomUUID())
+        .send({ format: 'GENERIC_CSV', filename: 'sao-ke.csv', content: ['date,amount,description,reference', ...lines].join('\n') });
+      const seconds = +((performance.now() - t0) / 1000).toFixed(2);
+      expect(res.status, JSON.stringify(res.body).slice(0, 500)).toBe(201);
+      load04[kind] = { lines: lines.length, seconds };
+      return { seconds, proposed: (res.body as { run: { proposedCount: number } }).run.proposedCount };
+    };
+    const naming = (from: number, n: number, key: string) => orders.rows.slice(from, from + n).map((o, i) => `${at},50000,CK LSC ${orderRef(o.id)} CAM ON,${key}${i}`);
+
+    // No order has an open payment, so every line records one.
+    const named = await statement('namingOrders', naming(0, LINES, 'N'));
+    // The same amount, and all those payments belong to the lines of the first statement.
+    const unnamed = await statement('withoutReference', Array.from({ length: LINES }, (_, i) => `${at},50000,CHUYEN TIEN,U${i}`));
+    // With the policy each verified line still takes its own few statements (the audit chain is written one by one): recorded, not limited.
+    const [admins, owners] = [await login(h, shop.admin, shop.slug), await login(h, shop.owner, shop.slug)];
+    const policy = await h.http().post('/policies/reconciliation/versions').set(bearer(admins.accessToken)).send({ value: { autoMatchExactReference: true, autoVerifyExactMatch: true }, reason: 'Load test' });
+    expect((await h.http().post(`/policy-versions/${(policy.body as { id: string }).id}/approve`).set(bearer(owners.accessToken))).status).toBe(200);
+    const verified = await statement('autoVerified', naming(LINES, 1000, 'V'));
+
+    expect([named.proposed, unnamed.proposed, verified.proposed]).toEqual([LINES, 0, 1000]);
+    expect(named.seconds, 'lines that name orders').toBeLessThan(15);
+    expect(unnamed.seconds, 'lines without a reference').toBeLessThan(5);
   });
 });

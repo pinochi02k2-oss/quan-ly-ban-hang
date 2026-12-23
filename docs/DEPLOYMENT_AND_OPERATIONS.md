@@ -208,9 +208,9 @@ Each runbook names its signal, its first actions and its exit. Every operator ac
    - **JWT secret:** rotate. Every session ends at once, and users log in again.
 9. **Leaked integration credential:** revoke it at the provider → `POST /social-accounts/{id}/disconnect` (its vault secrets are revoked) → connect the account again with the new credential → check the audit for its use. No real provider is connected yet.
 10. **Data-subject request:**
-    - **Export:** `POST /customers/{id}/dsr/export`.
-    - **Erase:** `POST /customers/{id}/dsr/erase`.
-    - Both need `customers.manage`, are recorded in `dsr_requests` and are audited. Answer within the legal deadline (to confirm with counsel).
+    - **Export:** `POST /customers/{id}/dsr/export` (`customers.manage`). Before handing the package over, read the comments marked `authorKnownByNameOnly`: they were matched by name only, ignoring accents and capitals, so another person may have written them.
+    - **Erase:** `POST /customers/{id}/dsr/erase` (`tenant.settings_manage`).
+    - Both are recorded in `dsr_requests` and audited. Answer within the legal deadline (to confirm with counsel).
     - Erasure pseudonymises the customer; financial and audit records stay (SECURITY_AND_PRIVACY §5).
 
 ## 10. Before the first production deployment

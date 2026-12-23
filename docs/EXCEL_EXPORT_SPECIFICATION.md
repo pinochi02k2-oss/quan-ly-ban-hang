@@ -96,6 +96,8 @@ Multi-item orders are shown as **one row per order**, with items joined by line 
 - **Generation:** `consolidation.completed` creates one batch per run with v1.
 - **Hashes:** `content_hash` = SHA-256 of the canonical (order id, item hash) list. `item_hash` covers the frozen row, the money, address result, exception codes and order version.
 - **Invalidation:** order and ledger events (`order.*`, `payment.*`) re-check the current version of the order's livestream; `policy.activated` re-checks all versions. If the live hash moved, the version becomes STALE with the cause, and v(n+1) is generated at once (the old one becomes SUPERSEDED). Unchanged versions are left alone.
+- **Cost of a check (since 2026-12-22):** a check rebuilds the whole livestream from live data, so it also notices changes that send no event for the order. It reads each kind of data once for all orders: the number of statements is the same for 1 order and for 2,000 (EXP-14, LOAD-03).
+- **Locks (since 2026-12-22):** a new version is read from orders that are locked first, by ascending id, and stay locked until it is stored. An edit or a payment of such an order waits; what was written to it before is in the version (EXP-15, EXP-16). An order added meanwhile is not, and starts a check of its own. No audit record is written before these locks, and each batch has its own transaction (ADR-016 §6, DL-1 and DL-2; EXP-17, EXP-18).
 
 A version becomes **STALE** when any included order's data or financial summary changes, or a new order joins the livestream scope (see ORDER_APPROVAL_WORKFLOW §6).
 - **Regeneration** creates v(n+1) and marks vn SUPERSEDED. Old files are retained as the audit reference.
@@ -130,3 +132,5 @@ A version becomes **STALE** when any included order's data or financial summary 
 - EXP-10: an invalid row is excluded and listed.
 - EXP-11: the simulated banner is present.
 - EXP-12: import matches only approved items.
+- EXP-13: the frozen content of a fixed set of orders, and its hash, stay exactly what they are.
+- EXP-14: a check takes the same number of statements for one order and for many.

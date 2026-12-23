@@ -172,6 +172,7 @@ interface CommentSource {
 - **Built in 6.8:**
   - **Statement format:** `GENERIC_CSV` only (`date,amount,description[,reference]`; dd/mm/yyyy in UTC+7 or ISO; "." or "," thousands separators; debits ignored). Bank-specific formats wait for real sample files (founder action).
   - **Matching:** proposals only. `LSC <ref>` matches the order's open payment of the same amount, or records a PENDING `BANK_STATEMENT` payment from the line. Without a reference, it takes exactly one open BANK_TRANSFER payment of the same amount within ±2 days. Each confirmation is a finance reviewer's (SoD); auto-match waits for an owner-approved policy (6.9).
+  - **One import (since 2026-12-22):** the whole file is read, matched and written together, in one transaction. A default import takes the same few SQL statements for any number of lines; with auto-match, each matched line takes a few more. The orders that lines name or are matched to are locked by id before any payment, and the payments are read again after the locks (ADR-016 R-08, R-10). So a payment decided meanwhile is not proposed, and two imports never propose the same payment.
   - **Order reference:** the first 10 hex digits of the order id. A reference shared by two orders is a MISMATCH, never a guess.
   - **VietQR:** payload per public EMVCo MPM / NAPAS guides (GUID A000000727, service QRIBFTTA, CRC-16/CCITT-FALSE). Readiness stays **DOCUMENTED** until checked in ≥ 3 banking apps. The API returns the payload string; rendering the QR image is the web app's job.
 

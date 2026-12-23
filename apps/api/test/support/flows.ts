@@ -7,13 +7,14 @@ import { CreateBatchForRun } from '../../src/modules/exports/application/version
 import { ConsolidateLivestream } from '../../src/modules/live/application/consolidation';
 import { bearer, type Harness } from './harness';
 
+type ScenarioShop = { tenantId: string; owner: string; staff: string; socialAccountId: string; beforeEnd?: (live: string) => Promise<void> };
+
 /**
  * Shared Phase 7–8 flow: a livestream with three customers (fully paid and deposit with addresses, unpaid
- * without), ended and consolidated; v1 with its files and approval request; approved by the owner with
- * APPROVE_ALL (the unpaid order is rejected as ineligible). Everything goes through the public API or the
- * same use cases the outbox worker runs. `beforeEnd` runs just before the livestream ends.
+ * without), ended and consolidated; v1 with its files and an open approval request. Everything goes through the
+ * public API or the same use cases the outbox worker runs. `beforeEnd` runs just before the livestream ends.
  */
-export async function approvedScenario(h: Harness, admin: pg.Pool, p: { tenantId: string; owner: string; staff: string; socialAccountId: string; beforeEnd?: (live: string) => Promise<void> }) {
+export async function pendingScenario(h: Harness, admin: pg.Pool, p: ScenarioShop) {
   const actor = { tenantId: p.tenantId, userId: null };
   const sfx = randomUUID().slice(0, 6);
   const product = (await h.http().post('/products').set(bearer(p.owner)).send({ name: `Áo ${sfx}`, variants: [{ sku: `AO-${sfx}`, price: '500000', sellableQty: 10 }] })).body as { id: string };
@@ -54,12 +55,23 @@ export async function approvedScenario(h: Harness, admin: pg.Pool, p: { tenantId
   const versionId = batch.currentVersionId!;
   await h.app.get(GenerateExportFiles).execute(actor, versionId);
   await h.app.get(OpenApprovalRequest).execute(actor, versionId);
-  const hash = ((await h.http().get(`/export-versions/${versionId}`).set(bearer(p.owner))).body as { contentHash: string }).contentHash;
-  const d = await h.http().post(`/export-versions/${versionId}/approval-decisions`).set(bearer(p.owner)).set('Idempotency-Key', randomUUID()).send({ decision: 'APPROVE_ALL', contentHashSeen: hash });
+  return { live, versionId, batchId: batch.id, orders: { paid: paid.id, deposit: deposit.id, unpaid: unpaid.id }, pay };
+}
+
+/** The owner's decision on a version as it is now, through the API. */
+export async function approveAll(h: Harness, owner: string, versionId: string) {
+  const hash = ((await h.http().get(`/export-versions/${versionId}`).set(bearer(owner))).body as { contentHash: string }).contentHash;
+  return h.http().post(`/export-versions/${versionId}/approval-decisions`).set(bearer(owner)).set('Idempotency-Key', randomUUID()).send({ decision: 'APPROVE_ALL', contentHashSeen: hash });
+}
+
+/** pendingScenario, approved by the owner with APPROVE_ALL (the unpaid order is rejected as ineligible). */
+export async function approvedScenario(h: Harness, admin: pg.Pool, p: ScenarioShop) {
+  const s = await pendingScenario(h, admin, p);
+  const d = await approveAll(h, p.owner, s.versionId);
   expect(d.status, JSON.stringify(d.body)).toBe(201);
   const items = d.body.items as { id: string; orderId: string; outcome: string; exportItemId: string }[];
   const by = (orderId: string) => items.find((i) => i.orderId === orderId)!;
-  return { live, versionId, batchId: batch.id, decisionId: d.body.decision.id as string, paid: by(paid.id), deposit: by(deposit.id), unpaid: by(unpaid.id), orders: { paid: paid.id, deposit: deposit.id, unpaid: unpaid.id }, pay };
+  return { ...s, decisionId: d.body.decision.id as string, paid: by(s.orders.paid), deposit: by(s.orders.deposit), unpaid: by(s.orders.unpaid) };
 }
 
 /**
