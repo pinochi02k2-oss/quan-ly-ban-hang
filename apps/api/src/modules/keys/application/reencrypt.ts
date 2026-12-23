@@ -14,7 +14,8 @@ export abstract class SealedColumnRepository {
   abstract columns(): readonly SealedColumn[];
   /** Rows of the column not sealed with `activeKeyId` (legacy v1 or an older data key), at most `limit`. */
   abstract stale(tx: Tx, column: string, activeKeyId: string, limit: number): Promise<{ id: string; sealed: string }[]>;
-  abstract rewrite(tx: Tx, column: string, id: string, sealed: string): Promise<void>;
+  /** Replaces the value that was read. False when the row holds another one by now: an edit or an erasure came first and stays. */
+  abstract rewrite(tx: Tx, column: string, read: { id: string; sealed: string }, sealed: string): Promise<boolean>;
 }
 
 /**
@@ -38,13 +39,14 @@ export class ReencryptTenant {
     for (const col of this.repo.columns()) {
       let total = 0;
       for (;;) {
-        const n = await this.tx.inTenant({ tenantId }, async (t) => {
+        const { read, sealed } = await this.tx.inTenant({ tenantId }, async (t) => {
           const rows = await this.repo.stale(t, col.name, active, batch);
-          for (const r of rows) await this.repo.rewrite(t, col.name, r.id, this.pii.seal(tenantId, col.field, this.pii.open(tenantId, col.field, r.sealed)));
-          return rows.length;
+          let sealed = 0;
+          for (const r of rows) if (await this.repo.rewrite(t, col.name, r, this.pii.seal(tenantId, col.field, this.pii.open(tenantId, col.field, r.sealed)))) sealed++;
+          return { read: rows.length, sealed };
         });
-        total += n;
-        if (n < batch) break;
+        total += sealed;
+        if (read < batch) break;
       }
       out[col.name] = total;
     }

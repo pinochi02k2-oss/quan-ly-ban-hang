@@ -69,6 +69,7 @@ const consentBody = z.object({
 
 const exampleAddress = { recipientName: 'X', phone: '0912345678', provinceCode: '01', wardCode: '00001', line: 'x' };
 
+/** Every change of an erased customer answers 409 CUSTOMER_ERASED. */
 @ApiTags('customers')
 @ApiProblems(400, 401, 403, 404, 409, 412, 428)
 @Controller()

@@ -5,6 +5,7 @@ import { conflict, invalid, notFound } from '../../../shared/application/errors'
 import { TransactionRunner, type Tx } from '../../../shared/application/transaction';
 import { AuditLog } from '../../audit/application/audit-log.port';
 import { Outbox } from '../../outbox/application/outbox.port';
+import { holdCustomer } from '../../customers/application/hold-customer';
 import { CustomerRepository } from '../../customers/application/ports';
 import { OrderService, versionConflict, type NewItemInput, type OrderSummaryView, type OrderView } from './order-service';
 import { OrderRepository, type OrderSource, type OrderStatus } from './ports';
@@ -63,7 +64,7 @@ export class CreateOrder {
       };
       if (existing) return replay(existing.id);
 
-      if (!(await this.customers.getCustomer(t, p.customerId))) throw invalid('UNKNOWN_CUSTOMER', { customerId: p.customerId });
+      await holdCustomer(this.customers, t, p.customerId, () => invalid('UNKNOWN_CUSTOMER', { customerId: p.customerId }));
       const addressId = p.addressId === undefined ? await this.service.defaultAddressId(t, p.customerId) : p.addressId;
       const shipAddress = addressId ? await this.service.snapshotAddress(t, auth, p.customerId, addressId) : null;
       const id = await this.orders.insertOrder(t, {
