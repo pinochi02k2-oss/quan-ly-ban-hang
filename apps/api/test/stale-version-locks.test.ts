@@ -6,6 +6,7 @@ import { ConsolidateLivestream } from '../src/modules/live/application/consolida
 import { orderRef } from '../src/modules/payments/domain/vietqr';
 import { approveAll, approvedScenario, pendingScenario } from './support/flows';
 import { adminPool, bearer, createHarness, login, type Harness } from './support/harness';
+import { lockProbe } from './support/locks';
 import { createWorld } from './support/world';
 
 /**
@@ -13,11 +14,11 @@ import { createWorld } from './support/world';
  * waited for an order or for the next batch, while whoever held that order or batch waited for the audit lock.
  */
 describe('the locks of a new export version (EXP-15…EXP-18)', { timeout: 60_000 }, () => {
-  let admin: pg.Pool;
+  const admin: pg.Pool = adminPool();
+  const { holding, waitsFor, auditLocks, isFree } = lockProbe(admin);
   let h: Harness;
 
   beforeAll(async () => {
-    admin = adminPool();
     h = await createHarness();
   });
   afterAll(async () => {
@@ -48,29 +49,6 @@ describe('the locks of a new export version (EXP-15…EXP-18)', { timeout: 60_00
   /** The result, or the database's error: a deadlock shows as "40P01 deadlock detected". */
   const outcome = <T>(p: Promise<T>): Promise<T | string> => p.catch((e: { code?: string; message: string }) => `${e.code} ${e.message}`);
 
-  /** Runs `during` while another transaction holds what `lock` selects, then commits that transaction. */
-  const holding = async (lock: string, id: string, during: (holder: number, tx: pg.PoolClient) => Promise<void>) => {
-    const tx = await admin.connect();
-    try {
-      await tx.query('BEGIN');
-      expect((await tx.query(`${lock} = $1 FOR UPDATE`, [id])).rowCount).toBe(1);
-      await during((await tx.query<{ pid: number }>('SELECT pg_backend_pid() AS pid')).rows[0]!.pid, tx);
-      await tx.query('COMMIT');
-    } finally {
-      await tx.query('ROLLBACK').catch(() => undefined);
-      tx.release();
-    }
-  };
-  /** The backend that waits for a lock of backend `pid`. */
-  const waitsFor = async (pid: number): Promise<number> => {
-    for (const deadline = Date.now() + 15_000; Date.now() < deadline; await new Promise((r) => setTimeout(r, 10))) {
-      const waiter = (await admin.query<{ pid: number }>('SELECT pid FROM pg_stat_activity WHERE $1 = ANY (pg_blocking_pids(pid))', [pid])).rows[0];
-      if (waiter) return waiter.pid;
-    }
-    throw new Error(`nobody waits for backend ${pid}`);
-  };
-  /** Advisory locks a backend holds; the only one these transactions know is the audit lock of the shop. */
-  const auditLocks = async (pid: number) => (await admin.query("SELECT 1 FROM pg_locks WHERE pid = $1 AND locktype = 'advisory' AND granted", [pid])).rowCount;
   const versions = async (batchId: string) =>
     (await admin.query<{ v: string }>("SELECT version_no || ' ' || status AS v FROM order_export_versions WHERE batch_id = $1 ORDER BY version_no", [batchId])).rows.map((r) => r.v);
 
@@ -106,12 +84,11 @@ describe('the locks of a new export version (EXP-15…EXP-18)', { timeout: 60_00
       if (way === 'the recheck') return shop.recheck({ orderId: low });
       return h.http().post(`/export-batches/${s.batchId}/regenerate`).set(bearer(shop.p.owner)).then((r) => r.status);
     };
-    const free = (id: string) => admin.query('SELECT 1 FROM orders WHERE id = $1 FOR UPDATE NOWAIT', [id]).then(() => true, (e: { code: string }) => e.code !== '55P03');
     let writing!: Promise<unknown>;
     await holding('SELECT 1 FROM orders WHERE id', middle, async (holder) => {
       writing = write();
       await waitsFor(holder);
-      expect({ low: await free(low), high: await free(high) }).toEqual({ low: false, high: true });
+      expect({ low: await isFree('orders', low), high: await isFree('orders', high) }).toEqual({ low: false, high: true });
     });
     expect(await writing).toEqual(run ? expect.objectContaining({ created: true }) : way === 'the recheck' ? { stale: 1, regenerated: 1 } : 200);
     const listed = await admin.query<{ ids: string[] }>('SELECT order_ids AS ids FROM order_export_versions v JOIN order_export_batches b ON b.current_version_id = v.id WHERE b.livestream_id = $1 ORDER BY b.created_at DESC LIMIT 1', [s.live]);

@@ -140,7 +140,6 @@ export abstract class LiveRepository {
   abstract listRuns(tx: Tx, livestreamId: string): Promise<ConsolidationRunRow[]>;
   /** ACTIVE and WAITLISTED items of non-cancelled orders of the livestream, in first-come order. */
   abstract liveOrderItems(tx: Tx, livestreamId: string): Promise<LiveOrderItem[]>;
-  abstract liveOrderIds(tx: Tx, livestreamId: string): Promise<string[]>;
 
   abstract getWebhookEvent(tx: Tx, id: string): Promise<WebhookEventRow | undefined>;
   /** Replaces the payload by a marker, once. */

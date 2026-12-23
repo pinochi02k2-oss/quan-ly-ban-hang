@@ -66,16 +66,16 @@ export class PgAddressRepository extends AddressRepository {
     return new Set(rows.map((r) => r.code));
   }
 
-  async insertLog(tx: Tx, l: Omit<ValidationLog, 'id' | 'validatedAt'> & { tenantId: string }): Promise<ValidationLog> {
-    const r = await queryOne(
+  insertLogs(tx: Tx, tenantId: string, logs: readonly Omit<ValidationLog, 'id' | 'validatedAt'>[]): Promise<ValidationLog[]> {
+    return queryMany(
       tx,
       logRow,
       `INSERT INTO address_validation_logs (tenant_id, order_id, order_version, run_id, dataset_version, carrier_code, result, reasons)
-       VALUES ($1, $2, $3, $4, $5, $6, $7, $8) RETURNING ${LOG_COLUMNS}`,
-      [l.tenantId, l.orderId, l.orderVersion, l.runId, l.datasetVersion, l.carrierCode, l.result, l.reasons],
+       SELECT $1, l."orderId", l."orderVersion", l."runId", l."datasetVersion", l."carrierCode", l.result, l.reasons
+         FROM jsonb_to_recordset($2::jsonb) AS l("orderId" uuid, "orderVersion" int, "runId" uuid, "datasetVersion" text, "carrierCode" text, result text, reasons text[])
+       RETURNING ${LOG_COLUMNS}`,
+      [tenantId, JSON.stringify(logs)],
     );
-    if (!r) throw new Error('validation log insert returned nothing');
-    return r;
   }
 
   latestLog(tx: Tx, orderId: string): Promise<ValidationLog | undefined> {

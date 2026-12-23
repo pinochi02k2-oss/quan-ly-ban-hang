@@ -98,6 +98,18 @@ export class PgCustomerRepository extends CustomerRepository {
     return r?.customerId;
   }
 
+  async findByIdentities(tx: Tx, identities: readonly { platform: IdentityPlatform; platformUserId: string }[]): Promise<string[]> {
+    if (identities.length === 0) return [];
+    const rows = await queryMany(
+      tx,
+      z.object({ customerId: z.string() }),
+      `SELECT DISTINCT i.customer_id AS "customerId" FROM unnest($1::text[], $2::text[]) AS p(platform, user_id)
+         JOIN customer_identities i ON i.platform = p.platform AND i.platform_user_id = p.user_id`,
+      [identities.map((i) => i.platform), identities.map((i) => i.platformUserId)],
+    );
+    return rows.map((r) => r.customerId);
+  }
+
   getCustomer(tx: Tx, id: string): Promise<CustomerRow | undefined> {
     return queryOne(tx, customerRow, `${CUSTOMER_SELECT} WHERE id = $1`, [id]);
   }
