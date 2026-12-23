@@ -21,7 +21,8 @@ export interface ReallocationStats {
 
 /**
  * Post-livestream consolidation (EXCEL_EXPORT_SPECIFICATION §2, AUTOMATION_WORKFLOWS §3).
- * Runs under the livestream row lock, so comment processing still in flight finishes first. Steps:
+ * Runs under the livestream row lock, so comment processing still in flight finishes first, and locks every order of the
+ * livestream before it reads one (X-2, ADR-016 §3.1), so a change by staff either counts or waits. Steps:
  *  1. process PENDING comments received while LIVE;
  *  2. reallocate stock first come, first served by platform time among DRAFT orders (CONFIRMED
  *     orders keep what they hold): a comment that arrived late but was written earlier wins back
@@ -56,15 +57,14 @@ export class ConsolidateLivestream {
         if (!existing) throw new Error('automatic consolidation run vanished');
         return existing;
       }
-      const comments = await this.processor.processPending(t, actor, livestreamId);
+      // Locks every order of the livestream first: what the next steps read stays true until the commit.
+      const comments = await this.processor.processPending(t, actor, livestreamId, true);
       const realloc = await this.reallocate(t, actor, livestreamId);
-      const orderIds = await this.live.liveOrderIds(t, livestreamId);
+      const orders = await this.orders.livestreamOrders(t, livestreamId);
+      await this.service.refreshAll(t, actor, orders.map((o) => o.id));
       const addresses = { VALID: 0, NEEDS_REVIEW: 0, INVALID: 0 };
-      for (const id of orderIds) {
-        await this.service.refresh(t, actor, id);
-        addresses[(await this.addresses.validateOrder(t, actor, id, { runId })).result]++;
-      }
-      const stats = { comments, reallocation: realloc, orders: orderIds.length, addresses };
+      for (const log of await this.addresses.validateForRun(t, actor, runId, orders)) addresses[log.result]++;
+      const stats = { comments, reallocation: realloc, orders: orders.length, addresses };
       await this.live.finishRun(t, runId, { status: 'COMPLETED', stats });
       await this.audit.record(t, { tenantId: actor.tenantId, actorUserId: actor.userId, action: 'live.consolidated', entityType: 'livestream', entityId: livestreamId, data: { runId, trigger, ...stats } });
       await this.outbox.enqueue(t, actor.tenantId, 'consolidation.completed', { runId, livestreamId });
@@ -80,7 +80,6 @@ export class ConsolidateLivestream {
     const byVariant = new Map<string, LiveOrderItem[]>();
     for (const i of all) byVariant.set(i.variantId, [...(byVariant.get(i.variantId) ?? []), i]);
 
-    // Decide first, then lock the orders involved (always order → variant, like every order edit).
     const changes: { item: LiveOrderItem; want: 'ACTIVE' | 'WAITLISTED' }[] = [];
     for (const [variantId, items] of byVariant) {
       const variant = await this.catalog.getVariant(t, variantId);
@@ -95,9 +94,7 @@ export class ConsolidateLivestream {
     }
     if (changes.length === 0) return stats;
 
-    const orderIds = [...new Set(changes.map((c) => c.item.orderId))].sort();
-    const locked = new Map<string, Awaited<ReturnType<OrderRepository['getOrder']>>>();
-    for (const id of orderIds) locked.set(id, await this.orders.getOrder(t, id, true));
+    const orders = new Map((await this.orders.getOrders(t, [...new Set(changes.map((c) => c.item.orderId))])).map((o) => [o.id, o]));
     // Demotions first, so the stock they free is there for the promotions.
     const ordered = [...changes.filter((c) => c.want === 'WAITLISTED'), ...changes.filter((c) => c.want === 'ACTIVE')];
     const perOrder = new Map<string, { promoted: string[]; demoted: string[] }>();
@@ -118,7 +115,7 @@ export class ConsolidateLivestream {
     }
     for (const [orderId, moved] of perOrder) {
       if (moved.promoted.length + moved.demoted.length === 0) continue;
-      const order = locked.get(orderId);
+      const order = orders.get(orderId);
       if (!order) continue;
       await this.service.bumpVersion(t, order);
       stats.ordersChanged++;

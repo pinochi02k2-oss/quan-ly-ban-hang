@@ -258,18 +258,15 @@ export class PgExportRepository extends ExportRepository {
     return (await queryOne(tx, z.object({ l: z.string().nullable() }), 'SELECT livestream_id AS l FROM orders WHERE id = $1', [orderId]))?.l ?? null;
   }
 
-  async orderCarrierLocked(tx: Tx, orderId: string, exceptVersionId: string | null): Promise<boolean> {
-    return (
-      (
-        await queryOne(
-          tx,
-          z.object({ locked: z.boolean() }),
-          `SELECT EXISTS (SELECT 1 FROM carrier_batch_results WHERE order_id = $1 AND status <> 'FAILED_FINAL' AND ($2::uuid IS NULL OR version_id <> $2))
-               OR EXISTS (SELECT 1 FROM late_waybill_adoptions WHERE order_id = $1) AS locked`,
-          [orderId, exceptVersionId],
-        )
-      )?.locked ?? false
+  async carrierLockedOrders(tx: Tx, orderIds: string[], exceptVersionId: string | null): Promise<Set<string>> {
+    const rows = await queryMany(
+      tx,
+      z.object({ id: z.string() }),
+      `SELECT order_id AS id FROM carrier_batch_results WHERE order_id = ANY($1::uuid[]) AND status <> 'FAILED_FINAL' AND ($2::uuid IS NULL OR version_id <> $2)
+       UNION SELECT order_id FROM late_waybill_adoptions WHERE order_id = ANY($1::uuid[])`,
+      [orderIds, exceptVersionId],
     );
+    return new Set(rows.map((r) => r.id));
   }
 
   async livestreamExists(tx: Tx, livestreamId: string): Promise<boolean> {

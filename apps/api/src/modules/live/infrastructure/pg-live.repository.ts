@@ -2,6 +2,7 @@ import { Injectable } from '@nestjs/common';
 import { z } from 'zod';
 import { conflict } from '../../../shared/application/errors';
 import type { Tx } from '../../../shared/application/transaction';
+import { isSimulationGuardRefusal } from '../../../shared/infrastructure/db/simulation-guard';
 import { execute, queryMany, queryOne } from '../../../shared/infrastructure/db/sql';
 import type { SocialPlatform } from '../../integrations/application/ports';
 import {
@@ -108,14 +109,6 @@ const idRow = z.object({ id: z.string() });
 
 function pgCode(err: unknown): string | undefined {
   return typeof err === 'object' && err !== null && 'code' in err && typeof err.code === 'string' ? err.code : undefined;
-}
-
-/**
- * True only for the refusal of forbid_simulated_in_production() (0011, 0040). It shares SQLSTATE 42501 with row-level
- * security and missing grants, which must stay internal errors (G-5, ADR-016 §3.9), so the message is checked too.
- */
-function isSimulationGuardRefusal(err: unknown): boolean {
-  return pgCode(err) === '42501' && err instanceof Error && err.message.startsWith('simulated data is not allowed in production');
 }
 
 @Injectable()
@@ -330,10 +323,6 @@ export class PgLiveRepository extends LiveRepository {
         ORDER BY coalesce(lc.order_key, oi.created_at), lc.platform_comment_id, oi.id`,
       [livestreamId],
     );
-  }
-
-  async liveOrderIds(tx: Tx, livestreamId: string): Promise<string[]> {
-    return (await queryMany(tx, idRow, "SELECT id FROM orders WHERE livestream_id = $1 AND status <> 'CANCELLED' ORDER BY created_at, id", [livestreamId])).map((x) => x.id);
   }
 
   getWebhookEvent(tx: Tx, id: string): Promise<WebhookEventRow | undefined> {

@@ -291,11 +291,16 @@ export class RefreshOrderSummaries {
     private readonly service: OrderService,
   ) {}
 
-  execute(tenantId: string): Promise<number> {
-    return this.tx.inTenant({ tenantId, userId: null }, async (t) => {
-      const ids = await this.orders.openOrderIds(t);
-      for (const id of ids) await this.service.refresh(t, { tenantId }, id);
-      return ids.length;
-    });
+  async execute(tenantId: string): Promise<number> {
+    const ids = await this.tx.inTenant({ tenantId, userId: null }, (t) => this.orders.openOrderIds(t));
+    // In parts, each with its orders locked by ascending id (R-05): an edit or a payment never waits for all orders of the shop.
+    for (let from = 0; from < ids.length; from += 500) {
+      const part = ids.slice(from, from + 500);
+      await this.tx.inTenant({ tenantId, userId: null }, async (t) => {
+        await this.orders.getOrders(t, part, true);
+        await this.service.refreshAll(t, { tenantId }, part);
+      });
+    }
+    return ids.length;
   }
 }

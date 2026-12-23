@@ -1,6 +1,6 @@
 # Task Record: Phase 12 — 11.H.2a, trace id
 
-Date: 2026-12-22. Branch: `phase-12/11h2-trace-replay-health`, cut from `phase-12/11h1-worker-logs` (PR #137, not merged). Plan: [STEP_11H2_PLAN.md](../phase-12/STEP_11H2_PLAN.md), D-1 to D-10 approved on 2026-12-22 ("Approve all"). Governing text: ADR-022 WO-2. The R-13 switch stays off, and nothing is deployed.
+Date: 2026-12-22. Branch: `phase-12/11h2-trace-replay-health`, cut from `phase-12/11h1-worker-logs` (PR #137, merged on 2026-12-23). Plan: [STEP_11H2_PLAN.md](../phase-12/STEP_11H2_PLAN.md), D-1 to D-10 approved on 2026-12-22 ("Approve all"). Governing text: ADR-022 WO-2. The R-13 switch stays off, and nothing is deployed.
 
 ## What was built
 - **Trace context** (`shared/application/trace-context.ts`): `{ traceId, eventId }`, held with `AsyncLocalStorage`. The HTTP middleware opens one per request with a new UUID; the BullMQ worker and the inline mode open one per job.
@@ -21,6 +21,11 @@ Reported by the coordinating session, on `448ba3b`:
 - **Main checkout, disposable PostgreSQL 16.16:** `trace.test.ts`, `migration-0058.test.ts`, `trace-unit.test.ts` and `worker-logs-unit.test.ts`, 15 of 15 passed.
 - **Seven deliberate faults,** each noticed by `trace.test.ts` and then taken out: `Db` does not set the trace; the setting stays on the connection; the outbox does not store it; the inline mode opens no trace; a job uses its event id instead of the request's trace; a caller can write `_trace`; the client's `X-Request-Id` is used as the trace. The database tests were not seen failing before the code, so this takes that place for WRK-05 to WRK-07.
 - **Not broken on purpose:** the BullMQ worker, the replay (QUE-02) and migration `0058` (WRK-08). Their tests have only been seen passing.
+
+**After `main` was merged in (2026-12-23, main checkout, disposable PostgreSQL 16.16):**
+- `main` now also enqueues many events in one statement (`enqueueAll`, PR #140). Both ways share one INSERT, which stores the trace. WRK-07 checks it.
+- Full API suite: 1066 passed, 3 failed, 14 skipped (no Redis here). The three were REC-10, new on `main`, which compares whole audit rows and did not expect `_trace`. Its expectation now holds the key, and the file passes (10 of 10).
+- db 286, no-database suite 269, docs tests 4, `lint`, `typecheck`, architecture check and `openapi:check` passed.
 
 ## Review
 A read-only review by a subagent (Sonnet) read the code and traced the tests that cannot run here by hand. Three findings, all handled:

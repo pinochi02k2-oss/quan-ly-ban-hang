@@ -19,7 +19,7 @@ export class PrivacyController {
     private readonly eraser: EraseCustomer,
   ) {}
 
-  /** Everything held about the customer, decrypted, as one JSON package. Audited; the DSR is recorded (counts only). */
+  /** The customer's record, orders, payments, comments and messages, decrypted, as one JSON package. Audited; the DSR is recorded (counts only). */
   @Post('customers/:id/dsr/export')
   @HttpCode(200)
   @TenantResource('customer')

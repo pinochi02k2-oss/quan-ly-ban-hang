@@ -193,7 +193,7 @@ export default async function BatchPage({ params }: { params: Promise<{ id: stri
       {v.status === 'SUBMITTING' && <p data-testid="submitting">Đang gửi đơn sang hãng vận chuyển… (tải lại trang để cập nhật)</p>}
 
       {subs && fileBStatuses.includes(v.status) && (perms.includes('batches.submit_file_b') || perms.includes('shipments.dispatch') || importSummaries.length > 0) && (
-        <FileBPanel versionId={v.id} accounts={fileBAccounts} canStart={perms.includes('batches.submit_file_b') && ['APPROVED', 'PARTIALLY_APPROVED'].includes(v.status)} canImport={perms.includes('shipments.dispatch')} imports={importSummaries} />
+        <FileBPanel key={v.id} versionId={v.id} accounts={fileBAccounts} canStart={perms.includes('batches.submit_file_b') && ['APPROVED', 'PARTIALLY_APPROVED'].includes(v.status)} canImport={perms.includes('shipments.dispatch')} imports={importSummaries} />
       )}
       {manualUnread > 0 && (
         <p role="alert" className="error" data-testid="manual-unread">

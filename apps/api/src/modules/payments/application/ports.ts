@@ -40,6 +40,8 @@ export interface PaymentEventRow {
   createdAt: Date;
 }
 
+export type NewPaymentEventRow = Omit<PaymentEventRow, 'id' | 'createdAt'> & { tenantId: string };
+
 export interface NewPaymentRow {
   tenantId: string;
   orderId: string;
@@ -60,6 +62,8 @@ export interface NewPaymentRow {
 export abstract class PaymentRepository {
   /** Throws a conflict on a duplicate provider reference (L-2) or a refund above its payment (L-7). */
   abstract insert(tx: Tx, p: NewPaymentRow): Promise<string>;
+  /** As `insert`, for any number of payments of one provider, with ids chosen by the caller. */
+  abstract insertMany(tx: Tx, payments: readonly (NewPaymentRow & { id: string })[]): Promise<void>;
   abstract get(tx: Tx, id: string, lock?: boolean): Promise<PaymentRow | undefined>;
   abstract listForOrder(tx: Tx, orderId: string): Promise<PaymentRow[]>;
   abstract eventsFor(tx: Tx, transactionIds: string[]): Promise<PaymentEventRow[]>;
@@ -69,7 +73,8 @@ export abstract class PaymentRepository {
     id: string,
     p: { status: TransactionStatus; reconciliationStatus: ReconciliationStatus; verifiedBy?: string; evidenceRef?: string },
   ): Promise<void>;
-  abstract addEvent(tx: Tx, e: Omit<PaymentEventRow, 'id' | 'createdAt'> & { tenantId: string }): Promise<void>;
+  abstract addEvent(tx: Tx, e: NewPaymentEventRow): Promise<void>;
+  abstract addEvents(tx: Tx, events: readonly NewPaymentEventRow[]): Promise<void>;
   /** Sum of refunds/reversals already linked to a payment that are not rejected or failed. */
   abstract undoneAmount(tx: Tx, originalId: string): Promise<Money>;
 }
