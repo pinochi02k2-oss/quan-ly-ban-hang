@@ -77,7 +77,7 @@ ADR-016 already decides that comment processing and consolidation lock the order
 These are rules. How each flow follows them belongs to a step plan with its own tests.
 
 ### What stays open
-- **After LO-1 and LO-2 only:** two cases can still deadlock: a batch of comments and another change that take two products in opposite order, and two batches that share one product and one new buyer. LO-3 closes both.
+- **After LO-1 and LO-2 only:** three cases can still deadlock: a batch of comments and another change that take two products in opposite order; two batches that share one product and one new buyer; and two actions on the same comment (CONS-1e, or a review item and an AI proposal at the same moment, seen on 2026-12-23). LO-3 closes all three.
 - **After all three:** the 13 pairs without a decision in the table above. They were not examined one by one.
 - **After all three:** two livestreams processed at the same moment, with the same two new buyers in opposite order. Both want to create these buyers, so a deadlock is still possible. **Comment processing is therefore not free of deadlocks, only much less exposed.**
 - **A fault of today's code that no decision here touches:** an erasure misses an order or a comment of the same customer that is being created at that very moment. It reports success, and the name, the phone number and the address stay in the new order. Proven with a forced test on 2026-12-23. It gets a fix of its own.
@@ -92,6 +92,7 @@ These are rules. How each flow follows them belongs to a step plan with its own 
 | Pairs of locks taken in both orders | 65 | 33 |
 | Time for an edit of an unrelated order, started 0.8 s after a batch of 300 comments, three runs | 1.9–2.3 s | 0.010–0.022 s |
 | The three cases of LO-1, forced | right | wrong, as described there |
+| Added on 2026-12-23 by the [proof for 11.D](STEP_11D_PROOF.md), §3: a comment of a new buyer, changes of orders by staff and an approval at the same moment, 60 rounds | 29 rounds with a deadlock | 0 rounds (together with the prototype of 11.D) |
 
 The figures come from one local machine. The prototype did not contain the three fixes.
 
