@@ -38,7 +38,14 @@ In this worktree (no PostgreSQL, no Redis):
 - Documentation tests: 3 passed, **1 failed (DOC-01, see above)**.
 - The tests were written before the code, but were not run before it.
 
-**Not run here, because they need PostgreSQL:** `job-schedules.test.ts` (WRK-14 to 18, 23, 26, 33), `migration-0061.test.ts` (WRK-08), `function-privileges.test.ts`, `migration-0042.test.ts`, `rls.test.ts` and the rest of the full suite. The SQL of the migration and of the command has therefore not been executed in its final form. The coordinating session ran the plan's statement as a prototype.
+In the main checkout, by the coordinating session (disposable PostgreSQL 16.16, no Redis), on commit `feb3ce6`:
+- `job-schedules.test.ts` (WRK-14 to 18, 23, 26, 33): 50 passed in the first run, without a correction.
+- `migration-0061.test.ts` (WRK-08) and the tests with fixed lists (`function-privileges`, `migration-0042`, `migration-plan`, `rls`, `temp-shadowing-runtime`): 118 passed.
+- Full API suite: 1,165 passed, 16 skipped, **1 failed (DOC-01, see above)**.
+- `packages/db`: 286 passed.
+- 18 deliberate faults in the function, in the statement of the command and in the rights, one at a time: each made at least one of the new tests fail. A run without a fault passed (50).
+
+**Not run:** `npm run db:verify-migrations` (the guard hook refuses every `db:*` command, and CI does not call it). The 16 skipped tests need Redis; CI runs them.
 
 ## Review
 A read-only review by a subagent (Sonnet) traced the database tests by hand against the schema and found no error in the migration, the command or the worker part. Worked in:
@@ -47,4 +54,4 @@ A read-only review by a subagent (Sonnet) traced the database tests by hand agai
 3. WRK-17 did not prove that the payload is empty; WRK-14 had a very small window at a slot boundary.
 4. The runbook now names the worker's schedule in §8.1, and says that a worker with a stuck call may have to be killed. The health report already had this limit; the code is unchanged.
 
-The corrections were not reviewed again.
+The corrections were not reviewed again by that subagent. The coordinating session read the whole change (migration, command, worker, tests, documents) and found no fault.

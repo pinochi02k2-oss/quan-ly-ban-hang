@@ -364,18 +364,18 @@ Also executed in Phase 5 (all ✅ CI #4): OPS-09 (assignment rules), OPS-10 (ope
 
 | ID | Rule | Status |
 |---|---|---|
-| WRK-08 (0061) | The statements of the code before 0061 still work after it on an open connection; the migration schedules nothing; an older worker takes a scheduled event | ⏳ needs PostgreSQL: written, not run yet |
-| WRK-14 | Two calls for one due slot, at once or one after the other: one event per shop and topic, also when the first event is already finished. After a downtime: one event | ⏳ needs PostgreSQL: written, not run yet |
-| WRK-14b | At a slot boundary, an event that the second call cannot see counts as open | ⏳ needs PostgreSQL: written, not run yet |
-| WRK-15 | A lookup event only for a shop with a due row (a suspended one included); nothing is called when the setting is off | ⏳ needs PostgreSQL: written, not run yet |
-| WRK-16 | An open event blocks its shop until the time limit and no other shop; `done`, `dead` and a deleted event do not block | ⏳ needs PostgreSQL: written, not run yet |
-| WRK-17 | The function returns a number and creates lookup events only, each with its own trace; PUBLIC cannot run it; `lsc_app` reads only its own shop's schedule rows and writes none | ⏳ needs PostgreSQL: written, not run yet |
-| WRK-18 | Without a relay the lookup command resolves an UNKNOWN row; with both paths at once the carrier gets one lookup per due row | ⏳ needs PostgreSQL: written, not run yet |
-| WRK-23 | The function fails on every call: the relay still delivers `carrier.submit_item`, and each failed call is one clean line | ⏳ needs PostgreSQL: written, not run yet |
-| WRK-26 | The command: one event per active shop, none for a suspended shop or the platform tenant; two runs add nothing; `--tenant` reaches one shop; exit codes 0 and 1 | ⏳ needs PostgreSQL: written, not run yet |
+| WRK-08 (0061) | The statements of the code before 0061 still work after it on an open connection; the migration schedules nothing; an older worker takes a scheduled event | ✅ 2026-12-23, main checkout, disposable PostgreSQL 16.16 |
+| WRK-14 | Two calls for one due slot, at once or one after the other: one event per shop and topic, also when the first event is already finished. After a downtime: one event | ✅ 2026-12-23, main checkout, disposable PostgreSQL 16.16 |
+| WRK-14b | At a slot boundary, an event that the second call cannot see counts as open | ✅ 2026-12-23, main checkout, disposable PostgreSQL 16.16 |
+| WRK-15 | A lookup event only for a shop with a due row (a suspended one included); nothing is called when the setting is off | ✅ 2026-12-23, main checkout, disposable PostgreSQL 16.16 |
+| WRK-16 | An open event blocks its shop until the time limit and no other shop; `done`, `dead` and a deleted event do not block | ✅ 2026-12-23, main checkout, disposable PostgreSQL 16.16 |
+| WRK-17 | The function returns a number and creates lookup events only, each with its own trace; PUBLIC cannot run it; `lsc_app` reads only its own shop's schedule rows and writes none | ✅ 2026-12-23, main checkout, disposable PostgreSQL 16.16 |
+| WRK-18 | Without a relay the lookup command resolves an UNKNOWN row; with both paths at once the carrier gets one lookup per due row | ✅ 2026-12-23, main checkout, disposable PostgreSQL 16.16 |
+| WRK-23 | The function fails on every call: the relay still delivers `carrier.submit_item`, and each failed call is one clean line | ✅ 2026-12-23, main checkout, disposable PostgreSQL 16.16 |
+| WRK-26 | The command: one event per active shop, none for a suspended shop or the platform tenant; two runs add nothing; `--tenant` reaches one shop; exit codes 0 and 1 | ✅ 2026-12-23, main checkout, disposable PostgreSQL 16.16 |
 | WRK-31 | The setting is off by default and refuses other values; a call that hangs is not doubled and is reported; an error does not end the timer; stopping waits | ✅ 2026-12-23, no database |
 | WRK-32 | The command refuses a missing, unknown or lookup topic and any slip in `--tenant` with exit 2, without a connection; it prints no address or password | ✅ 2026-12-23, no database |
-| WRK-33 | Each topic's slot ends on its fixed grid, retention at 02:00 Vietnam time; the lookup slot is `LOOKUP_JOB_INTERVAL_MS` long | ⏳ needs PostgreSQL: written, not run yet |
+| WRK-33 | Each topic's slot ends on its fixed grid, retention at 02:00 Vietnam time; the lookup slot is `LOOKUP_JOB_INTERVAL_MS` long | ✅ 2026-12-23, main checkout, disposable PostgreSQL 16.16 |
 
 The same unit file checks that the topic table equals the worker's handler table and that the commands print no raw error (✅ 2026-12-23, no database).
 
