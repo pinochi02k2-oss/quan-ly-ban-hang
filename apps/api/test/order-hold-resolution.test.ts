@@ -16,6 +16,7 @@ import { addMember, createUser } from '../src/modules/tenancy/infrastructure/pro
 import type { Tx } from '../src/shared/application/transaction';
 import { queryOne } from '../src/shared/infrastructure/db/sql';
 import { totp } from '../src/shared/infrastructure/security/totp';
+import { FROM_REQUEST } from './support/audit-trace';
 import { approvedScenario } from './support/flows';
 import { adminPool, bearer, createHarness, login, type Harness } from './support/harness';
 import { recordCalls } from './support/call-order';
@@ -309,7 +310,7 @@ describe('POST /orders/:id/hold-resolution and GET /orders/:id/hold (12d)', () =
     expect(ok.headers['x-content-sha256']).toMatch(/^[0-9a-f]{64}$/);
     expect(Buffer.isBuffer(ok.body) && ok.body.equals(Buffer.from(PDF, 'base64'))).toBe(true);
     const audit = (await admin.query("SELECT actor_user_id, data FROM audit_logs WHERE tenant_id = $1 AND action = 'order.hold_evidence_read' AND entity_id = $2::text", [world.a.id, s.orders.deposit])).rows;
-    expect(audit).toEqual([{ actor_user_id: resolver.id, data: { eventId: resolved.id, caseNo: 1, evidenceSha256: ok.headers['x-content-sha256'] } }]);
+    expect(audit).toEqual([{ actor_user_id: resolver.id, data: { eventId: resolved.id, caseNo: 1, evidenceSha256: ok.headers['x-content-sha256'], ...FROM_REQUEST } }]);
 
     expect((await h.http().get(url(s.orders.deposit, resolved.id)).set(bearer(owner))).status).toBe(403); // shop_owner lacks read_evidence
     expect((await h.http().get(url(s.orders.deposit, opened.id)).set(bearer(resolverToken))).status).toBe(404); // no file on this event

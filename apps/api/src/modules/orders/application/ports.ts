@@ -90,6 +90,8 @@ export abstract class OrderRepository {
    * the commit, and what was written to it before is in the result. An order added meanwhile is not.
    */
   abstract livestreamOrders(tx: Tx, livestreamId: string, lock?: boolean): Promise<OrderRow[]>;
+  /** Locks orders of a livestream for change, whatever their status, by ascending id (R-05): all of them, or those of these customers. */
+  abstract lockLivestreamOrders(tx: Tx, livestreamId: string, customerIds?: readonly string[]): Promise<void>;
   abstract listOrders(tx: Tx, p: { status?: OrderStatus; customerId?: string; limit: number }): Promise<OrderRow[]>;
   /** Returns false on a version mismatch. Always bumps the version. */
   abstract updateOrder(

@@ -4,6 +4,7 @@ import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { RefreshOrderSummaries } from '../src/modules/orders/application/use-cases';
 import { orderRef } from '../src/modules/payments/domain/vietqr';
 import { adminPool, bearer, createHarness, login, type Harness } from './support/harness';
+import { lockProbe } from './support/locks';
 import { createWorld, type World } from './support/world';
 
 interface PolicyVersion {
@@ -126,6 +127,30 @@ describe('automation policies (6.9)', () => {
     ]);
   });
 
+  it('POL-08 the stored summaries after a policy change include a payment that was being verified meanwhile', { timeout: 60_000 }, async () => {
+    const paid = await order('500000', '0');
+    const rec = await h
+      .http()
+      .post(`/orders/${paid}/payments`)
+      .set(bearer(staff))
+      .set('Idempotency-Key', randomUUID())
+      .send({ amount: '500000', method: 'BANK_TRANSFER', purpose: 'FULL', occurredAt: new Date().toISOString() });
+    const verify = () => h.http().post(`/payments/${(rec.body as { transaction: { id: string } }).transaction.id}/verify`).set(bearer(owner)).send({ evidenceRef: 'sao-ke#8' }).then((r) => r);
+    const { holding, waitsFor } = lockProbe(admin);
+    let verifying!: ReturnType<typeof verify>;
+    let refreshing!: Promise<number>;
+    await holding('SELECT 1 FROM order_payment_summaries WHERE order_id', paid, async (holder) => {
+      verifying = verify();
+      const verifier = await waitsFor(holder); // the payment is verified, not committed
+      refreshing = h.app.get(RefreshOrderSummaries).execute(world.a.id);
+      await waitsFor(verifier);
+    });
+    expect((await verifying).status).toBe(200);
+    await refreshing;
+    const stored = await admin.query('SELECT payment_status, final_cod::text AS cod FROM order_payment_summaries WHERE order_id = $1', [paid]);
+    expect(stored.rows).toEqual([{ payment_status: 'FULLY_PAID', cod: '0' }]);
+  });
+
   it('POL-05 payment rules: a required deposit turns an unpaid order into DEPOSIT_PENDING and blocks it', async () => {
     const o = await order();
     expect((await financial(o)).paymentStatus).toBe('UNPAID');
@@ -172,5 +197,17 @@ describe('automation policies (6.9)', () => {
     expect(own.body.items[0]).toMatchObject({ status: 'PROPOSED' });
     expect((await financial(o2)).finalCod).toBe('500000');
     await activate('reconciliation', { autoMatchExactReference: false, autoVerifyExactMatch: false });
+  });
+
+  it('POL-09 after a policy change every open order gets its summary, also in a shop with more orders than one part holds', async () => {
+    await admin.query("INSERT INTO orders (tenant_id, customer_id, source) SELECT $1, $2, 'MANUAL' FROM generate_series(1, 1001)", [world.a.id, customerId]);
+    const open = await admin.query<{ n: number; missing: number }>(
+      "SELECT count(*)::int AS n, count(*) FILTER (WHERE s.order_id IS NULL)::int AS missing FROM orders o LEFT JOIN order_payment_summaries s ON s.order_id = o.id WHERE o.tenant_id = $1 AND o.status IN ('DRAFT', 'CONFIRMED')",
+      [world.a.id],
+    );
+    expect(open.rows[0]!.missing).toBe(1001);
+    expect(await h.app.get(RefreshOrderSummaries).execute(world.a.id)).toBe(open.rows[0]!.n);
+    const left = await admin.query("SELECT 1 FROM orders o WHERE o.tenant_id = $1 AND o.status IN ('DRAFT', 'CONFIRMED') AND NOT EXISTS (SELECT 1 FROM order_payment_summaries s WHERE s.order_id = o.id)", [world.a.id]);
+    expect(left.rowCount).toBe(0);
   });
 });

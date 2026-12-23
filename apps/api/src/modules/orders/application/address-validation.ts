@@ -3,7 +3,8 @@ import type { AuthContext } from '../../../shared/domain/auth-context';
 import { notFound } from '../../../shared/application/errors';
 import { TransactionRunner, type Tx } from '../../../shared/application/transaction';
 import { judgeAddress, type AddressReason, type AddressResult } from '../domain/address-judgement';
-import { OrderService, type ShipTo, type TenantRef } from './order-service';
+import { OrderService, type OrderView, type ShipTo, type TenantRef } from './order-service';
+import type { OrderRow } from './ports';
 
 export interface DatasetInfo {
   version: string;
@@ -35,7 +36,7 @@ export abstract class AddressRepository {
   abstract wardsByCode(tx: Tx, version: string, codes: string[]): Promise<Map<string, { provinceCode: string; fullName: string }>>;
   /** Of these wards, the ones the carrier has a mapping for. */
   abstract carrierWards(tx: Tx, carrierCode: string, version: string, wardCodes: string[]): Promise<Set<string>>;
-  abstract insertLog(tx: Tx, l: Omit<ValidationLog, 'id' | 'validatedAt'> & { tenantId: string }): Promise<ValidationLog>;
+  abstract insertLogs(tx: Tx, tenantId: string, logs: readonly Omit<ValidationLog, 'id' | 'validatedAt'>[]): Promise<ValidationLog[]>;
   abstract latestLog(tx: Tx, orderId: string): Promise<ValidationLog | undefined>;
 }
 
@@ -58,20 +59,23 @@ export class AddressValidator {
     private readonly service: OrderService,
   ) {}
 
-  async validateOrder(tx: Tx, auth: TenantRef, orderId: string, p: { runId?: string | null; carrierCode?: string | null } = {}): Promise<ValidationLog> {
+  async validateOrder(tx: Tx, auth: TenantRef, orderId: string, carrierCode: string | null): Promise<ValidationLog> {
     const order = await this.service.view(tx, auth, orderId);
     if (!order) throw notFound();
-    const j = (await this.judge(tx, [order.shipTo], p.carrierCode ?? null))[0]!;
-    return this.repo.insertLog(tx, {
-      tenantId: auth.tenantId,
-      orderId,
-      orderVersion: order.version,
-      runId: p.runId ?? null,
-      datasetVersion: j.datasetVersion,
-      carrierCode: p.carrierCode ?? null,
-      result: j.result,
-      reasons: j.reasons,
-    });
+    return (await this.validate(tx, auth, [order], { runId: null, carrierCode }))[0]!;
+  }
+
+  /** The orders of a consolidation run, with the same few statements for any number of them. */
+  validateForRun(tx: Tx, auth: TenantRef, runId: string, orders: readonly OrderRow[]): Promise<ValidationLog[]> {
+    return this.validate(tx, auth, orders.map((o) => ({ id: o.id, version: o.version, shipTo: this.service.shipTo(auth, o) })), { runId, carrierCode: null });
+  }
+
+  private async validate(tx: Tx, auth: TenantRef, orders: readonly Pick<OrderView, 'id' | 'version' | 'shipTo'>[], p: Pick<ValidationLog, 'runId' | 'carrierCode'>): Promise<ValidationLog[]> {
+    const judgements = await this.judge(tx, orders.map((o) => o.shipTo), p.carrierCode);
+    return this.repo.insertLogs(tx, auth.tenantId, orders.map((o, n) => {
+      const { result, reasons, datasetVersion } = judgements[n]!;
+      return { orderId: o.id, orderVersion: o.version, ...p, datasetVersion, result, reasons };
+    }));
   }
 
   /**
@@ -109,7 +113,7 @@ export class ValidateOrderAddress {
   ) {}
 
   execute(auth: AuthContext, orderId: string, carrierCode: string | null): Promise<ValidationLog> {
-    return this.tx.inTenant(auth, (t) => this.validator.validateOrder(t, auth, orderId, { carrierCode }));
+    return this.tx.inTenant(auth, (t) => this.validator.validateOrder(t, auth, orderId, carrierCode));
   }
 }
 

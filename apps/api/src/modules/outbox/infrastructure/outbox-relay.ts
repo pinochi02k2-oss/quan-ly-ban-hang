@@ -1,6 +1,8 @@
+import { runInTrace } from '../../../shared/application/trace-context';
 import type { TransactionRunner } from '../../../shared/application/transaction';
 import { jobCompleted, jobFailed, noJobLog, publishError, relayError, type JobIds, type JobLog } from '../../../shared/infrastructure/observability/job-log';
-import { OutboxDispatcher, type OutboxEvent, type OutboxHandler, type OutboxHandlers } from '../application/outbox-dispatcher.port';
+import { OutboxDispatcher, traceOf, type OutboxEvent, type OutboxHandler, type OutboxHandlers } from '../application/outbox-dispatcher.port';
+import { publishedJobId } from './job-id';
 import { OutboxStore } from './outbox-store';
 
 export type { OutboxEvent, OutboxHandler, OutboxHandlers };
@@ -75,13 +77,15 @@ export class InlineDispatcher extends OutboxDispatcher {
 
   async dispatch(event: OutboxEvent): Promise<void> {
     const startedAt = Date.now();
-    const ids: JobIds = { topic: event.topic, queue: 'inline', jobId: event.id, eventId: event.id, tenantId: event.tenantId, attempt: event.attempts, maxAttempts: this.retry.maxAttempts };
+    const ids: JobIds = { topic: event.topic, queue: 'inline', jobId: publishedJobId(event), eventId: event.id, tenantId: event.tenantId, traceId: traceOf(event).traceId, attempt: event.attempts, maxAttempts: this.retry.maxAttempts };
     const times = () => ({ durationMs: Date.now() - startedAt, waitMs: null });
     try {
       const handler = this.handlers[event.topic];
       if (!handler) throw new Error(`no handler for topic ${event.topic}`);
-      await handler(event);
-      await this.store.complete(event.id);
+      await runInTrace(traceOf(event), async () => {
+        await handler(event);
+        await this.store.complete(event.id);
+      });
     } catch (err) {
       const status = await this.store.fail(event.id, err, this.retry.maxAttempts, this.retry.backoffSeconds);
       this.log(jobFailed(status === 'pending' ? 'job.retry' : 'job.dead', ids, times(), err));

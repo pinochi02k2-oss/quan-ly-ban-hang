@@ -5,6 +5,7 @@ import { RefreshOrderSummaries } from '../src/modules/orders/application/use-cas
 import { ImportBankStatement } from '../src/modules/payments/application/reconciliation';
 import { parseGenericCsv } from '../src/modules/payments/domain/bank-statement';
 import { orderRef } from '../src/modules/payments/domain/vietqr';
+import { FROM_REQUEST } from './support/audit-trace';
 import { authFor } from './support/concurrency';
 import { adminPool, bearer, createHarness, login, type Harness } from './support/harness';
 import { createWorld, type World } from './support/world';
@@ -338,7 +339,7 @@ describe('bank statement import, many lines at once (REC-10 to REC-13, REC-15 to
           entity_type: 'payment_transaction',
           entity_id: e.payment,
           actor_user_id: 'staff',
-          data: { orderId: s.orders[e.order!], amount: e.amount, reconciliation: 'MATCHED', via: 'policy', policyVersion: version, verifiedBy: world.a.owner.id, reconciliationItemId: body.items.find((i) => i.lineNo === e.n)!.id },
+          data: { orderId: s.orders[e.order!], amount: e.amount, reconciliation: 'MATCHED', via: 'policy', policyVersion: version, verifiedBy: world.a.owner.id, reconciliationItemId: body.items.find((i) => i.lineNo === e.n)!.id, ...FROM_REQUEST },
         })),
         {
           action: 'reconciliation.statement_imported',
@@ -355,6 +356,7 @@ describe('bank statement import, many lines at once (REC-10 to REC-13, REC-15 to
             autoMatched: expected.filter((e) => e.matched && !e.verified).length,
             autoVerified: verifiedLines.length,
             policyVersion: version,
+            ...FROM_REQUEST,
           },
         },
       ]);

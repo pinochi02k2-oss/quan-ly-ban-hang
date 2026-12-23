@@ -75,7 +75,7 @@ describe('judging the addresses of many orders at once (no database)', () => {
     }
     override provinces = notUsed;
     override wards = notUsed;
-    override insertLog = notUsed;
+    override insertLogs = notUsed;
     override latestLog = notUsed;
   }
 

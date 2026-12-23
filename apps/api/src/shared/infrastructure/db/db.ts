@@ -1,6 +1,7 @@
 import { Inject, Injectable, type OnModuleDestroy } from '@nestjs/common';
 import { Pool, type PoolClient } from 'pg';
 import { APP_CONFIG, type AppConfig } from '../../../config';
+import { currentTrace } from '../../application/trace-context';
 import { TransactionRunner, type TenantScope, type Tx } from '../../application/transaction';
 
 /** Unwraps the opaque transaction handle. Infrastructure only. */
@@ -13,7 +14,7 @@ const asTx = (client: PoolClient): Tx => client as unknown as Tx;
 /**
  * The only way the application reaches PostgreSQL. Each unit of work is a transaction;
  * inTenant() sets the RLS context with transaction-local settings, so a pooled connection
- * never leaks one request's tenant into another.
+ * never leaks one request's tenant into another. The trace id travels the same way (ADR-022 WO-2); empty means none.
  */
 @Injectable()
 export class Db extends TransactionRunner implements OnModuleDestroy {
@@ -42,13 +43,18 @@ export class Db extends TransactionRunner implements OnModuleDestroy {
     return this.inTenantRaw(scope, fn);
   }
 
+  override inTenantWithoutKeys<T>(scope: TenantScope, fn: (tx: Tx) => Promise<T>): Promise<T> {
+    return this.inTenantRaw(scope, fn);
+  }
+
   /** A tenant transaction without loading keys (the key ring's own reads and writes). */
   inTenantRaw<T>(scope: TenantScope, fn: (tx: Tx) => Promise<T>): Promise<T> {
     return this.transaction(fn, async (client) => {
-      await client.query("SELECT set_config('app.tenant_id', $1, true), set_config('app.user_id', $2, true)", [
-        scope.tenantId,
-        scope.userId ?? '',
-      ]);
+      const trace = currentTrace();
+      await client.query(
+        "SELECT set_config('app.tenant_id', $1, true), set_config('app.user_id', $2, true), set_config('app.trace_id', $3, true), set_config('app.trace_event_id', $4, true)",
+        [scope.tenantId, scope.userId ?? '', trace?.traceId ?? '', trace?.eventId ?? ''],
+      );
     });
   }
 

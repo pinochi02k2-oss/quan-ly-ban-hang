@@ -325,10 +325,6 @@ export class PgLiveRepository extends LiveRepository {
     );
   }
 
-  async liveOrderIds(tx: Tx, livestreamId: string): Promise<string[]> {
-    return (await queryMany(tx, idRow, "SELECT id FROM orders WHERE livestream_id = $1 AND status <> 'CANCELLED' ORDER BY created_at, id", [livestreamId])).map((x) => x.id);
-  }
-
   getWebhookEvent(tx: Tx, id: string): Promise<WebhookEventRow | undefined> {
     return queryOne(
       tx,

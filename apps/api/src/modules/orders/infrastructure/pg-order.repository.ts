@@ -127,6 +127,12 @@ export class PgOrderRepository extends OrderRepository {
     return queryMany(tx, orderRow, `WITH orders AS (${scope}) ${ORDER_SELECT} ORDER BY created_at, id`, [livestreamId]);
   }
 
+  async lockLivestreamOrders(tx: Tx, livestreamId: string, customerIds?: readonly string[]): Promise<void> {
+    if (customerIds?.length === 0) return;
+    const those = customerIds ? ' AND customer_id = ANY($2::uuid[])' : '';
+    await execute(tx, `SELECT 1 FROM orders WHERE livestream_id = $1${those} ORDER BY id FOR UPDATE`, customerIds ? [livestreamId, customerIds] : [livestreamId]);
+  }
+
   listOrders(tx: Tx, p: { status?: OrderStatus; customerId?: string; limit: number }): Promise<OrderRow[]> {
     return queryMany(
       tx,

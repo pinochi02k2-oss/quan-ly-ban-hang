@@ -68,6 +68,11 @@ export class PgIdentityRepository extends IdentityRepository {
     );
   }
 
+  async findMembershipOf(tx: Tx, userId: string): Promise<string | undefined> {
+    const r = await queryOne(tx, z.object({ id: z.string() }), 'SELECT id FROM tenant_members WHERE user_id = $1', [userId]);
+    return r?.id;
+  }
+
   async getSealedTotpSecret(tx: Tx, userId: string): Promise<string | null> {
     const r = await queryOne(tx, secretRow, 'SELECT auth_user_totp_secret($1) AS secret', [userId]);
     return r?.secret ?? null;

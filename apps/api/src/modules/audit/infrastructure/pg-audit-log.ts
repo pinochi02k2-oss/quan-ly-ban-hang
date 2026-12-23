@@ -28,11 +28,17 @@ const seqHash = z.object({ seq: z.number().int(), hash: z.string() });
 
 @Injectable()
 export class PgAuditLog extends AuditLog {
+  /** Adds `_trace` inside `data`, where the hash chain covers it (ADR-022 WO-2). The key is reserved: a caller's own is dropped. */
   async record(tx: Tx, e: AuditEventInput): Promise<void> {
     await execute(
       tx,
       `INSERT INTO audit_logs (tenant_id, actor_user_id, action, entity_type, entity_id, data)
-       VALUES ($1, $2, $3, $4, $5, $6)`,
+       VALUES ($1, $2, $3, $4, $5, ($6::jsonb - '_trace') || CASE
+         WHEN nullif(current_setting('app.trace_id', true), '') IS NULL THEN '{}'::jsonb
+         ELSE jsonb_build_object('_trace', jsonb_build_object(
+           'id', current_setting('app.trace_id', true),
+           'eventId', nullif(current_setting('app.trace_event_id', true), '')))
+       END)`,
       [e.tenantId, e.actorUserId, e.action, e.entityType, e.entityId ?? null, JSON.stringify(e.data ?? {})],
     );
   }

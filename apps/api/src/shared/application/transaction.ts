@@ -19,6 +19,13 @@ export interface TenantScope {
 export abstract class TransactionRunner {
   /** Transaction with the RLS tenant context set (transaction-local). */
   abstract inTenant<T>(scope: TenantScope, fn: (tx: Tx) => Promise<T>): Promise<T>;
+  /**
+   * The same, without loading the shop's data keys first: for work that neither seals nor opens personal data. Loading
+   * creates a missing key, which a read must not do and which fails for a shop that does not exist (11.H.2b).
+   */
+  inTenantWithoutKeys<T>(scope: TenantScope, fn: (tx: Tx) => Promise<T>): Promise<T> {
+    return this.inTenant(scope, fn);
+  }
   /** Transaction with no tenant context: RLS returns nothing. Only for SECURITY DEFINER entry points. */
   abstract withoutTenant<T>(fn: (tx: Tx) => Promise<T>): Promise<T>;
 }
