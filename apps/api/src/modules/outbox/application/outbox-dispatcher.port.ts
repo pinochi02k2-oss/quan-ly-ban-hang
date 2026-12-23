@@ -1,5 +1,3 @@
-import type { Tx } from '../../../shared/application/transaction';
-
 export interface OutboxEvent {
   id: string;
   tenantId: string;
@@ -8,8 +6,11 @@ export interface OutboxEvent {
   attempts: number;
 }
 
-/** Handlers run inside a tenant-scoped transaction. Delivery is at-least-once: handlers must be idempotent. */
-export type OutboxHandler = (event: OutboxEvent, tx: Tx) => Promise<void>;
+/**
+ * No transaction is open when a handler runs (ADR-022 WO-3 point 1): one that needs the database opens its own for
+ * `event.tenantId`, so a job never holds two connections. Delivery is at-least-once: handlers must be idempotent.
+ */
+export type OutboxHandler = (event: OutboxEvent) => Promise<void>;
 export type OutboxHandlers = Readonly<Record<string, OutboxHandler>>;
 
 /**

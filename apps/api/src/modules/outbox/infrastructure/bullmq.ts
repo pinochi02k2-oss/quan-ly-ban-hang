@@ -1,6 +1,7 @@
-import { Queue, Worker, type ConnectionOptions, type Job, type JobsOptions } from 'bullmq';
+import { Job, Queue, Worker, type ConnectionOptions, type JobsOptions } from 'bullmq';
 import { z } from 'zod';
 import type { TransactionRunner } from '../../../shared/application/transaction';
+import { describeError, jobCompleted, jobFailed, jobStalled, noJobLog, workerError, type JobIds, type JobLog, type JobTimes } from '../../../shared/infrastructure/observability/job-log';
 import { OutboxDispatcher, type OutboxEvent, type OutboxHandlers } from '../application/outbox-dispatcher.port';
 import { OutboxStore } from './outbox-store';
 
@@ -42,6 +43,9 @@ export interface QueueSettings {
   routes?: Readonly<Record<string, QueueName>>;
   attempts?: number;
   backoffMs?: number;
+  log?: JobLog;
+  /** Tests only (WRK-04): BullMQ's defaults (30 s each) apply in the worker. */
+  stall?: { lockDurationMs: number; checkIntervalMs: number };
 }
 
 function jobOptions(s: QueueSettings, eventId: string): JobsOptions {
@@ -68,6 +72,8 @@ export class BullmqDispatcher extends OutboxDispatcher {
     let q = this.queues.get(name);
     if (!q) {
       q = new Queue(name, { connection: this.settings.connection, prefix: this.settings.prefix });
+      // Without a listener BullMQ prints the raw error to the console.
+      q.on('error', (err) => (this.settings.log ?? noJobLog)(workerError(name, err)));
       this.queues.set(name, q);
     }
     return q;
@@ -84,7 +90,48 @@ export class BullmqDispatcher extends OutboxDispatcher {
 }
 
 /**
- * Consumes one queue. Each job runs in its event's tenant RLS context (QUE-03), then completes the
+ * What BullMQ gets instead of the original error: it stores the message and stack of every failed attempt in Redis, so
+ * this one holds only class and code (ADR-022 WO-1). The original stays in memory for the listener.
+ * Its name is fixed: BullMQ recognises its control errors (UnrecoverableError, DelayedError, …) by name.
+ */
+export class JobFailure extends Error {
+  readonly #original: unknown;
+
+  constructor(original: unknown) {
+    const { errorClass, errorCode } = describeError(original);
+    super(`${errorClass}:${errorCode}`);
+    this.name = 'JobFailure';
+    this.stack = '';
+    this.#original = original;
+  }
+
+  /** An error that is not a JobFailure comes from BullMQ itself (e.g. a stalled job). */
+  static originalOf(err: unknown): unknown {
+    return err instanceof JobFailure ? err.#original : err;
+  }
+}
+
+function idsOf(queue: string, jobId: string | null, job: Job | undefined, attempt: number | null): JobIds {
+  const data = jobData.safeParse(job?.data);
+  return {
+    topic: job?.name ?? null,
+    queue,
+    jobId,
+    eventId: data.success ? data.data.eventId : null,
+    tenantId: data.success ? data.data.tenantId : null,
+    attempt,
+    maxAttempts: job ? (job.opts.attempts ?? 1) : null,
+  };
+}
+
+function timesOf(job: Job): JobTimes {
+  const started = job.processedOn;
+  if (started === undefined) return { durationMs: null, waitMs: null };
+  return { durationMs: Math.max(0, (job.finishedOn ?? Date.now()) - started), waitMs: Math.max(0, started - job.timestamp) };
+}
+
+/**
+ * Consumes one queue. The handler opens its own transaction for the event's tenant (QUE-03); then the worker completes the
  * outbox row. After the final failed attempt the event is dead-lettered: outbox row → "dead" and a
  * copy of the job goes to "<queue>-dlq" for inspection and audited manual replay (QUE-02).
  */
@@ -95,33 +142,55 @@ export function startEventWorker(
   settings: QueueSettings & { concurrency?: number },
 ): Worker {
   const store = new OutboxStore(tx);
+  const log = settings.log ?? noJobLog;
   const worker = new Worker(
     name,
     async (job: Job) => {
-      const data = jobData.parse(job.data);
-      const handler = handlers[data.topic];
-      if (!handler) throw new Error(`no handler for topic ${data.topic}`);
-      const event: OutboxEvent = { id: data.eventId, tenantId: data.tenantId, topic: data.topic, payload: data.payload, attempts: job.attemptsMade + 1 };
-      await tx.inTenant({ tenantId: data.tenantId }, (t) => handler(event, t));
-      await store.complete(data.eventId);
+      try {
+        const data = jobData.parse(job.data);
+        const handler = handlers[data.topic];
+        if (!handler) throw new Error(`no handler for topic ${data.topic}`);
+        await handler({ id: data.eventId, tenantId: data.tenantId, topic: data.topic, payload: data.payload, attempts: job.attemptsMade + 1 });
+        await store.complete(data.eventId);
+      } catch (err) {
+        throw new JobFailure(err); // also for a database error of complete(): nothing raw reaches Redis
+      }
     },
-    { connection: settings.connection, prefix: settings.prefix, concurrency: settings.concurrency ?? 5 },
+    {
+      connection: settings.connection,
+      prefix: settings.prefix,
+      concurrency: settings.concurrency ?? 5,
+      ...(settings.stall ? { lockDuration: settings.stall.lockDurationMs, stalledInterval: settings.stall.checkIntervalMs } : {}),
+    },
   );
+  worker.on('error', (err) => log(workerError(name, err)));
+  worker.on('completed', (job) => log(jobCompleted(idsOf(name, job.id ?? null, job, job.attemptsMade), timesOf(job))));
+  worker.on('stalled', (jobId) => {
+    // BullMQ passes only the id. A stalled job runs again, or fails for good and reaches the 'failed' listener.
+    void Job.fromId(worker, jobId)
+      .then((job) => log(jobStalled(idsOf(name, jobId, job, job ? (job.finishedOn ? job.attemptsMade : job.attemptsMade + 1) : null))))
+      .catch((err: unknown) => log(workerError(name, err)));
+  });
   worker.on('failed', (job, err) => {
     if (!job) return;
-    const maxAttempts = job.opts.attempts ?? 1;
-    if (job.attemptsMade < maxAttempts) return;
+    const original = JobFailure.originalOf(err);
+    // BullMQ can give a job up before its last attempt (stalled twice): only a finished job has `finishedOn` (F-9, WRK-04).
+    const final = job.finishedOn !== undefined || job.attemptsMade >= (job.opts.attempts ?? 1);
+    log(jobFailed(final ? 'job.dead' : 'job.retry', idsOf(name, job.id ?? null, job, job.attemptsMade), timesOf(job), original));
+    if (!final) return;
     const parsed = jobData.safeParse(job.data);
     if (!parsed.success) return;
     void (async () => {
-      await store.dead(parsed.data.eventId, err.message);
+      // No copy for a row that is already done: replaying it would run finished work again.
+      if (!(await store.dead(parsed.data.eventId, original))) return;
       const dlq = new Queue(dlqName(name), { connection: settings.connection, prefix: settings.prefix });
+      dlq.on('error', (e) => log(workerError(dlqName(name), e)));
       try {
-        await dlq.add(job.name, { ...parsed.data, lastError: err.message, failedAt: new Date().toISOString() }, { jobId: parsed.data.eventId, removeOnComplete: false, removeOnFail: false });
+        await dlq.add(job.name, { ...parsed.data, ...describeError(original), failedAt: new Date().toISOString() }, { jobId: parsed.data.eventId, removeOnComplete: false, removeOnFail: false });
       } finally {
         await dlq.close();
       }
-    })();
+    })().catch((e: unknown) => log(workerError(name, e))); // unhandled, it would end the process
   });
   return worker;
 }

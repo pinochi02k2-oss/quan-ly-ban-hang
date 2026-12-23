@@ -2,7 +2,7 @@ import { randomBytes } from 'node:crypto';
 import type { Worker } from 'bullmq';
 import pg from 'pg';
 import { z } from 'zod';
-import { afterAll, afterEach, beforeAll, describe, expect, it } from 'vitest';
+import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from 'vitest';
 import { PgAuditLog } from '../src/modules/audit/infrastructure/pg-audit-log';
 import {
   BullmqDispatcher,
@@ -14,15 +14,19 @@ import {
 } from '../src/modules/outbox/infrastructure/bullmq';
 import { replayDeadLetter } from '../src/modules/outbox/infrastructure/dead-letters';
 import { OutboxRelay, type OutboxHandlers } from '../src/modules/outbox/infrastructure/outbox-relay';
+import { OutboxStore } from '../src/modules/outbox/infrastructure/outbox-store';
 import { PgOutbox } from '../src/modules/outbox/infrastructure/pg-outbox';
+import type { Tx } from '../src/shared/application/transaction';
 import { Db } from '../src/shared/infrastructure/db/db';
-import { queryMany, queryOne } from '../src/shared/infrastructure/db/sql';
+import { execute, queryMany, queryOne } from '../src/shared/infrastructure/db/sql';
+import { connectionBarrier, PERSONAL, raisePersonal, within } from './support/connection-barrier';
 import { testConfig } from './support/harness';
 import { createIsolatedDatabase, type IsolatedDatabase } from './support/isolated-database';
+import { captureJobLogs, expectFields, JOB_FIELDS } from './support/worker-logs';
 import { createWorld, type World } from './support/world';
 
 /**
- * QUE-01..05 (ADR-008). Requires a real Redis: TEST_REDIS_URL is set in CI.
+ * QUE-01..05 (ADR-008) and the WRK rows that need BullMQ (ADR-022, 11.H.1). Requires a real Redis: TEST_REDIS_URL is set in CI.
  * Without it the suite is reported as SKIPPED — never as passed.
  */
 const REDIS = process.env.TEST_REDIS_URL;
@@ -123,6 +127,9 @@ describe.skipIf(!REDIS)('queues: outbox → BullMQ', () => {
     await waitFor(async () => (await status(id)) === 'dead');
     const dlq = dispatcher();
     await waitFor(async () => !!(await dlq.queue(dlqName('events') as 'events').getJob(id)));
+    const copy = (await dlq.queue(dlqName('events') as 'events').getJob(id))!.data as Record<string, unknown>;
+    expect(copy).toMatchObject({ errorClass: 'Error', errorCode: 'UNCLASSIFIED' });
+    expect(JSON.stringify(copy)).not.toContain('carrier down');
 
     fail = false;
     const replayId = await replayDeadLetter(
@@ -135,16 +142,17 @@ describe.skipIf(!REDIS)('queues: outbox → BullMQ', () => {
     expect(audit.rows[0]).toMatchObject({ actor_user_id: world.a.owner.id, data: { queue: 'events', reason: 'carrier recovered' } });
   });
 
-  it("QUE-03 a job runs in its own tenant's RLS context and cannot see another tenant", async () => {
+  it("QUE-03 a job's handler opens its own transaction for the event's tenant and cannot see another tenant", async () => {
     fresh();
     const id = await enqueue('test.que_tenant');
     let seen: { ctx: string | null; foreign: number } | undefined;
     worker({
-      'test.que_tenant': async (_e, t) => {
-        const ctx = await queryOne(t, z.object({ t: z.string().nullable() }), 'SELECT app_current_tenant() AS t');
-        const foreign = await queryMany(t, z.object({ id: z.string() }), 'SELECT id FROM tenant_members WHERE tenant_id = $1', [world.b.id]);
-        seen = { ctx: ctx?.t ?? null, foreign: foreign.length };
-      },
+      'test.que_tenant': (e) =>
+        db.inTenant({ tenantId: e.tenantId }, async (t) => {
+          const ctx = await queryOne(t, z.object({ t: z.string().nullable() }), 'SELECT app_current_tenant() AS t');
+          const foreign = await queryMany(t, z.object({ id: z.string() }), 'SELECT id FROM tenant_members WHERE tenant_id = $1', [world.b.id]);
+          seen = { ctx: ctx?.t ?? null, foreign: foreign.length };
+        }),
     });
     await dispatcher().dispatch(await claimOwn(id));
     await waitFor(async () => (await status(id)) === 'done');
@@ -199,5 +207,181 @@ describe.skipIf(!REDIS)('queues: outbox → BullMQ', () => {
       throw new Error(`QUE-05 timed out: row ${JSON.stringify(row)}, runs ${runs}, due older rows before the loop ${backlog}, queue ${JSON.stringify(counts)}`, { cause: e });
     }
     expect(runs).toBe(1);
+  });
+
+  // ---------------- ADR-022, step 11.H.1 ----------------
+  const personal: OutboxHandlers[string] = async (e) => void (await db.inTenant({ tenantId: e.tenantId }, (t) => execute(t, raisePersonal)));
+  const lastError = async (id: string) => (await admin.query<{ last_error: string | null }>('SELECT last_error FROM outbox_events WHERE id = $1', [id])).rows[0]?.last_error;
+  const noTrace = (text: string) => {
+    for (const trace of [PERSONAL.phone, PERSONAL.email, PERSONAL.address, 'khách', '    at ']) expect.soft(text).not.toContain(trace);
+  };
+
+  it('WRK-01 a success, a retry and a final failure write one line each, with exactly the allowed fields', async () => {
+    fresh();
+    const logs = await captureJobLogs();
+    settings.log = logs.log;
+    const [good, bad] = [await enqueue('test.wrk_good'), await enqueue('test.wrk_bad')];
+    worker({ 'test.wrk_good': () => Promise.resolve(), 'test.wrk_bad': personal });
+    const d = dispatcher();
+    for (const id of [good, bad]) await d.dispatch(await claimOwn(id));
+    await waitFor(async () => (await status(good)) === 'done' && (await status(bad)) === 'dead' && logs.lines().length >= 3);
+    const of = (id: string) => logs.lines().filter((l) => l.eventId === id);
+    expect(of(good).map((l) => [l.event, l.attempt, l.maxAttempts])).toEqual([['job.completed', 1, 2]]);
+    expect(of(bad).map((l) => [l.event, l.attempt, l.maxAttempts, l.errorClass, l.errorCode])).toEqual([
+      ['job.retry', 1, 2, 'DatabaseError', '23505'],
+      ['job.dead', 2, 2, 'DatabaseError', '23505'],
+    ]);
+    for (const l of logs.lines()) {
+      expectFields(l, JOB_FIELDS[l.event!]!);
+      expect([typeof l.durationMs, typeof l.waitMs]).toEqual(['number', 'number']);
+      expect(l).toMatchObject({ queue: 'events', tenantId: world.a.id });
+    }
+    noTrace(logs.text());
+  });
+
+  it.each([
+    ['the handler', false],
+    ['completing the outbox row', true],
+  ])('WRK-03 personal data in an error of %s: masked in last_error, class and code only in Redis', async (_n, onComplete) => {
+    fresh();
+    const id = await enqueue('test.wrk_redis');
+    const failing = !onComplete
+      ? db
+      : new Proxy(db, {
+          get: (target, key) => {
+            // The worker's store: outbox_complete() fails with the personal error, everything else works.
+            if (key !== 'withoutTenant') return Reflect.get(target, key, target) as unknown;
+            return (fn: (t: Tx) => Promise<unknown>) =>
+              target.withoutTenant((t) => {
+                const client = t as unknown as { query: (text: string, params?: unknown[]) => Promise<unknown> };
+                return fn({ query: (text: string, params?: unknown[]) => client.query(text.includes('outbox_complete') ? raisePersonal : text, text.includes('outbox_complete') ? undefined : params) } as unknown as Tx);
+              });
+          },
+        });
+    workers.push(startEventWorker('events', failing, { 'test.wrk_redis': onComplete ? () => Promise.resolve() : personal }, settings));
+    const d = dispatcher();
+    await d.dispatch(await claimOwn(id));
+    await waitFor(async () => (await status(id)) === 'dead' && !!(await d.queue(dlqName('events') as 'events').getJob(id)));
+    expect(await lastError(id)).toBe(`khách [SĐT] [EMAIL] ${PERSONAL.address}`);
+    const failed = (await d.queue('events').getJob(id))!;
+    expect(failed.failedReason).toBe('DatabaseError:23505');
+    expect(failed.stacktrace ?? []).toEqual([]);
+    const copy = (await d.queue(dlqName('events') as 'events').getJob(id))!;
+    expect(copy.data).toMatchObject({ eventId: id, errorClass: 'DatabaseError', errorCode: '23505' });
+    noTrace(JSON.stringify([failed.asJSON(), copy.asJSON()]));
+  });
+
+  it('WRK-04 a job whose worker dies twice is failed by BullMQ before its last attempt: the row is dead, not left processing', async () => {
+    fresh();
+    const logs = await captureJobLogs();
+    settings = { ...settings, attempts: 5, log: logs.log, stall: { lockDurationMs: 1_000, checkIntervalMs: 300 } };
+    const id = await enqueue('test.wrk_stall');
+    let starts = 0;
+    const hang = new Promise<void>(() => undefined); // never settles, like a process that is gone
+    const dying = () =>
+      worker({
+        'test.wrk_stall': () => {
+          starts++;
+          return hang;
+        },
+      });
+    await dispatcher().dispatch(await claimOwn(id));
+    for (let crash = 1; crash <= 2; crash++) {
+      const w = dying();
+      // The stall line of the previous crash is written by this worker: wait for it before this one dies too.
+      await waitFor(() => Promise.resolve(starts === crash && logs.lines('job.stalled').length === crash - 1));
+      await w.close(true); // no wait for the job: its lock is no longer renewed
+    }
+    dying();
+    await waitFor(async () => (await status(id)) === 'dead');
+    await waitFor(() => Promise.resolve(logs.lines('job.stalled').length === 2 && logs.lines('job.dead').length === 1));
+    expect(starts).toBe(2); // the third worker never ran the handler
+    for (const l of [...logs.lines('job.stalled'), ...logs.lines('job.dead')]) {
+      expectFields(l, JOB_FIELDS[l.event!]!);
+      expect(l).toMatchObject({ topic: 'test.wrk_stall', eventId: id, tenantId: world.a.id });
+    }
+    const dead = logs.lines('job.dead')[0]!;
+    expect(dead).toMatchObject({ errorClass: 'UnrecoverableError', errorCode: 'UNCLASSIFIED', maxAttempts: 5 });
+    expect(Number(dead.attempt)).toBeLessThan(5);
+  });
+
+  it('WRK-09 ten jobs on two queues, on a pool of ten, finish; with the old outer transaction the same setup hangs', async () => {
+    expect(db.pool.options.max).toBe(10);
+    const ten = async (twoConnections: boolean) => {
+      fresh();
+      const topic = twoConnections ? 'test.wrk_two' : 'test.wrk_one';
+      const ids: string[] = [];
+      const barrier = connectionBarrier(db, 10, twoConnections);
+      const both = [
+        { ...settings, attempts: 1 },
+        { ...settings, attempts: 1, routes: { [topic]: 'excel' as const } },
+      ];
+      const publishers = both.map((s) => new BullmqDispatcher(s));
+      dispatchers.push(...publishers);
+      for (let i = 0; i < 10; i++) {
+        const id = await enqueue(topic, { i });
+        ids.push(id);
+        await publishers[i % 2]!.dispatch(await claimOwn(id));
+      }
+      for (const q of ['events', 'excel'] as const) workers.push(startEventWorker(q, db, { [topic]: barrier.handler }, { ...settings, attempts: 1, concurrency: 5 }));
+      const settled = async (wanted: string) => (await admin.query('SELECT 1 FROM outbox_events WHERE id = ANY($1) AND status = $2', [ids, wanted])).rowCount === 10;
+      return { barrier, settled };
+    };
+    const fault = await ten(true);
+    expect(await within(10_000, fault.barrier.all)).toBe('done'); // all ten jobs hold their first connection
+    await new Promise((r) => setTimeout(r, 3_000));
+    expect(await fault.settled('done')).toBe(false); // the test detects the fault
+    fault.barrier.release();
+    await waitFor(() => fault.settled('dead'));
+    const ok = await ten(false);
+    await waitFor(() => ok.settled('done'));
+  });
+
+  it('WRK-29 a database error while the row is marked dead: the worker keeps running and logs class and code', async () => {
+    fresh();
+    const logs = await captureJobLogs();
+    settings.log = logs.log;
+    const [bad, good] = [await enqueue('test.wrk_listener'), await enqueue('test.wrk_after')];
+    const store = vi.spyOn(OutboxStore.prototype, 'dead').mockRejectedValueOnce(new Error(`khách ${PERSONAL.phone}`));
+    try {
+      worker({ 'test.wrk_listener': () => Promise.reject(new Error('x')), 'test.wrk_after': () => Promise.resolve() });
+      const d = dispatcher();
+      await d.dispatch(await claimOwn(bad));
+      await waitFor(() => Promise.resolve(logs.lines('worker.error').length === 1));
+      await d.dispatch(await claimOwn(good));
+      await waitFor(async () => (await status(good)) === 'done');
+    } finally {
+      store.mockRestore();
+    }
+    expectFields(logs.lines('worker.error')[0], ['event', 'queue', 'errorClass', 'errorCode']);
+    expect(logs.lines('job.dead').filter((l) => l.eventId === bad)).toHaveLength(1);
+    expect(await status(bad)).toBe('processing'); // the second part of F-9 (11.H.2) covers this
+    noTrace(logs.text());
+  });
+
+  it('WRK-30 a job that fails for good after its row was completed: the row stays done and there is no copy to replay', async () => {
+    fresh();
+    const logs = await captureJobLogs();
+    settings.log = logs.log;
+    const id = await enqueue('test.wrk_done');
+    const store = new OutboxStore(db);
+    const dead = vi.spyOn(OutboxStore.prototype, 'dead');
+    try {
+      worker({
+        'test.wrk_done': async (e) => {
+          await store.complete(e.id);
+          throw new Error('after the work was done');
+        },
+      });
+      const d = dispatcher();
+      await d.dispatch(await claimOwn(id));
+      await waitFor(() => Promise.resolve(logs.lines('job.dead').length === 1 && dead.mock.results.length === 1));
+      expect(await dead.mock.results[0]!.value).toBe(false);
+      await new Promise((r) => setTimeout(r, 500)); // time for a wrong copy to appear
+      expect(await d.queue(dlqName('events') as 'events').getJob(id)).toBeUndefined();
+      expect(await status(id)).toBe('done');
+    } finally {
+      dead.mockRestore();
+    }
   });
 });

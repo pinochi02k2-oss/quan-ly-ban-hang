@@ -1,4 +1,5 @@
 import type { TransactionRunner } from '../../../shared/application/transaction';
+import { jobCompleted, jobFailed, noJobLog, publishError, relayError, type JobIds, type JobLog } from '../../../shared/infrastructure/observability/job-log';
 import { OutboxDispatcher, type OutboxEvent, type OutboxHandler, type OutboxHandlers } from '../application/outbox-dispatcher.port';
 import { OutboxStore } from './outbox-store';
 
@@ -10,6 +11,7 @@ export interface RelayOptions {
   leaseSeconds?: number;
   maxAttempts?: number;
   backoffSeconds?: number;
+  log?: JobLog;
 }
 
 /** Claims outbox events and hands them to the dispatcher. Dispatch failures return the event to the queue. */
@@ -22,7 +24,7 @@ export class OutboxRelay {
     private readonly dispatcher: OutboxDispatcher,
     opts: RelayOptions = {},
   ) {
-    this.opts = { batchSize: 20, leaseSeconds: 600, maxAttempts: 8, backoffSeconds: 15, ...opts };
+    this.opts = { batchSize: 20, leaseSeconds: 600, maxAttempts: 8, backoffSeconds: 15, log: noJobLog, ...opts };
     this.store = new OutboxStore(tx);
   }
 
@@ -36,10 +38,21 @@ export class OutboxRelay {
         dispatched++;
       } catch (err) {
         failed++;
-        await this.store.fail(event.id, err instanceof Error ? err.message : String(err), this.opts.maxAttempts, this.opts.backoffSeconds);
+        this.opts.log(publishError(event, err));
+        await this.store.fail(event.id, err, this.opts.maxAttempts, this.opts.backoffSeconds);
       }
     }
     return { claimed: claimed.length, dispatched, failed };
+  }
+}
+
+/** One turn of the worker's loop: an error (e.g. the database is away) is logged by class and code, and the loop goes on. */
+export async function relayTurn(relay: Pick<OutboxRelay, 'runOnce'>, log: JobLog): Promise<{ claimed: number; dispatched: number; failed: number }> {
+  try {
+    return await relay.runOnce();
+  } catch (err) {
+    log(relayError(err));
+    return { claimed: 0, dispatched: 0, failed: 0 };
   }
 }
 
@@ -51,22 +64,29 @@ export class InlineDispatcher extends OutboxDispatcher {
   private readonly store: OutboxStore;
 
   constructor(
-    private readonly tx: TransactionRunner,
+    tx: TransactionRunner,
     private readonly handlers: OutboxHandlers,
     private readonly retry: { maxAttempts: number; backoffSeconds: number } = { maxAttempts: 8, backoffSeconds: 15 },
+    private readonly log: JobLog = noJobLog,
   ) {
     super();
     this.store = new OutboxStore(tx);
   }
 
   async dispatch(event: OutboxEvent): Promise<void> {
+    const startedAt = Date.now();
+    const ids: JobIds = { topic: event.topic, queue: 'inline', jobId: event.id, eventId: event.id, tenantId: event.tenantId, attempt: event.attempts, maxAttempts: this.retry.maxAttempts };
+    const times = () => ({ durationMs: Date.now() - startedAt, waitMs: null });
     try {
       const handler = this.handlers[event.topic];
       if (!handler) throw new Error(`no handler for topic ${event.topic}`);
-      await this.tx.inTenant({ tenantId: event.tenantId }, (t) => handler(event, t));
+      await handler(event);
       await this.store.complete(event.id);
     } catch (err) {
-      await this.store.fail(event.id, err instanceof Error ? err.message : String(err), this.retry.maxAttempts, this.retry.backoffSeconds);
+      const status = await this.store.fail(event.id, err, this.retry.maxAttempts, this.retry.backoffSeconds);
+      this.log(jobFailed(status === 'pending' ? 'job.retry' : 'job.dead', ids, times(), err));
+      return;
     }
+    this.log(jobCompleted(ids, times()));
   }
 }

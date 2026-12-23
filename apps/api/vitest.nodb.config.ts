@@ -31,6 +31,7 @@ export default defineConfig({
       'test/simulated-import-unit.test.ts',
       'test/statement-matching-unit.test.ts',
       'test/temp-shadowing.test.ts',
+      'test/worker-logs-unit.test.ts',
     ],
     pool: 'forks',
   },

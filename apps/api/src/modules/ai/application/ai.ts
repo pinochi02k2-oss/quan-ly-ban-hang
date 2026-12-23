@@ -6,7 +6,8 @@ import { containsContactData } from '../../../shared/domain/contact-data';
 import { TransactionRunner, type Tx } from '../../../shared/application/transaction';
 import { Outbox } from '../../outbox/application/outbox.port';
 import { PolicyReader } from '../../policies/application/policies';
-import { decide, maskPii } from '../domain/guardrails';
+import { maskPii } from '../../../shared/domain/mask-pii';
+import { decide } from '../domain/guardrails';
 import { renderPrompt, TASKS, type MessageDraft, type OrderIntent, type TaskName } from '../domain/tasks';
 import { AiProviders, AiRepository, type AiReviewRow, type RequestOutcome } from './ports';
 

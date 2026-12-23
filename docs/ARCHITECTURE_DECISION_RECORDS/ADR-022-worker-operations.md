@@ -64,6 +64,7 @@ This rule comes before the other five and limits them.
 | `attempt`, `maxAttempts`, `durationMs`, `waitMs` | numbers |
 | `errorClass`, `errorCode` | the error's class name, and an application code or SQLSTATE; anything else is logged as `UNCLASSIFIED` |
 
+- **Added on 2026-12-22 (§7, row 9):** `errorCode` may also be one of exactly these five connection codes: `ECONNREFUSED`, `ECONNRESET`, `ETIMEDOUT`, `ENOTFOUND`, `EPIPE`.
 - **Never logged:** the payload, the error message, the stack, the database `detail`, waybills, names, phones, addresses. Someone investigating uses `eventId` to read the row under the shop's access rules.
 - The relay error line (F-1) follows the same rule.
 - **Stored error text (F-10).** Before an error is stored in PostgreSQL, phone numbers, e-mail addresses and long digit runs are masked with the existing rules of `maskPii` (moved to shared code, because the AI module may not be imported). Redis gets the class and code only.
@@ -258,3 +259,4 @@ All eight questions were answered as recommended.
 | 6 | Error text (WO-1) | Yes: logs and Redis hold codes only; the database keeps a masked message |
 | 7 | Replay (WO-5) | Yes: command line only, with the topic's permission in that shop (operators through ADR-005). The command cannot prove who typed the actor's id |
 | 8 | Order of the four steps (§4) | Yes: the order of §4, with routing last |
+| 9 | Asked later the same day, for WO-1: "Cho log ghi thêm 5 mã lỗi mất kết nối?" | "Đồng ý": exactly the five codes listed in WO-1; everything else stays `UNCLASSIFIED` |
