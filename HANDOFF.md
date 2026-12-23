@@ -588,13 +588,14 @@ Merged into `main` through PR #7 (`phase-11/counsel-round2`, 10 commits, +2117 l
      - An erased customer gets no new order, address, platform account, message or consent (`409 CUSTOMER_ERASED`), and the database refuses it as well.
      - Repaired with it: a key rotation could bring erased data back, and a drafted message could go out after its text was erased (`409 MESSAGE_REDACTED`).
      - DSR-12…18 ✅; API 1108 passed / 16 skipped. Known limits, among them one rare deadlock: `docs/tasks/2026-12-23-erasure-race.md`.
+   - **11.D, proof step (2026-12-23, documentation only):** `docs/phase-12/STEP_11D_PROOF.md`. The design in ADR-016 §3.1 deadlocks and stops the key rotation; a changed design passed on a disposable PostgreSQL. **Before any code of 11.D the founder decides:** the ten text changes A-1 to A-10 of ADR-016 (§5 there), LO-2 (needed) and LO-1 (recommended) of the lock proposal, and whether an order without any product may be approved (recommended: no). The test scripts are kept with the session notes, not in the repository.
    - **Next:**
      1. AWS finishes verification (support case 179773690700824, opened 2026-12-20; reminder sent 2026-12-22; on 2026-12-23 still unassigned and no reply); the agent then runs the staging runbook within the grants.
      2. On staging: the ONE-06 drill (§8), then the first shop (§6.1).
      3. The founder decides about R-13.
      4. The D2 jobs host.
-     5. Phase 12: 11.H.3 (schedules, all switched off). Its plan is decided (branch `phase-12/11h3-schedules`, 2026-12-23) and its migration is `0061`. Then 11.H.4 (queue routing), 11.D (a proof step first), 11.E, 11.F part 2 and 11.I (design only, waits for counsel).
-     6. If the founder accepts the lock proposal, LO-1 and LO-2 are built before 11.D.
+     5. Phase 12: 11.H.3 (schedules, all switched off). Its plan is decided (branch `phase-12/11h3-schedules`, 2026-12-23) and its migration is `0061`. Then 11.H.4 (queue routing), 11.D (proof done, waits for the founder), 11.E, 11.F part 2 and 11.I (design only, waits for counsel).
+     6. If the founder accepts the lock proposal, LO-1 and LO-2 are built before 11.D. 11.D cannot start without LO-2.
    - **Still to plan:**
      - RT-1, which waits for a real carrier (B1/B2);
      - a CI job that pushes images (OIDC);
