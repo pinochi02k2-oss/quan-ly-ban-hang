@@ -209,7 +209,7 @@ Each runbook names its signal, its first actions and its exit. Every operator ac
 9. **Leaked integration credential:** revoke it at the provider → `POST /social-accounts/{id}/disconnect` (its vault secrets are revoked) → connect the account again with the new credential → check the audit for its use. No real provider is connected yet.
 10. **Data-subject request:**
     - **Export:** `POST /customers/{id}/dsr/export` (`customers.manage`). Before handing the package over, read the comments marked `authorKnownByNameOnly`: they were matched by name only, ignoring accents and capitals, so another person may have written them.
-    - **Erase:** `POST /customers/{id}/dsr/erase` (`tenant.settings_manage`).
+    - **Erase:** `POST /customers/{id}/dsr/erase` (`tenant.settings_manage`). `409 CUSTOMER_BUSY`: somebody is working on this customer's orders, comments or messages right now. Nothing was changed; try again a little later. If it keeps coming back, look for a long import, a retention run or `keys -- reencrypt` in this shop.
     - Both are recorded in `dsr_requests` and audited. Answer within the legal deadline (to confirm with counsel).
     - Erasure pseudonymises the customer; financial and audit records stay (SECURITY_AND_PRIVACY §5).
 

@@ -582,21 +582,25 @@ Merged into `main` through PR #7 (`phase-11/counsel-round2`, 10 commits, +2117 l
      - #143: 11.H.2a, one trace id from the request to the outbox, the job, its log lines and the audit log. Migration `0058`.
      - #144: 11.H.2b, replay from PostgreSQL (`queue:replay --tenant`), a list of dead events (`queue:dead`) and a health line once a minute. Migration `0059`.
    - **PR #145 (merge `902a6a1`): a proposal for ADR-023, documentation only** (`docs/phase-12/ADR_LOCK_ORDER_PROPOSAL.md`). **Merging it accepted nothing.** The founder decides four points: audit entries written last (LO-1), a lighter lock for step-up (LO-2), one order for the locks of comments, orders and stock (LO-3), and notes in ADR-016 §6 about what is fixed. Recommended: yes to all four.
-   - **Found on 2026-12-23, not fixed yet:** an erasure of a customer that runs while a comment of theirs becomes an order reports COMPLETED, but the new order keeps the name, phone number and address. A forced test proved it. The plan of the fix is being reviewed (branch `fix/erasure-race`).
+   - **PR #147 (branch `fix/erasure-race`, contains PR #146): an erasure misses nothing that is being stored at that moment.** Migration `0060`.
+     - Before, an erasure that ran while a comment of the customer became an order reported COMPLETED, but the order kept the name, phone number and address. A forced test proved it.
+     - The erasure now locks the customer first and waits for nothing else. `409 CUSTOMER_BUSY` means that somebody is working on the customer's data: nothing was changed, ask again.
+     - An erased customer gets no new order, address, platform account, message or consent (`409 CUSTOMER_ERASED`), and the database refuses it as well.
+     - Repaired with it: a key rotation could bring erased data back, and a drafted message could go out after its text was erased (`409 MESSAGE_REDACTED`).
+     - DSR-12…18 ✅; API 1108 passed / 16 skipped. Known limits, among them one rare deadlock: `docs/tasks/2026-12-23-erasure-race.md`.
    - **Next:**
      1. AWS finishes verification (support case 179773690700824, opened 2026-12-20; reminder sent 2026-12-22; on 2026-12-23 still unassigned and no reply); the agent then runs the staging runbook within the grants.
      2. On staging: the ONE-06 drill (§8), then the first shop (§6.1).
      3. The founder decides about R-13.
      4. The D2 jobs host.
-     5. The erasure fix above.
-     6. Phase 12: 11.H.3 (schedules, all switched off; its plan is being written on `phase-12/11h3-schedules`) and 11.H.4 (queue routing). Then 11.D (a proof step first), 11.E, 11.F part 2 and 11.I (design only, waits for counsel).
-     7. If the founder accepts the lock proposal, LO-1 and LO-2 are built before 11.D.
+     5. Phase 12: 11.H.3 (schedules, all switched off). Its plan is decided (branch `phase-12/11h3-schedules`, 2026-12-23) and its migration is `0061`. Then 11.H.4 (queue routing), 11.D (a proof step first), 11.E, 11.F part 2 and 11.I (design only, waits for counsel).
+     6. If the founder accepts the lock proposal, LO-1 and LO-2 are built before 11.D.
    - **Still to plan:**
      - RT-1, which waits for a real carrier (B1/B2);
      - a CI job that pushes images (OIDC);
      - an index for the two lists, if the staging timing shows a need;
      - the late-waybill follow-ups above;
-     - the follow-ups in the Task Records of PRs #136 to #144;
+     - the follow-ups in the Task Records of PRs #136 to #147;
      - a clean-up rule for finished outbox rows, needed before the schedules of 11.H.3 run for many shops (ADR-022 WO-4).
    - **Not done:** `db:preflight-o08` has been run only on disposable test databases, never on a persistent one.
    The three roles (11.B.2), the step-up storage (11.B.3), the channel (11.B.4), the import block (11.B.5), the placeholder foundation (11.B.6a), the File B start with the O-21 shared role lock (11.B.6b), the File B completion import (11.B.7), the R-12 rules (11.B.8a), the lookup schedule (11.B.8b), the resolution schema (11.B.9a) and ResolveCarrierOutcome (11.B.9b) exist; the hold resolution (12d) exists; the open decisions listed there still need the founder
@@ -609,6 +613,6 @@ Merged into `main` through PR #7 (`phase-11/counsel-round2`, 10 commits, +2117 l
 ## Commands
 `npm install` · `npm run db:local` · `npm run db:provision-role` · `npm run db:reset-app-password` · `npm run db:migrate:status` · `npm run db:migrate` · `npm run db:verify-migrations` (Windows only, disposable PostgreSQL 16.16) · `npm run db:seed` · `npm run dev` · `npm run ci`
 
-**Warning (2026-12-10):** nothing is held any more (PR #65), so on a persistent database `db:migrate`, `db:seed` and `db:local` would apply `0040`, `0041` (PR #67, merged) `0042` (PR #68, merged) `0043` (PR #69, merged) `0044` (PR #70, merged) `0045` (PR #71, merged), `0046` (PR #72, merged), `0047` (PR #74, merged), `0048` (PR #75, merged), `0049` (PR #76, merged), `0050` (PR #77, merged) and every later one (`0051` to `0059`). None of them is approved for `lsc_dev` or any persistent database (G-SCHEMA covers disposable databases only); the history below describes the time when `0040` was held.
+**Warning (2026-12-10):** nothing is held any more (PR #65), so on a persistent database `db:migrate`, `db:seed` and `db:local` would apply `0040`, `0041` (PR #67, merged) `0042` (PR #68, merged) `0043` (PR #69, merged) `0044` (PR #70, merged) `0045` (PR #71, merged), `0046` (PR #72, merged), `0047` (PR #74, merged), `0048` (PR #75, merged), `0049` (PR #76, merged), `0050` (PR #77, merged) and every later one (`0051` to `0060`). None of them is approved for `lsc_dev` or any persistent database (G-SCHEMA covers disposable databases only); the history below describes the time when `0040` was held.
 
 **Earlier warning:** since `55ec9b9`, `db:migrate` **refuses** while `0040` is pending: it applies nothing, whatever the database. `--stop-before-held` applies only the files before `0040`; it is not approval of `0040`. This protection is in the code, not a security boundary against `psql`, a restore or edited code, and `0040` is still **not approved** for any persistent database. Do not run `db:migrate` on `lsc_dev` (PostgreSQL 19) without founder approval: the runner's changes are untested there. Since `2b1fc0e` a new database also needs `npm run db:provision-role` first: without a compliant `lsc_app`, `db:migrate` refuses. `db:migrate:status` exits 0 also when part of its inspection failed: read its output, not its exit code.
