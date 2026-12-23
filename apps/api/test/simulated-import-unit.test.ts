@@ -5,6 +5,7 @@ import type { AuthContext } from '../src/shared/domain/auth-context';
 import type { Tx } from '../src/shared/application/transaction';
 import { ImportComments, parseCommentsCsv } from '../src/modules/live/application/use-cases';
 import type { NewComment } from '../src/modules/live/application/ports';
+import { PgSocialAccountRepository } from '../src/modules/integrations/infrastructure/pg-integrations';
 import { PgLiveRepository } from '../src/modules/live/infrastructure/pg-live.repository';
 
 /**
@@ -46,6 +47,14 @@ const insertFailing = async (err: Error): Promise<unknown> => {
     (e: unknown) => e,
   );
 };
+/** The same for connecting a simulated account. */
+const connectFailing = async (err: Error): Promise<unknown> => {
+  const tx = { query: () => Promise.reject(err) } as unknown as Tx;
+  return new PgSocialAccountRepository().insert(tx, { tenantId: 't', platform: 'FACEBOOK_PAGE', externalId: 'p', displayName: 'Page', isSimulated: true, connectedBy: 'u' }).then(
+    () => undefined,
+    (e: unknown) => e,
+  );
+};
 const pgError = (code: string, message: string) => Object.assign(new Error(message), { code });
 
 describe('simulated flag on imported comments, without a database (11.G, ADR-016 §3.9)', () => {
@@ -67,6 +76,15 @@ describe('simulated flag on imported comments, without a database (11.G, ADR-016
 
   it('SIMC-05 the refusal of the simulation guard becomes 409 SIMULATION_NOT_ALLOWED', async () => {
     expect(await insertFailing(pgError('42501', GUARD_MESSAGE))).toMatchObject({ kind: 'CONFLICT', code: 'SIMULATION_NOT_ALLOWED' });
+  });
+
+  it('SIMC-09 connecting an account follows the same two rules, and an account held elsewhere is still SOCIAL_ACCOUNT_UNAVAILABLE', async () => {
+    expect(await connectFailing(pgError('42501', 'simulated data is not allowed in production (table social_accounts)'))).toMatchObject({ kind: 'CONFLICT', code: 'SIMULATION_NOT_ALLOWED' });
+    for (const message of ['new row violates row-level security policy for table "social_accounts"', 'permission denied for table social_accounts']) {
+      const err = pgError('42501', message);
+      expect(await connectFailing(err)).toBe(err);
+    }
+    expect(await connectFailing(pgError('23505', 'duplicate key value violates unique constraint'))).toMatchObject({ kind: 'CONFLICT', code: 'SOCIAL_ACCOUNT_UNAVAILABLE' });
   });
 
   it('SIMC-06 any other refusal passes through unchanged', async () => {

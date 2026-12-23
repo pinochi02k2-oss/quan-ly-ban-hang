@@ -1,4 +1,4 @@
-import { createHash } from 'node:crypto';
+import { createHash, randomUUID } from 'node:crypto';
 import { Injectable } from '@nestjs/common';
 import type { Money } from '../../../shared/domain/money';
 import type { AuthContext } from '../../../shared/domain/auth-context';
@@ -6,16 +6,14 @@ import { conflict, forbidden, invalid, notFound } from '../../../shared/applicat
 import { TransactionRunner, type Tx } from '../../../shared/application/transaction';
 import { AuditLog } from '../../audit/application/audit-log.port';
 import { OrderService } from '../../orders/application/order-service';
-import { OrderRepository } from '../../orders/application/ports';
+import { OrderRepository, type OrderRow } from '../../orders/application/ports';
 import { Outbox } from '../../outbox/application/outbox.port';
 import { PolicyReader, type EffectivePolicy } from '../../policies/application/policies';
 import { parseGenericCsv, StatementFormatError, type StatementLine } from '../domain/bank-statement';
+import { AMOUNT_TIME_WINDOW_MS, matchStatement, type LineMatch } from '../domain/statement-matching';
 import { findOrderRef, orderRef, vietQrPayload } from '../domain/vietqr';
 import { PaymentRepository, type PaymentRow } from './ports';
-import { ReconciliationRepository, type ItemRow, type ItemStatus, type MatchRule, type PayeeRow, type RunRow } from './reconciliation-ports';
-
-/** Window for amount + time matching when the description carries no order reference. */
-const AMOUNT_TIME_WINDOW_MS = 2 * 24 * 3_600_000;
+import { ReconciliationRepository, type ItemRow, type ItemStatus, type PayeeRow, type RunRow } from './reconciliation-ports';
 
 export interface RunView {
   run: RunRow;
@@ -62,63 +60,116 @@ export class ImportBankStatement {
     return this.tx.inTenant(auth, async (t) => {
       const runId = await this.recon.createRun(t, { tenantId: auth.tenantId, format: p.format, filename: p.filename, fileSha256: sha, lineCount: parsed.totalRows, uploadedBy: auth.userId });
       const policy = await this.policies.get(t, 'reconciliation');
-      const claimed = new Set<string>();
-      const touchedOrders = new Set<string>();
-      let proposed = 0;
-      let autoMatched = 0;
-      let autoVerified = 0;
-      let duplicate = 0;
       // R-10 (ONE-18, two imports): every lock is taken in one global order, so two imports of statements that name the same lines or
       // the same orders in a different order wait for each other instead of deadlocking. First the items, in line-key order (the
-      // unique index on line_key makes a second import wait on a key the first one inserted); then every order a line names by its
-      // reference, by id, FOR UPDATE, before any payment row is touched (order before payment, the rank of every payment writer).
-      // The lines are then matched in file order, as before.
-      const itemOf = new Map<StatementLine, string>();
-      for (const line of [...parsed.lines].sort((x, y) => (x.lineKey < y.lineKey ? -1 : x.lineKey > y.lineKey ? 1 : 0))) {
-        const itemId = await this.recon.insertItem(t, { tenantId: auth.tenantId, runId, ...line });
-        if (itemId) itemOf.set(line, itemId);
-      }
-      const named = new Set<string>();
-      for (const line of parsed.lines) {
-        const ref = itemOf.has(line) ? findOrderRef(line.description) : null;
-        const found = ref ? await this.recon.ordersByRef(t, ref) : [];
-        if (found.length === 1) named.add(found[0]!.id);
-      }
-      for (const orderId of [...named].sort()) await this.orders.getOrder(t, orderId, true);
-      for (const line of parsed.lines) {
-        const itemId = itemOf.get(line);
-        if (!itemId) {
-          duplicate++;
-          continue;
-        }
-        const m = await this.match(t, auth, runId, line, claimed);
-        // R-10 S1: a line that may verify its payment locks the order first, before the item points at the payment (the foreign
-        // key then takes a share lock on that payment row), the rank of every other payment writer; it waits for a submission.
-        if (m.status === 'PROPOSED' && m.matchRule === 'ORDER_REF' && m.transactionId && m.orderId && policy.value.autoMatchExactReference) await this.orders.getOrder(t, m.orderId, true);
-        await this.recon.setMatch(t, itemId, m);
-        if (m.transactionId) claimed.add(m.transactionId);
-        if (m.status === 'PROPOSED') proposed++;
-        if (m.orderId && m.status === 'PROPOSED') touchedOrders.add(m.orderId);
-        if (m.status === 'PROPOSED' && m.matchRule === 'ORDER_REF' && m.transactionId && m.orderId && policy.value.autoMatchExactReference) {
-          const outcome = await this.applyPolicy(t, auth, { itemId, runId, line, transactionId: m.transactionId, orderId: m.orderId }, policy);
+      // unique index on line_key makes a second import wait on a key the first one inserted); then the orders, by id (`match`),
+      // before any payment row is touched (order before payment, the rank of every payment writer).
+      const itemOf = await this.recon.insertItems(t, { tenantId: auth.tenantId, runId }, parsed.lines);
+      const { matches, orders } = await this.match(t, parsed.lines.filter((l) => itemOf.has(l.lineNo)));
+      const recorded = await this.recordPayments(t, auth, runId, matches, orders);
+      const items = matches.map((m) => {
+        const id = itemOf.get(m.line.lineNo)!;
+        if (m.status !== 'PROPOSED') return { ...m, id, createdTransaction: false };
+        return { ...m, id, transactionId: m.transactionId ?? recorded.get(m.line)!, createdTransaction: m.transactionId === null };
+      });
+      await this.recon.setMatches(t, items);
+      const proposed = items.filter((i) => i.status === 'PROPOSED');
+      let autoMatched = 0;
+      let autoVerified = 0;
+      if (policy.value.autoMatchExactReference) {
+        for (const i of proposed.filter((p) => p.matchRule === 'ORDER_REF')) {
+          const outcome = await this.applyPolicy(t, auth, { itemId: i.id, runId, line: i.line, transactionId: i.transactionId, orderId: i.orderId }, policy);
           if (outcome === 'VERIFIED') autoVerified++;
           else autoMatched++;
         }
       }
-      for (const orderId of touchedOrders) await this.service.refresh(t, auth, orderId);
-      await this.recon.setRunCounts(t, runId, { credit: parsed.lines.length, proposed, duplicate });
+      await this.service.refreshAll(t, auth, [...new Set(proposed.map((i) => i.orderId))]);
+      const duplicate = parsed.lines.length - items.length;
+      await this.recon.setRunCounts(t, runId, { credit: parsed.lines.length, proposed: proposed.length, duplicate });
       await this.audit.record(t, {
         tenantId: auth.tenantId,
         actorUserId: auth.userId,
         action: 'reconciliation.statement_imported',
         entityType: 'reconciliation_run',
         entityId: runId,
-        data: { format: p.format, fileSha256: sha, rows: parsed.totalRows, credits: parsed.lines.length, proposed, duplicate, autoMatched, autoVerified, policyVersion: policy.version },
+        data: { format: p.format, fileSha256: sha, rows: parsed.totalRows, credits: parsed.lines.length, proposed: proposed.length, duplicate, autoMatched, autoVerified, policyVersion: policy.version },
       });
       const run = await this.recon.getRun(t, runId);
       if (!run) throw notFound();
       return { run, items: await this.recon.itemsForRun(t, runId) };
     });
+  }
+
+  /**
+   * Matches the lines, and locks every order they name or are matched to: by id, and before any payment row is touched (R-08,
+   * R-10). What was read before a lock may have changed while the import waited for it, so after new locks the payments are
+   * read and the lines are matched again. Every payment writer locks the order first, so a match whose orders are all locked holds.
+   */
+  private async match(t: Tx, lines: StatementLine[]): Promise<{ matches: LineMatch[]; orders: Map<string, OrderRow> }> {
+    const orderIds = await this.recon.ordersByRefs(t, [...new Set(lines.flatMap((l) => findOrderRef(l.description) ?? []))]);
+    const named = [...orderIds.values()].flatMap((ids) => (ids.length === 1 ? ids : []));
+    const unnamed = lines.filter((l) => !findOrderRef(l.description));
+    const amounts = unnamed.map((l) => l.amount);
+    const from = new Date(unnamed.reduce((at, l) => Math.min(at, l.occurredAt.getTime()), Infinity) - AMOUNT_TIME_WINDOW_MS);
+    const to = new Date(unnamed.reduce((at, l) => Math.max(at, l.occurredAt.getTime()), -Infinity) + AMOUNT_TIME_WINDOW_MS);
+    const orders = new Map<string, OrderRow>();
+    for (;;) {
+      const matches = matchStatement(lines, {
+        orderIds,
+        isCancelled: (orderId) => orders.get(orderId)?.status === 'CANCELLED',
+        ofOrders: await this.recon.openPaymentsOfOrders(t, named),
+        transfers: await this.recon.openPaymentsByAmount(t, amounts, from, to),
+      });
+      const toLock = [...new Set([...named, ...matches.flatMap((m) => m.orderId ?? [])])].filter((id) => !orders.has(id));
+      if (toLock.length === 0) return { matches, orders };
+      const locked = await this.orders.getOrders(t, toLock, true);
+      if (locked.length < toLock.length) throw new Error('an order vanished during the import');
+      for (const o of locked) orders.set(o.id, o);
+    }
+  }
+
+  /** Records a PENDING payment for each line that names an order without an open payment of its amount; the payment ids by line. */
+  private async recordPayments(t: Tx, auth: AuthContext, runId: string, matches: LineMatch[], orders: ReadonlyMap<string, OrderRow>): Promise<Map<StatementLine, string>> {
+    const missing = matches.flatMap(({ line, status, orderId, transactionId }) =>
+      status === 'PROPOSED' && transactionId === null ? [{ line, orderId, transactionId: randomUUID(), evidenceRef: `statement:${runId}#line-${line.lineNo}` }] : [],
+    );
+    await this.payments.insertMany(
+      t,
+      missing.map(({ line, orderId, transactionId, evidenceRef }) => ({
+        id: transactionId,
+        tenantId: auth.tenantId,
+        orderId,
+        customerId: orders.get(orderId)!.customerId,
+        provider: 'BANK_STATEMENT',
+        providerRef: line.lineKey,
+        amount: line.amount,
+        method: 'BANK_TRANSFER',
+        type: 'PAYMENT',
+        purpose: 'OTHER',
+        occurredAt: line.occurredAt,
+        originalTransactionId: null,
+        evidenceRef,
+        note: null,
+        recordedBy: auth.userId,
+      })),
+    );
+    await this.payments.addEvents(
+      t,
+      missing.map(({ transactionId, evidenceRef }) => ({
+        tenantId: auth.tenantId,
+        transactionId,
+        fromStatus: null,
+        toStatus: 'PENDING',
+        fromReconciliation: null,
+        toReconciliation: 'UNRECONCILED',
+        actorUserId: auth.userId,
+        reason: 'recorded from bank statement',
+        evidenceRef,
+      })),
+    );
+    // As RecordPayment: the worker re-checks the order's export version and its post-submission COD (COD-12, REC-07).
+    await this.outbox.enqueueAll(t, auth.tenantId, 'payment.recorded', missing.map(({ transactionId, orderId }) => ({ transactionId, orderId })));
+    return new Map(missing.map((m) => [m.line, m.transactionId]));
   }
 
   private async applyPolicy(
@@ -158,65 +209,6 @@ export class ImportBankStatement {
     await this.outbox.enqueue(t, auth.tenantId, 'payment.verified', { transactionId: p.id, orderId: m.orderId });
     return 'VERIFIED';
   }
-
-  private async match(
-    t: Tx,
-    auth: AuthContext,
-    runId: string,
-    line: StatementLine,
-    claimed: Set<string>,
-  ): Promise<{ status: ItemStatus; matchRule: MatchRule | null; note: string | null; orderId: string | null; transactionId: string | null; createdTransaction: boolean }> {
-    const none = { matchRule: null, orderId: null, transactionId: null, createdTransaction: false };
-    const ref = findOrderRef(line.description);
-    if (ref) {
-      const found = await this.recon.ordersByRef(t, ref);
-      if (found.length !== 1) return { ...none, status: 'MISMATCH', note: found.length ? 'ORDER_REF_AMBIGUOUS' : 'ORDER_REF_UNKNOWN' };
-      const order = found[0]!;
-      if (order.status === 'CANCELLED') return { ...none, status: 'MISMATCH', note: 'ORDER_CANCELLED', orderId: order.id };
-      const open = (await this.recon.openPaymentsForOrder(t, order.id)).filter((c) => c.amount.equals(line.amount) && !claimed.has(c.id));
-      if (open.length >= 1) return { status: 'PROPOSED', matchRule: 'ORDER_REF', note: null, orderId: order.id, transactionId: open[0]!.id, createdTransaction: false };
-      // The payment insert takes a key share on the order row; two imports doing that on the same order and then asking
-      // for FOR UPDATE would deadlock, so the order is locked first (11.B.10, review).
-      const o = await this.orders.getOrder(t, order.id, true);
-      if (!o) return { ...none, status: 'MISMATCH', note: 'ORDER_REF_UNKNOWN' };
-      const txId = await this.payments.insert(t, {
-        tenantId: auth.tenantId,
-        orderId: o.id,
-        customerId: o.customerId,
-        provider: 'BANK_STATEMENT',
-        providerRef: line.lineKey,
-        amount: line.amount,
-        method: 'BANK_TRANSFER',
-        type: 'PAYMENT',
-        purpose: 'OTHER',
-        occurredAt: line.occurredAt,
-        originalTransactionId: null,
-        evidenceRef: `statement:${runId}#line-${line.lineNo}`,
-        note: null,
-        recordedBy: auth.userId,
-      });
-      await this.payments.addEvent(t, {
-        tenantId: auth.tenantId,
-        transactionId: txId,
-        fromStatus: null,
-        toStatus: 'PENDING',
-        fromReconciliation: null,
-        toReconciliation: 'UNRECONCILED',
-        actorUserId: auth.userId,
-        reason: 'recorded from bank statement',
-        evidenceRef: `statement:${runId}#line-${line.lineNo}`,
-      });
-      // As RecordPayment: the worker re-checks the order's export version and its post-submission COD (COD-12, REC-07).
-      await this.outbox.enqueue(t, auth.tenantId, 'payment.recorded', { transactionId: txId, orderId: o.id });
-      return { status: 'PROPOSED', matchRule: 'ORDER_REF', note: null, orderId: o.id, transactionId: txId, createdTransaction: true };
-    }
-    const from = new Date(line.occurredAt.getTime() - AMOUNT_TIME_WINDOW_MS);
-    const to = new Date(line.occurredAt.getTime() + AMOUNT_TIME_WINDOW_MS);
-    const candidates = (await this.recon.openPaymentsByAmount(t, line.amount, from, to)).filter((c) => !claimed.has(c.id));
-    if (candidates.length === 1) return { status: 'PROPOSED', matchRule: 'AMOUNT_TIME', note: null, orderId: candidates[0]!.orderId, transactionId: candidates[0]!.id, createdTransaction: false };
-    return { ...none, status: 'UNMATCHED', note: candidates.length > 1 ? 'AMBIGUOUS' : null };
-  }
-
 }
 
 /**

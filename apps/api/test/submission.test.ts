@@ -558,8 +558,8 @@ describe('carrier submission of approved items (8.2: APR-01/02/03/05, SHP-01..04
     }
   });
 
-  // The item's foreign key to the order is checked before the one to the payment (constraint creation order in 0018), so setMatch
-  // takes the order's key share first and waits there; the payment is not touched while the import waits. This test guards that.
+  // The import locks the orders of its matches before it touches any payment (`ImportBankStatement.match`), also for a line that
+  // names no order; the payment is not touched while the import waits. This test guards that.
   it('ONE-18 (R-10, amount and time) a line without an order reference waits for its candidate order before it touches the payment: a writer holding the order and then asking for the payment does not deadlock with the import', async () => {
     const finToken = await autoVerifyImporter();
     const customerId = ((await h.http().post('/customers').set(bearer(owner)).send({ displayName: 'Cô Lan' })).body as { id: string }).id;
