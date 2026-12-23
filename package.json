@@ -28,6 +28,7 @@
     "audit:verify": "npm run audit:verify -w @lsc/api --",
     "audit:anchor": "npm run audit:anchor -w @lsc/api --",
     "carrier:lookups": "npm run carrier:lookups -w @lsc/api --",
+    "job-schedules": "npm run job-schedules -w @lsc/api --",
     "keys": "npm run keys -w @lsc/api --",
     "queue:dead": "npm run queue:dead -w @lsc/api --",
     "queue:replay": "npm run queue:replay -w @lsc/api --",

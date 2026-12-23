@@ -34,7 +34,7 @@ Secrets: secret manager + KMS · Observability: OTel collector → logs/metrics/
   - **e2e:** Playwright against the built API and web;
   - **images** (added 2026-12-18 for staging on AWS Singapore, `docs/STAGING_OPTIONS.md`):
     - It builds the two targets of the `Dockerfile`: `api` (API, worker, CLIs and the migration runner) and `web` (the Next.js standalone server). Both are distroless and run as non-root.
-    - Smoke checks: the compiled API boots for the OpenAPI drift check. The worker, `carrier-lookups` and the migration runner load every module, then refuse for lack of configuration. The web server answers `/login`.
+    - Smoke checks: the compiled API boots for the OpenAPI drift check. The worker, `carrier-lookups` and the migration runner load every module, then refuse for lack of configuration; `job-schedules` prints its usage. The web server answers `/login`.
     - Image scan and SBOM (added 2026-12-21), with Trivy (`aquasecurity/trivy-action`, pinned by commit SHA, v0.36.0):
       - a CycloneDX SBOM of each image (`lsc-api.cdx.json`, `lsc-web.cdx.json`), uploaded as the artifact `sbom-cyclonedx` (kept 30 days);
       - HIGH OS and library vulnerabilities with a fixed version are reported in the log and never fail the job;
@@ -75,7 +75,7 @@ One JSON line for each job attempt that ends. **Never logged:** payload, error m
 | `job.dead` | Failed for good (runbook 4) | the same, and `errorClass`, `errorCode` |
 | `job.stalled` | The worker running it disappeared or froze | none |
 | `relay.error` | The relay could not read the outbox or publish an event | `errorClass`, `errorCode`; for one event only `topic`, `eventId`, `tenantId`, `traceId` with them |
-| `worker.error` | A queue connection failed, or a dead job or the health report could not be written or read | only `queue` (`health` for the report), `errorClass`, `errorCode` |
+| `worker.error` | A queue connection failed, a dead job or the health report could not be written or read, or a call of the lookup schedule failed | only `queue` (`health` for the report, `schedule` for the schedule), `errorClass`, `errorCode`. `SCHEDULE_STUCK`: a call has not ended for about a minute; if the line comes back, restart the worker. An ordinary stop waits for that call, so it may have to be killed; its events run again |
 | `worker.health` | Once a minute from each worker, and once at the end of every `carrier:lookups` run | only the eight counts below |
 
 - `errorCode` is an application code or an SQLSTATE; for a lost connection it is one of `ECONNREFUSED`, `ECONNRESET`, `ETIMEDOUT`, `ENOTFOUND`, `EPIPE`. Anything else is `UNCLASSIFIED`.
@@ -125,18 +125,18 @@ One JSON line for each job attempt that ends. **Never logged:** payload, error m
 | Concurrent webhooks on one livestream | Serialized by the livestream lock (taken before the insert) | WHK-02 |
 
 ## 8. Scheduled jobs
-The handlers exist and are tested. **The schedules are not wired yet** (for `carrier.lookups_due` see §8.1). BullMQ job schedulers (`upsertSchedule`) are a deployment task, and one of the preconditions for production (§10).
+The handlers exist and are tested. Since 11.H.3 (ADR-022 WO-4) the schedules are built, through the outbox (§8.2). **All of them are off, and no timer is installed.** Switching one on needs the founder's go-ahead for that topic, and is one of the preconditions for production (§10). The BullMQ helper `upsertSchedule` is not used.
 
-| Topic (per shop) | Proposed interval | Use case | Manual equivalent |
+| Topic (per shop) | Interval | Use case | Manual equivalent |
 |---|---|---|---|
 | `tracking.poll` | 30 min | `PollActiveShipments` | `POST /shipments/{id}/refresh` |
-| `followup.tick` | 15 min | `RunFollowUps` | — |
-| `privacy.retention` | daily, off-peak | `RunRetention` | — |
+| `followup.tick` | 15 min | `RunFollowUps` | `npm run job-schedules -- --topic followup.tick [--tenant <slug>]` (§8.2) |
+| `privacy.retention` | daily, 02:00 Vietnam time | `RunRetention` | `npm run job-schedules -- --topic privacy.retention [--tenant <slug>]` (§8.2) |
 | `audit.anchor` | hourly | `AnchorAuditHead` | `npm run audit:anchor -- [--tenant <slug>]` |
 | `carrier.lookups_due` | 30 s (founder decision 11.B.8b Q3) | `RunDueLookups`: due lookups of UNKNOWN carrier rows, never a send (ADR-016 N-3) | `npm run carrier:lookups -- [--tenant <slug>]` (founder decision 11.B.8b Q4). It compiles first; a cron every 30 s should run the built `dist/cli/carrier-lookups.js` under a non-overlapping lock (for example `flock`). Two runs at once are safe (SKIP LOCKED, the claim token), only wasteful. A REQUESTING row left by a crash is not UNKNOWN: this job does not claim it, and a dispatch or "retry failed" looks it up |
 
 ### 8.1 Wiring `carrier.lookups_due` (configuration only; nothing here has been run against a real environment)
-Status: the use case (`RunDueLookups`) and the schedule rules are built and tested (11.B.8b); the per-shop loop of the CLI `carrier-lookups.ts` is tested (WRK-24, 11.H.1), its start-up only by the CI smoke test. **No scheduler is installed anywhere.** Until one is, an UNKNOWN carrier row is looked up only when someone runs the CLI by hand, or when the `carrier.submit_item` event of the same item is redelivered or replayed (it looks up first). A new dispatch or "Retry failed" does not pick UNKNOWN rows up (ADR-022 §1). So the row can wait without limit, and the 24-hour threshold (NR-2, `LOOKUP_THRESHOLD_MS`) is never reached by itself. This section is for whoever deploys; it does not change code.
+Status: the use case (`RunDueLookups`) and the schedule rules are built and tested (11.B.8b); the per-shop loop of the CLI `carrier-lookups.ts` is tested (WRK-24, 11.H.1), its start-up only by the CI smoke test. **No scheduler is installed anywhere.** Until one is, or the worker's own schedule is switched on (§8.2; off by default), an UNKNOWN carrier row is looked up only when someone runs the CLI by hand, or when the `carrier.submit_item` event of the same item is redelivered or replayed (it looks up first). A new dispatch or "Retry failed" does not pick UNKNOWN rows up (ADR-022 §1). So the row can wait without limit, and the 24-hour threshold (NR-2, `LOOKUP_THRESHOLD_MS`) is never reached by itself. This section is for whoever deploys; it does not change code.
 
 **What runs.** `npm run carrier:lookups -- [--tenant <slug>]` (built form, run from `apps/api` after `npm run build -w @lsc/api`: `node --env-file-if-exists=../../.env dist/cli/carrier-lookups.js`; `--env-file-if-exists` ignores a missing file silently, so a wrong working directory shows up only as "Invalid configuration" at start). For each shop it runs `RunDueLookups`: it claims at most 50 due UNKNOWN rows (`LOOKUPS_PER_RUN`), looks each up, never sends. A failure before the per-shop loop (no `DATABASE_ADMIN_URL`, no shop) prints one fixed sentence (any other start error: class and code only) and exits 1; otherwise one JSON line per shop on stdout (`tenantId`, `claimed`, `outcomes`, `versionsSubmitted`); a failing shop is a JSON line with `tenantId`, `errorClass` and `errorCode` on stderr and the exit code is 1, the other shops still run. The last line is `worker.health` (§4), also when a shop failed; if the counts cannot be read it is a `worker.error` line on stderr, and the exit code does not change.
 
@@ -145,7 +145,7 @@ Status: the use case (`RunDueLookups`) and the schedule rules are built and test
 **Needs.** The CLI starts the whole application context, so it needs the **full application environment** of the API (`loadConfig`: `DATABASE_URL` with the app role `lsc_app`, `JWT_SECRET`, `TOTP_ENCRYPTION_KEY`, `PII_ENCRYPTION_KEY`, `PII_HMAC_KEY`, `CREDENTIAL_ENCRYPTION_KEY`, and in production `REDIS_URL` and, with `KMS_PROVIDER=local`, `DATA_KEKS`), plus **`DATABASE_ADMIN_URL`**: the CLI lists the shops with the admin connection, so the scheduler host holds a superuser connection string. **Founder decision 2026-12-18 (FOUNDER_DECISIONS D2): a dedicated, locked-down host with `DATABASE_ADMIN_URL` from the secret store**. The other options were not chosen: a separate scheduler role would need a new ADR, and a `SECURITY DEFINER` shop list would reopen shop enumeration. Do not put any of these values in a crontab line or in a log; cron has a minimal `PATH` and starts in `$HOME`, so its lines need an absolute `node` path, `cd <repo>/apps/api &&` and `--env-file=<secret file>` (or a wrapper script that does so).
 
 **The scheduler host (D2).** A checklist for whoever sets it up; none of it exists yet.
-- **Purpose:** only this job, plus the other per-shop CLIs that need the admin connection (`audit:anchor`, `audit:verify`). It serves no web traffic, and no person logs in for daily work.
+- **Purpose:** only this job, plus the other CLIs that need the admin connection (`job-schedules`, `audit:anchor`, `audit:verify`). It serves no web traffic, and no person logs in for daily work.
 - **Network:** outbound to PostgreSQL, Redis, the carrier APIs and the KMS only; no inbound port except administration through the provider's bastion or session manager.
 - **Secret:** the environment file (`DATABASE_ADMIN_URL` and the application variables above) is fetched from the secret store at start, owned by the service user, mode 0600, never in the image, the repository, a crontab line or a log. Rotate the admin password when a person with access leaves; the job then needs the new value only.
 - **User:** a non-login service user that owns nothing else; the repository checkout is read-only to it.
@@ -166,6 +166,45 @@ Status: the use case (`RunDueLookups`) and the schedule rules are built and test
 **Turning it off.** Stop the timer or remove the cron lines. Nothing else changes: rows stay UNKNOWN and no resend happens (Z-6). The R-13 switch (`R13_SWITCHED_ON`) is independent of this job and stays off.
 
 **Before relying on it.** Run `npm run carrier:lookups -- --tenant <slug>` once by hand against a staging shop and read the JSON line; run the timer for a day on staging with the simulator and check the signals above; only then enable it in production. Wiring it in production needs the founder's go-ahead (deployment).
+
+### 8.2 Schedules through the outbox (11.H.3; everything is off)
+A schedule only inserts an event into `outbox_events`. A worker then runs it like every other event, with the same attempts and log lines. `job_schedules` holds one row per shop and topic (migration 0061).
+
+| Topic | Who inserts the event | How it is switched on | Suggested timer |
+|---|---|---|---|
+| `carrier.lookups_due` | The worker, every 10 s, for shops with a due lookup | `CARRIER_LOOKUP_SCHEDULE=on` in the worker's environment. Default `off`; any other value refuses the start | none |
+| `tracking.poll` | `job-schedules` on the D2 host | its own timer | at :05 and :35 |
+| `followup.tick` | the same | its own timer | at :03, :18, :33 and :48 |
+| `audit.anchor` | the same | its own timer | at :10. Useless in production until a real write-once store exists: there the store is `disabled` by default |
+| `privacy.retention` | the same | its own timer | 02:15 Vietnam time, without a catch-up at boot, which could run at midday |
+
+**The D2 timer of §8.1 stays the primary path for lookups.** The worker's schedule is a second one. If the timer has just taken the rows, no event is inserted; if the event came first, the timer finds nothing.
+
+**Rules for all five topics**
+- At most one event per shop, topic and interval. Two runs at once are safe.
+- While the last event is still open (`pending` or `processing`), no new one is inserted, for at most five intervals (lookups: ten minutes). `done` and `dead` do not block.
+- After a downtime of the part that inserts, each topic runs once.
+- **During a long outage of the workers or of Redis, stop the timers.** Otherwise one more event per shop is inserted after each time limit, and all of them run afterwards: about 10 a day for tracking, 19 for follow-ups, 5 for anchoring.
+
+**The command:** `npm run job-schedules -- --topic <topic> [--tenant <slug>]`, built form `dist/cli/job-schedules.js`.
+- One topic per run, always named. `carrier.lookups_due` is refused.
+- It covers every active shop, not a suspended one and not the platform tenant. `--tenant` limits it to one shop.
+- It needs `DATABASE_ADMIN_URL` only.
+- It prints `{"topic", "shops", "inserted"}` and nothing that names a shop. `inserted: 0` is normal within a slot.
+- Exit code: 0 done, 1 refused or failed, 2 wrong usage.
+- It does not check the time of day: run by hand at noon, `privacy.retention` starts at noon.
+- `followup.tick` can write to buyers, and `privacy.retention` erases text for good.
+
+**Limit until `outbox_events` has a clean-up rule:** do not switch the four topics of the D2 host on for more than **ten shops**. They add 169 rows per shop and day, and nothing deletes them yet.
+
+**Switching on, one topic at a time, each with its own go-ahead:** migrate, deploy, replace every worker; then `carrier.lookups_due` first, with the D2 timer already running, watched for a day. For the other topics, try one shop with `--tenant` first.
+
+**What to watch:** `worker.error` lines with `queue: "schedule"`, `lookupsLate` in `worker.health`, the `job.dead` lines of the topic, and the exit codes on the D2 host. **A D2 timer that has stopped is reported by nothing** except the missing lines in that host's log.
+
+**Switching off**
+1. Set `CARRIER_LOOKUP_SCHEDULE` to `off` and restart the workers, or stop the topic's timer.
+2. Events already inserted still run. To see them, with the admin connection: `SELECT topic, status, count(*) FROM outbox_events WHERE topic IN ('carrier.lookups_due', 'tracking.poll', 'followup.tick', 'audit.anchor', 'privacy.retention') AND status IN ('pending', 'processing') GROUP BY 1, 2`.
+3. To roll back, revert the code. The table and the function stay, unused.
 
 ## 9. Incident runbooks
 Each runbook names its signal, its first actions and its exit. Every operator action listed here is audited.

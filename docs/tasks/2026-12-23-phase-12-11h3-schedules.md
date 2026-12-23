@@ -1,0 +1,50 @@
+# Task Record: Phase 12 — 11.H.3, schedules through the outbox
+
+Date: 2026-12-23. Branch: `phase-12/11h3-schedules`, with `fix/erasure-race-2` (PR #148, migration 0060) merged in. Plan: [STEP_11H3_PLAN.md](../phase-12/STEP_11H3_PLAN.md), D-1 to D-11 decided by the coordinating session on 2026-12-23. Governing text: ADR-022 WO-0 and WO-4 (option S3). **Nothing is switched on:** the setting is `off`, no timer exists, nothing is deployed, and the R-13 switch stays off.
+
+## What was built
+- **Migration `0061`:** the table `job_schedules` (one row per shop and topic; `lsc_app` may only read) and the function `outbox_schedule_lookups()`, which returns a number only.
+- **Worker:** `CARRIER_LOOKUP_SCHEDULE` (`on` or `off`, default `off`). When it is on, the worker calls the function every 10 seconds, apart from the relay. An error is one `worker.error` line with `queue: "schedule"`; a call that hangs gives `SCHEDULE_STUCK`.
+- **Command** `job-schedules -- --topic <topic> [--tenant <slug>]` for the other four topics, for the D2 host.
+- **One shared timer** (`worker-timer.ts`) for the health report and the schedule. The health report behaves as before.
+- **CI:** one smoke line that the built command loads and prints its usage.
+- No change to a carrier use case, a handler, a route or OpenAPI.
+
+## Different from the plan
+- The migration is `0061`, not `0060`.
+- The function's call is a method of the existing port `OutboxOperations`, not of a new port.
+- The command treats an empty, repeated or missing value of `--tenant` as wrong usage (exit 2), so a slip never means every shop.
+
+## Open: one line that has to be added by hand
+The example environment file must name the new setting, and test DOC-01 fails until it does. The guard hook lets no agent read or write that file (ADR-021), so a person adds:
+
+```
+# Phase 12 (ADR-022 WO-4): the worker schedules the due carrier lookups itself. on or off; keep off until the go-ahead.
+CARRIER_LOOKUP_SCHEDULE=off
+```
+
+## Limits
+- "After a downtime each topic runs once" holds for the part that inserts. If only the workers or Redis are down, one more event per shop is inserted after each time limit (plan §3.3).
+- Nothing reports a D2 timer that has stopped.
+- `outbox_events` has no clean-up rule; the runbook limits the four topics to ten shops until it exists.
+- A suspended shop gets no retention run (FQ-1, with the founder).
+- Scheduling writes no audit record (D-11, a named exception; the founder is told).
+
+## Tests actually executed
+In this worktree (no PostgreSQL, no Redis):
+- No-database suite: 24 files, 287 tests passed, among them WRK-31 and WRK-32 (7 tests).
+- Eight deliberate faults in the setting, the timer and the argument check, one at a time: each made a test fail.
+- `tsc` (app and tests), `eslint`, the architecture check and `openapi:check` passed. The built command without arguments prints its usage and exits 2.
+- Documentation tests: 3 passed, **1 failed (DOC-01, see above)**.
+- The tests were written before the code, but were not run before it.
+
+**Not run here, because they need PostgreSQL:** `job-schedules.test.ts` (WRK-14 to 18, 23, 26, 33), `migration-0061.test.ts` (WRK-08), `function-privileges.test.ts`, `migration-0042.test.ts`, `rls.test.ts` and the rest of the full suite. The SQL of the migration and of the command has therefore not been executed in its final form. The coordinating session ran the plan's statement as a prototype.
+
+## Review
+A read-only review by a subagent (Sonnet) traced the database tests by hand against the schema and found no error in the migration, the command or the worker part. Worked in:
+1. WRK-18 used the test clock, which stands still, beside the database clock: on a slow run the row would not have been due, and the test would have hung.
+2. WRK-23 called every 20 ms, so a slow call could have added a `SCHEDULE_STUCK` line.
+3. WRK-17 did not prove that the payload is empty; WRK-14 had a very small window at a slot boundary.
+4. The runbook now names the worker's schedule in §8.1, and says that a worker with a stuck call may have to be killed. The health report already had this limit; the code is unchanged.
+
+The corrections were not reviewed again.

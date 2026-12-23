@@ -1,17 +1,17 @@
 # Phase 12 — 11.H.3: schedules through the outbox, all switched off (step plan)
 
-**Status:** proposed on 2026-12-23, not approved. Plan only: no code is written, no test was run and no SQL below was executed. Code was read at `ffab0bb` (11.H.2b with 11.H.2a and `main`). A read-only review (Sonnet) checked the plan against the code and the ADR; its findings are worked in, and the corrected text was not reviewed again.
+**Status:** D-1 to D-11 decided by the coordinating session on 2026-12-23, all as recommended. FQ-1 is with the founder and blocks nothing; the founder is also told about D-11 and can overrule it. Code was read at `ffab0bb` (11.H.2b with 11.H.2a and `main`). A read-only review (Sonnet) checked the plan against the code and the ADR; its findings are worked in, and the corrected text was not reviewed again. What was built, and what differs from this plan: [Task Record](../tasks/2026-12-23-phase-12-11h3-schedules.md).
 
 **Governing text:** [ADR-022](../ARCHITECTURE_DECISION_RECORDS/ADR-022-worker-operations.md) (accepted 2026-12-22): WO-4 option S3, WO-0, §4 row 11.H.3, WR-1, WR-6, WR-7, and tests WRK-14 to 18, 23, 26. Founder decision D2 (2026-12-18): no database function lists the shops for the application role.
 
 **In scope**
-1. The table `job_schedules` and one database function for `carrier.lookups_due` (migration `0060`).
+1. The table `job_schedules` and one database function for `carrier.lookups_due` (migration `0061`).
 2. The worker part that calls the function, behind one setting that is off by default.
 3. The command `job-schedules` for the four topics of the D2 host.
 
 **Out of scope:** switching anything on, any timer or host, the staging infrastructure, routing (11.H.4), alerts, deleting old outbox rows. No change to a use case, a handler or the carrier code. No OpenAPI change.
 
-**Depends on:** PR #143 and PR #144. If either changes, this plan is checked again.
+**Depends on:** PR #143 and PR #144 (merged), and PR #148, which holds migration `0060`. This step's migration is therefore `0061`.
 
 ---
 
@@ -30,7 +30,7 @@
 
 ---
 
-## 2. Migration `0060`
+## 2. Migration `0061`
 
 ### 2.1 Table `job_schedules`
 
@@ -227,7 +227,7 @@ The command does not check the time of day. Someone who runs `privacy.retention`
 | D-8 | Limit until the clean-up exists | (a) ten shops, written in the runbook; (b) no number | **(a)**, or a number you prefer |
 | D-9 | `--tenant` on the command | (a) add it; (b) all shops only | **(a)**. It only narrows, and a first retention run on one shop is safer |
 | D-10 | CI smoke check that the built command loads and refuses | (a) one line in `ci.yml`; (b) none | **(a)**. `carrier-lookups` has the same line |
-| D-11 | Audit record for the scheduling itself. `CLAUDE.md` asks one of every mutating use case | (a) none; (b) one per event; (c) one per run | **(a)**, as a named exception. The handlers audit what they do; the event keeps time and trace. (b) would add up to thousands of rows per shop and day to a log that nothing can shorten; (c) has no shop to belong to |
+| D-11 | Audit record for the scheduling itself. `CLAUDE.md` asks one of every mutating use case | (a) none; (b) one per event; (c) one per run | **(a)**, as a named exception. The handlers audit what they do; the event keeps time and trace. One statement serves all shops, so (b) would take the audit lock of many shops in one transaction and join the known lock cycles (ADR-016 §6). It would also add up to thousands of rows per shop and day to a log that nothing can shorten; (c) has no shop to belong to |
 
 ### For the founder
 **FQ-1, privacy.** The ADR gives the four topics to "every active shop". A suspended shop then gets no retention run, so its customers' texts stay beyond the period in its policy. Today nothing suspends a shop, so this affects nobody yet. Question: is that acceptable, or should retention also run for suspended shops? The second answer changes the ADR's text. I build what the ADR says; the question can wait until a way to suspend shops exists, but not longer.
@@ -262,14 +262,14 @@ Time is never waited for. The tests move `next_due_at` and the lookup times with
 | WRK-32 | no database | The command refuses a missing, unknown or lookup topic with exit 2 and never connects; its output has only the listed fields | Argument parser and output function called directly |
 | WRK-33 | database | The function's slot is `LOOKUP_JOB_INTERVAL_MS` long; the grid of each topic gives the expected next slot, retention at 02:00 Vietnam time; each limit is five intervals, for lookups at least ten minutes | The expected slot is computed from the event's `created_at`, which the same transaction wrote. Limits as in WRK-16 |
 
-WRK-31 to 33 are new numbers; the highest in use is WRK-30. **Also changed:** the tests that list every migration or function (`migration-plan`, `migration-0042`, `function-privileges`, `verify-migrations.ts`), and a new `migration-0060.test.ts` with the file's hash and the statements of the older code after the migration, as for `0059`. `QUE-04` and the unused helper `upsertSchedule` stay, because the ADR keeps that test.
+WRK-31 to 33 are new numbers; the highest in use is WRK-30. **Also changed:** the tests that list every migration or function (`migration-plan`, `migration-0042`, `function-privileges`, `verify-migrations.ts`), and a new `migration-0061.test.ts` with the file's hash and the statements of the older code after the migration, as for `0059`. `QUE-04` and the unused helper `upsertSchedule` stay, because the ADR keeps that test.
 
 **Deliberate faults worth trying in the review,** in the function and in the command: remove the `next_due_at` condition; ask for an open event instead of a finished one; remove the time limit; drop the lease condition; drop the shop status; remove the `catch` around the call.
 
 ---
 
 ## 10. Files expected to change
-- **New:** migration `0060`; a port and its SQL in the outbox module; the use case in `worker-operations`; the timer file; `cli/job-schedules.ts`, with its statement and the table of intervals in `worker-operations/infrastructure`; the tests above.
+- **New:** migration `0061`; a port and its SQL in the outbox module; the use case in `worker-operations`; the timer file; `cli/job-schedules.ts`, with its statement and the table of intervals in `worker-operations/infrastructure`; the tests above.
 - **Changed:** `worker.ts`, `config.ts`, `worker-health.ts` (shared timer), the module files, both `package.json`, `ci.yml` (D-10), and the example environment file, because the test DOC-01 asks for every setting there.
 - **Documents:** `DEPLOYMENT_AND_OPERATIONS` §4, §8 and the D2 checklist, `EVENT_CATALOG` §6.1, `AUTOMATION_WORKFLOWS` §4 and §5, `INTEGRATION_SPECIFICATION`, `SYSTEM_ARCHITECTURE` §7, `DATABASE_DESIGN`, `SECURITY_AND_PRIVACY`, `TEST_STRATEGY`, `PROJECT_STATUS` and a Task Record. `HANDOFF.md` and `infra/` are not touched.
 
@@ -298,7 +298,7 @@ Nothing is deployed by this step.
 | All shops become due at once and delay other events | At most one event per shop and topic; the timers start at different minutes. The relay still takes the oldest first (ADR WO-3), which 11.H.4 does not change |
 | A long call of the function holds its rows | Limits for locks and statements (2.2, 4, 5); nobody else locks these rows |
 | The outbox grows | §7 |
-| `ON CONFLICT … WHERE` with a subquery, or the foreign key inside one statement, behaves differently than I read it | WRK-14, 14b and 17 are the first tests written. If one fails, the function becomes several statements in the same lock order, and I report it |
+| `ON CONFLICT … WHERE` with a subquery, or the foreign key inside one statement, behaves differently than I read it | Settled on 2026-12-23: the coordinating session ran the statement of 2.2 on PostgreSQL 16.16, with a small table as the source of due shops. Eight cases passed, among them two calls at once, the slot boundary and a deleted event. With 200,000 finished events the previous event was read by its primary key, without a scan |
 
 ---
 

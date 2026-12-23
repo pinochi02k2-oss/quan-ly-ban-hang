@@ -73,6 +73,8 @@ Events carry IDs, never PII. Consumers re-read state under RLS.
 `consolidation` · `excel` · `carrier-submit` (concurrency limited per carrier account) · `tracking` · `followup` · `ai` · `notifications` · `reconciliation` · `retention`.
 Every queue has a dead-letter queue for inspection. A dead event is replayed from PostgreSQL, not from that queue: `queue:replay` sets the outbox row back to `pending` and writes the audit record in one transaction (module `worker-operations`, ADR-022 WO-5). The worker prints a health line once a minute; alerts on it are not built.
 
+**Schedules** go through the outbox, not through BullMQ (ADR-022 WO-4): a due topic becomes an outbox event, at most one per shop and slot, decided by the unique row in `job_schedules`. The worker schedules `carrier.lookups_due` through a database function that returns a number only; the command `job-schedules` inserts the other four topics from the D2 host. All are off (DEPLOYMENT_AND_OPERATIONS §8.2).
+
 ## 8. Cross-cutting
 - **Idempotency:**
   - HTTP: the `Idempotency-Key` header is required on every POST that creates money, orders, batches or decisions;

@@ -200,15 +200,16 @@ Sources: the AST scan of `outbox.enqueue` (24 distinct literal names) plus 6 nam
 | `shipping.dispatch_completed` | modules/shipping/application/dispatch.ts | worker.ts handler | none found | INVENTORY |
 | `webhook.received` | modules/integrations/application/use-cases.ts | worker.ts handler | none found | INVENTORY |
 
-### 6.1 Handler keys in `worker.ts` that are not outbox topics as far as I found (4)
+### 6.1 Scheduled topics (5)
+Corrected by 11.H.3 (ADR-022 WO-4): these are outbox topics. A schedule inserts them for each shop with an empty payload and a trace id of its own, straight in SQL and not through `outbox.enqueue`. Every schedule is off, so today nothing inserts them. The scheduling writes no audit record (a named exception, SECURITY_AND_PRIVACY §3.5); the use cases audit what they do.
+
 | Name | Where | Producer | Note |
 |---|---|---|---|
-| `audit.anchor` | worker.ts handler key | no `outbox.enqueue` producer found | not an outbox topic as far as I found |
-| `followup.tick` | worker.ts handler key | no `outbox.enqueue` producer found | not an outbox topic as far as I found |
-| `privacy.retention` | worker.ts handler key | no `outbox.enqueue` producer found | not an outbox topic as far as I found |
-| `tracking.poll` | worker.ts handler key | no `outbox.enqueue` producer found | not an outbox topic as far as I found |
-| `carrier.lookups_due` | worker.ts handler key (11.B.8b) | no `outbox.enqueue` producer; run by a scheduler or by `npm run carrier:lookups` | not an outbox topic as far as I found; `RunDueLookups` |
-I did not confirm how these are scheduled.
+| `audit.anchor` | worker-handlers.ts | the command `job-schedules` | hourly; `AnchorAuditHead` |
+| `followup.tick` | worker-handlers.ts | the command `job-schedules` | every 15 min; `RunFollowUps` |
+| `privacy.retention` | worker-handlers.ts | the command `job-schedules` | daily; `RunRetention` |
+| `tracking.poll` | worker-handlers.ts | the command `job-schedules` | every 30 min; `PollActiveShipments` |
+| `carrier.lookups_due` | worker-handlers.ts (11.B.8b) | `outbox_schedule_lookups()` (0061), called by the worker | every 30 s for shops with a due lookup; `RunDueLookups`. `npm run carrier:lookups` runs the same use case without an event |
 
 ## 7. Domain events
 ### 7.1 Official: external cancellation (decided 2026-12-04, rounds 7, 8, 10 and 11)

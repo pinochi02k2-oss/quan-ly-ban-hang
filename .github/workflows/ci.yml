@@ -135,6 +135,7 @@ jobs:
           expect_refusal ../../packages/db/src/cli/migrate.ts 'must be set (see'
           expect_refusal dist/worker.js 'Invalid configuration'
           expect_refusal dist/cli/carrier-lookups.js 'is required to list the tenants'
+          expect_refusal dist/cli/job-schedules.js 'usage: job-schedules'
       - name: "Smoke: the standalone web server answers /login"
         run: |
           docker run -d --rm --read-only --tmpfs /tmp --tmpfs /app/apps/web/.next/cache --name lsc-web -p 3001:3001 lsc-web:ci

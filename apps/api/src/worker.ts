@@ -9,10 +9,11 @@ import { AppModule } from './app.module';
 import { loadConfig } from './config';
 import { BullmqDispatcher, QUEUES, redisConnection, startEventWorker, type QueueSettings } from './modules/outbox/infrastructure/bullmq';
 import { InlineDispatcher, OutboxRelay, relayTurn } from './modules/outbox/infrastructure/outbox-relay';
-import { ReadWorkerHealth } from './modules/worker-operations/application/use-cases';
+import { ReadWorkerHealth, ScheduleDueLookups } from './modules/worker-operations/application/use-cases';
 import { TransactionRunner } from './shared/application/transaction';
 import { jobLogTo } from './shared/infrastructure/observability/job-log';
 import { startHealthReports } from './worker-health';
+import { startLookupSchedule } from './worker-schedule';
 import { buildHandlers } from './worker-handlers';
 
 async function main() {
@@ -40,6 +41,10 @@ async function main() {
 
   const health = app.get(ReadWorkerHealth);
   const stopHealth = startHealthReports(() => health.execute(), jobLog);
+  // ADR-022 WO-4: off unless the setting says on; the D2 host's command stays the primary path.
+  const schedule = app.get(ScheduleDueLookups);
+  const stopSchedule = startLookupSchedule(config.CARRIER_LOOKUP_SCHEDULE, () => schedule.execute(), jobLog);
+  log.log(`Schedule of the carrier lookups in this worker: ${config.CARRIER_LOOKUP_SCHEDULE}`);
 
   let stopping = false;
   process.on('SIGINT', () => (stopping = true));
@@ -48,7 +53,7 @@ async function main() {
     const r = await relayTurn(relay, jobLog);
     if (r.claimed === 0) await new Promise((res) => setTimeout(res, 1000));
   }
-  await stopHealth();
+  await Promise.all([stopHealth(), stopSchedule()]);
   await Promise.all(workers.map((w) => w.close()));
   if (dispatcher instanceof BullmqDispatcher) await dispatcher.close();
   await app.close();

@@ -2,7 +2,7 @@ import { Injectable } from '@nestjs/common';
 import { z } from 'zod';
 import type { Tx } from '../../../shared/application/transaction';
 import type { WorkerHealth } from '../../../shared/application/worker-health';
-import { queryMany, queryOne } from '../../../shared/infrastructure/db/sql';
+import { execute, queryMany, queryOne } from '../../../shared/infrastructure/db/sql';
 import { parseErrorSummary } from '../../../shared/infrastructure/observability/job-log';
 import { OutboxOperations, type DeadEvent, type StoredFailure } from '../application/outbox-operations.port';
 
@@ -63,5 +63,13 @@ export class PgOutboxOperations extends OutboxOperations {
     );
     if (!r) throw new Error('worker_health returned no row');
     return r;
+  }
+
+  async scheduleLookups(tx: Tx): Promise<number> {
+    // The function limits its waits for locks itself (0061); this limits the whole call.
+    await execute(tx, "SELECT set_config('statement_timeout', '8000', true)");
+    const r = await queryOne(tx, z.object({ inserted: int }), 'SELECT outbox_schedule_lookups() AS inserted');
+    if (!r) throw new Error('outbox_schedule_lookups returned no row');
+    return r.inserted;
   }
 }

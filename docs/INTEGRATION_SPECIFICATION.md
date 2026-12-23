@@ -106,7 +106,7 @@ type CarrierCreateResult =
   - **Z-6:** a row with an uncertain send and no verified absence is only looked up, never resent.
   - **Unchanged:** a lookup error keeps UNKNOWN (also a lookup that throws, which earlier became MANUAL_RECONCILIATION); no lookup capability gives MANUAL_RECONCILIATION.
   - **Since 11.B.8b (ADR-016 N-3, NR-1, NR-2, NR-4, OD-1, OD-2, OD-5; migration 0049):**
-    - **Schedule:** an UNKNOWN row is looked up on its own schedule by `RunDueLookups` (topic `carrier.lookups_due`, `npm run carrier:lookups`), which only looks up and never sends. A replayed `carrier.submit_item` event also looks up first (WRK-19).
+    - **Schedule:** an UNKNOWN row is looked up on its own schedule by `RunDueLookups` (topic `carrier.lookups_due`, `npm run carrier:lookups`), which only looks up and never sends. The worker can insert that topic itself since 11.H.3, as a second path (off by default); both paths together make one lookup per due row (WRK-18). A replayed `carrier.submit_item` event also looks up first (WRK-19).
       - The first lookup of a send is 30 s after it (`last_sent_at`).
       - The slots are then 30 s, 2 min, 10 min, 30 min and 1 h from `uncertain_at`, then hourly.
       - After missed slots there is one catch-up lookup, then the next future slot.
