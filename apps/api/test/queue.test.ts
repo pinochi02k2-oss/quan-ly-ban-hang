@@ -4,6 +4,9 @@ import pg from 'pg';
 import { z } from 'zod';
 import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from 'vitest';
 import { PgAuditLog } from '../src/modules/audit/infrastructure/pg-audit-log';
+import { ResolveActorRights } from '../src/modules/identity/application/actor-rights';
+import { PgIdentityRepository } from '../src/modules/identity/infrastructure/pg-identity.repository';
+import { PgOperatorAccess } from '../src/modules/operations/infrastructure/pg-operations.repository';
 import {
   BullmqDispatcher,
   dlqName,
@@ -12,10 +15,11 @@ import {
   upsertSchedule,
   type QueueSettings,
 } from '../src/modules/outbox/infrastructure/bullmq';
-import { replayDeadLetter } from '../src/modules/outbox/infrastructure/dead-letters';
 import { OutboxRelay, type OutboxHandlers } from '../src/modules/outbox/infrastructure/outbox-relay';
 import { OutboxStore } from '../src/modules/outbox/infrastructure/outbox-store';
 import { PgOutbox } from '../src/modules/outbox/infrastructure/pg-outbox';
+import { PgOutboxOperations } from '../src/modules/outbox/infrastructure/pg-outbox-operations';
+import { ReplayDeadEvent } from '../src/modules/worker-operations/application/use-cases';
 import { currentTrace, runInTrace, type Trace } from '../src/shared/application/trace-context';
 import type { Tx } from '../src/shared/application/transaction';
 import { Db } from '../src/shared/infrastructure/db/db';
@@ -58,7 +62,7 @@ describe.skipIf(!REDIS)('queues: outbox → BullMQ', () => {
   const enqueue = (topic: string, payload: Record<string, unknown> = {}) =>
     db.inTenant({ tenantId: world.a.id }, (t) => outbox.enqueue(t, world.a.id, topic, payload));
   const dispatcher = () => {
-    const d = new BullmqDispatcher(settings);
+    const d = new BullmqDispatcher(settings, db);
     dispatchers.push(d);
     return d;
   };
@@ -70,12 +74,12 @@ describe.skipIf(!REDIS)('queues: outbox → BullMQ', () => {
   // Claim exactly our event (other test files also write outbox rows).
   const claimOwn = async (id: string) => {
     await admin.query("UPDATE outbox_events SET status = 'processing', attempts = attempts + 1, locked_until = now() + interval '10 min' WHERE id = $1", [id]);
-    const r = await admin.query<{ tenant_id: string; topic: string; payload: Record<string, unknown>; attempts: number; trace_id: string | null }>(
-      'SELECT tenant_id, topic, payload, attempts, trace_id FROM outbox_events WHERE id = $1',
+    const r = await admin.query<{ tenant_id: string; topic: string; payload: Record<string, unknown>; attempts: number; trace_id: string | null; replay_count: number }>(
+      'SELECT tenant_id, topic, payload, attempts, trace_id, replay_count FROM outbox_events WHERE id = $1',
       [id],
     );
     const row = r.rows[0]!;
-    return { id, tenantId: row.tenant_id, topic: row.topic, payload: row.payload, attempts: row.attempts, traceId: row.trace_id };
+    return { id, tenantId: row.tenant_id, topic: row.topic, payload: row.payload, attempts: row.attempts, traceId: row.trace_id, replay: row.replay_count };
   };
 
   beforeAll(async () => {
@@ -119,37 +123,52 @@ describe.skipIf(!REDIS)('queues: outbox → BullMQ', () => {
     expect(runs).toBe(1);
   });
 
-  it('QUE-02 after the last attempt the event is dead-lettered; manual replay is audited and completes it', async () => {
+  it('QUE-02 / WRK-20 after the last attempt the event is dead; an audited replay gets a job of its own with all its attempts, in the same trace', async () => {
     fresh();
     const T = randomUUID();
-    const id = await runInTrace({ traceId: T, eventId: null }, () => enqueue('test.que_dead_letter'));
+    const id = await runInTrace({ traceId: T, eventId: null }, () => enqueue('order.created'));
+    const replayEvent = new ReplayDeadEvent(db, new PgOutboxOperations(), new ResolveActorRights(new PgIdentityRepository(), new PgOperatorAccess()), new PgAuditLog());
+    const replay = (reason: string) => replayEvent.execute({ tenantId: world.a.id, eventId: id, actorUserId: world.a.staff.id, reason });
     let fail = true;
     const traces: (Trace | undefined)[] = [];
-    worker({
-      'test.que_dead_letter': () => {
+    const handlers: OutboxHandlers = {
+      'order.created': () => {
         traces.push(currentTrace());
         return fail ? Promise.reject(new Error('carrier down')) : Promise.resolve();
       },
-    });
-    await dispatcher().dispatch(await claimOwn(id));
-    await waitFor(async () => (await status(id)) === 'dead');
-    traces.length = 0;
-    const dlq = dispatcher();
-    await waitFor(async () => !!(await dlq.queue(dlqName('events') as 'events').getJob(id)));
-    const copy = (await dlq.queue(dlqName('events') as 'events').getJob(id))!.data as Record<string, unknown>;
+    };
+    const w = worker(handlers);
+    const d = dispatcher();
+    await d.dispatch(await claimOwn(id));
+    await waitFor(async () => (await status(id)) === 'dead' && !!(await d.queue(dlqName('events')).getJob(id)));
+    expect(traces).toHaveLength(2);
+    const copy = (await d.queue(dlqName('events')).getJob(id))!.data as Record<string, unknown>;
     expect(copy).toMatchObject({ errorClass: 'Error', errorCode: 'UNCLASSIFIED' });
     expect(JSON.stringify(copy)).not.toContain('carrier down');
 
+    // Its first job is still in Redis as failed. The replay is published at once and gets both attempts again.
+    expect(await replay('carrier recovered')).toEqual({ eventId: id, topic: 'order.created', replay: 1 });
+    expect(await status(id)).toBe('pending');
+    await d.dispatch(await claimOwn(id));
+    await waitFor(async () => (await status(id)) === 'dead' && !!(await d.queue(dlqName('events')).getJob(`${id}-r1`)));
+    expect(traces).toHaveLength(4);
+
+    // Redis loses everything, the dead-letter copies too: the replay needs PostgreSQL only.
+    await w.close();
+    for (const q of ['events', dlqName('events')]) await d.queue(q).obliterate({ force: true });
+    expect(await d.queue(dlqName('events')).getJob(id)).toBeUndefined();
     fail = false;
-    const replayId = await replayDeadLetter(
-      { queue: 'events', eventId: id, actorUserId: world.a.owner.id, reason: 'carrier recovered' },
-      { tx: db, audit: new PgAuditLog(), settings },
-    );
-    expect(replayId).toContain(':replay:');
+    worker(handlers);
+    expect((await replay('carrier recovered again')).replay).toBe(2);
+    await d.dispatch(await claimOwn(id));
     await waitFor(async () => (await status(id)) === 'done');
-    expect(traces).toEqual([{ traceId: T, eventId: id }]); // the replay stays in the trace of the request (WRK-05)
-    const audit = await admin.query("SELECT actor_user_id, data FROM audit_logs WHERE tenant_id = $1 AND action = 'queue.dead_letter_replayed' AND entity_id = $2", [world.a.id, id]);
-    expect(audit.rows[0]).toMatchObject({ actor_user_id: world.a.owner.id, data: { queue: 'events', reason: 'carrier recovered' } });
+    expect((await d.queue('events').getJob(`${id}-r2`))!.data).toMatchObject({ eventId: id, replay: 2, traceId: T });
+    expect(traces).toEqual(Array.from({ length: 5 }, () => ({ traceId: T, eventId: id }))); // every replay stays in the trace of the request (WRK-05)
+    const audit = await admin.query("SELECT actor_user_id, data FROM audit_logs WHERE tenant_id = $1 AND action = 'queue.dead_letter_replayed' AND entity_id = $2 ORDER BY seq", [world.a.id, id]);
+    expect(audit.rows).toMatchObject([
+      { actor_user_id: world.a.staff.id, data: { topic: 'order.created', replay: 1, previousErrorCode: 'UNCLASSIFIED', reason: 'carrier recovered' } },
+      { actor_user_id: world.a.staff.id, data: { replay: 2, reason: 'carrier recovered again' } },
+    ]);
   });
 
   it('WRK-05 / WRK-07 (BullMQ) the job carries the trace to its handler and log line; an event without one uses its own id', async () => {
@@ -292,12 +311,12 @@ describe.skipIf(!REDIS)('queues: outbox → BullMQ', () => {
     workers.push(startEventWorker('events', failing, { 'test.wrk_redis': onComplete ? () => Promise.resolve() : personal }, settings));
     const d = dispatcher();
     await d.dispatch(await claimOwn(id));
-    await waitFor(async () => (await status(id)) === 'dead' && !!(await d.queue(dlqName('events') as 'events').getJob(id)));
-    expect(await lastError(id)).toBe(`khách [SĐT] [EMAIL] ${PERSONAL.address}`);
+    await waitFor(async () => (await status(id)) === 'dead' && !!(await d.queue(dlqName('events')).getJob(id)));
+    expect(await lastError(id)).toBe(`[DatabaseError:23505] khách [SĐT] [EMAIL] ${PERSONAL.address}`);
     const failed = (await d.queue('events').getJob(id))!;
     expect(failed.failedReason).toBe('DatabaseError:23505');
     expect(failed.stacktrace ?? []).toEqual([]);
-    const copy = (await d.queue(dlqName('events') as 'events').getJob(id))!;
+    const copy = (await d.queue(dlqName('events')).getJob(id))!;
     expect(copy.data).toMatchObject({ eventId: id, errorClass: 'DatabaseError', errorCode: '23505' });
     noTrace(JSON.stringify([failed.asJSON(), copy.asJSON()]));
   });
@@ -347,7 +366,7 @@ describe.skipIf(!REDIS)('queues: outbox → BullMQ', () => {
         { ...settings, attempts: 1 },
         { ...settings, attempts: 1, routes: { [topic]: 'excel' as const } },
       ];
-      const publishers = both.map((s) => new BullmqDispatcher(s));
+      const publishers = both.map((s) => new BullmqDispatcher(s, db));
       dispatchers.push(...publishers);
       for (let i = 0; i < 10; i++) {
         const id = await enqueue(topic, { i });
@@ -386,7 +405,7 @@ describe.skipIf(!REDIS)('queues: outbox → BullMQ', () => {
     }
     expectFields(logs.lines('worker.error')[0], ['event', 'queue', 'errorClass', 'errorCode']);
     expect(logs.lines('job.dead').filter((l) => l.eventId === bad)).toHaveLength(1);
-    expect(await status(bad)).toBe('processing'); // the second part of F-9 (11.H.2) covers this
+    expect(await status(bad)).toBe('processing'); // until its lease ends and the relay publishes it again (WRK-27)
     noTrace(logs.text());
   });
 
@@ -409,10 +428,75 @@ describe.skipIf(!REDIS)('queues: outbox → BullMQ', () => {
       await waitFor(() => Promise.resolve(logs.lines('job.dead').length === 1 && dead.mock.results.length === 1));
       expect(await dead.mock.results[0]!.value).toBe(false);
       await new Promise((r) => setTimeout(r, 500)); // time for a wrong copy to appear
-      expect(await d.queue(dlqName('events') as 'events').getJob(id)).toBeUndefined();
+      expect(await d.queue(dlqName('events')).getJob(id)).toBeUndefined();
       expect(await status(id)).toBe('done');
     } finally {
       dead.mockRestore();
     }
+  });
+
+  it('WRK-27 (F-9) a job that failed for good while its row stayed processing is found when the relay publishes it again', async () => {
+    fresh();
+    const logs = await captureJobLogs();
+    settings.log = logs.log;
+    const id = await enqueue('test.wrk_lost');
+    const d = dispatcher();
+    const relay = new OutboxRelay(db, d, { log: logs.log });
+    const leaseEnds = () => admin.query("UPDATE outbox_events SET locked_until = now() - interval '1 second' WHERE id = $1", [id]);
+    // The process stops between the failure and the listener's update: the update never happens.
+    const store = vi.spyOn(OutboxStore.prototype, 'dead').mockRejectedValueOnce(new Error('process gone'));
+    try {
+      const w = worker({ 'test.wrk_lost': personal });
+      await d.dispatch(await claimOwn(id));
+      await waitFor(() => Promise.resolve(logs.lines('worker.error').length === 1));
+      await w.close();
+    } finally {
+      store.mockRestore();
+    }
+    expect(await status(id)).toBe('processing');
+    logs.clear();
+    await leaseEnds();
+    await relay.runOnce();
+    expect(await status(id)).toBe('dead');
+    expect(await lastError(id)).toMatch(/^\[DatabaseError:23505\] /);
+    const [line, ...more] = logs.lines('job.dead').filter((l) => l.eventId === id);
+    expect(more).toEqual([]);
+    expectFields(line, JOB_FIELDS['job.dead']!);
+    expect(line).toMatchObject({ attempt: 2, errorClass: 'DatabaseError', errorCode: '23505' });
+    expect((await d.queue(dlqName('events')).getJob(id))!.data).toMatchObject({ eventId: id, errorCode: '23505' });
+    noTrace(logs.text());
+  });
+
+  it('WRK-27 a replayed event is left alone: neither its waiting nor its running job is taken for the old one, and a late listener of the old job changes nothing', async () => {
+    fresh();
+    const id = await enqueue('test.wrk_late');
+    const d = dispatcher();
+    const w = worker({ 'test.wrk_late': () => Promise.reject(new Error('x')) });
+    await d.dispatch(await claimOwn(id));
+    await waitFor(async () => (await status(id)) === 'dead');
+    await w.close();
+    await db.inTenant({ tenantId: world.a.id }, (t) => execute(t, 'SELECT outbox_replay($1)', [id]));
+    await d.dispatch(await claimOwn(id));
+    // Past its lease while its job still waits: published again, attempts > 1.
+    const again = await claimOwn(id);
+    expect([again.attempts, again.replay]).toEqual([2, 1]);
+    await d.dispatch(again);
+    expect(await (await d.queue('events').getJob(id))!.getState()).toBe('failed'); // the old job is still there
+    expect(await (await d.queue('events').getJob(`${id}-r1`))!.getState()).toBe('waiting');
+    expect(await status(id)).toBe('processing');
+    expect(await new OutboxStore(db).dead(id, new Error('late'), 0)).toBe(false); // the listener of the old job
+    expect(await status(id)).toBe('processing');
+    // The same while its job runs longer than the lease.
+    let started = 0;
+    let finish: () => void = () => undefined;
+    const slow = new Promise<void>((r) => (finish = r));
+    worker({ 'test.wrk_late': () => (started++, slow) });
+    await waitFor(() => Promise.resolve(started === 1));
+    await d.dispatch(await claimOwn(id));
+    expect(await (await d.queue('events').getJob(`${id}-r1`))!.getState()).toBe('active');
+    expect(await status(id)).toBe('processing');
+    finish();
+    await waitFor(async () => (await status(id)) === 'done');
+    expect(started).toBe(1);
   });
 });

@@ -8,6 +8,8 @@ export interface OutboxEvent {
   attempts: number;
   /** ADR-022 WO-2: the trace of the request or job that made the event; without one the event's own id is used. */
   traceId?: string | null;
+  /** ADR-022 WO-5: how often the event was replayed; none counts as 0. */
+  replay?: number;
 }
 
 export const traceOf = (e: Pick<OutboxEvent, 'id' | 'traceId'>): Trace => ({ traceId: e.traceId ?? e.id, eventId: e.id });

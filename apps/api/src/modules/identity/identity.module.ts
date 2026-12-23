@@ -4,6 +4,7 @@ import { AuditModule } from '../audit/audit.module';
 import { OperationsModule } from '../operations/operations.module';
 import { OutboxModule } from '../outbox/outbox.module';
 import { CredentialCrypto, IdentityRepository, MembersRepository, SessionRepository, StepUpRepository, TokenIssuer } from './application/ports';
+import { ResolveActorRights } from './application/actor-rights';
 import { SessionIssuer } from './application/session-issuer';
 import { TotpChecker } from './application/totp-checker';
 import { AuthenticateRequest } from './application/use-cases/authenticate-request';
@@ -38,6 +39,7 @@ import { MembersController, RolesController } from './interface/http/members.con
     { provide: TokenIssuer, useClass: TokenService },
     { provide: CredentialCrypto, useClass: NodeCredentialCrypto },
     SessionIssuer,
+    ResolveActorRights,
     TotpChecker,
     AuthenticateRequest,
     Login,
@@ -58,6 +60,7 @@ import { MembersController, RolesController } from './interface/http/members.con
     { provide: APP_GUARD, useClass: AuthGuard },
   ],
   // The step-up of the protected actions that live in other modules (the File B start, 11.B.6b).
-  exports: [StepUpVerifier],
+  // The rights of a named actor, for the replay command (11.H.2b).
+  exports: [StepUpVerifier, ResolveActorRights],
 })
 export class IdentityModule {}

@@ -55,6 +55,8 @@ export const JOB_FIELDS: Record<string, string[]> = {
   'job.dead': [...IDS, ...TIMES, ...ERROR],
   'job.stalled': IDS,
 };
+/** The complete list of fields of the health line (11.H.2b): counts only. */
+export const HEALTH_LINE = ['event', 'deadEvents', 'stuckEvents', 'reclaimedEvents', 'oldestWaitingSeconds', 'lookupsLate', 'unknownOver1h', 'unknownOver25h', 'requestingExpired'];
 const BASE = ['level', 'time', 'pid', 'hostname'];
 
 /** Exactly these fields: one more or one less fails. */

@@ -42,7 +42,7 @@ class FakeRunner extends TransactionRunner {
 }
 
 const databaseError = () => Object.assign(new pg.DatabaseError(SECRET, 1, 'error'), { code: '40P01', detail: SECRET, where: SECRET });
-const event = (over: Partial<OutboxEvent> = {}): OutboxEvent => ({ id: 'e-1', tenantId: 't-1', topic: 'test.topic', payload: { phone: PHONE }, attempts: 1, traceId: null, ...over });
+const event = (over: Partial<OutboxEvent> = {}): OutboxEvent => ({ id: 'e-1', tenantId: 't-1', topic: 'test.topic', payload: { phone: PHONE }, attempts: 1, traceId: null, replay: 0, ...over });
 
 describe('worker logs without personal data (ADR-022 WO-1)', async () => {
   const logs = await captureJobLogs({ application: true });
@@ -130,7 +130,7 @@ describe('worker logs without personal data (ADR-022 WO-1)', async () => {
     const tx = new FakeRunner((text) => (text.includes('outbox_fail') ? [{ status: 'pending' }] : []));
     await new InlineDispatcher(tx, { 'test.topic': () => Promise.reject(databaseError()) }).dispatch(event());
     const stored = String(tx.queries.find((q) => q.text.includes('outbox_fail'))!.params[1]);
-    expect(stored).toBe(`gọi [SĐT], [EMAIL], ${ADDRESS}`); // an address is not recognised (accepted, ADR-022 WO-1)
+    expect(stored).toBe(`[DatabaseError:40P01] gọi [SĐT], [EMAIL], ${ADDRESS}`); // an address is not recognised (accepted, ADR-022 WO-1)
   });
 
   it('WRK-24 a relay error and a failed publish write class and code only, and the loop goes on', async () => {

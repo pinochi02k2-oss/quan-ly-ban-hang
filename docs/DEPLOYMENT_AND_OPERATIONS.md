@@ -65,7 +65,7 @@ Secrets: secret manager + KMS · Observability: OTel collector → logs/metrics/
   - webhook signature failures spike;
   - backup failure.
 
-### Worker logs (ADR-022 WO-1 and WO-2, 11.H.1 and 11.H.2a)
+### Worker logs (ADR-022 WO-1 and WO-2, 11.H.1 and 11.H.2)
 One JSON line for each job attempt that ends. **Never logged:** payload, error message, stack, database detail.
 
 | `event` | Meaning | Fields besides `topic`, `queue`, `jobId`, `eventId`, `tenantId`, `traceId`, `attempt`, `maxAttempts` |
@@ -75,11 +75,17 @@ One JSON line for each job attempt that ends. **Never logged:** payload, error m
 | `job.dead` | Failed for good (runbook 4) | the same, and `errorClass`, `errorCode` |
 | `job.stalled` | The worker running it disappeared or froze | none |
 | `relay.error` | The relay could not read the outbox or publish an event | `errorClass`, `errorCode`; for one event only `topic`, `eventId`, `tenantId`, `traceId` with them |
-| `worker.error` | A queue connection failed, or a dead job could not be recorded | only `queue`, `errorClass`, `errorCode` |
+| `worker.error` | A queue connection failed, or a dead job or the health report could not be written or read | only `queue` (`health` for the report), `errorClass`, `errorCode` |
+| `worker.health` | Once a minute from each worker, and once at the end of every `carrier:lookups` run | only the eight counts below |
 
 - `errorCode` is an application code or an SQLSTATE; for a lost connection it is one of `ECONNREFUSED`, `ECONNRESET`, `ETIMEDOUT`, `ENOTFOUND`, `EPIPE`. Anything else is `UNCLASSIFIED`.
 - **`traceId` follows one piece of work.** The API's request line shows it beside the request id. The same id is in `outbox_events.trace_id`, in the lines of every job that the request started, and in the audit log. To collect the audit rows: `SELECT seq, action, entity_id FROM audit_logs WHERE tenant_id = '<shop>' AND data->'_trace'->>'id' = '<traceId>' ORDER BY seq`. An event without a trace uses its own event id. Commands and rows written by the database carry none. It is not the trace id of OpenTelemetry.
 - `waitMs` runs from publishing to the start of the attempt. It is `null` in inline mode.
+- `jobId` is the event id; after a replay it is `<event id>-r<number>`.
+- **`worker.health` counts all shops together** and names none. No alert reads it yet. Two workers print two lines with the same counts.
+  - `deadEvents`: dead events. `stuckEvents`: `processing` past the lease; a running relay takes such a row within about a second, so it stays above 0 only when no relay runs. `reclaimedEvents`: `processing` and claimed more than once; a normal retry shows for a short time.
+  - `oldestWaitingSeconds`: age of the oldest waiting event, 0 when none waits. A replayed event counts from the time it is next due, so one that keeps failing to publish looks young.
+  - `lookupsLate`: UNKNOWN carrier rows whose lookup is more than five minutes late or has no time. `unknownOver1h`, `unknownOver25h`: UNKNOWN rows by age. `requestingExpired`: `REQUESTING` rows whose lease ended; no scheduled job takes them.
 - Failed jobs that were in Redis before 11.H.1 keep their raw error text until they are removed.
 
 ## 5. Backup and recovery
@@ -101,7 +107,7 @@ One JSON line for each job attempt that ends. **Never logged:** payload, error m
 | Tenant provisioning | `platform_provision_tenant` (admin connection, audited) creates the tenant, its owner and the default policies. Today only `npm run db:seed` calls it: an operator CLI/API with its own authentication is not built (§10) |
 | Managed-operations onboarding | Owner grants an authorization in-app → ops admin creates assignments → verified by OPS checks |
 | Credential rotation | Per integration (credential vault); KEK yearly and data keys on demand with `npm run keys` (runbook 8); JWT secret rotation ends all sessions |
-| DLQ handling | Inspect → fix the cause → `npm run queue:replay` (audited, runbook 4) |
+| DLQ handling | Inspect → fix the cause → `npm run queue:dead` lists them, `npm run queue:replay` replays one (audited, runbook 4) |
 | Carrier outage | Circuit open → submissions pause → shop notified → File B fallback offered |
 | Data-subject request | `POST /customers/{id}/dsr/export` or `/dsr/erase` within the legal deadline (runbook 10) |
 | Release | Weekly train; hotfix path with the same gates |
@@ -132,7 +138,7 @@ The handlers exist and are tested. **The schedules are not wired yet** (for `car
 ### 8.1 Wiring `carrier.lookups_due` (configuration only; nothing here has been run against a real environment)
 Status: the use case (`RunDueLookups`) and the schedule rules are built and tested (11.B.8b); the per-shop loop of the CLI `carrier-lookups.ts` is tested (WRK-24, 11.H.1), its start-up only by the CI smoke test. **No scheduler is installed anywhere.** Until one is, an UNKNOWN carrier row is looked up only when someone runs the CLI by hand, or when the `carrier.submit_item` event of the same item is redelivered or replayed (it looks up first). A new dispatch or "Retry failed" does not pick UNKNOWN rows up (ADR-022 §1). So the row can wait without limit, and the 24-hour threshold (NR-2, `LOOKUP_THRESHOLD_MS`) is never reached by itself. This section is for whoever deploys; it does not change code.
 
-**What runs.** `npm run carrier:lookups -- [--tenant <slug>]` (built form, run from `apps/api` after `npm run build -w @lsc/api`: `node --env-file-if-exists=../../.env dist/cli/carrier-lookups.js`; `--env-file-if-exists` ignores a missing file silently, so a wrong working directory shows up only as "Invalid configuration" at start). For each shop it runs `RunDueLookups`: it claims at most 50 due UNKNOWN rows (`LOOKUPS_PER_RUN`), looks each up, never sends. A failure before the per-shop loop (no `DATABASE_ADMIN_URL`, no shop) prints one fixed sentence (any other start error: class and code only) and exits 1; otherwise one JSON line per shop on stdout (`tenantId`, `claimed`, `outcomes`, `versionsSubmitted`); a failing shop is a JSON line with `tenantId`, `errorClass` and `errorCode` on stderr and the exit code is 1, the other shops still run.
+**What runs.** `npm run carrier:lookups -- [--tenant <slug>]` (built form, run from `apps/api` after `npm run build -w @lsc/api`: `node --env-file-if-exists=../../.env dist/cli/carrier-lookups.js`; `--env-file-if-exists` ignores a missing file silently, so a wrong working directory shows up only as "Invalid configuration" at start). For each shop it runs `RunDueLookups`: it claims at most 50 due UNKNOWN rows (`LOOKUPS_PER_RUN`), looks each up, never sends. A failure before the per-shop loop (no `DATABASE_ADMIN_URL`, no shop) prints one fixed sentence (any other start error: class and code only) and exits 1; otherwise one JSON line per shop on stdout (`tenantId`, `claimed`, `outcomes`, `versionsSubmitted`); a failing shop is a JSON line with `tenantId`, `errorClass` and `errorCode` on stderr and the exit code is 1, the other shops still run. The last line is `worker.health` (§4), also when a shop failed; if the counts cannot be read it is a `worker.error` line on stderr, and the exit code does not change.
 
 **Interval and overlap.** Every 30 s (`LOOKUP_JOB_INTERVAL_MS`, founder decision 11.B.8b Q3). Each row is claimed with SKIP LOCKED and a 2-minute lease, so two overlapping runs, or a run and a dispatch, never look up the same row at once; a lease lapses by itself if a run dies. Overlap is therefore safe, but run one at a time anyway to avoid piling up processes.
 
@@ -179,10 +185,14 @@ Each runbook names its signal, its first actions and its exit. Every operator ac
 4. **Dead-lettered event:**
    - **Signal:** DLQ > 0 for 10 minutes.
    - **Actions:**
-     1. find the `job.dead` line in the worker's log (`eventId`, `errorClass`, `errorCode`), read the masked message in `outbox_events.last_error` of that event, and fix the cause. The copy in the `<queue>-dlq` queue holds only class and code (11.H.1);
+     1. list the shop's dead events: `npm run queue:dead -- --tenant <shop id>` (newest first, at most 100, then the count; `UNKNOWN` for an event that died before 11.H.2b; `SHOP_NOT_FOUND` for a wrong id). Or find the `job.dead` line in the worker's log (`eventId`, `errorClass`, `errorCode`). Then read the masked message in `outbox_events.last_error` of that event, and fix the cause. The copy in the `<queue>-dlq` queue holds only class and code (11.H.1);
      2. check the row itself: `SELECT status FROM outbox_events WHERE id = '<event-id>'`. A `job.dead` line can belong to an event that is `done`: the work finished and the job failed only afterwards. Then nothing is replayed, and there is no copy in the DLQ (WRK-30);
-     3. if the row is `dead`, replay: `npm run queue:replay -- --queue <name> --event <event-id> --actor <operator user id> --reason "<why it is safe now>"`.
-   - **Why replay is safe:** handlers are idempotent. The replay is audited (`queue.dead_letter_replayed`).
+     3. if the row is `dead`, replay: `npm run queue:replay -- --tenant <shop id> --event <event-id> --actor <user id> --reason "<why it is safe now>"`. It needs PostgreSQL only; the worker publishes the event within about a second, with its full number of attempts.
+   - **Who may be the actor:** an active member of the shop, or an operator with a valid assignment and authorization, who holds the permission of the event's topic (`topic-permissions.ts`) and has two-factor login where the API requires it. `--actor` is a statement by whoever runs the command, not a login: access to this host is the real control.
+   - **Refusals:** `EVENT_NOT_FOUND`, `EVENT_NOT_DEAD`, `TOPIC_NOT_REPLAYABLE`, `ACTOR_NOT_AUTHORIZED`, `MFA_ENROLLMENT_REQUIRED`, `FORBIDDEN` (names the permission). Nothing is changed then.
+   - **Why replay is safe:** handlers are idempotent, and `carrier.submit_item` looks up before it sends (WRK-19). The replay and its audit record (`queue.dead_letter_replayed`) are one transaction. Do not write personal data in the reason; phones and e-mails are masked, names are not.
+   - **First rollout of 11.H.2b:** (a) let replays of the old command finish: no job with `:replay:` in its id may be waiting, delayed or active; (b) migrate, then deploy; (c) replace every worker before the first new replay, because an older relay publishes a replayed event under its old id, which BullMQ ignores.
+   - **Rollback of 11.H.2b:** stop replaying; `SELECT id, status FROM outbox_events WHERE replay_count > 0 AND status IN ('pending', 'processing')` must return nothing; then revert the code. The column, index and functions stay.
 5. **Redis outage:**
    - **Behaviour:** the API keeps serving, and rate limits fall back to per-instance memory (FAIL-03).
    - **Actions:** restore Redis → restart the workers → the outbox re-dispatches what was pending (QUE-05). No data is lost, because the outbox lives in PostgreSQL.

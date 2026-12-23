@@ -41,6 +41,8 @@ export abstract class IdentityRepository {
   abstract findUserForLogin(tx: Tx, email: string): Promise<LoginUser | undefined>;
   abstract findMembershipForLogin(tx: Tx, userId: string, tenantSlug: string): Promise<LoginMembership | undefined>;
   abstract loadRequestState(tx: Tx, membershipId: string, userId: string): Promise<RequestState | undefined>;
+  /** The user's membership in the current shop, whatever its status. */
+  abstract findMembershipOf(tx: Tx, userId: string): Promise<string | undefined>;
   abstract getSealedTotpSecret(tx: Tx, userId: string): Promise<string | null>;
   abstract storePendingTotpSecret(tx: Tx, userId: string, sealed: string): Promise<void>;
   /** Atomically records a used TOTP step; false if the step (or a later one) was already used. */

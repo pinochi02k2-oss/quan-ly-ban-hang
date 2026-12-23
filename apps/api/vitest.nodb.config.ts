@@ -32,6 +32,7 @@ export default defineConfig({
       'test/temp-shadowing.test.ts',
       'test/trace-unit.test.ts',
       'test/worker-logs-unit.test.ts',
+      'test/worker-operations-unit.test.ts',
     ],
     pool: 'forks',
   },

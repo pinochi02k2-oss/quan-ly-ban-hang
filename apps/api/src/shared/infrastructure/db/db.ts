@@ -43,6 +43,10 @@ export class Db extends TransactionRunner implements OnModuleDestroy {
     return this.inTenantRaw(scope, fn);
   }
 
+  override inTenantWithoutKeys<T>(scope: TenantScope, fn: (tx: Tx) => Promise<T>): Promise<T> {
+    return this.inTenantRaw(scope, fn);
+  }
+
   /** A tenant transaction without loading keys (the key ring's own reads and writes). */
   inTenantRaw<T>(scope: TenantScope, fn: (tx: Tx) => Promise<T>): Promise<T> {
     return this.transaction(fn, async (client) => {

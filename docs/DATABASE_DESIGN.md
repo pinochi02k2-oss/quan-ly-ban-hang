@@ -38,7 +38,7 @@ Status: ✅ exists (Phase 0) · 🔁 rename (ADR-004) · 🆕 to create (phase n
 | break_glass_grants | T | requested_by, approved_by, reason, expires_at ≤ 2 h | 🆕 P10 |
 | idempotency_keys | T | UNIQUE(tenant_id, scope, key), request_hash, response_body jsonb (the whole answer in clear text; an erasure replaces an order's ship-to in it), expires_at (24 h; expired rows are deleted by the next new key of the shop, 50 at a time, by an erasure and by a retention run) | ✅ 0008 |
 | audit_logs | T **AO** | hash chain (seq, prev_hash, hash), actor_kind; `data._trace {id, eventId}` on rows written by a request or a job (reserved key, covered by the hash; ADR-022 WO-2) | 🔁 audit_events |
-| outbox_events | T | status, attempts, available_at; since 0058 trace_id (uuid, NULL = none; filled from the setting `app.trace_id`) | 🔁 outbox |
+| outbox_events | T | status, attempts, available_at; since 0058 trace_id (uuid, NULL = none; filled from the setting `app.trace_id`); since 0059 replay_count (int, 0 = never replayed; raised only by `outbox_replay`) | 🔁 outbox |
 
 ### 2.2 Integrations and livestreams
 | Table | RLS | Key columns / constraints | Status |
@@ -89,7 +89,7 @@ Status: ✅ exists (Phase 0) · 🔁 rename (ADR-004) · 🆕 to create (phase n
 | break_glass_grants | T | requested_by, approved_by, reason, expires_at ≤ 2 h | 🆕 P10 |
 | idempotency_keys | T | UNIQUE(tenant_id, scope, key), request_hash, response_body jsonb (the whole answer in clear text; an erasure replaces an order's ship-to in it), expires_at (24 h; expired rows are deleted by the next new key of the shop, 50 at a time, by an erasure and by a retention run) | ✅ 0008 |
 | audit_logs | T **AO** | hash chain (seq, prev_hash, hash), actor_kind; `data._trace {id, eventId}` on rows written by a request or a job (reserved key, covered by the hash; ADR-022 WO-2) | 🔁 audit_events |
-| outbox_events | T | status, attempts, available_at; since 0058 trace_id (uuid, NULL = none; filled from the setting `app.trace_id`) | 🔁 outbox |
+| outbox_events | T | status, attempts, available_at; since 0058 trace_id (uuid, NULL = none; filled from the setting `app.trace_id`); since 0059 replay_count (int, 0 = never replayed; raised only by `outbox_replay`) | 🔁 outbox |
 
 ### 2.2 Integrations and livestreams
 | Table | RLS | Key columns / constraints | Status |

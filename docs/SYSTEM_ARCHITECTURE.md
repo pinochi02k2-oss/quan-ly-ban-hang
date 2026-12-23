@@ -71,7 +71,7 @@ Events carry IDs, never PII. Consumers re-read state under RLS.
 
 ## 7. Queues (BullMQ)
 `consolidation` · `excel` · `carrier-submit` (concurrency limited per carrier account) · `tracking` · `followup` · `ai` · `notifications` · `reconciliation` · `retention`.
-Every queue has a dead-letter queue, alerting on its depth, and an audited manual replay.
+Every queue has a dead-letter queue for inspection. A dead event is replayed from PostgreSQL, not from that queue: `queue:replay` sets the outbox row back to `pending` and writes the audit record in one transaction (module `worker-operations`, ADR-022 WO-5). The worker prints a health line once a minute; alerts on it are not built.
 
 ## 8. Cross-cutting
 - **Idempotency:**
