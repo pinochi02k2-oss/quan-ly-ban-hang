@@ -334,7 +334,7 @@ describe('post-livestream consolidation (7.1, EXCEL §2, AUTOMATION_WORKFLOWS §
       expect(await statuses([uploading, importing])).toEqual([201, 200]);
     });
 
-    it('CON-10 a consolidation takes the same number of statements for one order and for many, so it keeps them locked only briefly', async () => {
+    it('CON-10 a consolidation that moves no stock takes the same number of statements for one order and for many', async () => {
       const count = async (buyers: string[]) => {
         const { live } = await setup(50);
         expect((await batch(live, buyers)).status).toBe(200);

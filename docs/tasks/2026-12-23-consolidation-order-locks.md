@@ -20,18 +20,20 @@ The independent review of a proposal about locks found the first problem on 2026
 ## What changed
 - **Consolidation locks every order of the livestream first,** by ascending id, before it reads or decides anything. A change by staff is either finished before that, and then counts, or it waits.
 - **Comment processing locks the orders its buyers already have first,** by ascending id, before it takes stock or writes an audit entry.
-- **A consolidation takes the same few SQL statements for any number of orders.** Without this, the new locks would have stopped every edit in the livestream for many seconds.
+- **A consolidation handles all orders with the same few SQL statements.** Only a line that gets or loses its unit still takes a few statements of its own. Without this, the new locks would have stopped every edit in the livestream for many seconds.
 - **The new summaries after a policy change** are written with the orders locked, 500 orders at a time. This was needed because the first version of this change could deadlock with it (see Review). It also closes a gap: a payment that was being verified at that moment could be missing from the stored summary, which the dashboard shows. A fully paid order was stored as "payment needs review" until its next change.
 
 Without a change at the same moment, every outcome is the same as before. Both flows still lock the livestream first, and while they hold it nobody can add an order to it.
 
 ## Measured
-A livestream with 2,000 orders on the local machine, three runs each:
+A livestream with 2,000 orders on the local machine, no stock to move, three runs each:
 
 | | Before | Only the new locks | Now |
 |---|---|---|---|
 | Time of a consolidation | 12.1–13.6 s | 6.6–9.0 s | 0.25–0.35 s |
 | An order stays locked for | 12 s (first of the list), 6 s (middle), 0 s (last) | 6.5–9.0 s, every order | 0.24–0.32 s, every order |
+
+The same livestream with 400 lines that get or lose their unit, one run each: 10.4 s before, 1.4 s now. With 100 such lines it is 0.6 s now.
 
 ## Different on purpose
 1. **A comment waits a little more often.** The orders of all buyers in a batch of comments are locked before the comments are read. So a comment that is only chat also waits while somebody changes that buyer's order.
@@ -49,12 +51,14 @@ A livestream with 2,000 orders on the local machine, three runs each:
 - GitHub CI: see the pull request.
 
 ## Review
-One independent agent reviewed the code (Sonnet, read only): "Ready with small fixes". What came of its findings:
+Two independent reviews (Sonnet, read only), of the first version and of the final one. Both: "Ready with small fixes". What came of their findings:
 - **A new deadlock** between consolidation and the new summaries after a policy change. Reproduced with a test, then fixed (CON-09).
 - The docs were missing at that time. Written.
 - Two rare cases in which an order is still locked late, and one with an erasure. See the limits.
+- The final review found no fault in the code. It found one claim too broad ("the same few statements" also when stock moves). Corrected above and measured.
 
 ## Limits
+- **Every order of the livestream stays locked until the consolidation ends.** That is short when little stock moves. It grows by about 2.6 ms for each line that gets or loses its unit, and with every comment that is still waiting to be processed. An edit of such an order waits that long.
 - **Two findings of ADR-016 §6 remain.** CONS-1b: comments and an edit of any other order with the same product can still deadlock. CONS-1e: the same for a comment that arrives again while its review is being resolved. Both need rules that no decision covers yet (follow-up 1).
 - **An order can still be locked late,** when a buyer's account is linked to a customer at that very moment, or when staff made the order by hand with the reference of a live order (follow-up 3). It is read fresh then, so nothing is overruled; only a deadlock stays possible.
 - **An erasure of a buyer's data** changes their orders without this order of locks, as before. If the same buyer comments at that moment, the two can deadlock.
