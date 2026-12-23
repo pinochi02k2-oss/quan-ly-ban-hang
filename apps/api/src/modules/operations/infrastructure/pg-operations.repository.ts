@@ -6,7 +6,7 @@ import { execute, queryMany, queryOne } from '../../../shared/infrastructure/db/
 import {
   OperationsRepository,
   OperatorAccess,
-  type OperatorAccessGrant,
+  type CurrentOperatorGrant, type OperatorAccessGrant,
   type OperatorShopView,
   type ServiceAuthorizationView,
   type ShopSummaryView,
@@ -161,5 +161,10 @@ export class PgOperatorAccess extends OperatorAccess {
   async resolve(tx: Tx, p: { userId: string; homeTenantId: string; targetTenantId: string }): Promise<OperatorAccessGrant | undefined> {
     const r = await queryOne(tx, grantRow, 'SELECT * FROM auth_operator_access($1, $2, $3)', [p.userId, p.homeTenantId, p.targetTenantId]);
     return r && { assignmentId: r.assignment_id, operatorRole: r.operator_role, permissions: r.permissions };
+  }
+
+  async resolveCurrentUser(tx: Tx, targetTenantId: string): Promise<CurrentOperatorGrant | undefined> {
+    const r = await queryOne(tx, grantRow.extend({ user_status: z.string(), totp_enabled: z.boolean() }), 'SELECT * FROM replay_operator_access($1)', [targetTenantId]);
+    return r && { assignmentId: r.assignment_id, operatorRole: r.operator_role, permissions: r.permissions, userStatus: r.user_status, totpEnabled: r.totp_enabled };
   }
 }

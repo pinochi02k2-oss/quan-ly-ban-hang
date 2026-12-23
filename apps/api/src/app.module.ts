@@ -25,6 +25,7 @@ import { KeysModule } from './modules/keys/keys.module';
 import { IdentityModule } from './modules/identity/identity.module';
 import { OperationsModule } from './modules/operations/operations.module';
 import { OutboxModule } from './modules/outbox/outbox.module';
+import { WorkerOperationsModule } from './modules/worker-operations/worker-operations.module';
 import { PlatformModule } from './modules/platform/platform.module';
 import { Clock, FunctionClock, SystemClock } from './shared/application/clock';
 import { Idempotency, IdempotencyStore } from './shared/application/idempotency';
@@ -122,7 +123,7 @@ export class AppModule {
   static register(config: AppConfig, overrides: AppOverrides = {}): DynamicModule {
     return {
       module: AppModule,
-      imports: [SharedModule.register(config, overrides), PlatformModule, AuditModule, OutboxModule, OperationsModule, IdentityModule, CatalogModule, CustomersModule, OrdersModule, PaymentsModule, IntegrationsModule, LiveModule, PoliciesModule, ExportsModule, NotificationsModule, ShippingModule, AiModule, MessagingModule, RiskModule, AnalyticsModule, BillingModule, PrivacyModule, KeysModule],
+      imports: [SharedModule.register(config, overrides), PlatformModule, AuditModule, OutboxModule, OperationsModule, IdentityModule, CatalogModule, CustomersModule, OrdersModule, PaymentsModule, IntegrationsModule, LiveModule, PoliciesModule, ExportsModule, NotificationsModule, ShippingModule, AiModule, MessagingModule, RiskModule, AnalyticsModule, BillingModule, PrivacyModule, KeysModule, WorkerOperationsModule],
     };
   }
 }

@@ -89,7 +89,7 @@ describe('transactional outbox', () => {
     await drain(relay);
     expect(await statusOf([id])).toEqual([{ id, status: 'dead', attempts: 2 }]);
     const err = (await admin.query<{ last_error: string }>('SELECT last_error FROM outbox_events WHERE id = $1', [id])).rows[0]?.last_error;
-    expect(err).toBe('carrier down');
+    expect(err).toBe('[Error:UNCLASSIFIED] carrier down');
   });
 
   it('WRK-02 / WRK-03 (inline) a database error with personal data: only class and SQLSTATE in the log, last_error masked', async () => {
@@ -102,7 +102,7 @@ describe('transactional outbox', () => {
     expect(line).toMatchObject({ eventId: id, tenantId: world.a.id, errorClass: 'DatabaseError', errorCode: '23505' });
     for (const trace of [PERSONAL.phone, PERSONAL.email, PERSONAL.address, 'khách', '    at ']) expect.soft(logs.text()).not.toContain(trace);
     const stored = (await admin.query<{ last_error: string }>('SELECT last_error FROM outbox_events WHERE id = $1', [id])).rows[0]?.last_error;
-    expect(stored).toBe(`khách [SĐT] [EMAIL] ${PERSONAL.address}`);
+    expect(stored).toBe(`[DatabaseError:23505] khách [SĐT] [EMAIL] ${PERSONAL.address}`);
   });
 
   it('WRK-09 (inline) ten jobs at once on a pool of ten finish; with the old outer transaction the same setup hangs', async () => {

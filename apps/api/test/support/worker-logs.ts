@@ -45,16 +45,18 @@ export async function captureJobLogs(options: { application?: boolean } = {}): P
   };
 }
 
-const IDS = ['event', 'topic', 'queue', 'jobId', 'eventId', 'tenantId', 'attempt', 'maxAttempts'];
+const IDS = ['event', 'topic', 'queue', 'jobId', 'eventId', 'tenantId', 'traceId', 'attempt', 'maxAttempts'];
 const TIMES = ['durationMs', 'waitMs'];
 const ERROR = ['errorClass', 'errorCode'];
-/** ADR-022 WO-1 (STEP_11H1_PLAN §3.2): the complete list of fields of each job line. */
+/** ADR-022 WO-1 (STEP_11H1_PLAN §3.2): the complete list of fields of each job line; `traceId` since 11.H.2a. */
 export const JOB_FIELDS: Record<string, string[]> = {
   'job.completed': [...IDS, ...TIMES],
   'job.retry': [...IDS, ...TIMES, ...ERROR],
   'job.dead': [...IDS, ...TIMES, ...ERROR],
   'job.stalled': IDS,
 };
+/** The complete list of fields of the health line (11.H.2b): counts only. */
+export const HEALTH_LINE = ['event', 'deadEvents', 'stuckEvents', 'reclaimedEvents', 'oldestWaitingSeconds', 'lookupsLate', 'unknownOver1h', 'unknownOver25h', 'requestingExpired'];
 const BASE = ['level', 'time', 'pid', 'hostname'];
 
 /** Exactly these fields: one more or one less fails. */

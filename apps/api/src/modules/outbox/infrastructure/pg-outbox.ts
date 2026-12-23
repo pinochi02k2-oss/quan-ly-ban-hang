@@ -19,10 +19,12 @@ export class PgOutbox extends Outbox {
   }
 
   private insert(tx: Tx, tenantId: string, topic: string, payloads: readonly Record<string, unknown>[]): Promise<{ id: string }[]> {
-    return queryMany(tx, idRow, 'INSERT INTO outbox_events (tenant_id, topic, payload) SELECT $1, $2, unnest($3::jsonb[]) RETURNING id', [
-      tenantId,
-      topic,
-      payloads.map((p) => JSON.stringify(p)),
-    ]);
+    // The trace of the request or job that enqueues them, set by Db (ADR-022 WO-2); an empty setting is none.
+    return queryMany(
+      tx,
+      idRow,
+      "INSERT INTO outbox_events (tenant_id, topic, payload, trace_id) SELECT $1, $2, unnest($3::jsonb[]), nullif(current_setting('app.trace_id', true), '')::uuid RETURNING id",
+      [tenantId, topic, payloads.map((p) => JSON.stringify(p))],
+    );
   }
 }

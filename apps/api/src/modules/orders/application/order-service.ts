@@ -178,6 +178,14 @@ export class OrderService {
     return locked;
   }
 
+  /**
+   * X-2 (ADR-016 §3.1): a flow that writes several orders of a livestream locks them here first, before it writes any order, stock
+   * or audit entry. The caller holds the livestream, so nobody adds an order to it meanwhile.
+   */
+  lockLiveOrders(tx: Tx, livestreamId: string, customerIds?: readonly string[]): Promise<void> {
+    return this.orders.lockLivestreamOrders(tx, livestreamId, customerIds);
+  }
+
   async defaultAddressId(tx: Tx, customerId: string): Promise<string | undefined> {
     return (await this.customers.addressesFor(tx, customerId)).find((a) => a.isDefault && a.status === 'active')?.id;
   }

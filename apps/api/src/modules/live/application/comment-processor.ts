@@ -82,6 +82,11 @@ export class CommentProcessor {
     return id;
   }
 
+  /** The customers of these comments, as far as they exist yet. */
+  private knownBuyers(tx: Tx, comments: readonly CommentRow[]): Promise<string[]> {
+    return this.customers.findByIdentities(tx, comments.map((c) => ({ platform: IDENTITY_PLATFORM[c.platform], platformUserId: c.authorPlatformId })));
+  }
+
   /** Puts one order line for a comment into the customer's live draft order. */
   async orderLine(tx: Tx, actor: Actor, live: LivestreamRow, c: CommentRow, line: { variantId: string; quantity: number }, via: 'parser' | 'review' | 'ai' | 'ai-review', extra: Record<string, unknown> = {}): Promise<{ ok: true; itemStatus: string } | { ok: false; reason: string }> {
     // Checked before anything is written, so a refusal never leaves an empty draft or an aborted transaction.
@@ -107,12 +112,16 @@ export class CommentProcessor {
     return { ok: true, itemStatus: item.status };
   }
 
-  /** Processes every PENDING comment of a livestream, oldest platform time first. Serialized per livestream. */
-  async processPending(tx: Tx, actor: Actor, livestreamId: string): Promise<{ ordered: number; review: number; noIntent: number }> {
+  /**
+   * Processes every PENDING comment of a livestream, oldest platform time first. Serialized per livestream. The orders its buyers
+   * already have are locked first (X-2); consolidation, which goes on to every order of the livestream, has them all locked.
+   */
+  async processPending(tx: Tx, actor: Actor, livestreamId: string, lockAllOrders = false): Promise<{ ordered: number; review: number; noIntent: number }> {
     const live = await this.live.getLivestream(tx, livestreamId, true);
     if (!live) throw new Error(`livestream ${livestreamId} not found`);
     const stats = { ordered: 0, review: 0, noIntent: 0 };
     const pending = await this.live.pendingComments(tx, livestreamId);
+    await this.orders.lockLiveOrders(tx, livestreamId, lockAllOrders ? undefined : await this.knownBuyers(tx, pending));
     if (pending.length === 0) return stats;
     const lineup = await this.lineup(tx, livestreamId);
     for (const c of pending) {

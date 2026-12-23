@@ -6,7 +6,7 @@ import type { DestinationStream } from 'pino';
 
 /**
  * Structured JSON logs (pino). Request bodies and query values are never logged. Secrets and PII are
- * redacted from anything that is (SECURITY_AND_PRIVACY.md §3.4). Every line carries requestId, plus tenantId and
+ * redacted from anything that is (SECURITY_AND_PRIVACY.md §3.4). Every line carries the request id and the trace id (ADR-022 WO-2), plus tenantId and
  * userId once the request is authenticated (never e-mail, phone or address).
  */
 export const REDACT_PATHS = [
@@ -61,7 +61,7 @@ export function serializeRequest(req: SerializedRequest) {
 }
 
 /** pino-http already declares `req.id`; our request-id middleware sets it before logging starts. */
-type AuthenticatedRequest = IncomingMessage & { auth?: { tenantId?: string; userId?: string } };
+type AuthenticatedRequest = IncomingMessage & { traceId?: string; auth?: { tenantId?: string; userId?: string } };
 
 export function loggingModule(opts: { level: string; destination?: DestinationStream }): DynamicModule {
   const options = {
@@ -70,8 +70,8 @@ export function loggingModule(opts: { level: string; destination?: DestinationSt
     redact: { paths: REDACT_PATHS, censor: '[REDACTED]' },
     genReqId: (req: IncomingMessage) => req.id ?? randomUUID(),
     customProps: (req: IncomingMessage) => {
-      const auth = (req as AuthenticatedRequest).auth;
-      return { tenantId: auth?.tenantId, userId: auth?.userId };
+      const { auth, traceId } = req as AuthenticatedRequest;
+      return { traceId, tenantId: auth?.tenantId, userId: auth?.userId };
     },
   };
   return LoggerModule.forRoot({ pinoHttp: opts.destination ? [options, opts.destination] : options });

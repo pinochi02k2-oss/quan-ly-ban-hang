@@ -25,11 +25,15 @@ const APP_EXECUTABLE = [
   'public.outbox_claim(integer, integer)',
   'public.outbox_complete(uuid)',
   'public.outbox_dead(uuid, text)',
+  'public.outbox_dead(uuid, text, integer)',
   'public.outbox_fail(uuid, text, integer, integer)',
   'public.outbox_reopen(uuid, integer)',
+  'public.outbox_replay(uuid)',
+  'public.replay_operator_access(uuid)',
   // Called by the SECURITY INVOKER trigger shipments_guard, so it runs with the application's privileges.
   'public.shipment_transition_allowed(text, text)',
   'public.webhook_resolve_social_account(text, text)',
+  'public.worker_health()',
 ];
 
 /** The rest of the project's functions. Every migration that adds a function adds it to one of the lists. */

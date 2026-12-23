@@ -7,12 +7,20 @@ export interface OperatorAccessGrant {
   permissions: string[];
 }
 
+/** The HTTP path checks these two of the user before it asks; a caller of `resolveCurrentUser` must check them itself. */
+export interface CurrentOperatorGrant extends OperatorAccessGrant {
+  userStatus: string;
+  totpEnabled: boolean;
+}
+
 /**
  * Resolves whether a platform operator may act in a shop right now (ADR-005). Used by the
  * authentication use case on every request that targets another tenant.
  */
 export abstract class OperatorAccess {
   abstract resolve(tx: Tx, p: { userId: string; homeTenantId: string; targetTenantId: string }): Promise<OperatorAccessGrant | undefined>;
+  /** The same rule for the transaction's user, when the home tenant is not known (a command, 11.H.2b). */
+  abstract resolveCurrentUser(tx: Tx, targetTenantId: string): Promise<CurrentOperatorGrant | undefined>;
 }
 
 export interface ServiceAuthorizationView {

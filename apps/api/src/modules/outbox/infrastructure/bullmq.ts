@@ -1,8 +1,10 @@
 import { Job, Queue, Worker, type ConnectionOptions, type JobsOptions } from 'bullmq';
 import { z } from 'zod';
+import { runInTrace } from '../../../shared/application/trace-context';
 import type { TransactionRunner } from '../../../shared/application/transaction';
-import { describeError, jobCompleted, jobFailed, jobStalled, noJobLog, workerError, type JobIds, type JobLog, type JobTimes } from '../../../shared/infrastructure/observability/job-log';
-import { OutboxDispatcher, type OutboxEvent, type OutboxHandlers } from '../application/outbox-dispatcher.port';
+import { describeError, jobCompleted, jobFailed, jobStalled, noJobLog, parseErrorSummary, SummarisedError, workerError, type JobIds, type JobLog, type JobTimes } from '../../../shared/infrastructure/observability/job-log';
+import { OutboxDispatcher, traceOf, type OutboxEvent, type OutboxHandlers } from '../application/outbox-dispatcher.port';
+import { publishedJobId } from './job-id';
 import { OutboxStore } from './outbox-store';
 
 /** Queues per concern (ADR-008). Topics not listed go to "events". */
@@ -34,8 +36,18 @@ const jobData = z.object({
   tenantId: z.string(),
   topic: z.string(),
   payload: z.record(z.string(), z.unknown()),
+  /** Optional: a relay from before 11.H.2a sends none. A malformed one counts as none and never fails the job. */
+  traceId: z.uuid().optional().catch(undefined),
+  /** The replay number the job was made for (ADR-022 WO-5). None, or a malformed one, counts as 0. */
+  replay: z.number().int().nonnegative().optional().catch(undefined),
 });
 export type EventJobData = z.infer<typeof jobData>;
+
+/** The trace a job runs under: its own, or its event's id; null when the data is not an event's. For log lines, which are written outside the job's context. */
+export function traceIdInJob(raw: unknown): string | null {
+  const data = jobData.safeParse(raw);
+  return data.success ? (data.data.traceId ?? data.data.eventId) : null;
+}
 
 export interface QueueSettings {
   connection: ConnectionOptions;
@@ -48,10 +60,10 @@ export interface QueueSettings {
   stall?: { lockDurationMs: number; checkIntervalMs: number };
 }
 
-function jobOptions(s: QueueSettings, eventId: string): JobsOptions {
+function jobOptions(s: QueueSettings, jobId: string): JobsOptions {
   return {
-    // jobId = outbox event id: re-publishing the same event while its job exists is a no-op (QUE-01).
-    jobId: eventId,
+    // Made from the outbox event id: re-publishing the same event while its job exists is a no-op (QUE-01).
+    jobId,
     attempts: s.attempts ?? 5,
     backoff: { type: 'exponential', delay: s.backoffMs ?? 2_000 },
     // Keep finished jobs for a day so late re-publishes are still de-duplicated.
@@ -62,13 +74,19 @@ function jobOptions(s: QueueSettings, eventId: string): JobsOptions {
 
 /** Publishes claimed outbox events to BullMQ. */
 export class BullmqDispatcher extends OutboxDispatcher {
-  private readonly queues = new Map<QueueName, Queue>();
+  private readonly queues = new Map<string, Queue>();
+  private readonly store: OutboxStore;
 
-  constructor(private readonly settings: QueueSettings) {
+  constructor(
+    private readonly settings: QueueSettings,
+    tx: TransactionRunner,
+  ) {
     super();
+    this.store = new OutboxStore(tx);
   }
 
-  queue(name: QueueName): Queue {
+  /** A queue or its dead-letter queue (`dlqName`). */
+  queue(name: string): Queue {
     let q = this.queues.get(name);
     if (!q) {
       q = new Queue(name, { connection: this.settings.connection, prefix: this.settings.prefix });
@@ -80,13 +98,44 @@ export class BullmqDispatcher extends OutboxDispatcher {
   }
 
   async dispatch(event: OutboxEvent): Promise<void> {
-    const data: EventJobData = { eventId: event.id, tenantId: event.tenantId, topic: event.topic, payload: event.payload };
-    await this.queue(queueForTopic(event.topic, this.settings.routes)).add(event.topic, data, jobOptions(this.settings, event.id));
+    const data: EventJobData = { eventId: event.id, tenantId: event.tenantId, topic: event.topic, payload: event.payload, ...(event.traceId ? { traceId: event.traceId } : {}), ...(event.replay ? { replay: event.replay } : {}) };
+    const name = queueForTopic(event.topic, this.settings.routes);
+    const jobId = publishedJobId(event);
+    await this.queue(name).add(event.topic, data, jobOptions(this.settings, jobId));
+    if (event.attempts <= 1) return; // a first publish cannot meet an old job
+    try {
+      await this.settleFailedJob(name, jobId);
+    } catch (err) {
+      // Only logged: a failed publish would set the row back to `pending` while its job may be running.
+      (this.settings.log ?? noJobLog)(workerError(name, err));
+    }
+  }
+
+  /**
+   * F-9, second part (ADR-022 WO-1): the event was published before, and BullMQ ignored this publish because the job still
+   * exists. If that job, the one of the current replay number, has failed for good, its process stopped before the
+   * listener marked the row; without this the event would stay `processing` for ever.
+   */
+  private async settleFailedJob(name: QueueName, jobId: string): Promise<void> {
+    const job = await this.queue(name).getJob(jobId);
+    if (!job || (await job.getState()) !== 'failed') return;
+    const data = jobData.safeParse(job.data);
+    if (!data.success) return;
+    const err = new SummarisedError(parseErrorSummary(job.failedReason ?? '') ?? { errorClass: 'Error', errorCode: 'UNCLASSIFIED' }, 'the job had failed for good; found when it was published again');
+    if (!(await this.store.dead(data.data.eventId, err, data.data.replay ?? 0))) return;
+    (this.settings.log ?? noJobLog)(jobFailed('job.dead', idsOf(name, jobId, job, job.attemptsMade), timesOf(job), err));
+    await addDeadLetter(this.queue(dlqName(name)), job, data.data, err);
   }
 
   async close(): Promise<void> {
     await Promise.all([...this.queues.values()].map((q) => q.close()));
   }
+}
+
+/** The copy of a dead job for inspection, under the id of the job. Nothing depends on it: a replay starts from PostgreSQL. */
+async function addDeadLetter(dlq: Queue, job: Job, data: EventJobData, err: unknown): Promise<void> {
+  const jobId = publishedJobId({ id: data.eventId, replay: data.replay });
+  await dlq.add(job.name, { ...data, ...describeError(err), failedAt: new Date().toISOString() }, { jobId, removeOnComplete: false, removeOnFail: false });
 }
 
 /**
@@ -119,6 +168,7 @@ function idsOf(queue: string, jobId: string | null, job: Job | undefined, attemp
     jobId,
     eventId: data.success ? data.data.eventId : null,
     tenantId: data.success ? data.data.tenantId : null,
+    traceId: traceIdInJob(job?.data),
     attempt,
     maxAttempts: job ? (job.opts.attempts ?? 1) : null,
   };
@@ -133,7 +183,7 @@ function timesOf(job: Job): JobTimes {
 /**
  * Consumes one queue. The handler opens its own transaction for the event's tenant (QUE-03); then the worker completes the
  * outbox row. After the final failed attempt the event is dead-lettered: outbox row → "dead" and a
- * copy of the job goes to "<queue>-dlq" for inspection and audited manual replay (QUE-02).
+ * copy of the job goes to "<queue>-dlq" for inspection (QUE-02).
  */
 export function startEventWorker(
   name: QueueName,
@@ -150,8 +200,11 @@ export function startEventWorker(
         const data = jobData.parse(job.data);
         const handler = handlers[data.topic];
         if (!handler) throw new Error(`no handler for topic ${data.topic}`);
-        await handler({ id: data.eventId, tenantId: data.tenantId, topic: data.topic, payload: data.payload, attempts: job.attemptsMade + 1 });
-        await store.complete(data.eventId);
+        const event: OutboxEvent = { id: data.eventId, tenantId: data.tenantId, topic: data.topic, payload: data.payload, attempts: job.attemptsMade + 1, traceId: data.traceId ?? null, replay: data.replay ?? 0 };
+        await runInTrace(traceOf(event), async () => {
+          await handler(event);
+          await store.complete(event.id);
+        });
       } catch (err) {
         throw new JobFailure(err); // also for a database error of complete(): nothing raw reaches Redis
       }
@@ -181,12 +234,12 @@ export function startEventWorker(
     const parsed = jobData.safeParse(job.data);
     if (!parsed.success) return;
     void (async () => {
-      // No copy for a row that is already done: replaying it would run finished work again.
-      if (!(await store.dead(parsed.data.eventId, original))) return;
+      // No copy for a row that is already done, or that was replayed since (a late listener).
+      if (!(await store.dead(parsed.data.eventId, original, parsed.data.replay ?? 0))) return;
       const dlq = new Queue(dlqName(name), { connection: settings.connection, prefix: settings.prefix });
       dlq.on('error', (e) => log(workerError(dlqName(name), e)));
       try {
-        await dlq.add(job.name, { ...parsed.data, ...describeError(original), failedAt: new Date().toISOString() }, { jobId: parsed.data.eventId, removeOnComplete: false, removeOnFail: false });
+        await addDeadLetter(dlq, job, parsed.data, original);
       } finally {
         await dlq.close();
       }

@@ -9,8 +9,10 @@ import { AppModule } from './app.module';
 import { loadConfig } from './config';
 import { BullmqDispatcher, QUEUES, redisConnection, startEventWorker, type QueueSettings } from './modules/outbox/infrastructure/bullmq';
 import { InlineDispatcher, OutboxRelay, relayTurn } from './modules/outbox/infrastructure/outbox-relay';
+import { ReadWorkerHealth } from './modules/worker-operations/application/use-cases';
 import { TransactionRunner } from './shared/application/transaction';
 import { jobLogTo } from './shared/infrastructure/observability/job-log';
+import { startHealthReports } from './worker-health';
 import { buildHandlers } from './worker-handlers';
 
 async function main() {
@@ -27,7 +29,7 @@ async function main() {
   let dispatcher: BullmqDispatcher | InlineDispatcher;
   if (config.REDIS_URL) {
     const settings: QueueSettings = { connection: redisConnection(config.REDIS_URL), log: jobLog };
-    dispatcher = new BullmqDispatcher(settings);
+    dispatcher = new BullmqDispatcher(settings, tx);
     for (const q of QUEUES) workers.push(startEventWorker(q, tx, handlers, settings));
     log.log(`Outbox relay + ${workers.length} BullMQ workers started`);
   } else {
@@ -36,6 +38,9 @@ async function main() {
   }
   const relay = new OutboxRelay(tx, dispatcher, { log: jobLog });
 
+  const health = app.get(ReadWorkerHealth);
+  const stopHealth = startHealthReports(() => health.execute(), jobLog);
+
   let stopping = false;
   process.on('SIGINT', () => (stopping = true));
   process.on('SIGTERM', () => (stopping = true));
@@ -43,6 +48,7 @@ async function main() {
     const r = await relayTurn(relay, jobLog);
     if (r.claimed === 0) await new Promise((res) => setTimeout(res, 1000));
   }
+  await stopHealth();
   await Promise.all(workers.map((w) => w.close()));
   if (dispatcher instanceof BullmqDispatcher) await dispatcher.close();
   await app.close();
