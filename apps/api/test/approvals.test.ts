@@ -1,6 +1,7 @@
 import { randomUUID } from 'node:crypto';
 import type pg from 'pg';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { recheckVersions } from '../src/cli/shops-loop';
 import { OpenApprovalRequest } from '../src/modules/exports/application/approvals';
 import { GenerateExportFiles } from '../src/modules/exports/application/files';
 import { CreateBatchForRun, MarkStaleVersions } from '../src/modules/exports/application/versions';
@@ -254,6 +255,31 @@ describe('the approval gate on export versions (7.6, ORDER_APPROVAL §3–§6)',
     await ready(v2);
     expect((await decide(v2, { decision: 'APPROVE_ALL', contentHashSeen: (await version(v2)).contentHash })).status).toBe(201);
     expect((await admin.query("SELECT 1 FROM audit_logs WHERE tenant_id = $1 AND action = 'approval.invalidated' AND entity_id = $2", [world.a.id, r.body.decision.id])).rowCount).toBe(1);
+  });
+
+  it('EXP-20 `exports:recheck` replaces a version that no longer matches without any event, and only that one; nobody made the new one, so the person who approved the old one may approve it', async () => {
+    const s = await scenario();
+    const v1 = await version(s.versionId);
+    const run = async () => {
+      const lines: string[] = [];
+      expect(await recheckVersions([world.a.id, world.b.id], h.app.get(MarkStaleVersions), { log: (l) => lines.push(l), error: (l) => lines.push(l) })).toBe(0);
+      return lines.map((l) => JSON.parse(l) as object);
+    };
+    const nothing = [world.a, world.b].map((t) => ({ tenantId: t.id, stale: 0, regenerated: 0 }));
+    await run(); // what the tests before this one left behind
+    expect(await run()).toEqual(nothing);
+    expect((await decide(s.versionId, { decision: 'APPROVE_ALL', contentHashSeen: v1.contentHash })).status).toBe(201);
+    await admin.query("UPDATE orders SET notes = 'Gọi trước', version = version + 1 WHERE id = $1", [s.paid]); // as if the build compared versions in a new way
+    expect(await run()).toEqual([{ tenantId: world.a.id, stale: 1, regenerated: 1 }, nothing[1]]);
+    expect(await run()).toEqual(nothing);
+
+    expect((await approval(s.versionId)).decision).toMatchObject({ effectiveState: 'INVALIDATED', invalidationCause: 'versions rechecked' });
+    const v2 = await currentOf(s.batchId);
+    await ready(v2);
+    const next = await version(v2);
+    expect([next.id === v1.id, next.generatedBy]).toEqual([false, null]);
+    const again = await decide(v2, { decision: 'APPROVE_ALL', contentHashSeen: next.contentHash });
+    expect([again.status, (again.body as Approval).decision?.sodWaived]).toEqual([201, false]);
   });
 
   it('APR-10 basis: a payment verified after the request but before the stale check is caught by the live re-hash (V-5); the request of a stale version closes', async () => {

@@ -202,7 +202,8 @@ export class PgPrivacyRepository extends PrivacyRepository {
       );
     }
     out.orderAddresses = 0;
-    for (const o of p.orders) out.orderAddresses += await count('UPDATE orders SET ship_address_enc = $2, ship_phone_hmac = NULL WHERE id = $1', [o.orderId, o.shipAddressEnc]);
+    // The ship-to is content of the order, so its version rises with it (ADR-016 R-03).
+    for (const o of p.orders) out.orderAddresses += await count('UPDATE orders SET ship_address_enc = $2, ship_phone_hmac = NULL, version = version + 1 WHERE id = $1', [o.orderId, o.shipAddressEnc]);
     out.webhookPayloads = await count(`UPDATE webhook_events SET payload = '{"redacted": true}'::jsonb, redacted_at = now() WHERE id = ANY($1::uuid[]) AND redacted_at IS NULL`, [p.webhookEventIds]);
     Object.assign(out, await this.redactComments(tx, 'id = ANY($1::uuid[])', p.commentIds));
     out.identities = await count(

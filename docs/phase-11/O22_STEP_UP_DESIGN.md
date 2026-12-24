@@ -723,7 +723,7 @@ A transaction takes locks only in increasing rank; it skips ranks it does not ne
 | Rank | Lock | Mode |
 |---|---|---|
 | 1 | step-up challenge row | `FOR UPDATE` |
-| 2 | the acting user's `users` row | `FOR UPDATE` |
+| 2 | the acting user's `users` row | `FOR UPDATE`; since 2026-12-24 `FOR NO KEY UPDATE` (LO-2 of [ADR-023](../ARCHITECTURE_DECISION_RECORDS/ADR-023-audit-entries-last.md)): still one step-up of a person at a time, but a row that only refers to the person does not wait |
 | 3 | tenant role lock, key `hashtextextended('roles:' || tenantId, 0)` | **shared** for `ResolveCarrierOutcome` and the File B start; **exclusive** for grant, revoke and self-revocation |
 | 4 | `tenant_members` row | `FOR UPDATE` (role changes only) |
 | 5 | the export batch row | `FOR UPDATE` (`DecideApproval` and the File B start, as ADR-016 already says: batch before version) |

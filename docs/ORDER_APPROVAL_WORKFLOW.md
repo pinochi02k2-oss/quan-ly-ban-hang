@@ -66,9 +66,10 @@ These events mark the affected version **STALE**. If it was approved, they also 
 - a policy change that alters `final_cod`;
 - order cancellation.
 
-Detection works two ways:
+Detection works three ways:
 1. domain events → an invalidation handler;
-2. defence in depth: re-hash at approval time (V-5) and again before each carrier call (§7).
+2. defence in depth: re-hash at approval time (V-5) and again before each carrier call (§7);
+3. on demand: `npm run exports:recheck` compares every version that is not sent yet, for the case that a new build compares versions in another way and no event comes (Phase 12, step 0 of 11.D; EXP-20). Nobody is the creator of the new version, so SoD-2 excludes nobody.
 
 Already-succeeded carrier results stay valid. Only items not yet submitted are affected. Items already shipped that later have a financial change raise a `POST_SUBMISSION_FINANCIAL_CHANGE` exception for staff (e.g. update the COD with the carrier, or refund).
 

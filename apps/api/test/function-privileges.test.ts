@@ -22,6 +22,8 @@ const APP_EXECUTABLE = [
   'public.file_b_starter_refusal(uuid, uuid, uuid)',
   'public.ops_operator_shops()',
   'public.ops_shop_summaries()',
+  // The key rotation of a ship-to (0061), as the application itself: SECURITY INVOKER, under row security.
+  'public.orders_reseal_address(uuid, text, text)',
   'public.outbox_claim(integer, integer)',
   'public.outbox_complete(uuid)',
   'public.outbox_dead(uuid, text)',

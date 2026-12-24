@@ -109,6 +109,7 @@ One JSON line for each job attempt that ends. **Never logged:** payload, error m
 | Credential rotation | Per integration (credential vault); KEK yearly and data keys on demand with `npm run keys` (runbook 8); JWT secret rotation ends all sessions |
 | DLQ handling | Inspect → fix the cause → `npm run queue:dead` lists them, `npm run queue:replay` replays one (audited, runbook 4) |
 | Carrier outage | Circuit open → submissions pause → shop notified → File B fallback offered |
+| Compare the waiting versions again | `npm run exports:recheck -- [--tenant <slug>]` replaces every version that is not sent yet and no longer matches the live data; an approved one has to be approved again. Needed after a release that compares versions in another way than the one before, also after going back, because then no event starts the check ([STEP_11D_PLAN](phase-12/STEP_11D_PLAN.md) §5). Safe at any time and again; it changes no order and no money. It needs the environment of the API and `DATABASE_ADMIN_URL`; built form, from `apps/api`: `node dist/cli/exports-recheck.js`. One JSON line per shop (`tenantId`, `stale`, `regenerated`); a failing shop prints its id, class and code, the others still run, and the exit code is 1. The rest of the failing shop is not compared then: remove the cause and run it again |
 | Data-subject request | `POST /customers/{id}/dsr/export` or `/dsr/erase` within the legal deadline (runbook 10) |
 | Release | Weekly train; hotfix path with the same gates |
 

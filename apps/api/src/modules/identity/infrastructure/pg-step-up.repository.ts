@@ -28,8 +28,9 @@ const SELECT = `SELECT id, actor_user_id AS "actorUserId", step_up_policy_id AS 
 
 @Injectable()
 export class PgStepUpRepository extends StepUpRepository {
+  /** `NO KEY`, so that a row that only refers to the person (a payment they record, a batch they approve) does not wait (LO-2). */
   async lockActor(tx: Tx, userId: string): Promise<void> {
-    await execute(tx, 'SELECT 1 FROM users WHERE id = $1 FOR UPDATE', [userId]);
+    await execute(tx, 'SELECT 1 FROM users WHERE id = $1 FOR NO KEY UPDATE', [userId]);
   }
 
   getForUpdate(tx: Tx, id: string): Promise<StepUpChallengeRow | undefined> {

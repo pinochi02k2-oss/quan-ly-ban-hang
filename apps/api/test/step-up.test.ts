@@ -1,14 +1,18 @@
 import { randomBytes, randomUUID } from 'node:crypto';
 import type pg from 'pg';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { z } from 'zod';
 import { AuditLog } from '../src/modules/audit/application/audit-log.port';
 import { StepUpVerifier, type StepUpProof } from '../src/modules/identity/application/use-cases/step-up';
 import { addMember, createUser } from '../src/modules/tenancy/infrastructure/provisioning';
+import type { Tx } from '../src/shared/application/transaction';
 import type { AuthContext } from '../src/shared/domain/auth-context';
 import type { Permission } from '../src/shared/domain/permissions';
+import { queryOne } from '../src/shared/infrastructure/db/sql';
 import { totp } from '../src/shared/infrastructure/security/totp';
 import { sampleOverlap, waitAnyLockWait } from './support/concurrency';
 import { adminPool, bearer, createHarness, login, type Harness } from './support/harness';
+import { lockProbe } from './support/locks';
 import { createWorld, type TestUser, type World } from './support/world';
 
 /**
@@ -37,7 +41,7 @@ describe('step-up TOTP (11.B.3: STP-02, 03, 04, 06, 07, 09)', () => {
     const sfx = randomBytes(3).toString('hex');
     const password = `Pw-${randomBytes(9).toString('base64url')}`;
     const id = await createUser(admin, { email: `resolver.${sfx}@example.test`, displayName: `resolver ${sfx}`, password });
-    resolver = { id, email: `resolver.${sfx}@example.test`, password, membershipId: await addMember(admin, { tenantId: world.a.id, userId: id, roleCodes: ['shop_manager'] }) };
+    resolver = { id, email: `resolver.${sfx}@example.test`, password, membershipId: await addMember(admin, { tenantId: world.a.id, userId: id, roleCodes: ['shop_manager', 'order_staff'] }) }; // order_staff: may record a payment (LOR-09)
     ownerToken = (await login(h, world.a.owner, world.a.slug)).accessToken;
     const g = await h.http().post(`/members/${resolver.membershipId}/dedicated-roles/grant`).set(bearer(ownerToken)).send({ role: 'carrier_outcome_resolver', reason: 'thử step-up' });
     expect(g.status, JSON.stringify(g.body)).toBe(200);
@@ -314,6 +318,70 @@ describe('step-up TOTP (11.B.3: STP-02, 03, 04, 06, 07, 09)', () => {
       }
     }
   }, 120_000);
+
+  it('LOR-09 while a step-up is open, the same person can record a payment; their second step-up waits for the first (LO-2)', async () => {
+    freshWindow();
+    nextStep();
+    const post = (path: string, body: object) => h.http().post(path).set(bearer(resolverToken)).set('Idempotency-Key', randomUUID()).send(body);
+    const customer = (await post('/customers', { displayName: 'Chị Mai' })).body as { id: string };
+    const order = (await post('/orders', { customerId: customer.id, items: [] })).body as { id: string };
+    const [first, second] = [await newChallenge(), await newChallenge()];
+    const later = totp(resolver.totpSecret!, h.clock.now() + 30_000);
+    // The action holds its transaction open before it has written an audit entry: only the person's row can stop the others.
+    const stepUp = (c: { id: string; targetId: string }, totpCode: string, work: (t: Tx) => Promise<unknown>) =>
+      settled(h.app.get(StepUpVerifier).run(auth, { action: ACTION, targetType: TARGET_TYPE, targetId: c.targetId, challengeId: c.id, code: totpCode }, work));
+    let release!: () => void;
+    const gate = new Promise<void>((resolve) => (release = resolve));
+    let firstDone!: Promise<unknown>;
+    const holder = await new Promise<number>((resolve) => {
+      firstDone = stepUp(first, code(), async (t) => {
+        resolve((await queryOne(t, z.object({ pid: z.number() }), 'SELECT pg_backend_pid() AS pid'))!.pid);
+        await gate;
+      });
+    });
+    const { waitsFor } = lockProbe(admin);
+    try {
+      const paid = post(`/orders/${order.id}/payments`, { amount: '100000', method: 'BANK_TRANSFER', purpose: 'DEPOSIT', occurredAt: new Date().toISOString() });
+      expect(await Promise.race([paid.then((r) => r.status), waitsFor(holder).then(() => 'waits for the step-up')])).toBe(201);
+      const secondDone = stepUp(second, later, () => Promise.resolve());
+      await waitsFor(holder);
+      release();
+      expect([await firstDone, await secondDone]).toEqual(['ok', 'ok']);
+    } finally {
+      release();
+    }
+  });
+
+  it('STP-03 / LOR-09 requests that come at the same moment do not get past the limits: each waits for the one before', async () => {
+    /** Starts them all while nobody can write an audit entry, so none has committed when the last one begins; then lets them go. */
+    const atOnce = async <T>(runs: (() => PromiseLike<T>)[]): Promise<T[]> => {
+      const s = await admin.connect();
+      try {
+        await s.query('BEGIN');
+        await s.query("SELECT pg_advisory_xact_lock(hashtextextended('audit:' || $1::text, 0))", [world.a.id]);
+        const all = Promise.all(runs.map((run) => run()));
+        const waiting = async () => (await admin.query("SELECT 1 FROM pg_stat_activity WHERE datname = current_database() AND wait_event_type = 'Lock'")).rowCount;
+        await expect.poll(waiting, { timeout: 15_000 }).toBe(runs.length);
+        await s.query('COMMIT');
+        return await all;
+      } finally {
+        await s.query('ROLLBACK').catch(() => undefined);
+        s.release();
+      }
+    };
+    freshWindow();
+    nextStep();
+    const issued = await atOnce(Array.from({ length: 5 }, () => () => challenge(randomUUID())));
+    expect(issued.map((r) => r.status).sort()).toEqual([201, 201, 201, 429, 429]);
+
+    freshWindow();
+    nextStep();
+    const cs = [await newChallenge(), await newChallenge(), await newChallenge()];
+    const f0 = await failures();
+    for (let n = 0; n < 4; n++) await expect(act(cs[0]!, '000000')).rejects.toMatchObject(refused);
+    await atOnce(cs.map((c) => () => settled(act(c, '000000'))));
+    expect(await failures()).toBe(f0 + 5); // the fifth locks the person out: the codes of the other two are not even checked
+  });
 
   it('STP-08 a step-up concurrent with a login, a refresh, an enrolment attempt of the same user, and a wrong code (commit-then-refuse) concurrent with a login: no deadlock, each outcome as expected', async () => {
     const failureCount = async () => (await admin.query<{ n: number }>('SELECT count(*)::int AS n FROM step_up_failed_verifications WHERE actor_user_id = $1', [resolver.id])).rows[0]!.n;

@@ -1,6 +1,6 @@
 # Proposal for ADR-023: audit entries are written last, and more rules for locks
 
-**Status:** Proposed 2026-12-23 by the coordinating session. **LO-1 and LO-2 were accepted by the founder on 2026-12-24 and are now [ADR-023](../ARCHITECTURE_DECISION_RECORDS/ADR-023-audit-entries-last.md);** where the two texts differ, the ADR applies. **LO-3 and point 4 of §7 are not decided.** Nothing of it is in the code. It changes how audit entries are written, one lock of ADR-016 §3.4, and the lock order around comments and stock. No migration, no deploy, and the R-13 switch stays off.
+**Status:** Proposed 2026-12-23 by the coordinating session. **LO-1 and LO-2 were accepted by the founder on 2026-12-24 and are now [ADR-023](../ARCHITECTURE_DECISION_RECORDS/ADR-023-audit-entries-last.md);** where the two texts differ, the ADR applies. **LO-3 and point 4 of §7 are not decided.** What of it is built is said in [PROJECT_STATUS](../../PROJECT_STATUS.md). It changes how audit entries are written, one lock of ADR-016 §3.4, and the lock order around comments and stock. No migration, no deploy, and the R-13 switch stays off.
 
 **Basis:** the code with PRs #142 to #144 (`ffab0bb`), merged on 2026-12-23 (`acc8c60`). A prototype of LO-1 and LO-2 was only used for the measurements below; it is in no commit. Three independent reviews read the proposal and the code. Their findings are worked in.
 

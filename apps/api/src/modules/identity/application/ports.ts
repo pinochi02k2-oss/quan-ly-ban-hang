@@ -122,7 +122,7 @@ export interface StepUpChallengeRow {
 
 /** Storage of step-up TOTP (migration 0043). Tenant-scoped through RLS. */
 export abstract class StepUpRepository {
-  /** Serialises the step-up counts and the issuing of challenges of one actor (D6): `SELECT … FOR UPDATE` on the user's row. */
+  /** Serialises the step-up counts and the issuing of challenges of one actor (D6): `SELECT … FOR NO KEY UPDATE` on the user's row (ADR-023 LO-2). */
   abstract lockActor(tx: Tx, userId: string): Promise<void>;
   /** The challenge, locked (rank 1 of the lock order on verification). */
   abstract getForUpdate(tx: Tx, id: string): Promise<StepUpChallengeRow | undefined>;
