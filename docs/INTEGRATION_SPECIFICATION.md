@@ -125,6 +125,7 @@ type CarrierCreateResult =
 - **Job:** `ProcessDispatchItem` runs `SubmitApprovedItem`.
   - An unsettled outcome (retryable failure, unknown answer, in progress) throws, so the outbox retries it with its backoff, up to 5 tries per item (our own counter).
   - When every item is done, the round ends: SUBMITTED if every approved item has a waybill, otherwise PARTIALLY_SUBMITTED.
+  - **One event delivered twice at once (SHP-05):** the second delivery sends nothing, but it can use up the tries and close the item as `IN_PROGRESS` while the first still waits for the carrier. A settled answer that comes later still counts. While the round is open, it replaces `IN_PROGRESS`. After the round has ended, the version becomes SUBMITTED once every approved item has a waybill; the counts of the ended round stay as they were. A failure that may be sent again is not tried again by itself; "retry failed" picks it.
 - **Retry failed only (APR-06):** `POST /export-versions/{id}/dispatch/retry-failed` takes a PARTIALLY_SUBMITTED version back to SUBMITTING and dispatches only items whose record is FAILED_RETRYABLE, UNKNOWN or an expired REQUESTING. It never touches SUCCEEDED, FAILED_FINAL or MANUAL_RECONCILIATION items, and it uses the same shipping account (409 `NOTHING_TO_DISPATCH` otherwise).
 - **Read:** `GET /export-versions/{id}/submissions` returns the rounds and the per-item records.
 - **Web:** the batch page has the dispatch panel (simulated accounts are labelled), a waybill column, and "Gửi lại đơn lỗi".
