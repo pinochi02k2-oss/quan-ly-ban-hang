@@ -1,3 +1,5 @@
+import { CONTACT_DATA_ERROR_TEXT } from './contact-data';
+
 /**
  * The three dedicated carrier roles (ADR-016 O-20) as the members screen shows them. Display and input checks only: the API owns
  * every rule (who may grant, who is eligible, the exclusive group). This is a copy of the API's list: a new API role needs it updated here too.
@@ -16,6 +18,7 @@ export const isDedicatedRole = (code: string): boolean => Object.hasOwn(DEDICATE
 export const heldDedicated = (roles: readonly string[]): string[] => DEDICATED_ROLE_CODES.filter((c) => roles.includes(c));
 
 export const DEDICATED_ROLE_ERROR_TEXT: Readonly<Record<string, string>> = {
+  ...CONTACT_DATA_ERROR_TEXT,
   GRANTOR_NOT_OWNER: 'Chỉ chủ shop mới cấp hoặc thu hồi vai trò này.',
   SELF_GRANT_NOT_ALLOWED: 'Không thể tự cấp vai trò chuyên biệt cho chính mình.',
   RECIPIENT_NOT_ELIGIBLE: 'Người này chưa đủ điều kiện nhận vai trò (cần vai trò nền tảng phù hợp).',

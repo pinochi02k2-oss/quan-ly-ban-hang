@@ -1,5 +1,6 @@
 import { Injectable } from '@nestjs/common';
 import type { AuthContext } from '../../../../shared/domain/auth-context';
+import { containsContactData } from '../../../../shared/domain/contact-data';
 import { conflict, forbidden, invalid, notFound } from '../../../../shared/application/errors';
 import { TransactionRunner, type Tx } from '../../../../shared/application/transaction';
 import { AuditLog } from '../../../audit/application/audit-log.port';
@@ -87,6 +88,7 @@ export class GrantMemberRole extends DedicatedRoleChangeBase {
   async execute(auth: AuthContext, membershipId: string, roleCode: string, reason: string): Promise<DedicatedRoleChange> {
     refuseOperator(auth);
     const role = requireDedicated(roleCode);
+    if (containsContactData(reason)) throw invalid('CONTACT_DATA_IN_NOTE');
     return this.tx.inTenant(auth, async (t) => {
       await this.members.lockRoleChanges(t, auth.tenantId);
       if (!(await this.members.lockMembership(t, membershipId))) throw notFound();
@@ -124,6 +126,7 @@ export class RevokeMemberRole extends DedicatedRoleChangeBase {
   async execute(auth: AuthContext, membershipId: string, roleCode: string, reason: string): Promise<DedicatedRoleChange> {
     refuseOperator(auth);
     const role = requireDedicated(roleCode);
+    if (containsContactData(reason)) throw invalid('CONTACT_DATA_IN_NOTE');
     return this.tx.inTenant(auth, async (t) => {
       await this.members.lockRoleChanges(t, auth.tenantId);
       if (!(await this.members.lockMembership(t, membershipId))) throw notFound();
@@ -147,6 +150,7 @@ export class RevokeOwnDedicatedRole extends DedicatedRoleChangeBase {
   async execute(auth: AuthContext, roleCode: string, reason: string): Promise<DedicatedRoleChange> {
     refuseOperator(auth);
     const role = requireDedicated(roleCode);
+    if (containsContactData(reason)) throw invalid('CONTACT_DATA_IN_NOTE');
     return this.tx.inTenant(auth, async (t) => {
       await this.members.lockRoleChanges(t, auth.tenantId);
       if (!(await this.members.lockMembership(t, auth.membershipId))) throw notFound();

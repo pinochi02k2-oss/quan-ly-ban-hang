@@ -1,9 +1,12 @@
 import { randomUUID } from 'node:crypto';
 import type pg from 'pg';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { OpenApprovalRequest } from '../src/modules/exports/application/approvals';
+import { GenerateExportFiles } from '../src/modules/exports/application/files';
 import { POLICY_SCHEMAS } from '../src/modules/policies/domain/policies';
 import { RunRetention } from '../src/modules/privacy/application/privacy';
 import type { ShippingAccountRow } from '../src/modules/shipping/application/ports';
+import { buildHandlers } from '../src/worker-handlers';
 import { deliver, shippedScenario } from './support/flows';
 import { adminPool, bearer, createHarness, login, type Harness } from './support/harness';
 import { createWorld, type World } from './support/world';
@@ -14,6 +17,7 @@ describe('data-subject requests and retention (10.5)', () => {
   let world: World;
   let owner: string;
   let staff: string;
+  let shop: Parameters<typeof shippedScenario>[2];
   let paid: { orderId: string; customerId: string };
   let deposit: { orderId: string; customerId: string };
 
@@ -44,9 +48,9 @@ describe('data-subject requests and retention (10.5)', () => {
           pickup: { name: 'Kho', phone: '0901234567', addressLine: '12 Lê Lợi, kho 2', provinceCode: '01', wardCode: '00004' },
         })
     ).body as ShippingAccountRow;
-    const r = await shippedScenario(h, admin, { tenantId: world.a.id, owner, staff, socialAccountId: socialId, shippingAccountId: account.id });
-    await deliver(h, { owner, shippingAccountId: account.id }, r.paid); // the paid order is closed; the deposit one is still on its way
-    const customerOf = async (orderId: string) => (await admin.query<{ c: string }>('SELECT customer_id AS c FROM orders WHERE id = $1', [orderId])).rows[0]!.c;
+    shop = { tenantId: world.a.id, owner, staff, socialAccountId: socialId, shippingAccountId: account.id };
+    const r = await shippedScenario(h, admin, shop);
+    await deliver(h, shop, r.paid); // the paid order is closed; the deposit one is still on its way
     paid = { orderId: r.s.orders.paid, customerId: await customerOf(r.s.orders.paid) };
     deposit = { orderId: r.s.orders.deposit, customerId: await customerOf(r.s.orders.deposit) };
     await h.http().post(`/customers/${paid.customerId}/consents`).set(bearer(owner)).send({ purpose: 'ORDER_UPDATES', channel: 'ZALO', action: 'GRANTED', noticeVersion: 'v1' });
@@ -58,6 +62,7 @@ describe('data-subject requests and retention (10.5)', () => {
     await admin?.end();
   });
 
+  const customerOf = async (orderId: string) => (await admin.query<{ c: string }>('SELECT customer_id AS c FROM orders WHERE id = $1', [orderId])).rows[0]!.c;
   const exportOf = (customerId: string, token = owner) => h.http().post(`/customers/${customerId}/dsr/export`).set(bearer(token));
   const erase = (customerId: string, token = owner) => h.http().post(`/customers/${customerId}/dsr/erase`).set(bearer(token)).send({ confirm: true });
 
@@ -124,6 +129,50 @@ describe('data-subject requests and retention (10.5)', () => {
     await expect(admin.query("UPDATE customers SET display_name = 'Lan' WHERE id = $1", [paid.customerId])).rejects.toMatchObject({ code: '23000' });
     const chain = (await admin.query<{ ok: boolean }>('SELECT ok FROM audit_verify_chain($1)', [world.a.id])).rows[0]!;
     expect(chain.ok).toBe(true);
+  });
+
+  it('DSR-19 a version that waits for approval and lists a delivered order of the buyer is made again after the erasure, so the other orders can be approved', async () => {
+    const actor = { tenantId: world.a.id, userId: null };
+    const { s, deposit: parcel } = await shippedScenario(h, admin, shop);
+    await deliver(h, shop, parcel);
+    // The third buyer gives an address later, so the shop makes a new version. It also lists the two orders that were sent.
+    const third = s.orders.unpaid;
+    const address = await h.http().post(`/customers/${await customerOf(third)}/addresses`).set(bearer(owner)).send({ recipientName: 'Người ba', phone: '0912345679', provinceCode: '01', wardCode: '00004', line: '7 Hàng Bài' });
+    const { version } = (await h.http().get(`/orders/${third}`).set(bearer(owner))).body as { version: number };
+    expect((await h.http().patch(`/orders/${third}`).set(bearer(owner)).set('If-Match', `"${version}"`).send({ addressId: (address.body as { id: string }).id })).status).toBe(200);
+    expect((await h.http().post(`/export-batches/${s.batchId}/regenerate`).set(bearer(staff)).set('Idempotency-Key', randomUUID())).status).toBe(200);
+    /** The current version with its files and an open request, as the worker leaves it. */
+    const waiting = async () => {
+      const id = (await admin.query<{ id: string }>('SELECT current_version_id AS id FROM order_export_batches WHERE id = $1', [s.batchId])).rows[0]!.id;
+      await h.app.get(GenerateExportFiles).execute(actor, id);
+      await h.app.get(OpenApprovalRequest).execute(actor, id);
+      return (await h.http().get(`/export-versions/${id}`).set(bearer(owner))).body as { id: string; versionNo: number; status: string; contentHash: string; items: { id: string; orderId: string; row: { customerName: string } }[] };
+    };
+    const approveThird = (v: Awaited<ReturnType<typeof waiting>>) =>
+      h.http().post(`/export-versions/${v.id}/approval-decisions`).set(bearer(owner)).set('Idempotency-Key', randomUUID()).send({ decision: 'APPROVE_SELECTED', contentHashSeen: v.contentHash, approveItemIds: [v.items.find((i) => i.orderId === third)!.id] });
+    const changedEvents = async () => (await admin.query<{ id: string; payload: { orderId: string } }>("SELECT id, payload FROM outbox_events WHERE tenant_id = $1 AND topic = 'order.changed' ORDER BY created_at, id", [world.a.id])).rows;
+    // The same buyer also has a cancelled order. No version lists it, but its ship-to is replaced as well.
+    const buyer = await customerOf(s.orders.deposit);
+    const addressId = (await admin.query<{ id: string }>('SELECT id FROM customer_addresses WHERE customer_id = $1', [buyer])).rows[0]!.id;
+    const second = (await h.http().post('/orders').set(bearer(owner)).set('Idempotency-Key', randomUUID()).send({ customerId: buyer, addressId, items: [] })).body as { id: string; version: number };
+    expect((await h.http().post(`/orders/${second.id}/cancel`).set(bearer(owner)).set('If-Match', `"${second.version}"`).send({ reason: 'khách đổi ý' })).status).toBe(200);
+
+    const v2 = await waiting();
+    expect([v2.versionNo, v2.status]).toEqual([2, 'PENDING_APPROVAL']);
+    const before = new Set((await changedEvents()).map((e) => e.id));
+    expect((await erase(buyer)).body).toMatchObject({ status: 'COMPLETED', summary: { orderAddresses: 2 } });
+    expect((await approveThird(v2)).body.code).toBe('STALE_VERSION'); // the snapshot still holds the buyer
+
+    const sent = (await changedEvents()).filter((e) => !before.has(e.id));
+    expect(sent.map((e) => e.payload.orderId).sort()).toEqual([s.orders.deposit, second.id].sort());
+    for (const e of sent) await buildHandlers(h.app)['order.changed']!({ ...e, tenantId: world.a.id, topic: 'order.changed', attempts: 0 });
+
+    const v3 = await waiting();
+    expect([v3.versionNo, v3.status]).toEqual([3, 'PENDING_APPROVAL']);
+    expect(v3.items.find((i) => i.orderId === s.orders.deposit)!.row.customerName).toBe('[đã xoá]');
+    expect((await admin.query('SELECT status FROM order_export_versions WHERE id = $1', [v2.id])).rows).toEqual([{ status: 'SUPERSEDED' }]);
+    const approved = await approveThird(v3);
+    expect(approved.status, JSON.stringify(approved.body)).toBe(201);
   });
 
   it('RET-01 retention redacts raw text past its period once, logs every run, and never touches money', async () => {

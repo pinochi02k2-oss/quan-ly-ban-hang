@@ -1,6 +1,7 @@
 import { Injectable } from '@nestjs/common';
 import type { Money } from '../../../shared/domain/money';
 import type { AuthContext } from '../../../shared/domain/auth-context';
+import { containsContactData } from '../../../shared/domain/contact-data';
 import { conflict, invalid, notFound } from '../../../shared/application/errors';
 import { TransactionRunner, type Tx } from '../../../shared/application/transaction';
 import { AuditLog } from '../../audit/application/audit-log.port';
@@ -267,6 +268,7 @@ export class CancelOrder {
 
   /** Cancels and returns every reserved unit to stock. Refused while the order holds money (FR-ORD-4). */
   execute(auth: AuthContext, id: string, expectedVersion: number, reason: string): Promise<OrderView> {
+    if (containsContactData(reason)) throw invalid('CONTACT_DATA_IN_NOTE');
     return this.tx.inTenant(auth, async (t) => {
       const o = await this.service.lockForChange(t, id, expectedVersion);
       if (!o) throw notFound();

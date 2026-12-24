@@ -4,6 +4,7 @@ import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { signSimulatedWebhook } from '../src/modules/integrations/infrastructure/adapters/facebook-page-sim/webhook-source';
 import { ProcessWebhookEvent } from '../src/modules/live/application/use-cases';
 import { adminPool, bearer, createHarness, login, type Harness } from './support/harness';
+import { expectNotInAuditLog } from './support/typed-texts';
 import { createWorld, type World } from './support/world';
 
 interface ImportResult {
@@ -156,6 +157,7 @@ describe('livestreams, comment intake and comment → order (FR-LIVE, FR-CMT-1..
     const multi = open.find((q) => q.comment.platformCommentId === `r2-${live.id}`)!;
     const dismissed = await h.http().post(`/review-queue/${multi.id}/resolve`).set(bearer(owner)).set('Idempotency-Key', randomUUID()).send({ action: 'DISMISS', note: 'Khách hỏi giá' });
     expect(dismissed.body).toMatchObject({ status: 'DISMISSED', comment: { parseStatus: 'DISMISSED' } });
+    await expectNotInAuditLog(admin, world.a.id, 'review_queue_items.resolution'); // SR-07
   });
 
   it('CMT-06 CSV paste: quoted fields, platform timestamps; a bad header is refused', async () => {

@@ -27,7 +27,7 @@ Any resource produced through a simulator includes `"isSimulated": true`. Client
 ```
 Code catalog (excerpt):
 - **Access:** `UNAUTHENTICATED`, `MFA_REQUIRED`, `MFA_ENROLLMENT_REQUIRED`, `FORBIDDEN`, `NOT_FOUND`.
-- **Request:** `VALIDATION_FAILED`, `IDEMPOTENCY_CONFLICT`, `VERSION_CONFLICT`, `RATE_LIMITED`.
+- **Request:** `VALIDATION_FAILED`, `IDEMPOTENCY_CONFLICT`, `VERSION_CONFLICT`, `RATE_LIMITED`; `CONTACT_DATA_IN_NOTE` (400): a reason or note that goes into the audit log holds a phone number, an e-mail address or a number of nine digits or more (`SECURITY_AND_PRIVACY.md` §3.5).
 - **Payments:** `DUPLICATE_PROVIDER_REF`, `SOD_VIOLATION`.
 - **Approval:** `STALE_VERSION`, `VERSION_NOT_CURRENT`, `ITEM_NOT_ELIGIBLE`, `FILES_MISSING`.
 - **Integrations:** `CARRIER_NOT_READY`, `INTEGRATION_UNAVAILABLE`.

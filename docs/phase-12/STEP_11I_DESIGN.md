@@ -50,10 +50,10 @@ Tried on 2026-12-24 on a disposable database, with today's code, unless "read" i
 | Right after `DELIVERED` the erasure runs, with the COD of the same parcel still outstanding. Also while the shop holds money of the buyer (tried for 11.E) | This is earlier than decisions 2 and 3 of round 2 allow |
 | An order without money can be cancelled while its parcel is at the carrier, or while nobody knows yet whether the carrier has made one. The erasure runs in both cases. In the first one the carrier then picked the parcel up | The parcel travels with a name that is gone from the order. The lock of 11.E ends such cancellations; the erasure needs its own rule (§4.1) |
 | `orders.version` stays the same | R-03 wants it raised |
-| An erasure tells the export versions nothing. If a version waits for approval and also lists a delivered order of this buyer, it can afterwards be neither approved nor rejected (`STALE_VERSION`), and no new one appears. That stops the other orders of the livestream | §6. A small repair of its own comes before I2 |
+| An erasure tells the export versions nothing. If a version waits for approval and also lists a delivered order of this buyer, it can afterwards be neither approved nor rejected (`STALE_VERSION`), and no new one appears. That stops the other orders of the livestream | §6. Repaired on the same day (`fix/privacy-gaps`, DSR-19): the erasure reports each of its orders as changed |
 | After the erasure `GET /export-versions/:id` still answers name, phone and street in full, and both files can be downloaded, with the role `order_staff` | Question 3 |
 | A COD statement line for a parcel with COD 0 is refused if it carries a fee (`FEE_ABOVE_COLLECTED`), and matched if it carries none | "Reconciled" does not exist for most fully paid orders (§4.2) |
-| A typed reason with a phone number is accepted and copied into the audit log, which can never be changed: cancelling an order, rejecting an order or a whole version (tried); rejecting a payment, rejecting a bank match, asking for a reconciliation (read). Reasons about staff, contracts and settings are not checked either: role changes, authorizations for the operating centre, policy proposals (read) | Against the rule that the audit log holds no personal data. Only some other notes have a check (`CONTACT_DATA_IN_NOTE`) |
+| A typed reason with a phone number is accepted and copied into the audit log, which can never be changed: cancelling an order, rejecting an order or a whole version (tried); rejecting a payment, rejecting a bank match, asking for a reconciliation (read). Reasons about staff, contracts and settings are not checked either: role changes, authorizations for the operating centre, policy proposals (read) | Against the rule that the audit log holds no personal data. Repaired on the same day for all of these (`fix/privacy-gaps`, SR-07): refused with `CONTACT_DATA_IN_NOTE`, as some other notes were before |
 | Bank lines cannot be opened by `order_staff` (403). Only owner, admin, accountant and the platform's finance reviewer may (read) | Decision 5 for bank lines is met. A test has to hold it |
 | A parcel without tracking (sent with File B or by hand) never gets a state, and LSC has no state for a lost parcel (read) | The buyer cannot be erased as long as such an order is not cancelled |
 | Files are stored as they are, not sealed (`stored_files.content`; read) | Whoever can read the database reads them |
@@ -81,7 +81,7 @@ Tried on 2026-12-24 on a disposable database, with today's code, unless "read" i
 | Evidence files (pictures, PDF) | stay | stay; the basis is open (§11) | — |
 | Consent records | stay, as proof | stay; the basis is open (§11) | — |
 | The platform's id of a comment | stays, so that an erased comment cannot come back | stays; open (§11) | — |
-| Audit log | ids, except typed reasons (§2) and the words in an accepted AI proposal | ids only | — |
+| Audit log | ids, typed reasons (without a phone number or an e-mail address since SR-07; a name is not found), and the words in an accepted AI proposal | ids and typed reasons | — |
 | Events between the parts of LSC, and the notices for staff | ids, waybills and counts, no buyer data | the same | — |
 | Backups | run out after 14 days (staging) | at most 30 days (question 8) | — |
 | The carrier's own system | LSC tells nobody | a list of what to tell which carrier (§9) | with the address |
@@ -275,7 +275,7 @@ Phase 12 builds none of this (Q8). Each step gets its own plan, review and pull 
 
 | Step | Content | Needs first |
 |---|---|---|
-| I1 | What does not erase anything: old versions and files (§7); typed reasons that refuse a phone number (§2); a test for bank lines | question 3 for the first part; nothing for the others |
+| I1 | What does not erase anything: old versions and files (§7); the typed texts that stay on their record (payments, refunds, holds, resolutions) refuse a phone number too; a test for bank lines | question 3 for the first part; nothing for the others |
 | I2 | The request, the profile at once, orders on their day and on the last day, the daily job (switched off), the list per carrier, the answer, the screens for the shop | questions 1, 5, 7 and 10, and C-1 to C-4. Not 11.D and not 11.E: whichever comes later adds its part (the counter; the exception from the lock; the change requests). It sends `order.changed` itself, so it does not need the command of 11.D step 0 either |
 | I3 | A person records what LSC cannot see: what happened to a parcel without tracking, that a parcel is lost, that the shop keeps the money of a returned order | its own plan. The COD statement needs the first part as well |
 | I4 | The list outside the database and the command after a restore | a write-once store (hosting, A1) |

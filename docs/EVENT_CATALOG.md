@@ -185,7 +185,7 @@ Sources: the AST scan of `outbox.enqueue` (24 distinct literal names) plus 6 nam
 | `membership.roles_changed` | modules/identity/application/use-cases/members.ts | worker.ts handler | none found | INVENTORY |
 | `message.sent` | modules/messaging/application/messaging.ts | worker.ts handler | none found | INVENTORY |
 | `order.cancelled` | modules/orders/application/use-cases.ts | worker.ts handler | none found | INVENTORY |
-| `order.changed` | modules/live/application/comment-processor.ts<br>modules/live/application/consolidation.ts<br>modules/orders/application/use-cases.ts | worker.ts handler | none found | INVENTORY |
+| `order.changed` | modules/live/application/comment-processor.ts<br>modules/live/application/consolidation.ts<br>modules/orders/application/use-cases.ts<br>modules/privacy/application/privacy.ts (an erasure, for each order whose ship-to it replaced) | worker.ts handler | none found | INVENTORY |
 | `order.confirmed` | modules/orders/application/use-cases.ts | worker.ts handler | none found | INVENTORY |
 | `order.created` | modules/orders/application/use-cases.ts | worker.ts handler | none found | INVENTORY |
 | `order.late_waybill_kept` | modules/shipping/application/adopt-late-waybill.ts | worker.ts handler: the post-submission COD check of the order (N-2, ADR-016 K-6) | `{ orderId, adoptionId, shipmentId, codChangeAcknowledged }` | INVENTORY |

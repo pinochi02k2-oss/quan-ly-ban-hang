@@ -2,6 +2,7 @@
 
 import { useRouter } from 'next/navigation';
 import { useMemo, useState } from 'react';
+import { CONTACT_DATA_ERROR_TEXT } from '../../../../lib/contact-data';
 import { formatVnd, label, PAYMENT_STATUS_LABEL } from '../../../../lib/format';
 
 export interface ReviewItem {
@@ -40,6 +41,7 @@ const ERROR_TEXT: Record<string, string> = {
   FILES_MISSING: 'File A/B của phiên bản chưa sẵn sàng.',
   NOTHING_TO_APPROVE: 'Không có đơn nào để duyệt.',
   FORBIDDEN: 'Bạn không có quyền duyệt.',
+  ...CONTACT_DATA_ERROR_TEXT,
 };
 
 /**

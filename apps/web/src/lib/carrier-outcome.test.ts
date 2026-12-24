@@ -20,7 +20,7 @@ describe('carrier outcome resolution form (11.B)', () => {
     expect(outcomeInputError({ outcome: 'OTHER', waybill: '', codAccepted: '' })).toBe('VALIDATION_FAILED');
   });
   it('COR-W4 every refusal of the API for the request and the resolution has a message', () => {
-    for (const c of ['RESULT_NOT_RESOLVABLE', 'REQUEST_ALREADY_OPEN', 'REQUEST_NOT_OPEN', 'ABSENCE_EVIDENCE_INSUFFICIENT', 'WAYBILL_IN_USE', 'FOUND_NEEDS_WAYBILL_AND_COD', 'ABSENT_HAS_NO_WAYBILL', 'STEP_UP_REQUIRED', 'RESOLVER_ROLE_MISSING', 'SEPARATION_OF_DUTIES', 'ROLE_CONFLICT', 'NO_ELIGIBLE_RESOLVER', 'OPERATOR_NOT_ALLOWED']) {
+    for (const c of ['RESULT_NOT_RESOLVABLE', 'REQUEST_ALREADY_OPEN', 'REQUEST_NOT_OPEN', 'ABSENCE_EVIDENCE_INSUFFICIENT', 'WAYBILL_IN_USE', 'FOUND_NEEDS_WAYBILL_AND_COD', 'ABSENT_HAS_NO_WAYBILL', 'STEP_UP_REQUIRED', 'RESOLVER_ROLE_MISSING', 'SEPARATION_OF_DUTIES', 'ROLE_CONFLICT', 'NO_ELIGIBLE_RESOLVER', 'OPERATOR_NOT_ALLOWED', 'CONTACT_DATA_IN_NOTE']) {
       expect(carrierOutcomeErrorText(c, 409), c).not.toMatch(/Không thực hiện được/);
     }
     // The shared texts talk about holds; here they must not.
