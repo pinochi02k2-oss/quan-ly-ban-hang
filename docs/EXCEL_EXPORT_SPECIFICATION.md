@@ -113,6 +113,7 @@ A version becomes **STALE** when any included order's data or financial summary 
   - **Row outcomes:** MATCHED (approved and not yet submitted), UNKNOWN_ORDER_REF, NOT_APPROVED, ALREADY_SUBMITTED, DUPLICATE_IN_FILE, WAYBILL_IN_USE, INVALID_ROW. Only MATCHED rows are applied.
   - **Matched rows** become `carrier_batch_results` with source MANUAL_IMPORT, SUCCEEDED and no shipping account. The DB-4/DB-6 trigger checks them, and a different COD reported by the portal is flagged CARRIER_COD_MISMATCH. The version moves to SUBMITTED or PARTIALLY_SUBMITTED, and shipments follow.
   - **If nothing matches**, the import is still recorded and the version is unchanged.
+  - **Order of the rows (since 2026-12-23, while R-13 is off; with R-13 on no row is created):** a stored row takes a share lock on its order, so the matched rows are stored by ascending order id, not in the order of the file (ADR-016 R-05, EXP-19). The answer lists them by line of the file.
   - **Records:** the file is kept (stored_files) with its SHA-256 and is refused if imported again (`FILE_ALREADY_IMPORTED`). `GET .../carrier-results/imports` lists the imports and their rows.
   - **Tracking:** a shipment from an import has no tracking feed here (no account).
 - **Since Phase 11 step 11.B.5 (ADR-016 O-36, O-39, O-40, O-42):** an operator, or a member who has an active operator assignment in the shop, is refused `403 OPERATOR_NOT_ALLOWED`; while the shop has an effective `shipments.dispatch` authorization (active and not expired, a future start included, whether or not an operator is assigned), every import is refused `403 IDENTITY_UNVERIFIED`. Both refusals write nothing but the audit record `carrier.import_refused`. The import takes the shop's authorization lock first, so a concurrent grant, re-grant or revocation is serialised with it (a database trigger re-checks the rule when the import row is written).
@@ -134,3 +135,4 @@ A version becomes **STALE** when any included order's data or financial summary 
 - EXP-12: import matches only approved items.
 - EXP-13: the frozen content of a fixed set of orders, and its hash, stay exactly what they are.
 - EXP-14: a check takes the same number of statements for one order and for many.
+- EXP-19: an import stores its rows by ascending order id.

@@ -15,6 +15,18 @@ export interface TenantScope {
   userId?: string | null;
 }
 
+const openOutcomes = new WeakSet<Error>();
+
+/**
+ * Marks the error of a transaction whose connection died during COMMIT: the server may have stored everything before its
+ * reply was lost, so the work must not be taken for undone (IDEM-12). The error itself stays as it is.
+ */
+export function markOutcomeUnknown(err: unknown): void {
+  if (err instanceof Error) openOutcomes.add(err);
+}
+
+export const isOutcomeUnknown = (err: unknown): boolean => err instanceof Error && openOutcomes.has(err);
+
 /** Unit of work. Every use case runs inside exactly one of these. */
 export abstract class TransactionRunner {
   /** Transaction with the RLS tenant context set (transaction-local). */

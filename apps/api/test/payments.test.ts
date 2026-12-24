@@ -1,6 +1,9 @@
 import { randomUUID } from 'node:crypto';
 import type pg from 'pg';
-import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from 'vitest';
+import { PaymentRepository } from '../src/modules/payments/application/ports';
+import { Idempotency } from '../src/shared/application/idempotency';
+import { pgClient } from '../src/shared/infrastructure/db/db';
 import { adminPool, bearer, createHarness, login, type Harness } from './support/harness';
 import { createWorld, type World } from './support/world';
 
@@ -38,6 +41,7 @@ describe('payment ledger (L-1..L-7, COD-01..08 through the API)', () => {
     await h?.close();
     await admin?.end();
   });
+  afterEach(() => vi.restoreAllMocks());
 
   /** An order whose merchandise total is exactly `total` (one unit at that price). */
   const order = async (total = '800000'): Promise<string> => {
@@ -245,6 +249,39 @@ describe('payment ledger (L-1..L-7, COD-01..08 through the API)', () => {
     expect([replay.headers['idempotent-replayed'], (replay.body as PaymentResult).transaction.id]).toEqual(['true', (first.body as PaymentResult).transaction.id]);
     expect((await send(b, randomUUID())).status).toBe(201);
     expect((await refunded()).sort()).toEqual([a, b].sort());
+  });
+
+  it.each(['its answer cannot be kept', 'the reply to its COMMIT is lost'] as const)('IDEM-12 a payment is stored, but %s: a repeat with the same key never records it again', async (what) => {
+    const o = await order();
+    const key = randomUUID();
+    const body = { amount: '50000', method: 'CASH', purpose: 'DEPOSIT', occurredAt: new Date().toISOString() };
+    const send = () => h.http().post(`/orders/${o}/payments`).set(bearer(staff)).set('Idempotency-Key', key).send(body);
+    const lost = new Error('Connection terminated unexpectedly');
+    const answerLost = what === 'its answer cannot be kept';
+    if (answerLost) vi.spyOn(h.app.get(Idempotency), 'complete').mockRejectedValueOnce(lost);
+    else {
+      const payments = h.app.get(PaymentRepository);
+      const insert = payments.insert.bind(payments);
+      vi.spyOn(payments, 'insert').mockImplementationOnce(async (t, p) => {
+        const client = pgClient(t) as pg.PoolClient & { processID: number };
+        const query = client.query.bind(client) as (...args: unknown[]) => Promise<unknown>;
+        // The server does the COMMIT, and the connection dies before its reply arrives. The client is not used again.
+        Object.assign(client, {
+          query: async (...args: unknown[]) => {
+            const result = await query(...args);
+            if (args[0] !== 'COMMIT') return result;
+            await admin.query('SELECT pg_terminate_backend($1, 5000)', [client.processID]);
+            throw lost;
+          },
+        });
+        return insert(t, p);
+      });
+    }
+    const first = await send();
+    expect.soft(first.status).toBe(answerLost ? 201 : 500);
+    const repeat = await send();
+    expect.soft([repeat.status, repeat.body.code]).toEqual([409, 'IDEMPOTENCY_IN_PROGRESS']);
+    expect((await admin.query('SELECT 1 FROM payment_transactions WHERE order_id = $1', [o])).rowCount).toBe(1);
   });
 
   it('PAY-10 the financial summary explains itself: counted and ignored transactions with reasons', async () => {

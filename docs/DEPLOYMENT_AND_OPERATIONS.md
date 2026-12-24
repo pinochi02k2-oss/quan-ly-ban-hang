@@ -142,6 +142,7 @@ One JSON line for each job attempt that ends. **Never logged:** payload, error m
 | Poison event | Dead-lettered after max attempts; audited manual replay | QUE-02 |
 | Carrier timeout / 5xx / lost answer | Looked up, never resent; retried within limits; retry-failed resubmits only failed items | SHP-01..04, APR-05/06 |
 | Client retries a request | Idempotency-Key replays the first answer | idempotency tests |
+| DB connection lost while a request is being stored, or after that and before its answer is kept | The Idempotency-Key stays taken: a repeat gets 409 `IDEMPOTENCY_IN_PROGRESS` until the key expires (24 hours), and nothing is done twice | IDEM-12 |
 | Concurrent webhooks on one livestream | Serialized by the livestream lock (taken before the insert) | WHK-02 |
 
 ## 8. Scheduled jobs

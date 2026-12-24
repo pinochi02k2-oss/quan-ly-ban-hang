@@ -100,6 +100,10 @@ export class DispatchVersion {
  * outcome (retryable failure, unknown answer, in progress) throws RetryLaterError so the outbox retries
  * it with backoff, up to MAX_TRIES; then the item is recorded as not submitted and the round can end.
  * When every item of the dispatch is done, the version becomes SUBMITTED or PARTIALLY_SUBMITTED.
+ *
+ * One event can be delivered twice at once (a replay, a changed queue, a job that BullMQ takes for lost). Both deliveries
+ * count tries on the same item, so one can close it as IN_PROGRESS while the other still waits for the carrier. A settled
+ * answer still counts (SHP-05): it replaces IN_PROGRESS while the round is open, and can complete the version afterwards.
  */
 @Injectable()
 export class ProcessDispatchItem {
@@ -119,26 +123,46 @@ export class ProcessDispatchItem {
       if (!item) throw notFound();
       const d = await this.dispatches.get(t, item.dispatchId);
       if (!d) throw notFound();
-      if (item.status === 'DONE') return { done: true as const, outcome: item.outcome ?? 'DONE' };
-      return { done: false as const, tries: await this.dispatches.countTry(t, item.id), item, dispatch: d };
+      const done = item.status === 'DONE';
+      return { done, tries: done ? item.tries : await this.dispatches.countTry(t, item.id), item, dispatch: d };
     });
-    if (pre.done) return { outcome: pre.outcome, dispatchCompleted: false };
     const actor = { tenantId, userId: pre.dispatch.requestedBy };
+    if (pre.done) {
+      // The delivery that stored the last waybill may have died before it could complete the version; this is its repeat.
+      await this.tx.inTenant({ tenantId }, (t) => this.lockOpenRound(t, actor, pre.dispatch.id));
+      return { outcome: pre.item.outcome ?? 'DONE', dispatchCompleted: false };
+    }
     const out: SubmitOutcome = await this.submit.execute(actor, { approvalItemId: pre.item.approvalItemId, shippingAccountId: pre.dispatch.shippingAccountId });
     const outcome = out.outcome === 'REFUSED' ? `REFUSED:${out.reason}` : out.outcome;
     // NR-4 (11.B.8b): the round does not wait for an UNKNOWN item; it is looked up on its own schedule (RunDueLookups).
     const unsettled = ['FAILED_RETRYABLE', 'IN_PROGRESS', 'REQUESTING'].includes(out.outcome);
     if (unsettled && pre.tries < MAX_TRIES) throw new RetryLaterError(outcome);
     return this.tx.inTenant({ tenantId }, async (t) => {
+      const d = await this.lockOpenRound(t, actor, pre.dispatch.id);
+      if (!d) return { outcome, dispatchCompleted: false };
       await this.dispatches.markDone(t, pre.item.id, outcome);
-      return { outcome, dispatchCompleted: await this.settle(t, actor, pre.dispatch.id) };
+      return { outcome, dispatchCompleted: await this.settle(t, actor, d) };
     });
   }
 
-  /** Ends the round when every item of the dispatch is done. */
-  private async settle(t: Tx, actor: { tenantId: string; userId: string | null }, dispatchId: string): Promise<boolean> {
+  /**
+   * Locks the round and returns it while it is open. After it has ended (SHP-05) it returns null, and the version becomes
+   * SUBMITTED if every approved item has a waybill by now, as after a scheduled lookup (OD-5). The ended round keeps its
+   * counts, and any other version stays as it is, so a repeat is harmless.
+   */
+  private async lockOpenRound(t: Tx, actor: { tenantId: string; userId: string | null }, dispatchId: string): Promise<DispatchRow | null> {
     const d = await this.dispatches.get(t, dispatchId, true);
-    if (!d || d.completedAt) return false;
+    if (!d) throw notFound();
+    if (!d.completedAt) return d;
+    const succeeded = new Set((await this.results.listForVersion(t, d.versionId)).filter((r) => r.status === 'SUCCEEDED').map((r) => r.approvalItemId));
+    if (await this.gate.completeIfAllSucceeded(t, actor, d.versionId, succeeded, 'the last waybill came after the round had ended'))
+      await this.audit.record(t, { tenantId: actor.tenantId, actorUserId: actor.userId, action: 'shipping.version_completed', entityType: 'export_version', entityId: d.versionId, data: { by: 'LATE_ANSWER' } });
+    return null;
+  }
+
+  /** Ends the round when every item of the dispatch is done. The caller holds the lock of the open dispatch `d`. */
+  private async settle(t: Tx, actor: { tenantId: string; userId: string | null }, d: DispatchRow): Promise<boolean> {
+    const dispatchId = d.id;
     const items = await this.dispatches.items(t, dispatchId);
     if (items.some((i) => i.status !== 'DONE')) return false;
     const succeeded = items.filter((i) => i.outcome === 'SUCCEEDED').length;

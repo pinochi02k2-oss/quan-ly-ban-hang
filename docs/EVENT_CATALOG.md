@@ -152,7 +152,7 @@ Sources: the AST scan of `audit.record` (88 distinct literal names, including fo
 | `shipping.account_disabled` | modules/shipping/application/accounts.ts | none found | INVENTORY |
 | `shipping.cod_remittance_imported` | modules/shipping/application/remittance.ts | none found | INVENTORY |
 | `shipping.dispatch_completed` | modules/shipping/application/dispatch.ts | none found; since 11.B.8b `data` also has unknownCount (OD-5) | INVENTORY |
-| `shipping.version_completed` | modules/shipping/application/lookups.ts | none found; `data`: by `SCHEDULED_LOOKUP`; a PARTIALLY_SUBMITTED version became SUBMITTED when a scheduled lookup found its last unknown item (ADR-016 OD-5, 11.B.8b) | INVENTORY |
+| `shipping.version_completed` | modules/shipping/application/lookups.ts, resolution.ts, dispatch.ts | none found; a PARTIALLY_SUBMITTED version became SUBMITTED (ADR-016 OD-5). `data`: by `SCHEDULED_LOOKUP` (a lookup found the last unknown item, 11.B.8b), `RESOLUTION` (a person resolved it, 11.B.9b) or `LATE_ANSWER` (the last waybill came after its round had ended, SHP-05) | INVENTORY |
 | `shipping.dispatch_started` | modules/shipping/application/dispatch.ts | none found | INVENTORY |
 | `shipping.import_row_refused` | modules/shipping/application/result-import.ts | none found; `data`: versionId, reason (`ORDER_ALREADY_SUBMITTED`), lineNo, approvalItemId, liveResultId, liveSource, liveStatus (ADR-016 PC-2, 11.B.1) | INVENTORY |
 | `shipping.results_imported` | modules/shipping/application/result-import.ts | none found; since 11.B.1 `data` also has `orderAlreadySubmitted` (count) | INVENTORY |
