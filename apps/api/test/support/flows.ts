@@ -58,6 +58,12 @@ export async function pendingScenario(h: Harness, admin: pg.Pool, p: ScenarioSho
   return { live, versionId, batchId: batch.id, orders: { paid: paid.id, deposit: deposit.id, unpaid: unpaid.id }, pay };
 }
 
+/** For `beforeEnd`: 30,000 on every order of the livestream. Who pays it is up to the policy `shipping_fee`, so a policy can then change a COD. */
+export const shippingFeeOnEveryOrder = (h: Harness, admin: pg.Pool, owner: string) => async (live: string) => {
+  for (const o of (await admin.query<{ id: string; version: number }>('SELECT id, version FROM orders WHERE livestream_id = $1', [live])).rows)
+    expect((await h.http().patch(`/orders/${o.id}`).set(bearer(owner)).set('If-Match', `"${o.version}"`).send({ shippingFee: '30000' })).status).toBe(200);
+};
+
 /** The owner's decision on a version as it is now, through the API. */
 export async function approveAll(h: Harness, owner: string, versionId: string) {
   const hash = ((await h.http().get(`/export-versions/${versionId}`).set(bearer(owner))).body as { contentHash: string }).contentHash;

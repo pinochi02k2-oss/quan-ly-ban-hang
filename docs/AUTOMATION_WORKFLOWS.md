@@ -202,6 +202,8 @@ Channels: in-app + email (MVP); others via adapters later.
   - `ai` {thresholds.extractOrderIntent: {autoAccept, review}} (9.1): AI confidence thresholds, default 0.9 / 0.6;
   - `approval` {sodWaiver} (7.6): SoD-2 waiver for single-person shops. Every approval made under it records `sod_waived`. It can never skip the approval itself.
 - **Lifecycle:** each change is a new version, PROPOSED by `tenant.settings_manage`, and ACTIVE only after the **shop owner** approves it (an operator never can). Values are immutable and history is kept.
+- **A policy in use does not change (step 1 of 11.D, migration 0062):** a decision on a version, a submission and the start of a File B lock the policies they compute with before they read them, and keep them until they are stored. The approval of a policy waits for them, at most 3 s (then `409 POLICY_BUSY`, nothing changed), and they wait for an approval that is running.
+- **The default** counts only for a policy that was never approved. An approved history without an active version is an error, and nothing is computed with it.
 - **Hard rules:** schemas are strict, so no key can override a 🔒 rule. Fully paid ⇒ COD 0 holds whatever `shipping_fee` says (COD-13).
 - **Effect:** `OrderService` reads the active policy for every calculation. The stored payment summaries of open orders are recomputed by the `policy.activated` consumer, 500 orders at a time, each part with its orders locked (POL-08, POL-09).
 - **Auto-verify** is attributed to the approving owner. It never applies when that owner recorded the payment (SoD), and never to amount/time guesses.

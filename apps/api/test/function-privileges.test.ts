@@ -95,6 +95,7 @@ const NOT_APP_EXECUTABLE = [
   'public.tenant_data_keys_guard()',
   'public.tenant_member_roles_dedicated_guard()',
   'public.tenants_default_subscription()',
+  'public.tenants_policy_heads()', // 0062
   'public.usage_meter_ai()',
   'public.usage_meter_message()',
   'public.usage_meter_order()',
@@ -130,9 +131,10 @@ const CATALOG = `
     FROM pg_proc p CROSS JOIN pg_roles r
    WHERE p.pronamespace = 'public'::regnamespace AND r.rolname = 'lsc_app'`;
 
-/** SECURITY DEFINER trigger functions of 0036: the columns each reads from NEW and its real trigger event. */
+/** SECURITY DEFINER trigger functions (0036, and 0062 where marked): the columns each reads from NEW and its real trigger event. */
 const DEFINER_TRIGGERS = [
   ['tenants_default_subscription', 'id uuid', 'AFTER INSERT'],
+  ['tenants_policy_heads', 'id uuid', 'AFTER INSERT'], // 0062
   ['usage_meter_order', 'tenant_id uuid, id uuid', 'AFTER INSERT'],
   ['usage_meter_message', 'tenant_id uuid, id uuid, status text', 'AFTER UPDATE OF status'],
   ['usage_meter_ai', 'tenant_id uuid, id uuid, outcome text', 'AFTER INSERT'],

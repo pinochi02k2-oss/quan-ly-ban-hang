@@ -76,8 +76,9 @@ export class SubmitApprovedItem {
       const g = await this.gate.load(t, actor.tenantId, p.approvalItemId);
       const known = g.ok ? g.facts : g.facts;
       if (!known) return { kind: 'done', out: await this.refuse(t, actor, p.approvalItemId, 'NOT_FOUND') };
-      // R-10 S1 (Round 27: orders before carrier rows): held until the commit, so a payment, an edit or a statement
-      // import on this order waits until the REQUESTING row is written.
+      // R-10 S1 (Round 27: policies, orders, then carrier rows): held until the commit, so the approval of a policy that
+      // decides on the COD, a payment, an edit or a statement import on this order waits until the REQUESTING row is written.
+      await this.gate.lockMoneyPolicies(t);
       await this.gate.lockOrderShared(t, known.orderId);
       // 12b (HD-3): the hold row is read right after the order lock (order, hold, then carrier rows: design §7); it is acted on
       // only where something could be created or resent, below. A lookup is never blocked.

@@ -7,6 +7,7 @@
 import { randomBytes } from 'node:crypto';
 import pg from 'pg';
 import { afterAll, beforeAll, describe, expect, inject, it } from 'vitest';
+import { POLICY_KEYS } from '../src/modules/policies/domain/policies';
 import { addMember, createUser, provisionTenant } from '../src/modules/tenancy/infrastructure/provisioning';
 import { migrateWithRunLock } from './support/migrate-with-lock';
 
@@ -81,9 +82,13 @@ describe('migration 0042: the dedicated carrier roles reach existing tenants and
     await tenant([['shop_manager', 'order_staff'], ['finance_reviewer']]);
     const before = await effective();
     expect(before.length).toBeGreaterThanOrEqual(8);
-    // 0042, then exactly the later files of the repository at this commit (0043 to 0061, 11.B.3 to step 0 of 11.D of Phase 12); update with each new file.
-    expect(await migrateWithRunLock(url, { stopBeforeHeld: false })).toEqual([NAME_0042, '0043_step_up_challenges.sql', '0044_submission_channel.sql', '0045_import_operator_block.sql', '0046_file_b_placeholder_rows.sql', '0047_file_b_completion.sql', '0048_r12_marker_grant.sql', '0049_lookup_schedule.sql', '0050_carrier_resolutions.sql', '0051_carrier_result_exceptions.sql', '0052_order_holds.sql', '0053_report_late_success_permission.sql', '0054_system_role_change_audit.sql', '0055_late_waybill_adoptions.sql', '0056_payment_reject_sod.sql', '0057_comment_redaction_final.sql', '0058_outbox_trace_id.sql', '0059_replay_and_worker_health.sql', '0060_erased_customer_guard.sql', '0061_reseal_order_address.sql']);
+    // 0042, then exactly the later files of the repository at this commit (0043 to 0062, 11.B.3 to step 1 of 11.D of Phase 12); update with each new file.
+    expect(await migrateWithRunLock(url, { stopBeforeHeld: false })).toEqual([NAME_0042, '0043_step_up_challenges.sql', '0044_submission_channel.sql', '0045_import_operator_block.sql', '0046_file_b_placeholder_rows.sql', '0047_file_b_completion.sql', '0048_r12_marker_grant.sql', '0049_lookup_schedule.sql', '0050_carrier_resolutions.sql', '0051_carrier_result_exceptions.sql', '0052_order_holds.sql', '0053_report_late_success_permission.sql', '0054_system_role_change_audit.sql', '0055_late_waybill_adoptions.sql', '0056_payment_reject_sod.sql', '0057_comment_redaction_final.sql', '0058_outbox_trace_id.sql', '0059_replay_and_worker_health.sql', '0060_erased_customer_guard.sql', '0061_reseal_order_address.sql', '0062_policy_heads.sql']);
     expect(await effective()).toEqual(before);
+    // CNF-26: 0062 gave every shop that already existed the head of every policy.
+    const heads = (await db.query<{ keys: string[] }>('SELECT array_agg(key ORDER BY key) AS keys FROM tenants t LEFT JOIN policy_heads h ON h.tenant_id = t.id GROUP BY t.id')).rows;
+    expect(heads.length).toBeGreaterThanOrEqual(2);
+    for (const h of heads) expect(h.keys).toEqual([...POLICY_KEYS].sort());
     // 0053 (12c) on the tenants that already existed: the report permission is on exactly their shop_owner and shop_manager system roles.
     const holders = (
       await db.query<{ code: string; n: number }>(

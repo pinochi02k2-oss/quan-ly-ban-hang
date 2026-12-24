@@ -94,4 +94,4 @@ How the three gaps were found: the first review found the withdrawn consent by r
 ---
 
 ## 7. Verification
-The rows are in [TEST_STRATEGY](../TEST_STRATEGY.md) §2.6. LOR-09 belongs to LO-2, LOR-01 to LOR-08, LOR-10 and LOR-11 to LO-1. The second half of LOR-07 (the approval of a policy against the start of a File B) comes with the policy heads, before LO-1. All are 📝: nothing is written or run.
+The rows are in [TEST_STRATEGY](../TEST_STRATEGY.md) §2.6. LOR-09 belongs to LO-2, LOR-01 to LOR-08, LOR-10 and LOR-11 to LO-1. The second half of LOR-07 (the approval of a policy against the start of a File B) comes with the policy heads, before LO-1. Which of them are built is said there.

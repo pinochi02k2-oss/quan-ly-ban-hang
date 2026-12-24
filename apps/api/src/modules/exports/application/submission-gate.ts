@@ -2,6 +2,7 @@ import { Injectable } from '@nestjs/common';
 import { z } from 'zod';
 import { PiiCipher } from '../../../shared/application/pii';
 import type { Tx } from '../../../shared/application/transaction';
+import { MONEY_POLICIES, PolicyReader } from '../../policies/application/policies';
 import { contentHash, itemHash, type FrozenRow } from '../domain/snapshot';
 import { ApprovalRepository, type SubmissionFacts } from './approval-ports';
 import { ExportRepository } from './ports';
@@ -63,6 +64,7 @@ export class SubmissionGate {
     private readonly pii: PiiCipher,
     private readonly exports: ExportRepository,
     private readonly r13: R13Switch,
+    private readonly policies: PolicyReader,
   ) {}
 
   /**
@@ -133,12 +135,13 @@ export class SubmissionGate {
   }
 
   /**
-   * File B start, second half (NR-5, OD-6): locks the active money policies and the version's orders (Round 27 ranks 6
-   * and 7), recomputes the version from live data and refuses `STALE_VERSION` when anything changed, a COD changed only
-   * by a policy included. Writes nothing.
+   * File B start, second half (NR-5, OD-6): locks the policies the money depends on, then the version's orders (Round 27
+   * ranks 6 and 7), recomputes the version from live data and refuses `STALE_VERSION` when anything changed, a COD changed
+   * only by a policy included. Writes nothing.
    */
   async checkFileBFresh(tx: Tx, actor: { tenantId: string; userId: string }, t: FileBTarget): Promise<'STALE_VERSION' | null> {
-    await this.exports.lockFreshnessInputs(tx, [...t.orderIds].sort());
+    await this.lockMoneyPolicies(tx);
+    await this.exports.lockOrders(tx, t.orderIds);
     return contentHash(await this.builder.build(tx, actor, t.livestreamId, t.versionId)) === t.contentHash ? null : 'STALE_VERSION';
   }
 
@@ -242,6 +245,11 @@ export class SubmissionGate {
     const refusal = layerOne(f);
     if (refusal) return { ok: false, refusal, facts: f };
     return { ok: true, facts: { ...f, row: frozenRow.parse(JSON.parse(this.pii.open(tenantId, 'export.row', f.rowEnc))) } };
+  }
+
+  /** R-09, 11.D-A7: the policies the money of an order depends on stay in force until the commit. Comes before the locks on orders. */
+  lockMoneyPolicies(tx: Tx): Promise<void> {
+    return this.policies.lock(tx, MONEY_POLICIES);
   }
 
   /** R-10 S1: see `ExportRepository.lockOrderShared`. */

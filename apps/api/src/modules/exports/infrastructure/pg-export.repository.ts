@@ -201,11 +201,7 @@ export class PgExportRepository extends ExportRepository {
     return (await queryOne(tx, z.object({ ok: z.boolean() }), 'SELECT EXISTS (SELECT 1 FROM carrier_batch_results WHERE version_id = $1 AND source = $2) AS ok', [versionId, source]))?.ok ?? false;
   }
 
-  async lockFreshnessInputs(tx: Tx, orderIds: readonly string[]): Promise<void> {
-    // ACTIVE and PROPOSED: an activation updates both (the proposal and the row it supersedes), so it waits for the
-    // start, also the first activation of a key that has no active row yet. A proposal created and activated entirely
-    // after this lock is not covered (recorded residual, Task Record 11.B.6b).
-    await execute(tx, "SELECT 1 FROM automation_policies WHERE status IN ('ACTIVE', 'PROPOSED') AND key IN ('shipping_fee', 'payment_rules') ORDER BY id FOR SHARE");
+  async lockOrders(tx: Tx, orderIds: readonly string[]): Promise<void> {
     await execute(tx, 'SELECT 1 FROM orders WHERE id = ANY($1::uuid[]) ORDER BY id FOR UPDATE', [[...orderIds]]);
   }
 

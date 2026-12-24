@@ -113,7 +113,7 @@
   - The test that gives the owner the File B role restores it in a `finally`.
 - **Checked, no change:** the money ledger rows. Payment verification and ledger writes lock the order row first (`payments/application/use-cases.ts:69, 122, 159, 203`; `reconciliation.ts:219, 273`), so the start's `FOR UPDATE` on the orders covers them.
 - **Accepted residuals, for the founder to know:**
-  1. A policy proposal created **and** activated entirely after the start took its locks, for a key with no row locked, is not waited for. Closing it needs a lock taken by activation too, which is a change in the policies module.
+  1. A policy proposal created **and** activated entirely after the start took its locks, for a key with no row locked, is not waited for. Closing it needs a lock taken by activation too, which is a change in the policies module. *(Closed 2026-12-24 by step 1 of 11.D: [Task Record](2026-12-24-phase-12-11d-step1.md).)*
   2. `tenant_members` is not locked (rank 4). A membership disabled during the start is not seen; the request was authenticated at entry, and role changes are covered by the role lock.
   3. A starter refused after a valid code can retry the same challenge, because the refusal rolls back the attempt count. Each retry writes one `carrier.file_b_start_refused` row. This is bounded by the 30-second steps.
   4. `IDENTITY_UNVERIFIED` is reused for "an effective delegation exists", consistent with 11.B.5.

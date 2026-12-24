@@ -5,7 +5,7 @@ import { conflict, forbidden, invalid, notFound } from '../../../shared/applicat
 import { TransactionRunner } from '../../../shared/application/transaction';
 import { AuditLog } from '../../audit/application/audit-log.port';
 import { Outbox } from '../../outbox/application/outbox.port';
-import { PolicyReader } from '../../policies/application/policies';
+import { MONEY_POLICIES, PolicyReader } from '../../policies/application/policies';
 import { financialSnapshot, planDecision, sodCheck, type DecisionItem, type DecisionRequest } from '../domain/approval';
 import { ApprovalRepository, type ApprovalDecisionRow, type ApprovalItemRow, type ApprovalRequestRow } from './approval-ports';
 import { ExportRepository } from './ports';
@@ -90,6 +90,9 @@ export class DecideApproval {
       if (!batch || !v) throw notFound();
       // V-2: the route requires batches.approve; checked again here (operators carry assignment ∩ authorization).
       if (!auth.permissions.has('batches.approve')) throw forbidden();
+      // R-09: the policies this decision reads stay in force until its commit. Locked after the version and before the first of them is read
+      // (ADR-016 §3.1, 11.D-A5).
+      await this.policies.lock(t, ['approval', ...MONEY_POLICIES]);
       // V-3: SoD-2.
       const sod = sodCheck({ approverUserId: auth.userId, generatedBy: v.generatedBy, waiverActive: (await this.policies.get(t, 'approval')).value.sodWaiver });
       if (!sod.ok) throw forbidden('SOD_VIOLATION');

@@ -125,6 +125,8 @@ One JSON line for each job attempt that ends. **Never logged:** payload, error m
 | Client retries a request | Idempotency-Key replays the first answer | idempotency tests |
 | DB connection lost while a request is being stored, or after that and before its answer is kept | The Idempotency-Key stays taken: a repeat gets 409 `IDEMPOTENCY_IN_PROGRESS` until the key expires (24 hours), and nothing is done twice | IDEM-12 |
 | Concurrent webhooks on one livestream | Serialized by the livestream lock (taken before the insert) | WHK-02 |
+| The owner approves a policy while versions are being approved, orders are being sent or File Bs are being started without a pause, or while one of these takes longer than 3 s | After 3 s: `409 POLICY_BUSY`, nothing changed. Make the same call again | CNF-29 |
+| A policy was approved once and has no active version (only a change by hand in the database can cause it) | Nothing is computed with it: the actions that need it end with an error, `GET /policies` too, and the log names the policy. The default is never used in its place. Repair: propose a version of this policy and let the owner approve it | CNF-28 |
 
 ## 8. Scheduled jobs
 The handlers exist and are tested. **The schedules are not wired yet** (for `carrier.lookups_due` see §8.1). BullMQ job schedulers (`upsertSchedule`) are a deployment task, and one of the preconditions for production (§10).

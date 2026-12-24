@@ -6,6 +6,7 @@ import { AuditLog } from '../src/modules/audit/application/audit-log.port';
 import { ExportRepository } from '../src/modules/exports/application/ports';
 import { SubmissionGate } from '../src/modules/exports/application/submission-gate';
 import { IdentityRepository, MembersRepository, StepUpRepository } from '../src/modules/identity/application/ports';
+import { PolicyReader } from '../src/modules/policies/application/policies';
 import { FileBStartRepository } from '../src/modules/shipping/application/file-b-start-ports';
 import { CarrierAdapters, CarrierResultRepository, type ShippingAccountRow } from '../src/modules/shipping/application/ports';
 import { ResolutionRepository } from '../src/modules/shipping/application/resolution-ports';
@@ -353,7 +354,8 @@ describe('ResolveCarrierOutcome and reconciliation requests (11.B.9b)', () => {
     spy(h.app.get(MembersRepository), 'lockMembership', 'tenant-members-row');
     spy(h.app.get(SubmissionGate), 'lockOrderExclusive', 'order-exclusive');
     spy(h.app.get(ExportRepository), 'lockOrderShared', 'order-shared');
-    spy(h.app.get(ExportRepository), 'lockFreshnessInputs', 'policy-head-and-orders');
+    spy(h.app.get(PolicyReader), 'lock', 'policy-heads');
+    spy(h.app.get(ExportRepository), 'lockOrders', 'orders');
     spy(h.app.get(SubmissionGate), 'versionState', 'version', (a) => a[2] === true);
     spy(h.app.get(CarrierResultRepository), 'get', 'result-row', (a) => a[2] === true);
     spy(h.app.get(ResolutionRepository), 'getRequest', 'request', (a) => a[2] === true);
@@ -375,7 +377,8 @@ describe('ResolveCarrierOutcome and reconciliation requests (11.B.9b)', () => {
     expect(seen).not.toContain('tenant-members-row');
     expect(seen).not.toContain('order-exclusive'); // BP rank 7 is skipped by this action, not violated
     expect(seen).not.toContain('order-shared');
-    expect(seen).not.toContain('policy-head-and-orders');
+    expect(seen).not.toContain('policy-heads');
+    expect(seen).not.toContain('orders');
     // The first audit record follows the step-up and every row lock.
     expect(first('audit')).toBeGreaterThan(first('totp-step'));
     expect(first('audit')).toBeGreaterThan(seen.lastIndexOf('request'));
