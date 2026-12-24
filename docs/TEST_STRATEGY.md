@@ -383,13 +383,13 @@ Also executed in Phase 5 (all ✅ CI #4): OPS-09 (assignment rules), OPS-10 (ope
 | ID | Rule | Status |
 |---|---|---|
 | WRK-10 | 12 jobs and 2 spare connections fit a pool of 14, not 13; a queue counts once it has a topic; the setting refuses anything but 1 to 100. The worker process itself refuses, with and without Redis, before anything starts | ✅ 2026-12-23, no database |
-| WRK-10, application | The pool has the size it is given, and 10 without one | `Db` alone ✅ 2026-12-23, no database; the application ⏳ needs PostgreSQL: written, not run yet |
+| WRK-10, application | The pool has the size it is given, and 10 without one | ✅ `Db` alone 2026-12-23, no database; the application 2026-12-24, disposable PostgreSQL 16.16 |
 | WRK-11 | The table and the handlers name the same 40 topics; a missing route, a route without a handler and an unknown queue refuse the start, in the worker process too | ✅ 2026-12-23, no database |
-| WRK-11, relay | A topic without a route goes back to `pending` with `NO_ROUTE` and one clean line, without Redis; dead after eight tries | the dispatcher ✅ 2026-12-23, no database; the relay ⏳ needs PostgreSQL: written, not run yet |
+| WRK-11, relay | A topic without a route goes back to `pending` with `NO_ROUTE` and one clean line, without Redis; dead after eight tries | ✅ the dispatcher 2026-12-23, no database; the relay 2026-12-24, disposable PostgreSQL 16.16 |
 | WRK-12 | Lookups sent to a wrong queue are still handled. With `events` full of slow jobs a lookup on its own queue runs; on `events` it waits | ⏳ needs Redis (CI): written, not run yet |
-| WRK-13 | One `carrier.submit_item` handled twice at once: one order at the carrier, one end of the round, version `SUBMITTED` | two runs of the handler ⏳ needs PostgreSQL: written, not run yet; one event in two queues ⏳ needs Redis (CI): written, not run yet |
+| WRK-13 | One `carrier.submit_item` handled twice at once: one order at the carrier, one end of the round, version `SUBMITTED` | two runs of the handler ✅ 2026-12-24, disposable PostgreSQL 16.16; one event in two queues ⏳ needs Redis (CI): written, not run yet |
 | WRK-34 | After a route change: a job in the old queue is finished; a dead event is replayed through the new queue; a failed job in the old queue does not leave its row stuck | ⏳ needs Redis (CI): written, not run yet |
-| WRK-35 | With all 12 job connections taken, the relay, the health report, the schedule and five dead jobs finish on the two spare ones; with none spare they wait and finish later | ⏳ needs PostgreSQL: written, not run yet |
+| WRK-35 | With all 12 job connections taken, the relay, the health report, the schedule and five dead jobs finish on the two spare ones, and also on a single one; with none spare they wait and finish later | ✅ 2026-12-24, disposable PostgreSQL 16.16 (`worker-queues.test.ts`) |
 
 `worker-operations-unit.test.ts` also checks that the table of replay permissions equals the worker's handler table and that the commands print no raw error (✅ 2026-12-23, no database).
 

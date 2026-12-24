@@ -594,14 +594,15 @@ Merged into `main` through PR #7 (`phase-11/counsel-round2`, 10 commits, +2117 l
    - **Import of carrier results (PR #150, branch `fix/result-import-order`, on top of the 11.D proof):** the rows are stored by ascending order id, so an import and a consolidation of the same livestream no longer deadlock. EXP-19 ✅; API 1110 passed / 16 skipped. No migration.
    - **11.D, proof step (2026-12-23, documentation only):** `docs/phase-12/STEP_11D_PROOF.md`. The design in ADR-016 §3.1 deadlocks and stops the key rotation; a changed design passed on a disposable PostgreSQL. **Before any code of 11.D the founder decides:** the ten text changes A-1 to A-10 of ADR-016 (§5 there), LO-2 (needed) and LO-1 (recommended) of the lock proposal, and whether an order without any product may be approved (recommended: no). The test scripts are kept with the session notes, not in the repository.
    - **11.H.3 (branch `phase-12/11h3-schedules`, 2026-12-23): schedules through the outbox, all switched off.** Migration `0061`. The worker can schedule the due carrier lookups (`CARRIER_LOOKUP_SCHEDULE`, default `off`), and the command `job-schedules` inserts the other four topics. WRK-14…18, 23, 26, 31…33 ✅.
-     - **A person has to add one line to the example environment file**, because the guard hook lets no agent touch it. Until then DOC-01 fails, and so does CI. The Task Record has the line: `docs/tasks/2026-12-23-phase-12-11h3-schedules.md`.
      - Decided by the coordinating session: scheduling itself writes no audit record (D-11). The founder may overrule it.
+   - **11.H.4 (branch `phase-12/11h4-routing`, on top of 11.H.3, 2026-12-24): queue routes and the connection budget of the worker.** Seven topics leave the queue `events` for queues of their own. The worker refuses to start when a route is missing or its jobs do not fit its database connections (`WORKER_DATABASE_POOL_MAX`, default 14). No migration. WRK-10, 11, 13 and 35 ✅ on disposable PostgreSQL; the Redis rows run on CI. Task Record: `docs/tasks/2026-12-23-phase-12-11h4-routing.md`.
+   - **A person has to add two lines to the example environment file on the branch `phase-12/11h4-routing`** (one of 11.H.3, one of 11.H.4), because the guard hook lets no agent touch it. Until then DOC-01 fails, and so does CI. The Task Record of 11.H.4 has both lines. One pull request brings both steps.
    - **Next:**
      1. AWS finishes verification (support case 179773690700824, opened 2026-12-20; reminder sent 2026-12-22; on 2026-12-23 still unassigned and no reply); the agent then runs the staging runbook within the grants.
      2. On staging: the ONE-06 drill (§8), then the first shop (§6.1).
      3. The founder decides about R-13.
      4. The D2 jobs host.
-     5. Phase 12: the pull request of 11.H.3, once that line is there. Then 11.H.4 (queue routing), 11.D (proof done, waits for the founder), 11.E, 11.F part 2 and 11.I (design only, waits for counsel).
+     5. Phase 12: the pull request of 11.H.3 and 11.H.4, once those two lines are there. Then 11.D (proof and step plan done, waits for the founder), 11.E, 11.F part 2 and 11.I (design only, waits for counsel).
      6. If the founder accepts the lock proposal, LO-1 and LO-2 are built before 11.D. 11.D cannot start without LO-2.
    - **Still to plan:**
      - RT-1, which waits for a real carrier (B1/B2);

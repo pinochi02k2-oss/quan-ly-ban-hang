@@ -190,7 +190,7 @@ describe('queue routes and the connection budget', { timeout: 60_000 }, () => {
       expect(await rest.status()).toEqual(FINISHED);
       expect(handled).toHaveLength(3);
     } finally {
-      await db.onModuleDestroy();
+      await within(5_000, db.onModuleDestroy()); // after a failure the pool may never empty, which would hide the reason
     }
   });
 });
