@@ -9,16 +9,20 @@ import { APP_INTERCEPTOR, Reflector } from '@nestjs/core';
 import { Test } from '@nestjs/testing';
 import type { NextFunction, Request, Response } from 'express';
 import request from 'supertest';
-import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
-import { AppError } from '../src/shared/application/errors';
+import type { PoolClient } from 'pg';
+import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
+import type { AppConfig } from '../src/config';
+import { AppError, conflict } from '../src/shared/application/errors';
 import { Idempotency, IdempotencyStore, type BeginResult } from '../src/shared/application/idempotency';
-import type { TransactionRunner, Tx } from '../src/shared/application/transaction';
+import { isOutcomeUnknown, markOutcomeUnknown, type TransactionRunner, type Tx } from '../src/shared/application/transaction';
+import { Db } from '../src/shared/infrastructure/db/db';
 import { Auth } from '../src/shared/interface/decorators';
 import { IDEMPOTENT, Idempotent, IdempotencyInterceptor } from '../src/shared/interface/idempotency.interceptor';
 
 /**
- * The Idempotency-Key belongs to the resource in the path, without a database: the real interceptor and service behind
- * real HTTP routing, over a store in memory that follows PgIdempotencyStore. The routes stand in for the real ones with
+ * The Idempotency-Key without a database: it belongs to the resource in the path (IDEM-08, IDEM-09), and it is free again only
+ * when nothing was stored (IDEM-12). The real interceptor and service, behind real HTTP routing, use a store in memory that
+ * follows PgIdempotencyStore. The routes stand in for the real ones with
  * the same paths; payments, refunds and dispatch are tested against PostgreSQL in payments.test.ts and dispatch.test.ts.
  */
 class MemoryStore extends IdempotencyStore {
@@ -42,11 +46,12 @@ class MemoryStore extends IdempotencyStore {
 }
 
 const calls: string[] = [];
-let failNext = false;
+let failNext: Error | undefined;
 const done = (id: string) => {
   if (failNext) {
-    failNext = false;
-    throw new Error('simulated failure');
+    const err = failNext;
+    failNext = undefined;
+    throw err;
   }
   calls.push(id);
   return { id, n: calls.length };
@@ -79,7 +84,7 @@ class Routes {
   }
 }
 
-describe('an Idempotency-Key belongs to the resource in the path (no database)', () => {
+describe('the Idempotency-Key at the interceptor (no database)', () => {
   let app: INestApplication;
   const store = new MemoryStore();
 
@@ -108,6 +113,7 @@ describe('an Idempotency-Key belongs to the resource in the path (no database)',
     calls.length = 0;
     store.rows.clear();
   });
+  afterEach(() => vi.restoreAllMocks());
 
   const post = (path: string, key: string, body?: object) => {
     const r = request(app.getHttpServer()).post(path).set('Idempotency-Key', key);
@@ -142,9 +148,55 @@ describe('an Idempotency-Key belongs to the resource in the path (no database)',
 
   it('IDEM-09 a failed request releases the key, which may then serve another resource', async () => {
     const [a, b, key] = [randomUUID(), randomUUID(), randomUUID()];
-    failNext = true;
+    failNext = new Error('simulated failure');
     expect((await post(`/orders/${a}/payments`, key, {})).status).toBe(500);
     expect((await post(`/orders/${b}/payments`, key, {})).body.id).toBe(b);
+  });
+
+  describe('IDEM-12 the key is free again only when nothing was stored', () => {
+    const lost = () => new Error('Connection terminated unexpectedly');
+
+    it('the answer cannot be kept: the caller gets it all the same, and a repeat does not run the operation again', async () => {
+      const [id, key] = [randomUUID(), randomUUID()];
+      vi.spyOn(store, 'complete').mockRejectedValueOnce(lost());
+      const first = await post(`/orders/${id}/payments`, key, {});
+      expect([first.status, first.body]).toEqual([201, { id, n: 1 }]);
+      const repeat = await post(`/orders/${id}/payments`, key, {});
+      expect([repeat.status, repeat.body.code]).toEqual([409, 'IDEMPOTENCY_IN_PROGRESS']);
+      expect(calls).toEqual([id]);
+    });
+
+    it('nobody can tell whether the operation was stored: a repeat is refused', async () => {
+      const [id, key] = [randomUUID(), randomUUID()];
+      failNext = lost();
+      markOutcomeUnknown(failNext);
+      expect((await post(`/orders/${id}/payments`, key, {})).status).toBe(500);
+      const repeat = await post(`/orders/${id}/payments`, key, {});
+      expect([repeat.status, repeat.body.code]).toEqual([409, 'IDEMPOTENCY_IN_PROGRESS']);
+      expect(calls).toEqual([]);
+    });
+
+    it('the key cannot be freed: the caller still learns why the operation was refused', async () => {
+      failNext = conflict('ORDER_CANCELLED');
+      vi.spyOn(store, 'release').mockRejectedValueOnce(lost());
+      const r = await post(`/orders/${randomUUID()}/payments`, randomUUID(), {});
+      expect([r.status, r.body.code]).toEqual([409, 'ORDER_CANCELLED']);
+    });
+
+    it.each([
+      ['the connection dies during COMMIT: nobody can tell whether it was stored', { COMMIT: lost(), ROLLBACK: lost() }, true],
+      ['the server refuses the COMMIT: nothing was stored', { COMMIT: new Error('deferred constraint') }, false],
+      ['the connection dies before COMMIT: nothing was stored', { WORK: lost(), ROLLBACK: lost() }, false],
+    ] as [string, Record<string, Error>, boolean][])('%s', async (_name, fails, unknown) => {
+      const db = new Db({ DATABASE_URL: 'postgres://nobody@127.0.0.1:1/none' } as AppConfig);
+      const query = (sql: string) => (fails[sql] ? Promise.reject(fails[sql]) : Promise.resolve({ rows: [], rowCount: 0 }));
+      const client = { on: () => undefined, removeListener: () => undefined, release: () => undefined, query } as unknown as PoolClient;
+      db.pool.connect = (() => Promise.resolve(client)) as unknown as typeof db.pool.connect;
+      const err = await db.withoutTenant(() => query('WORK')).then(() => undefined, (e: unknown) => e);
+      expect(err).toBe(fails.COMMIT ?? fails.WORK);
+      expect(isOutcomeUnknown(err)).toBe(unknown);
+      await db.onModuleDestroy();
+    });
   });
 
   it('IDEM-10 no idempotent route reads the query string, another header or the raw request, which the key does not cover', async () => {

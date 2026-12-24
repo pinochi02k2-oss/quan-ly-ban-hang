@@ -2,7 +2,7 @@ import { Inject, Injectable, type OnModuleDestroy } from '@nestjs/common';
 import { Pool, type PoolClient } from 'pg';
 import { APP_CONFIG, type AppConfig } from '../../../config';
 import { currentTrace } from '../../application/trace-context';
-import { TransactionRunner, type TenantScope, type Tx } from '../../application/transaction';
+import { markOutcomeUnknown, TransactionRunner, type TenantScope, type Tx } from '../../application/transaction';
 
 /** Unwraps the opaque transaction handle. Infrastructure only. */
 export function pgClient(tx: Tx): PoolClient {
@@ -72,10 +72,12 @@ export class Db extends TransactionRunner implements OnModuleDestroy {
       broken = e;
     };
     client.on('error', onError);
+    let committing = false;
     try {
       await client.query('BEGIN');
       if (init) await init(client);
       const result = await fn(asTx(client));
+      committing = true;
       await client.query('COMMIT');
       return result;
     } catch (err) {
@@ -83,6 +85,7 @@ export class Db extends TransactionRunner implements OnModuleDestroy {
       await client.query('ROLLBACK').catch((e: unknown) => {
         broken = e instanceof Error ? e : new Error(String(e));
       });
+      if (committing && broken) markOutcomeUnknown(err);
       throw err;
     } finally {
       client.removeListener('error', onError);
