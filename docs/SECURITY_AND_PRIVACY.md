@@ -116,7 +116,7 @@ Hash chain per tenant (Phase 0). Covered actions:
   - The package holds the customer's record, identities, addresses, consents, orders with ship-to and lines, payments, comments, messages and risk events. **Everything else stays out**, among it: shipments and tracking; export snapshots and Excel files; bank statement lines; notes and reasons written by staff (orders, payments, reviews, approvals, shipments); AI proposals; uploaded evidence; and raw webhook payloads. Most payloads repeat a comment, but one that could not be processed has no comment, so its text is nowhere in the package. Whether an answer to a buyer must hold any of these is open for counsel.
 - **DSR correction:** the ordinary customer and address updates.
 - **DSR erase:** `POST /customers/:id/dsr/erase` (tenant.settings_manage, `confirm: true`) pseudonymises the customer.
-  - Refused while an order is open (not cancelled and without a final shipment), with `OPEN_ORDERS`, and when the customer is already erased.
+  - Refused while an order is open (not cancelled and without a final shipment), with `OPEN_ORDERS`, and when the customer is already erased. A cancelled order never counts as open, not even while its parcel is at the carrier or while the result of its sending is unknown, and the COD, money that is held and the claim period are not looked at (tried 2026-12-24). The step that closes this is 11.I; until then the runbook says when a shop may erase (`DEPLOYMENT_AND_OPERATIONS.md` §9, point 10).
   - Personal data becomes markers: name, phone and note; identities (`erased:<id>`); addresses (archived, with province and ward kept); ship-to snapshots on orders; comments, as under retention above; raw webhook payloads; message bodies; risk reasons; the ship-to in stored idempotent answers of the customer's orders.
   - Orders, amounts, payments, consent records and the audit log stay with their ids.
   - The customer's comments are those linked to them **and** every other one written by one of their platform identities, ordered or not. Webhook payloads are found through those comments and through the author id in the payload, on the same platform.
@@ -129,10 +129,12 @@ Hash chain per tenant (Phase 0). Covered actions:
   - **Limits:** not found are other people's comments that mention the buyer; comments pasted without an author id when the buyer is known by a platform id, or the reverse; unordered comments of a customer entered by hand without an identity; payloads without an author id; and old comments pasted again without comment ids, which are new comments. Buyers entered by name only and sharing a name are one customer, so all their comments go. If `POST /orders` repeats a closed order at the very moment of the erasure, its stored answer can keep the ship-to for up to 24 hours.
 - **Stored idempotent answers:** `idempotency_keys` keeps each answer in clear text for 24 hours, `POST /orders` with recipient, phone and address. Expired rows go with the shop's next idempotent calls, an erasure or a retention run; until the job is scheduled, a shop that stops working keeps its last ones. Free text in them (payment notes, bank descriptions) is removed only this way.
 - **Open for counsel:**
-  1. export snapshots and stored Excel files (approval and financial evidence) still contain names, phones and addresses;
+  1. export snapshots and stored Excel files (approval and financial evidence) still contain names, phones and addresses. After an erasure everybody with `batches.read` still reads them in clear (tried 2026-12-24). Decided on 2026-12-04: they stay, for accounting and audit only. Not built: STEP_11I_DESIGN §7;
   2. bank-statement lines may contain payer names;
   3. the retention periods themselves;
   4. whether pseudonymisation is enough, or certain records must be deleted outright.
+
+  The founder answered most of these on 2026-12-04 (`docs/phase-11/COUNSEL_DECISIONS_T10_O26_ROUND2.md`). What was decided, what is still missing and how it would be built: [STEP_11I_DESIGN](phase-12/STEP_11I_DESIGN.md), a design, not built.
 
 ## 6. Incident response
 - **Severities:** Sev-1 (data leak, financial integrity) through Sev-4.
