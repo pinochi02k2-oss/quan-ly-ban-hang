@@ -1,6 +1,6 @@
 import { Injectable } from '@nestjs/common';
 import type { AuthContext } from '../../../shared/domain/auth-context';
-import { conflict, forbidden, notFound } from '../../../shared/application/errors';
+import { AppError, conflict, forbidden, notFound } from '../../../shared/application/errors';
 import { TransactionRunner, type Tx } from '../../../shared/application/transaction';
 import { AuditLog } from '../../audit/application/audit-log.port';
 import { SubmissionGate } from '../../exports/application/submission-gate';
@@ -44,6 +44,7 @@ export class DispatchVersion {
     private readonly adapters: CarrierAdapters,
     private readonly results: CarrierResultRepository,
     private readonly dispatches: DispatchRepository,
+    private readonly submit: SubmitApprovedItem,
     private readonly audit: AuditLog,
     private readonly outbox: Outbox,
   ) {}
@@ -52,8 +53,18 @@ export class DispatchVersion {
     return this.start(auth, versionId, 'INITIAL', shippingAccountId);
   }
 
-  retryFailed(auth: AuthContext, versionId: string): Promise<DispatchStarted> {
-    return this.start(auth, versionId, 'RETRY_FAILED', null);
+  /**
+   * A retry that is refused because the version is no longer the current one, or its approval was invalidated, still closes the
+   * failed rows that cannot be at the carrier (O-08, C-1 to C-3), so that their orders are free for the version of today.
+   */
+  async retryFailed(auth: AuthContext, versionId: string): Promise<DispatchStarted> {
+    try {
+      return await this.start(auth, versionId, 'RETRY_FAILED', null);
+    } catch (err) {
+      const reason = err instanceof AppError ? err.code : null;
+      if (reason === 'VERSION_NOT_CURRENT' || reason === 'APPROVAL_INVALIDATED') await this.submit.closeFailedOf({ tenantId: auth.tenantId, userId: auth.userId }, versionId, reason);
+      throw err;
+    }
   }
 
   private start(auth: AuthContext, versionId: string, kind: DispatchRow['kind'], shippingAccountId: string | null): Promise<DispatchStarted> {

@@ -79,7 +79,10 @@ export class DispatchController {
     return this.dispatch.initial(auth, id, parseInput(dispatchBody, body).shippingAccountId);
   }
 
-  /** Retries only the items whose submission failed retryably or is unresolved (APR-06). 409 NOTHING_TO_DISPATCH. */
+  /**
+   * Retries only the items whose submission failed retryably or is unresolved (APR-06). 409 NOTHING_TO_DISPATCH.
+   * 409 VERSION_NOT_CURRENT or APPROVAL_INVALIDATED sends nothing, but closes the failed items that are not at the carrier (O-08).
+   */
   @Post('export-versions/:id/dispatch/retry-failed')
   @HttpCode(202)
   @Idempotent()

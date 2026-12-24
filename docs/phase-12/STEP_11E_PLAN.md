@@ -291,7 +291,7 @@ A test with the real code on a disposable PostgreSQL 16.16 (2026-12-24, run twic
 | # | Tried | Result |
 |---|---|---|
 | A | Edit an order whose parcel is at the carrier | accepted (200). A direct cancellation was refused only because money was held |
-| B | A sending failed for certain, then the batch was regenerated, then "retry failed" on the old version | refused (`VERSION_NOT_CURRENT`), and the row stays `FAILED_RETRYABLE`. The new version calls the order `ALREADY_SUBMITTED`. **So this order can be neither sent nor closed.** C-1 names this very case, but the refusal comes earlier than the code that closes the row. It gets its own repair before E1 |
+| B | A sending failed for certain, then the batch was regenerated, then "retry failed" on the old version | refused (`VERSION_NOT_CURRENT`), and the row stays `FAILED_RETRYABLE`. The new version calls the order `ALREADY_SUBMITTED`. **So this order can be neither sent nor closed.** C-1 names this very case, but the refusal comes earlier than the code that closes the row. Repaired on 2026-12-24 (SHP-06) |
 | C | A parcel set to `CANCELLED`, then a pickup report | with an unchanged `last_event_at` the exception `INVALID_TRANSITION` opens, but only when the parcel is asked for by hand; the poll leaves it out. With `last_event_at` moved to the cancellation, an earlier pickup is only stored |
 | D | A payment after such a cancellation | no false COD exception |
 | E | Erase the buyer after such a cancellation, while the shop holds money | accepted (`COMPLETED`) |
