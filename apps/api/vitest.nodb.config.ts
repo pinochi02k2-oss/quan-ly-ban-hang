@@ -35,6 +35,8 @@ export default defineConfig({
       'test/trace-unit.test.ts',
       'test/worker-logs-unit.test.ts',
       'test/worker-operations-unit.test.ts',
+      'test/worker-queues-unit.test.ts',
+      'test/worker-run-unit.test.ts',
     ],
     pool: 'forks',
   },

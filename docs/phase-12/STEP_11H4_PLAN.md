@@ -1,6 +1,6 @@
 # Phase 12 — 11.H.4: queue routes and the connection budget (step plan)
 
-**Status:** proposed on 2026-12-23, not decided. Plan only: no code is written and no test was run. Code was read at `8d4edea`; BullMQ is 6.7.6 and pg-pool 3.14.0. The plan was not reviewed independently.
+**Status:** decided on 2026-12-23 by the coordinating session: option (a) for D-1 to D-8. It read the plan against ADR-022 and the code. Code was read at `8d4edea`; BullMQ is 6.7.6 and pg-pool 3.14.0. What was built, and what differs from this plan: [Task Record](../tasks/2026-12-23-phase-12-11h4-routing.md).
 
 **Governing text:** [ADR-022](../ARCHITECTURE_DECISION_RECORDS/ADR-022-worker-operations.md) (accepted 2026-12-22): WO-3 points 2 and 3, WO-0, §4 row 11.H.4, WR-1 to WR-4, tests WRK-10 to 13. WO-3 point 1 (one connection per job) and WRK-09 were built in 11.H.1.
 
@@ -55,7 +55,7 @@
 | A route to an unknown queue | refused; the message names topic and queue. The compiler catches it too, but the check does not rely on it |
 | The budget does not fit the pool | refused; the message shows both numbers |
 
-The budget is checked right after the configuration is read, the routes right after the handlers are built. Both come before any queue worker, the relay or a timer starts. The process ends with exit code 1. **Inline mode makes the same checks** (D-5), so a developer without Redis sees the mistake as well.
+One call checks both right after the handlers are built, so that neither can be left out alone. It comes before any queue worker, the relay or a timer starts. The process ends with exit code 1. **Inline mode makes the same checks** (D-5), so a developer without Redis sees the mistake as well.
 
 ### 2.2 The relay and the replay use one table
 - `BullmqDispatcher` gets the route lookup as a required argument. The silent default to `events` is removed.
@@ -148,15 +148,15 @@ So a backlog older than ten minutes is the danger, not the change itself. An eve
 
 ## 6. A doubled `carrier.submit_item`
 
-**There is never a second carrier order.** The first job commits the row as `REQUESTING`, with a lease of two minutes, before it calls the carrier. The second sees it, gets `IN_PROGRESS` and tries again later. After the first has finished, it finds the item done.
+**There is never a second carrier order.** The first job commits the row as `REQUESTING`, with a lease of two minutes, before it calls the carrier. The second sees it, gets `IN_PROGRESS` and tries again later. If both insert at the same moment, the unique key of the export item refuses the second insert (`23505`), and that job tries again as well. After the first has finished, it finds the item done.
 
-**Found while reading (a follow-up, not part of this step).** Both jobs count tries on the same item, and the limit is five. If the carrier needs longer than about 14 seconds, the second job reaches its fifth try while the first is still waiting. It then closes the item as `IN_PROGRESS` and the round as `PARTIALLY_SUBMITTED`. The first job stores the waybill, but the version stays `PARTIALLY_SUBMITTED`, and "Retry failed" answers `NOTHING_TO_DISPATCH`. No order is lost or doubled; the status is wrong until a person looks. The repair would change a carrier use case, which WO-0 point 5 excludes here. The procedure in 5.2 avoids the doubling, and WRK-13 covers the normal case. This comes from reading only and was not reproduced.
+**Found while reading (a follow-up, not part of this step).** Both jobs count tries on the same item, and the limit is five. If the carrier needs longer than about 14 seconds, the second job reaches its fifth try while the first is still waiting. It then closes the item as `IN_PROGRESS` and the round as `PARTIALLY_SUBMITTED`. The first job stores the waybill, but the version stays `PARTIALLY_SUBMITTED`, and "Retry failed" answers `NOTHING_TO_DISPATCH`. No order is lost or doubled; the status is wrong until a person looks. The repair would change a carrier use case, which WO-0 point 5 excludes here. The procedure in 5.2 avoids the doubling, and WRK-13 covers the normal case. **Repaired separately (SHP-05, branch `fix/late-carrier-answer`):** the late waybill completes the version. This comes from reading only and was not reproduced.
 
 ---
 
 ## 7. Decisions
 
-### For the coordinating session
+### For the coordinating session (all decided as (a) on 2026-12-23)
 
 | # | Decision | Options | Recommendation |
 |---|---|---|---|
@@ -185,7 +185,7 @@ Written first. Where they run: **no database** here; **database** in the main ch
 |---|---|---|---|
 | WRK-10 | no database | The budget: 14 fits, 13 is refused; a route to a queue without topics is counted. The setting: default 14; empty, text, 0, 1.5 and 101 are refused. `Db` uses the size it is given, and 10 without one | The functions, and a pool that is never connected |
 | | database | The application gives the size to `Db`; without it the pool has 10 | Two applications of the test harness |
-| | CI, image | The built worker ends with an error for a pool of 13 (D-7) | One smoke line |
+| | no database | The worker process itself refuses, with and without Redis, and has started nothing (D-7, changed: see below) | Its start function, with a pool of 13 and with a handler without a route |
 | WRK-11 | no database | The table and the real handlers name the same 40 topics; the seven routes of the ADR. Refused: a missing route, a route without a handler, an unknown queue | The real handler table, then changed copies |
 | | database | The relay meets a topic without a route: `pending`, `NO_ROUTE`, one clean line, and no contact with Redis | A dispatcher whose Redis address does not exist |
 | WRK-12 | **Redis** | `carrier.lookups_due` sent to `excel` on purpose: the UNKNOWN row is looked up | `startQueueWorkers` with the real handlers, a simulated carrier with a lost answer |
@@ -195,6 +195,7 @@ Written first. Where they run: **no database** here; **database** in the main ch
 | WRK-34 (new) | **Redis** | After a route change: a job in the old queue is finished; a dead event is replayed through the new queue; a failed job in the old queue does not leave its row stuck (5.3) | Two dispatchers with different routes |
 | WRK-35 (new) | database | With 12 connections held by jobs, the relay, the health report, the schedule and five dead jobs all finish on the two that are left. **Control:** with 14 held they wait, and finish after the release | Open transactions on a pool of 14 |
 
+- **D-7 was changed while building.** The rule CIH-01 allows no database URL in the CI workflow, and the smoke line needs one. The coordinating session had asked for a test or the smoke line, so a test runs the start function of the worker instead.
 - **Changed:** `queue.test.ts` passes a route lookup to its dispatchers. The QUE rows stay as they are.
 - **Runs:** the coordinating session runs the database rows; the Redis rows run for the first time when a pull request exists.
 - **Deliberate faults for the review:** give a missing route the default `events`; leave the spare two out; count queues without topics; give one queue a shortened handler table; pass the pool size to every process; remove the call of a check from `worker.ts`.
@@ -202,8 +203,8 @@ Written first. Where they run: **no database** here; **database** in the main ch
 ---
 
 ## 9. Files expected to change
-- **New:** `worker-queues.ts`; tests for the rows without Redis.
-- **Changed:** `worker.ts`, `bullmq.ts`, `config.ts`, `db.ts`, `app.module.ts`, `ci.yml` (D-7), `queue.test.ts`, `vitest.nodb.config.ts`.
+- **New:** `worker-queues.ts`; `worker-run.ts` (the body of `worker.ts`, so that a test can start it); tests for the rows without Redis.
+- **Changed:** `worker.ts`, `bullmq.ts`, `config.ts`, `db.ts`, `app.module.ts`, `queue.test.ts`, `vitest.nodb.config.ts`.
 - **By a person:** the example environment file. The guard hook lets no agent touch it, and DOC-01 fails until both lines are there.
 - **Documents:** `DEPLOYMENT_AND_OPERATIONS` (§4, the procedure of 5.2, the formula of §3, runbook 4), `EVENT_CATALOG` §6, `SYSTEM_ARCHITECTURE` §7, `INTEGRATION_SPECIFICATION`, `TEST_STRATEGY`, `PROJECT_STATUS` and a Task Record.
 
@@ -223,6 +224,6 @@ Written first. Where they run: **no database** here; **database** in the main ch
 ---
 
 ## 11. Follow-ups, not in this step
-1. The try counter of a doubled submission (§6): a small plan of its own, because it changes a carrier use case.
+1. **Repaired separately as SHP-05**, branch `fix/late-carrier-answer`; the text below is the state when this plan was written. The doubled submission of §6: a small plan of its own by the coordinating session, because it changes a carrier use case. It can also happen without a route change, when BullMQ takes a running job as stalled. **Likely repair:** `completeIfAllSucceeded`, which the scheduled lookup already calls to turn a `PARTIALLY_SUBMITTED` version into `SUBMITTED` once every approved item has a waybill; the job that stores the late waybill would call it too.
 2. Measuring the numbers with a load test through BullMQ.
 3. A limit per carrier account, before a real carrier is connected.

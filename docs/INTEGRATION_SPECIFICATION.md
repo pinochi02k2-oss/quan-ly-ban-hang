@@ -129,7 +129,7 @@ type CarrierCreateResult =
 - **Read:** `GET /export-versions/{id}/submissions` returns the rounds and the per-item records.
 - **Web:** the batch page has the dispatch panel (simulated accounts are labelled), a waybill column, and "Gửi lại đơn lỗi".
 - **Not yet:**
-  - the jobs go through the default `events` queue; routing to `carrier-submit` with a per-carrier concurrency limit is a configuration step;
+  - a limit per carrier account: since 11.H.4 the jobs go through the queue `carrier-submit`, two at once in each worker, for all shops and carriers together;
   - an order changed while its version is SUBMITTING is refused before the call (`STALE_ITEM`) and stays unsubmitted. It goes into the next batch: a new version is not generated for a version that has started shipping, to avoid shipping its other orders twice.
 
 ### Built in 8.6 (COD remittance)

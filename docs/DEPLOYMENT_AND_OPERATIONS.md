@@ -87,6 +87,26 @@ One JSON line for each job attempt that ends. **Never logged:** payload, error m
   - `oldestWaitingSeconds`: age of the oldest waiting event, 0 when none waits. A replayed event counts from the time it is next due, so one that keeps failing to publish looks young.
   - `lookupsLate`: UNKNOWN carrier rows whose lookup is more than five minutes late or has no time. `unknownOver1h`, `unknownOver25h`: UNKNOWN rows by age. `requestingExpired`: `REQUESTING` rows whose lease ended; no scheduled job takes them.
 - Failed jobs that were in Redis before 11.H.1 keep their raw error text until they are removed.
+- `NO_ROUTE` in a `relay.error` line: the relay took a topic that this version does not know, which happens only while two versions run side by side. The event goes back to `pending` and gets eight tries over about seven minutes. If it is dead after that, replay it once every worker runs the new version (runbook 4).
+
+### Queues and database connections of the worker (ADR-022 WO-3, 11.H.4)
+`apps/api/src/worker-queues.ts` names the queue of every topic and the jobs at once of every queue.
+
+| Queue | Topics | At once |
+|---|---|---|
+| `events` | all others | 5 |
+| `carrier-submit` | `carrier.submit_item` | 2 |
+| `reconciliation` | `carrier.lookups_due` | 1 |
+| `excel` | `export.version_generated` | 1 |
+| `tracking` | `tracking.poll` | 1 |
+| `followup` | `followup.tick` | 1 |
+| `retention` | `privacy.retention`, `audit.anchor` | 1 |
+| `consolidation`, `ai`, `notifications` | none yet | 1 each, not counted |
+
+- The numbers are per worker process, for all shops together. They are starting values, not measurements.
+- **The worker refuses to start** (exit code 1, before any job, relay or timer runs) when a handler has no route, a route has no handler or names an unknown queue, or when the 12 jobs and 2 spare connections do not fit `WORKER_DATABASE_POOL_MAX` (default 14, from 1 to 100). The message names the topic or the numbers. The API and the commands always use 10 connections and ignore a pool that is only too small; a value outside the range stops every process.
+- **Connections of the whole server, at most:** `10 × API processes + 14 × workers + 10 × commands running at once`. A rolling deploy doubles the first two for a short time. Keep the sum below PostgreSQL's `max_connections` (100 by default, 3 of them reserved).
+- To change a route, or to go back to a version without routes: runbook 11.
 
 ## 5. Backup and recovery
 - PITR ≥ 14 days; daily snapshots kept 35 days; object storage versioning + 30-day deletion protection.
@@ -251,6 +271,12 @@ Each runbook names its signal, its first actions and its exit. Every operator ac
     - **Erase:** `POST /customers/{id}/dsr/erase` (`tenant.settings_manage`). `409 CUSTOMER_BUSY`: somebody is working on this customer's orders, comments or messages right now. Nothing was changed; try again a little later. If it keeps coming back, look for a long import, a retention run or `keys -- reencrypt` in this shop.
     - Both are recorded in `dsr_requests` and audited. Answer within the legal deadline (to confirm with counsel).
     - Erasure pseudonymises the customer; financial and audit records stay (SECURITY_AND_PRIVACY §5).
+11. **Changing a queue route, or going back to a version without routes (ADR-022 WR-4):**
+    - **Danger:** job ids are unique only within one queue. An event whose job is still open in the old queue ten minutes after it was published is published again, then into the new queue, and runs twice. Every worker listens on every queue, so younger jobs are simply finished.
+    - **Before the deploy:** choose a quiet moment. `stuckEvents` and `reclaimedEvents` in `worker.health` are 0, and with the admin connection `SELECT topic, count(*), min(created_at) FROM outbox_events WHERE status = 'processing' GROUP BY 1` returns no row: a job that waits, runs or stands between two tries normally has such a row. The exception is a job that reached Redis while its reply was lost: its row is `pending` again, so there must also be no new `relay.error` line.
+    - **After it:** check the start-up line `Queue routes checked` and the `queue` field of the job lines.
+    - **What stays in Redis** under the old queue name (failed jobs and their copies) is not used again. A dead event is replayed as usual (runbook 4) and takes the new route (WRK-34).
+    - **Do not go back further than 11.H.1 while routed jobs exist:** older versions take two connections per job, and jobs of several queues could block each other for good.
 
 ## 10. Before the first production deployment
 This needs explicit founder authorization. **None of this is done**, and all of it is outside the repository.
