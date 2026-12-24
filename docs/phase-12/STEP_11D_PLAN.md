@@ -1,6 +1,6 @@
 # Phase 12 — 11.D: step plan for the code
 
-**Status:** 2026-12-23, third draft, after two rounds of review by a second agent (§9). No code yet. **It waits for the founder's answers in §1.** The design and its evidence are in [STEP_11D_PROOF.md](STEP_11D_PROOF.md); this plan says in which order it is built, how it is tested and how it is put into use.
+**Status:** 2026-12-23, third draft, after two rounds of review by a second agent (§9). No code yet. **The founder accepted all five points of §1 on 2026-12-24** ("Đồng ý cả chín"): they are in [ADR-016](../ARCHITECTURE_DECISION_RECORDS/ADR-016-order-confirmation-post-submission-lock.md) §3.10, where A-1 to A-10 are called `11.D-A1` to `11.D-A10`, and in [ADR-023](../ARCHITECTURE_DECISION_RECORDS/ADR-023-audit-entries-last.md). The design and its evidence are in [STEP_11D_PROOF.md](STEP_11D_PROOF.md); this plan says in which order it is built, how it is tested and how it is put into use.
 
 **Basis:** the code of PR #150 (migrations up to 0060). 11.H.3 brings 0061. The migrations of this plan take the next free numbers. The migrator refuses a file below one that was applied, so of two branches with a migration the one that is merged second gets a new number.
 

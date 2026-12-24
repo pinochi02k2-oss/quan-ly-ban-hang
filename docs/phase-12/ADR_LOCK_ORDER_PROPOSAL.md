@@ -1,6 +1,6 @@
 # Proposal for ADR-023: audit entries are written last, and more rules for locks
 
-**Status:** Proposed 2026-12-23 by the coordinating session. **Not accepted, and nothing of it is in the code.** It changes how audit entries are written, one lock of ADR-016 §3.4, and the lock order around comments and stock. That needs the founder's acceptance. No migration, no deploy, and the R-13 switch stays off.
+**Status:** Proposed 2026-12-23 by the coordinating session. **LO-1 and LO-2 were accepted by the founder on 2026-12-24 and are now [ADR-023](../ARCHITECTURE_DECISION_RECORDS/ADR-023-audit-entries-last.md);** where the two texts differ, the ADR applies. **LO-3 and point 4 of §7 are not decided.** Nothing of it is in the code. It changes how audit entries are written, one lock of ADR-016 §3.4, and the lock order around comments and stock. No migration, no deploy, and the R-13 switch stays off.
 
 **Basis:** the code with PRs #142 to #144 (`ffab0bb`), merged on 2026-12-23 (`acc8c60`). A prototype of LO-1 and LO-2 was only used for the measurements below; it is in no commit. Three independent reviews read the proposal and the code. Their findings are worked in.
 
@@ -147,7 +147,7 @@ The figures come from one local machine. The prototype did not contain the three
 
 ## 7. Decisions for the founder
 
-1. **LO-1,** audit entries written last, with its three fixes? Recommended: **yes**.
-2. **LO-2,** the weaker lock in the step-up, with the one term in ADR-016 §3.4? Recommended: **yes**.
-3. **LO-3,** the two rules for comments, orders and stock, with their price? Recommended: **yes**.
-4. **Notes in ADR-016 §6** that DL-1, DL-2, REC-1, CONS-1a, 1c and 1d are fixed, with the rare cases that are left? Recommended: **yes**.
+1. **LO-1,** audit entries written last, with its three fixes? Recommended: **yes**. *Accepted 2026-12-24.*
+2. **LO-2,** the weaker lock in the step-up, with the one term in ADR-016 §3.4? Recommended: **yes**. *Accepted 2026-12-24.*
+3. **LO-3,** the two rules for comments, orders and stock, with their price? Recommended: **yes**. *Not decided.*
+4. **Notes in ADR-016 §6** that DL-1, DL-2, REC-1, CONS-1a, 1c and 1d are fixed, with the rare cases that are left? Recommended: **yes**. *Not decided.*

@@ -1,6 +1,6 @@
 # Phase 12 — 11.E: step plan (change requests, then the lock after submission)
 
-**Status:** 2026-12-24, fourth draft, after three reviews by a second agent (§12). No code yet. **It waits for the founder's answers in §1.**
+**Status:** 2026-12-24, fourth draft, after three reviews by a second agent (§12). No code yet. **The founder accepted all four points of §1 on 2026-12-24** ("Đồng ý cả chín"). They are in [ADR-016](../ARCHITECTURE_DECISION_RECORDS/ADR-016-order-confirmation-post-submission-lock.md) §3.10, where B-1 to B-15 are called `11.E-B1` to `11.E-B15`.
 
 **Basis:** ADR-016 §3.3 (D2.1 to D2.7, the cancellation table), the late waybill (K-1 to K-8) and the two roles of X-1 (§3.6), the approved plan of Phase 12 (Q6, Q7), and the code of PR #153 (`6efad1d`, migrations up to 0060). 11.H.3 brings 0061. The migrations of this plan take the next free numbers when they are merged.
 
