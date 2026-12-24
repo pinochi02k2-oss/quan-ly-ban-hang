@@ -361,7 +361,37 @@ Also executed in Phase 5 (all ✅ CI #4): OPS-09 (assignment rules), OPS-10 (ope
 | WRK-25 | The list of dead events: one shop, newest first, cut at its limit, no message or payload, `UNKNOWN` for an older row; an unknown shop is refused in fixed words | ✅ 2026-12-23, main checkout, disposable PostgreSQL 16.16, and CI run #614; the limit: main checkout only |
 | WRK-27 | F-9: a finally failed job whose row stayed `processing` is marked dead at the next publish; a waiting or running replayed job is left alone; a late listener changes nothing | with a stub queue ✅ 2026-12-23; with Redis ✅ CI run #614 |
 
-The same unit file checks that the topic table equals the worker's handler table and that the commands print no raw error (✅ 2026-12-23, no database).
+**Schedules (ADR-022 WO-4, step 11.H.3).** No row needs Redis. WRK-14, 14b, 16 and 33 run for each of the five topics: against the database function as `lsc_app`, and against the statement of the command as the admin.
+
+| ID | Rule | Status |
+|---|---|---|
+| WRK-08 (0061) | The statements of the code before 0061 still work after it on an open connection; the migration schedules nothing; an older worker takes a scheduled event | ✅ 2026-12-23, main checkout, disposable PostgreSQL 16.16 |
+| WRK-14 | Two calls for one due slot, at once or one after the other: one event per shop and topic, also when the first event is already finished. After a downtime: one event | ✅ 2026-12-23, main checkout, disposable PostgreSQL 16.16 |
+| WRK-14b | At a slot boundary, an event that the second call cannot see counts as open | ✅ 2026-12-23, main checkout, disposable PostgreSQL 16.16 |
+| WRK-15 | A lookup event only for a shop with a due row (a suspended one included); nothing is called when the setting is off | ✅ 2026-12-23, main checkout, disposable PostgreSQL 16.16 |
+| WRK-16 | An open event blocks its shop until the time limit and no other shop; `done`, `dead` and a deleted event do not block | ✅ 2026-12-23, main checkout, disposable PostgreSQL 16.16 |
+| WRK-17 | The function returns a number and creates lookup events only, each with its own trace; PUBLIC cannot run it; `lsc_app` reads only its own shop's schedule rows and writes none | ✅ 2026-12-23, main checkout, disposable PostgreSQL 16.16 |
+| WRK-18 | Without a relay the lookup command resolves an UNKNOWN row; with both paths at once the carrier gets one lookup per due row | ✅ 2026-12-23, main checkout, disposable PostgreSQL 16.16 |
+| WRK-23 | The function fails on every call: the relay still delivers `carrier.submit_item`, and each failed call is one clean line | ✅ 2026-12-23, main checkout, disposable PostgreSQL 16.16 |
+| WRK-26 | The command: one event per active shop, none for a suspended shop or the platform tenant; two runs add nothing; `--tenant` reaches one shop; exit codes 0 and 1 | ✅ 2026-12-23, main checkout, disposable PostgreSQL 16.16 |
+| WRK-31 | The setting is off by default and refuses other values; a call that hangs is not doubled and is reported; an error does not end the timer; stopping waits | ✅ 2026-12-23, no database |
+| WRK-32 | The command refuses a missing, unknown or lookup topic and any slip in `--tenant` with exit 2, without a connection; it prints no address or password | ✅ 2026-12-23, no database |
+| WRK-33 | Each topic's slot ends on its fixed grid, retention at 02:00 Vietnam time; the lookup slot is `LOOKUP_JOB_INTERVAL_MS` long | ✅ 2026-12-23, main checkout, disposable PostgreSQL 16.16 |
+
+**Queue routes and the connection budget (ADR-022 WO-3, step 11.H.4).**
+
+| ID | Rule | Status |
+|---|---|---|
+| WRK-10 | 12 jobs and 2 spare connections fit a pool of 14, not 13; a queue counts once it has a topic; the setting refuses anything but 1 to 100. The worker process itself refuses, with and without Redis, before anything starts | ✅ 2026-12-23, no database |
+| WRK-10, application | The pool has the size it is given, and 10 without one | ✅ `Db` alone 2026-12-23, no database; the application 2026-12-24, disposable PostgreSQL 16.16 |
+| WRK-11 | The table and the handlers name the same 40 topics; a missing route, a route without a handler and an unknown queue refuse the start, in the worker process too | ✅ 2026-12-23, no database |
+| WRK-11, relay | A topic without a route goes back to `pending` with `NO_ROUTE` and one clean line, without Redis; dead after eight tries | ✅ the dispatcher 2026-12-23, no database; the relay 2026-12-24, disposable PostgreSQL 16.16 |
+| WRK-12 | Lookups sent to a wrong queue are still handled. With `events` full of slow jobs a lookup on its own queue runs; on `events` it waits | ✅ 2026-12-24, CI with Redis (run #640) |
+| WRK-13 | One `carrier.submit_item` handled twice at once: one order at the carrier, one end of the round, version `SUBMITTED` | ✅ two runs of the handler 2026-12-24, disposable PostgreSQL 16.16; one event in two queues 2026-12-24, CI with Redis (run #640) |
+| WRK-34 | After a route change: a job in the old queue is finished; a dead event is replayed through the new queue; a failed job in the old queue does not leave its row stuck | ✅ 2026-12-24, CI with Redis (run #640) |
+| WRK-35 | With all 12 job connections taken, the relay, the health report, the schedule and five dead jobs finish on the two spare ones, and also on a single one; with none spare they wait and finish later | ✅ 2026-12-24, disposable PostgreSQL 16.16 (`worker-queues.test.ts`) |
+
+`worker-operations-unit.test.ts` also checks that the table of replay permissions equals the worker's handler table and that the commands print no raw error (✅ 2026-12-23, no database).
 
 The five connection codes of ADR-022 §7 row 9, and an error object for BullMQ that is never one of its control errors, are checked in the same unit file as WRK-01 (✅ 2026-12-22, no database).
 

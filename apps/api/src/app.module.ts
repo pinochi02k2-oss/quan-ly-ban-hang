@@ -39,7 +39,7 @@ import { KeyRing } from './shared/infrastructure/security/key-ring';
 import { LocalKeyProvider, SimulatedKms } from './shared/infrastructure/security/key-providers';
 import { RateLimitGuard } from './shared/interface/rate-limit.guard';
 import { AdapterRegistry } from './shared/infrastructure/adapter-registry';
-import { Db } from './shared/infrastructure/db/db';
+import { API_POOL_MAX, DATABASE_POOL_MAX, Db } from './shared/infrastructure/db/db';
 import { PiiCipher } from './shared/application/pii';
 import { NodePiiCipher } from './shared/infrastructure/security/pii-cipher';
 
@@ -48,6 +48,8 @@ export interface AppOverrides {
   clock?: () => number;
   /** Test hook: capture structured logs. */
   logDestination?: DestinationStream;
+  /** Database connections of this process, 10 without it. Only the worker sets it (ADR-022 WO-3 point 3). */
+  databasePoolMax?: number;
   /** Adapter bindings (later phases register carriers, comment sources, AI, …). */
   adapters?: AdapterRegistry;
 }
@@ -71,6 +73,7 @@ class SharedModule {
           },
         },
         { provide: Clock, useValue: overrides.clock ? new FunctionClock(overrides.clock) : new SystemClock() },
+        { provide: DATABASE_POOL_MAX, useValue: overrides.databasePoolMax ?? API_POOL_MAX },
         Db,
         // ADR-014: envelope encryption. The key provider wraps per-tenant data keys; the key ring keeps them
         // unwrapped in memory and is loaded before each tenant transaction.

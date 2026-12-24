@@ -37,6 +37,16 @@ const schema = z.object({
    */
   AUDIT_ANCHOR_STORE: z.enum(['simulated', 'disabled']).optional(),
   AUDIT_ANCHOR_DIR: z.string().min(1).default('.local/audit-anchors'),
+  /**
+   * ADR-022 WO-4: whether this worker schedules `carrier.lookups_due` itself, beside the D2 host's timer. A word and not a
+   * boolean, because the usual conversion reads the text "false" as true.
+   */
+  CARRIER_LOOKUP_SCHEDULE: z.enum(['on', 'off']).default('off'),
+  /**
+   * ADR-022 WO-3 point 3: database connections of the worker process. The API and the commands keep 10. The worker refuses to
+   * start when its jobs and two spare connections do not fit. 100 is PostgreSQL's default for the whole server.
+   */
+  WORKER_DATABASE_POOL_MAX: z.coerce.number().int().min(1).max(100).default(14),
   ACCESS_TOKEN_TTL_SECONDS: z.coerce.number().int().positive().max(3600).default(900),
   REFRESH_TOKEN_TTL_SECONDS: z.coerce.number().int().positive().default(60 * 60 * 24 * 14),
   MFA_TOKEN_TTL_SECONDS: z.coerce.number().int().positive().max(900).default(300),

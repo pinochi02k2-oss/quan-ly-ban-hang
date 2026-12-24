@@ -1,4 +1,4 @@
-import { Inject, Injectable, type OnModuleDestroy } from '@nestjs/common';
+import { Inject, Injectable, Optional, type OnModuleDestroy } from '@nestjs/common';
 import { Pool, type PoolClient } from 'pg';
 import { APP_CONFIG, type AppConfig } from '../../../config';
 import { currentTrace } from '../../application/trace-context';
@@ -8,6 +8,11 @@ import { markOutcomeUnknown, TransactionRunner, type TenantScope, type Tx } from
 export function pgClient(tx: Tx): PoolClient {
   return tx as unknown as PoolClient;
 }
+
+/** Connections of the API and of every command. The worker has a setting of its own (ADR-022 WO-3 point 3). */
+export const API_POOL_MAX = 10;
+/** The pool size when it is not `API_POOL_MAX`. */
+export const DATABASE_POOL_MAX = Symbol('DATABASE_POOL_MAX');
 
 const asTx = (client: PoolClient): Tx => client as unknown as Tx;
 
@@ -20,9 +25,9 @@ const asTx = (client: PoolClient): Tx => client as unknown as Tx;
 export class Db extends TransactionRunner implements OnModuleDestroy {
   readonly pool: Pool;
 
-  constructor(@Inject(APP_CONFIG) config: AppConfig) {
+  constructor(@Inject(APP_CONFIG) config: AppConfig, @Optional() @Inject(DATABASE_POOL_MAX) poolMax: number = API_POOL_MAX) {
     super();
-    this.pool = new Pool({ connectionString: config.DATABASE_URL, max: 10 });
+    this.pool = new Pool({ connectionString: config.DATABASE_URL, max: poolMax });
     // FAIL-02: an idle connection the server drops (restart, failover, admin termination) emits 'error' on the
     // pool. Unhandled, that event crashes the process; handled, pg discards the client and opens a new one.
     this.pool.on('error', (err) => {

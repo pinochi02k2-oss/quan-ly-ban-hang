@@ -70,8 +70,11 @@ apps/api/src/shared/       shared kernel: domain (Money, AuthContext, permission
 Events carry IDs, never PII. Consumers re-read state under RLS.
 
 ## 7. Queues (BullMQ)
-`consolidation` · `excel` · `carrier-submit` (concurrency limited per carrier account) · `tracking` · `followup` · `ai` · `notifications` · `reconciliation` · `retention`.
+`events` · `carrier-submit` · `reconciliation` · `excel` · `tracking` · `followup` · `retention`, and without a topic yet `consolidation` · `ai` · `notifications`.
+**Routes (ADR-022 WO-3, 11.H.4):** `worker-queues.ts` gives every topic its queue and every queue its number of jobs at once. The worker refuses to start when the table and its handlers differ, or when its jobs do not fit its database connections (DEPLOYMENT_AND_OPERATIONS §4). Every worker listens on every queue with all handlers. A limit per carrier account is not built.
 Every queue has a dead-letter queue for inspection. A dead event is replayed from PostgreSQL, not from that queue: `queue:replay` sets the outbox row back to `pending` and writes the audit record in one transaction (module `worker-operations`, ADR-022 WO-5). The worker prints a health line once a minute; alerts on it are not built.
+
+**Schedules** go through the outbox, not through BullMQ (ADR-022 WO-4): a due topic becomes an outbox event, at most one per shop and slot, decided by the unique row in `job_schedules`. The worker schedules `carrier.lookups_due` through a database function that returns a number only; the command `job-schedules` inserts the other four topics from the D2 host. All are off (DEPLOYMENT_AND_OPERATIONS §8.2).
 
 ## 8. Cross-cutting
 - **Idempotency:**

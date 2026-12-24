@@ -29,6 +29,7 @@ const APP_EXECUTABLE = [
   'public.outbox_fail(uuid, text, integer, integer)',
   'public.outbox_reopen(uuid, integer)',
   'public.outbox_replay(uuid)',
+  'public.outbox_schedule_lookups()',
   'public.replay_operator_access(uuid)',
   // Called by the SECURITY INVOKER trigger shipments_guard, so it runs with the application's privileges.
   'public.shipment_transition_allowed(text, text)',

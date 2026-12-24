@@ -13,6 +13,7 @@
     "audit:verify": "tsc -p tsconfig.json && node --env-file-if-exists=../../.env dist/cli/audit-verify.js",
     "audit:anchor": "tsc -p tsconfig.json && node --env-file-if-exists=../../.env dist/cli/audit-anchor.js",
     "carrier:lookups": "tsc -p tsconfig.json && node --env-file-if-exists=../../.env dist/cli/carrier-lookups.js",
+    "job-schedules": "tsc -p tsconfig.json && node --env-file-if-exists=../../.env dist/cli/job-schedules.js",
     "keys": "tsc -p tsconfig.json && node --env-file-if-exists=../../.env dist/cli/keys.js",
     "queue:dead": "tsc -p tsconfig.json && node --env-file-if-exists=../../.env dist/cli/queue-dead.js",
     "queue:replay": "tsc -p tsconfig.json && node --env-file-if-exists=../../.env dist/cli/queue-replay.js",

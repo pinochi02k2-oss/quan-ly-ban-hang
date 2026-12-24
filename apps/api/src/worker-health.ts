@@ -1,5 +1,6 @@
 import type { WorkerHealth } from './shared/application/worker-health';
 import { workerError, workerHealth, type JobLog } from './shared/infrastructure/observability/job-log';
+import { startRepeating } from './worker-timer';
 
 /** One `worker.health` line; when the counts cannot be read, one `worker.error` line with class and code. Never throws. */
 export async function reportHealth(read: () => Promise<WorkerHealth>, log: JobLog): Promise<void> {
@@ -15,14 +16,5 @@ export async function reportHealth(read: () => Promise<WorkerHealth>, log: JobLo
  * the other. A run is skipped while the previous one is still going. The returned function stops it and waits for that run.
  */
 export function startHealthReports(read: () => Promise<WorkerHealth>, log: JobLog, everyMs = 60_000): () => Promise<void> {
-  let running: Promise<void> | undefined;
-  const turn = () => {
-    running ??= reportHealth(read, log).finally(() => (running = undefined));
-  };
-  turn();
-  const timer = setInterval(turn, everyMs);
-  return async () => {
-    clearInterval(timer);
-    await running;
-  };
+  return startRepeating(() => reportHealth(read, log), everyMs);
 }
