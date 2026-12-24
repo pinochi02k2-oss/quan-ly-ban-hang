@@ -2,6 +2,7 @@ import { createHash, randomUUID } from 'node:crypto';
 import { Injectable } from '@nestjs/common';
 import type { Money } from '../../../shared/domain/money';
 import type { AuthContext } from '../../../shared/domain/auth-context';
+import { containsContactData } from '../../../shared/domain/contact-data';
 import { conflict, forbidden, invalid, notFound } from '../../../shared/application/errors';
 import { TransactionRunner, type Tx } from '../../../shared/application/transaction';
 import { AuditLog } from '../../audit/application/audit-log.port';
@@ -289,6 +290,7 @@ export class RejectReconciliationItem {
    * a rejection that leaves the payment alone needs the route's `reconciliation.manage` only.
    */
   execute(auth: AuthContext, itemId: string, reason: string): Promise<ItemRow> {
+    if (containsContactData(reason)) throw invalid('CONTACT_DATA_IN_NOTE');
     return this.tx.inTenant(auth, async (t) => {
       const item = await this.recon.getItem(t, itemId, true);
       if (!item) throw notFound();

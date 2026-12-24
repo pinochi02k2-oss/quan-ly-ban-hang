@@ -5,6 +5,7 @@ import { invalid, notFound } from '../../../shared/application/errors';
 import { PiiCipher } from '../../../shared/application/pii';
 import { TransactionRunner, type Tx } from '../../../shared/application/transaction';
 import { AuditLog } from '../../audit/application/audit-log.port';
+import { Outbox } from '../../outbox/application/outbox.port';
 import { PolicyReader } from '../../policies/application/policies';
 
 export type RetentionCategory = 'LIVE_COMMENT_TEXT' | 'WEBHOOK_PAYLOAD' | 'MESSAGE_BODY' | 'IDEMPOTENCY_KEY';
@@ -50,18 +51,31 @@ export interface CustomerExportRows {
   riskEvents: { kind: string; reason: string | null; occurredAt: Date }[];
 }
 
+/** What an erasure is about to change, locked. */
+export interface ErasureRows {
+  addressIds: string[];
+  /** The orders that have a ship-to. */
+  shipTos: { orderId: string; provinceCode: string; wardCode: string }[];
+  webhookEventIds: string[];
+  commentIds: string[];
+}
+
 export abstract class PrivacyRepository {
   abstract exportRows(tx: Tx, customerId: string): Promise<CustomerExportRows | undefined>;
+  /** Locks the customer: waits for every transaction that is storing something for them, and keeps the next ones waiting. */
+  abstract lockCustomer(tx: Tx, customerId: string): Promise<{ erased: boolean } | undefined>;
   /** Orders not cancelled whose shipment has not reached a final status (or that never shipped). */
   abstract openOrders(tx: Tx, customerId: string): Promise<number>;
-  abstract shipSnapshots(tx: Tx, customerId: string): Promise<{ orderId: string; provinceCode: string; wardCode: string }[]>;
-  abstract addressIds(tx: Tx, customerId: string): Promise<string[]>;
+  /** Locks every row an erasure changes without waiting: throws the conflict CUSTOMER_BUSY when somebody else holds one. */
+  abstract lockForErasure(tx: Tx, customerId: string): Promise<ErasureRows>;
   abstract erase(
     tx: Tx,
     p: {
       customerId: string;
       addresses: { id: string; phoneEnc: string; phoneHmac: string; lineEnc: string }[];
       orders: { orderId: string; shipAddressEnc: string }[];
+      webhookEventIds: string[];
+      commentIds: string[];
       /** What replaces the person and the street in a stored answer (the parts of `shipTo` that name the buyer). */
       shipToMark: Record<string, string>;
       messageBodyEnc: string;
@@ -70,7 +84,7 @@ export abstract class PrivacyRepository {
   abstract redactCommentsBefore(tx: Tx, cutoff: Date): Promise<number>;
   abstract redactWebhooksBefore(tx: Tx, cutoff: Date): Promise<number>;
   abstract redactMessagesBefore(tx: Tx, cutoff: Date, bodyEnc: string): Promise<number>;
-  /** Deletes the shop's idempotency keys that have expired on the database clock, which is the cutoff returned. */
+  /** Deletes the shop's idempotency keys that have expired on the database clock, which is the cutoff returned. Leaves those somebody else holds. */
   abstract deleteExpiredKeys(tx: Tx): Promise<{ cutoff: Date; affected: number }>;
   abstract recordRetention(tx: Tx, r: { tenantId: string; category: RetentionCategory; cutoff: Date; affected: number; policyVersion: number | null }): Promise<void>;
   abstract recordDsr(
@@ -220,6 +234,10 @@ export class ExportCustomerData {
  * DSR erase: pseudonymises one customer (SECURITY_AND_PRIVACY §5). Refused while an order is still open — a
  * parcel on its way needs its address; staff finish or cancel it first. Personal data is replaced by markers
  * once and for all; orders, payments, approvals, consent records and the audit log stay with their ids.
+ *
+ * Locks (STEP_ERASURE_RACE_PLAN §2.1): the customer comes first and is the one row this waits for. Whoever was storing
+ * something for them has committed by then, and nobody starts before the end. Every other row is either free or ends the
+ * request with 409 CUSTOMER_BUSY, so the erasure and another flow never wait for each other.
  */
 @Injectable()
 export class EraseCustomer {
@@ -228,6 +246,7 @@ export class EraseCustomer {
     private readonly repo: PrivacyRepository,
     private readonly pii: PiiCipher,
     private readonly audit: AuditLog,
+    private readonly outbox: Outbox,
   ) {}
 
   execute(
@@ -237,8 +256,8 @@ export class EraseCustomer {
   ): Promise<{ dsrId: string; status: 'COMPLETED' | 'REFUSED'; refusalReason: string | null; summary: Record<string, number> }> {
     if (!p.confirm) throw invalid('CONFIRMATION_REQUIRED');
     return this.tx.inTenant(auth, async (t) => {
-      const r = await this.repo.exportRows(t, customerId);
-      if (!r) throw notFound();
+      const customer = await this.repo.lockCustomer(t, customerId);
+      if (!customer) throw notFound();
       const refuse = async (reason: 'OPEN_ORDERS' | 'ALREADY_ERASED', summary: Record<string, number>) => {
         const dsrId = await this.repo.recordDsr(t, {
           tenantId: auth.tenantId,
@@ -259,17 +278,18 @@ export class EraseCustomer {
         });
         return { dsrId, status: 'REFUSED' as const, refusalReason: reason, summary };
       };
-      if (r.customer.erasedAt) return refuse('ALREADY_ERASED', {});
+      if (customer.erased) return refuse('ALREADY_ERASED', {});
       const open = await this.repo.openOrders(t, customerId);
       if (open > 0) return refuse('OPEN_ORDERS', { openOrders: open });
+      const rows = await this.repo.lockForErasure(t, customerId);
       const tenantId = auth.tenantId;
-      const addresses = (await this.repo.addressIds(t, customerId)).map((id) => ({
+      const addresses = rows.addressIds.map((id) => ({
         id,
         phoneEnc: this.pii.seal(tenantId, 'address.phone', '0000000000'),
         phoneHmac: this.pii.lookupHash(tenantId, 'phone', `erased:${id}:${randomUUID()}`),
         lineEnc: this.pii.seal(tenantId, 'address.line', '[đã xoá]'),
       }));
-      const orders = (await this.repo.shipSnapshots(t, customerId)).map((o) => ({
+      const orders = rows.shipTos.map((o) => ({
         orderId: o.orderId,
         // Province and ward stay (statistics, carrier reports); the person and the street do not.
         shipAddressEnc: this.pii.seal(
@@ -278,7 +298,18 @@ export class EraseCustomer {
           JSON.stringify({ ...SHIP_TO_MARK, provinceCode: o.provinceCode, districtCode: null, wardCode: o.wardCode }),
         ),
       }));
-      const summary = await this.repo.erase(t, { customerId, addresses, orders, shipToMark: SHIP_TO_MARK, messageBodyEnc: this.pii.seal(tenantId, 'message.body', REDACTED_BODY) });
+      const summary = await this.repo.erase(t, {
+        customerId,
+        addresses,
+        orders,
+        webhookEventIds: rows.webhookEventIds,
+        commentIds: rows.commentIds,
+        shipToMark: SHIP_TO_MARK,
+        messageBodyEnc: this.pii.seal(tenantId, 'message.body', REDACTED_BODY),
+      });
+      // An export version that still waits and lists one of these orders no longer matches it. The event has it made again (ORD-02);
+      // without it the version could be neither approved nor rejected.
+      for (const o of orders) await this.outbox.enqueue(t, tenantId, 'order.changed', { orderId: o.orderId });
       const dsrId = await this.repo.recordDsr(t, { tenantId, customerId, kind: 'ERASE', status: 'COMPLETED', refusalReason: null, summary, requestedBy: auth.userId });
       await this.audit.record(t, {
         tenantId,

@@ -72,8 +72,9 @@ export class PgDispatchRepository extends DispatchRepository {
     return (await queryOne(tx, z.object({ tries: z.number().int() }), 'UPDATE carrier_dispatch_items SET tries = tries + 1, updated_at = now() WHERE id = $1 RETURNING tries', [id]))?.tries ?? 0;
   }
 
+  /** IN_PROGRESS only says that another delivery was still at the carrier, so that one's answer replaces it (SHP-05). */
   async markDone(tx: Tx, id: string, outcome: string): Promise<void> {
-    await execute(tx, "UPDATE carrier_dispatch_items SET status = 'DONE', outcome = $2, updated_at = now() WHERE id = $1 AND status = 'PENDING'", [id, outcome.slice(0, 200)]);
+    await execute(tx, "UPDATE carrier_dispatch_items SET status = 'DONE', outcome = $2, updated_at = now() WHERE id = $1 AND (status = 'PENDING' OR outcome = 'IN_PROGRESS')", [id, outcome.slice(0, 200)]);
   }
 
   async complete(tx: Tx, id: string, counts: { succeeded: number; notSubmitted: number }): Promise<void> {

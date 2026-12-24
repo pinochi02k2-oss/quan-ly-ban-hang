@@ -1,7 +1,8 @@
 import { Injectable } from '@nestjs/common';
 import type { Money } from '../../../shared/domain/money';
 import type { AuthContext } from '../../../shared/domain/auth-context';
-import { conflict, forbidden, notFound } from '../../../shared/application/errors';
+import { containsContactData } from '../../../shared/domain/contact-data';
+import { conflict, forbidden, invalid, notFound } from '../../../shared/application/errors';
 import { TransactionRunner, type Tx } from '../../../shared/application/transaction';
 import { AuditLog } from '../../audit/application/audit-log.port';
 import { Outbox } from '../../outbox/application/outbox.port';
@@ -154,6 +155,7 @@ export class RejectPayment {
   ) {}
 
   execute(auth: AuthContext, id: string, reason: string): Promise<PaymentResult> {
+    if (containsContactData(reason)) throw invalid('CONTACT_DATA_IN_NOTE');
     return this.tx.inTenant(auth, async (t) => {
       const before = await this.payments.get(t, id);
       if (!before) throw notFound();

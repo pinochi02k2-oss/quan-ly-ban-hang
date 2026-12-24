@@ -12,7 +12,7 @@ Version 1.0 · 2026-11-27 · REST over HTTPS, JSON · OpenAPI **3.0** (what @nes
 | Time | ISO 8601 UTC (`2026-11-27T03:15:00.000Z`). Platform timestamps in separate fields |
 | IDs | UUID strings. Unknown or foreign IDs → **404** (never 403, to avoid leaking existence) |
 | Pagination | Cursor-based: `?limit=50&cursor=…`, response `{ items, nextCursor }` |
-| Idempotency | `Idempotency-Key` header **required** on POSTs that create orders, payments, refunds, batches, decisions or carrier jobs. Same key + same path + same body → same response. Same key on the same route with a different body, **or for another resource in the path** (another order, payment or version) → 409 `IDEMPOTENCY_CONFLICT`, and nothing is done. The query string and other headers are not covered; what such a route does never depends on them. Use a new key for each action |
+| Idempotency | `Idempotency-Key` header **required** on POSTs that create orders, payments, refunds, batches, decisions or carrier jobs. Same key + same path + same body → same response. Same key on the same route with a different body, **or for another resource in the path** (another order, payment or version) → 409 `IDEMPOTENCY_CONFLICT`, and nothing is done. The query string and other headers are not covered; what such a route does never depends on them. Use a new key for each action. While the first request runs, a repeat gets 409 `IDEMPOTENCY_IN_PROGRESS`. It gets the same answer for up to 24 hours if the server lost its database during the first request: it then could not keep the response or free the key, or cannot tell whether the request was stored. Read the resource first, and send the request again, with a new key, only if nothing is there |
 | Concurrency | Mutable resources return `ETag: "<version>"`. Updates require `If-Match`; a mismatch → 412 `VERSION_CONFLICT` |
 | Rate limits | 429 with `Retry-After`. The login and MFA limits are stricter |
 | Language | `Accept-Language: vi` (default) or `en` for messages; codes are language-neutral |
@@ -27,7 +27,7 @@ Any resource produced through a simulator includes `"isSimulated": true`. Client
 ```
 Code catalog (excerpt):
 - **Access:** `UNAUTHENTICATED`, `MFA_REQUIRED`, `MFA_ENROLLMENT_REQUIRED`, `FORBIDDEN`, `NOT_FOUND`.
-- **Request:** `VALIDATION_FAILED`, `IDEMPOTENCY_CONFLICT`, `VERSION_CONFLICT`, `RATE_LIMITED`.
+- **Request:** `VALIDATION_FAILED`, `IDEMPOTENCY_CONFLICT`, `VERSION_CONFLICT`, `RATE_LIMITED`; `CONTACT_DATA_IN_NOTE` (400): a reason or note that goes into the audit log holds a phone number, an e-mail address or a number of nine digits or more (`SECURITY_AND_PRIVACY.md` §3.5).
 - **Payments:** `DUPLICATE_PROVIDER_REF`, `SOD_VIOLATION`.
 - **Approval:** `STALE_VERSION`, `VERSION_NOT_CURRENT`, `ITEM_NOT_ELIGIBLE`, `FILES_MISSING`.
 - **Integrations:** `CARRIER_NOT_READY`, `INTEGRATION_UNAVAILABLE`.
@@ -98,6 +98,8 @@ Since 11.B.5 (O-42): `POST /service-authorizations` and `.../revoke` require `re
 | GET/POST | /products · GET/PATCH /products/:id (If-Match) · POST /products/:id/variants · PATCH /variants/:id (If-Match) | catalog.read / catalog.manage |
 | GET/POST | /customers (list: masked phones; `?phone=` exact match in any spelling, `?q=` name) · GET /customers/:id (clear PII, audited) · PATCH /customers/:id (If-Match) | customers.manage |
 | POST | /customers/:id/identities (409 IDENTITY_ALREADY_LINKED) · POST /customers/:id/addresses · PATCH /addresses/:id (If-Match) | customers.manage |
+| POST | /customers/:id/dsr/export (customers.manage) · /customers/:id/dsr/erase `{confirm: true}` → COMPLETED, or REFUSED with OPEN_ORDERS / ALREADY_ERASED (both recorded); 409 CUSTOMER_BUSY: somebody is working on this customer's data right now, nothing changed or recorded, ask again | customers.manage / tenant.settings_manage |
+| — | **An erased customer:** a change, an identity, an address, a consent, a risk event, an order or a message for them answers 409 CUSTOMER_ERASED. A draft message whose text was erased or has expired: 409 MESSAGE_REDACTED on send; it can be cancelled | — |
 | GET | /customers/:id/history | orders.read |
 | GET/POST | /orders (POST: IK; 201 created, 200 = existing order for the same source + sourceRef) · GET /orders/:id · PATCH /orders/:id (If-Match) | orders.read / orders.manage |
 | POST/PATCH | POST /orders/:id/items · PATCH /order-items/:id · POST /order-items/:id/remove — If-Match = the **order** version; 409 INSUFFICIENT_STOCK, COMMENT_ALREADY_ORDERED | orders.manage |
@@ -130,6 +132,8 @@ Since 11.B.5 (O-42): `POST /service-authorizations` and `.../revoke` require `re
 | POST | /carrier-results:import (manual tracking import) | shipments.dispatch, IK |
 
 Since 11.B.4 (R-13 switch, off today): when R-13 is on, `POST /export-versions/:id/dispatch` and `.../dispatch/retry-failed` answer `409 VERSION_CHANNEL_FILE_B` for a FILE_B version or one holding portal-imported rows, and `POST /export-versions/:id/carrier-results/import` answers `409 VERSION_CHANNEL_API` for an API version. While it is off nothing changes.
+
+Since 2026-12-24 (ADR-016 O-08): `.../dispatch/retry-failed` on a version that is no longer the current one is still refused (`409 VERSION_NOT_CURRENT`, or `409 APPROVAL_INVALIDATED`) and sends nothing, but it closes the failed submissions of that version that cannot be at the carrier (`FAILED_FINAL`, error `STALE_AFTER_FAILURE`). Their orders are then free for the next version. The current one is checked again at once and replaced if it has not been sent yet; otherwise staff regenerate the batch.
 
 Since 11.B.6b: `POST /export-versions/:id/file-b-start` (`batches.submit_file_b`, Idempotency-Key) with `{challengeId, code, shippingAccountId}` records that a person starts a manual File B submission (ADR-016 §3.4).
 - **Answer:** `201 {versionId, submissionChannel: "FILE_B", status: "SUBMITTING", carrierCode, placeholders}`.

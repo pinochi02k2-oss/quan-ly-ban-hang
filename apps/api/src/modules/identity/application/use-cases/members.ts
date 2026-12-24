@@ -1,5 +1,6 @@
 import { Injectable } from '@nestjs/common';
 import type { AuthContext } from '../../../../shared/domain/auth-context';
+import { containsContactData } from '../../../../shared/domain/contact-data';
 import { conflict, forbidden, invalid, notFound } from '../../../../shared/application/errors';
 import { TransactionRunner } from '../../../../shared/application/transaction';
 import { AuditLog } from '../../../audit/application/audit-log.port';
@@ -90,6 +91,7 @@ export class SetMemberRoles {
     // ROL-04: a dedicated role is given and taken only one at a time (GrantMemberRole / RevokeMemberRole).
     const dedicated = roleCodes.filter(isDedicatedRole);
     if (dedicated.length > 0) throw invalid('DEDICATED_ROLE_NOT_SETTABLE', { roles: [...new Set(dedicated)].sort() });
+    if (containsContactData(reason)) throw invalid('CONTACT_DATA_IN_NOTE');
     return this.tx.inTenant(auth, async (t) => {
       await this.members.lockRoleChanges(t, auth.tenantId);
       if (!(await this.members.lockMembership(t, membershipId))) throw notFound();

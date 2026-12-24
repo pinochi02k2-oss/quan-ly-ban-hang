@@ -37,10 +37,11 @@ const messageRow: z.ZodType<MessageRow> = z.object({
   isSimulated: z.boolean(),
   createdAt: z.date(),
   decidedAt: z.date().nullable(),
+  redactedAt: z.date().nullable(),
 });
 const MESSAGE = `SELECT id, customer_id AS "customerId", order_id AS "orderId", template_id AS "templateId", purpose, contact_channel AS "contactChannel", delivery, body_enc AS "bodyEnc",
   ai_drafted AS "aiDrafted", ai_request_id AS "aiRequestId", status, drafted_by AS "draftedBy", sent_by AS "sentBy", sent_automatically AS "sentAutomatically",
-  refusal_reason AS "refusalReason", is_simulated AS "isSimulated", created_at AS "createdAt", decided_at AS "decidedAt" FROM messages`;
+  refusal_reason AS "refusalReason", is_simulated AS "isSimulated", created_at AS "createdAt", decided_at AS "decidedAt", redacted_at AS "redactedAt" FROM messages`;
 
 @Injectable()
 export class PgMessagingRepository extends MessagingRepository {

@@ -2,11 +2,13 @@ import { createHash, randomUUID } from 'node:crypto';
 import type pg from 'pg';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import type { ShippingAccountRow } from '../src/modules/shipping/application/ports';
+import { ConsolidateLivestream } from '../src/modules/live/application/consolidation';
 import { SubmitApprovedItem } from '../src/modules/shipping/application/submit-approved-item';
 import { CreateShipment } from '../src/modules/shipping/application/tracking';
 import { parseResultCsv, ResultFileError } from '../src/modules/shipping/domain/result-import';
 import { approvedScenario } from './support/flows';
 import { adminPool, bearer, createHarness, login, type Harness } from './support/harness';
+import { lockProbe } from './support/locks';
 import { createWorld, type World } from './support/world';
 
 describe('carrier result file parsing (EXCEL §7, pure)', () => {
@@ -140,6 +142,48 @@ describe('manual import of carrier results (8.5, EXP-12)', () => {
     expect([refused.status, refused.body.code]).toEqual([409, 'ORDER_HOLD_OPEN']);
     expect((await admin.query('SELECT 1 FROM carrier_batch_results WHERE version_id = $1', [s.versionId])).rowCount).toBe(0);
     expect(await status(s.versionId)).toBe('PARTIALLY_APPROVED');
+  });
+
+  /** Two approved orders, and a file that names the one with the higher id first. */
+  const twoOrders = async () => {
+    const s = await scenario();
+    const [low, high] = [
+      { id: s.orders.paid, ref: s.refs.paid },
+      { id: s.orders.deposit, ref: s.refs.deposit },
+    ].sort((a, b) => (a.id < b.id ? -1 : 1)) as [{ id: string; ref: string }, { id: string; ref: string }];
+    const waybill = () => `VTPL${randomUUID().replace(/-/g, '').slice(0, 10)}`;
+    const csv = `Ma don hang,Ma van don\n${high.ref},${waybill()}\n${low.ref},${waybill()}`;
+    return { live: s.live, low: low.id, high: high.id, send: () => importCsv(s.versionId, csv).then((r) => r) };
+  };
+
+  it('EXP-19 the rows go in by ascending order id, not in the order of the file: while the lower order is awaited, the higher one is free', async () => {
+    const { holding, waitsFor, isFree } = lockProbe(admin);
+    const { low, high, send } = await twoOrders();
+    let importing!: ReturnType<typeof send>;
+    await holding('SELECT 1 FROM orders WHERE id', low, async (holder) => {
+      importing = send();
+      await waitsFor(holder);
+      expect(await isFree('orders', high)).toBe(true);
+    });
+    const r = await importing;
+    expect([r.status, (r.body as ImportView).rows.map((x) => [x.lineNo, x.outcome])]).toEqual([201, [[2, 'MATCHED'], [3, 'MATCHED']]]);
+  });
+
+  it('EXP-19 an import and a consolidation that locks the same orders: both finish', async () => {
+    const { holding, waitsFor } = lockProbe(admin);
+    const { live, low, send } = await twoOrders();
+    let consolidating!: Promise<string>;
+    let importing!: ReturnType<typeof send>;
+    await holding('SELECT 1 FROM orders WHERE id', low, async (holder) => {
+      consolidating = h.app
+        .get(ConsolidateLivestream)
+        .execute({ tenantId: world.a.id, userId: null }, live, 'MANUAL')
+        .then(() => 'done', (e: { code?: string; message: string }) => `${e.code} ${e.message}`);
+      const first = await waitsFor(holder); // it comes before the import in the queue for the lower order
+      importing = send();
+      await waitsFor(first);
+    });
+    expect([await consolidating, (await importing).status]).toEqual(['done', 201]);
   });
 
   it('a version that is not approved, or whose approval was invalidated, accepts no portal results', async () => {

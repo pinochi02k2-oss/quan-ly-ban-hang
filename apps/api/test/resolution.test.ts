@@ -19,6 +19,7 @@ import { totp } from '../src/shared/infrastructure/security/totp';
 import { approvedScenario } from './support/flows';
 import { adminPool, bearer, createHarness, login, type Harness } from './support/harness';
 import { recordCalls } from './support/call-order';
+import { expectNotInAuditLog } from './support/typed-texts';
 import { createWorld, type TestUser, type World } from './support/world';
 
 const PDF = Buffer.from('%PDF-1.4\n% evidence\n').toString('base64');
@@ -621,6 +622,8 @@ describe('ResolveCarrierOutcome and reconciliation requests (11.B.9b)', () => {
     // Still restricted (no TOTP), but the dedicated role is gone.
     expect((await admin.query("SELECT count(*)::int AS n FROM tenant_member_roles m JOIN roles r ON r.id = m.role_id WHERE m.membership_id = $1 AND r.code = 'carrier_outcome_resolver'", [restricted.membershipId])).rows[0].n).toBe(0);
   });
+
+  it('SR-07 the reasons typed above are not in the audit log', () => expectNotInAuditLog(admin, world.a.id, 'carrier_result_resolutions.reason'));
 
   it('the role conditions in order (O-21, A-3)', () => {
     expect(resolverRoleRefusal(['shop_manager'])).toBe('RESOLVER_ROLE_MISSING');

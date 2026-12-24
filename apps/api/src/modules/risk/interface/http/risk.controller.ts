@@ -17,7 +17,7 @@ const unreachableBody = z
 
 /** Explainable customer risk (directive §7): facts and their weights, suggestions for a person, never a label. */
 @ApiTags('risk')
-@ApiProblems(400, 401, 403, 404)
+@ApiProblems(400, 401, 403, 404, 409)
 @Controller()
 export class RiskController {
   constructor(
@@ -32,7 +32,7 @@ export class RiskController {
     return this.risk.execute(auth, id);
   }
 
-  /** Records that the customer could not be reached to confirm (the only event a person enters). 400 ORDER_NOT_OF_CUSTOMER. */
+  /** Records that the customer could not be reached to confirm (the only event a person enters). 400 ORDER_NOT_OF_CUSTOMER, 409 CUSTOMER_ERASED. */
   @Post('customers/:id/risk-events')
   @ApiZodBody(unreachableBody)
   @TenantResource('customer', { exampleBody: { reason: 'Gọi 3 lần không nghe máy' } })

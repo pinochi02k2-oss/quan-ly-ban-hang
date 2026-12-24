@@ -5,6 +5,7 @@ import { PiiCipher } from '../../../shared/application/pii';
 import { TransactionRunner, type Tx } from '../../../shared/application/transaction';
 import { AuditLog } from '../../audit/application/audit-log.port';
 import { maskPhone, normalizeVnPhone } from '../domain/phone';
+import { holdCustomer } from './hold-customer';
 import {
   CustomerRepository,
   type AddressRow,
@@ -228,7 +229,7 @@ export class UpdateCustomer {
   ): Promise<CustomerDetail> {
     const phone = patch.phone === undefined || patch.phone === null ? patch.phone : this.pii.sealPhone(auth.tenantId, 'customer.phone', patch.phone);
     return this.tx.inTenant(auth, async (t) => {
-      if (!(await this.repo.getCustomer(t, id))) throw notFound();
+      await holdCustomer(this.repo, t, id);
       if (!(await this.repo.updateCustomer(t, id, expectedVersion, { ...patch, phone }))) throw versionConflict();
       await this.audit.record(t, { tenantId: auth.tenantId, actorUserId: auth.userId, action: 'customer.updated', entityType: 'customer', entityId: id, data: { fields: Object.keys(patch) } });
       return loadDetail(t, auth, this.repo, this.pii, id);
@@ -246,7 +247,7 @@ export class LinkCustomerIdentity {
 
   execute(auth: AuthContext, customerId: string, p: { platform: IdentityPlatform; platformUserId: string; displayName: string | null }): Promise<IdentityView> {
     return this.tx.inTenant(auth, async (t) => {
-      if (!(await this.repo.getCustomer(t, customerId))) throw notFound();
+      await holdCustomer(this.repo, t, customerId);
       const id = await this.repo.linkIdentity(t, { ...p, tenantId: auth.tenantId, customerId });
       await this.audit.record(t, {
         tenantId: auth.tenantId,
@@ -276,7 +277,7 @@ export class AddCustomerAddress {
     const phone = this.pii.sealPhone(auth.tenantId, 'address.phone', a.phone);
     const lineEnc = this.pii.sealLine(auth.tenantId, a.line);
     return this.tx.inTenant(auth, async (t) => {
-      if (!(await this.repo.getCustomer(t, customerId))) throw notFound();
+      await holdCustomer(this.repo, t, customerId);
       // The first address becomes the default automatically.
       const isDefault = a.isDefault || (await this.repo.addressesFor(t, customerId)).every((x) => x.status === 'archived');
       if (isDefault) await this.repo.clearDefaultAddress(t, customerId);
@@ -322,6 +323,7 @@ export class UpdateCustomerAddress {
     return this.tx.inTenant(auth, async (t) => {
       const before = await this.repo.getAddress(t, id);
       if (!before) throw notFound();
+      await holdCustomer(this.repo, t, before.customerId);
       const status = patch.status ?? before.status;
       // Archiving drops the default flag; an archived address cannot become the default.
       if (status === 'archived' && patch.isDefault) throw invalid('ARCHIVED_ADDRESS_CANNOT_BE_DEFAULT');
@@ -383,7 +385,7 @@ export class RecordConsent {
     p: { purpose: ConsentPurpose; channel: ConsentChannel; action: 'GRANTED' | 'WITHDRAWN'; noticeVersion: string; evidenceRef: string | null },
   ): Promise<ConsentState> {
     return this.tx.inTenant(auth, async (t) => {
-      if (!(await this.repo.getCustomer(t, customerId))) throw notFound();
+      await holdCustomer(this.repo, t, customerId);
       const id = await this.repo.addConsent(t, { ...p, tenantId: auth.tenantId, customerId, recordedBy: auth.userId });
       await this.audit.record(t, {
         tenantId: auth.tenantId,

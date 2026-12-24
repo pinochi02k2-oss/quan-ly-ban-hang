@@ -88,7 +88,7 @@ export class MessagingController {
     return this.drafts.execute(auth, { ...b, orderId: b.orderId ?? null });
   }
 
-  /** Sends a draft after checking consent now: status SENT, or REFUSED with NO_CONSENT / CONSENT_WITHDRAWN. 409 MESSAGE_ALREADY_DECIDED. */
+  /** Sends a draft after checking consent now: status SENT, or REFUSED with NO_CONSENT / CONSENT_WITHDRAWN. 409 MESSAGE_ALREADY_DECIDED, MESSAGE_REDACTED (its text was erased or has expired). */
   @Post('messages/:id/send')
   @HttpCode(200)
   @TenantResource('message')

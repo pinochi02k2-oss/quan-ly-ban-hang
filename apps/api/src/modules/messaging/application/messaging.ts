@@ -4,6 +4,7 @@ import { conflict, invalid, notFound } from '../../../shared/application/errors'
 import { PiiCipher } from '../../../shared/application/pii';
 import { TransactionRunner, type Tx } from '../../../shared/application/transaction';
 import { AuditLog } from '../../audit/application/audit-log.port';
+import { holdCustomer } from '../../customers/application/hold-customer';
 import { CustomerRepository } from '../../customers/application/ports';
 import { ProposeWithAi } from '../../ai/application/ai';
 import { OrderService } from '../../orders/application/order-service';
@@ -119,6 +120,7 @@ export class MessageComposer {
 
   /** The variable values for a customer (and order). Only what the template uses is looked up. */
   async values(t: Tx, tenantId: string, body: string, customerId: string, orderId: string | null): Promise<Partial<Record<Variable, string>>> {
+    await holdCustomer(this.customers, t, customerId);
     const customer = await this.customers.getCustomer(t, customerId);
     if (!customer) throw notFound();
     const used = variablesOf(body);
@@ -194,6 +196,7 @@ export class MessageComposer {
    */
   async send(t: Tx, tenantId: string, m: MessageRow, by: { userId: string } | 'automatic'): Promise<void> {
     if (m.status !== 'DRAFT') throw conflict('MESSAGE_ALREADY_DECIDED', { status: m.status });
+    if (m.redactedAt) throw conflict('MESSAGE_REDACTED'); // only a marker is left, and the buyer would get that
     const consents = await this.customers.consentsFor(t, m.customerId);
     const actorUserId = by === 'automatic' ? null : by.userId;
     const actorData = by === 'automatic' ? { actor: 'system:messaging' } : {};
@@ -449,7 +452,7 @@ export class ListMessages {
 export type AutoSendOutcome =
   | {
       outcome: 'NOT_ALLOWED';
-      reason: 'TEMPLATE_NOT_ALLOWED' | 'TEMPLATE_NOT_LOW_RISK' | 'NO_AUTOMATIC_CHANNEL' | 'TEMPLATE_NOT_FOUND';
+      reason: 'TEMPLATE_NOT_ALLOWED' | 'TEMPLATE_NOT_LOW_RISK' | 'NO_AUTOMATIC_CHANNEL' | 'TEMPLATE_NOT_FOUND' | 'CUSTOMER_ERASED';
     }
   | { outcome: 'SENT' | 'REFUSED'; messageId: string };
 
@@ -467,6 +470,7 @@ export class AutoSendMessage {
     private readonly composer: MessageComposer,
     private readonly channels: MessageChannels,
     private readonly policies: PolicyReader,
+    private readonly customers: CustomerRepository,
   ) {}
 
   execute(
@@ -485,6 +489,7 @@ export class AutoSendMessage {
       if (!template) return { outcome: 'NOT_ALLOWED', reason: 'TEMPLATE_NOT_FOUND' };
       if (template.risk !== 'LOW' || template.purpose !== 'ORDER_UPDATES') return { outcome: 'NOT_ALLOWED', reason: 'TEMPLATE_NOT_LOW_RISK' };
       if (!this.channels.forDelivery('SIMULATED')) return { outcome: 'NOT_ALLOWED', reason: 'NO_AUTOMATIC_CHANNEL' };
+      if ((await this.customers.hold(t, p.customerId))?.erased) return { outcome: 'NOT_ALLOWED', reason: 'CUSTOMER_ERASED' };
       const id = await this.composer.draft(t, tenantId, {
         template,
         body: template.body,

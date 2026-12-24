@@ -1,5 +1,6 @@
 import { Injectable } from '@nestjs/common';
 import type { AuthContext } from '../../../shared/domain/auth-context';
+import { containsContactData } from '../../../shared/domain/contact-data';
 import { conflict, forbidden, invalid, notFound } from '../../../shared/application/errors';
 import { TransactionRunner, type Tx } from '../../../shared/application/transaction';
 import { AuditLog } from '../../audit/application/audit-log.port';
@@ -98,6 +99,7 @@ export class ProposePolicy {
     const k = key as PolicyKey;
     const parsed = POLICY_SCHEMAS[k].safeParse(value);
     if (!parsed.success) throw invalid('POLICY_VALUE_INVALID', { issues: parsed.error.issues.map((i) => ({ path: i.path.join('.'), message: i.message })) });
+    if (containsContactData(reason)) throw invalid('CONTACT_DATA_IN_NOTE');
     return this.tx.inTenant(auth, async (t) => {
       const id = await this.repo.propose(t, { tenantId: auth.tenantId, key: k, value: parsed.data, reason, proposedBy: auth.userId });
       const row = await this.repo.get(t, id);

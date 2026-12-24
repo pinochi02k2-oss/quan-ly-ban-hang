@@ -130,6 +130,8 @@ export class ImportCarrierResults {
         // Again under the version lock taken by beginSubmission: a dispatch may have claimed API since the first check.
         const claimed = await this.gate.importRefusedByChannel(t, versionId, true);
         if (claimed) throw conflict(claimed);
+        // R-05: a new row takes a share lock on its order (foreign key), so the rows go in by ascending order id, not in file order.
+        matches.sort((a, b) => (a.target.orderId < b.target.orderId ? -1 : 1));
         for (const m of matches) {
           const codAccepted = m.row.codReported ?? m.target.finalCod;
           const resultId = await this.results.insertImported(t, {

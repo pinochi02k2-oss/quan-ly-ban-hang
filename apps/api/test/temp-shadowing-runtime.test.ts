@@ -963,7 +963,7 @@ describe('temporary-table shadowing of database functions (migration 0040)', () 
   });
 
   it('SHD-02 0040 changes no trigger binding', () => {
-    // "After" is everything pending, so later migrations may add triggers (0042, 0043, 0045 and 0046 add three each, 0044 eight, 0047 and 0048 one each, 0050 six, 0052 six, 0055 eight, 0057 two). Every binding that
+    // "After" is everything pending, so later migrations may add triggers (0042, 0043, 0045 and 0046 add three each, 0044 eight, 0047 and 0048 one each, 0050 six, 0052 six, 0055 eight, 0057 two, 0060 six). Every binding that
     // existed before is unchanged, and the only new ones are those named here: a new one must be added on purpose.
     const key = (t: unknown) => JSON.stringify(t);
     const before = new Set(catalogs.before.triggers.map(key));
@@ -991,12 +991,17 @@ describe('temporary-table shadowing of database functions (migration 0040)', () 
       'carrier_result_resolutions_append_only', // 0050
       'carrier_result_resolutions_guard', // 0050
       'carrier_result_resolutions_no_truncate', // 0050
+      'consent_records_customer_not_erased', // 0060
+      'customer_addresses_customer_not_erased', // 0060
+      'customer_addresses_stay_erased', // 0060
+      'customer_identities_customer_not_erased', // 0060
       'late_waybill_adoptions_append_only', // 0055
       'late_waybill_adoptions_commit_check', // 0055
       'late_waybill_adoptions_guard', // 0055
       'late_waybill_adoptions_no_truncate', // 0055
       'live_comment_edits_redaction', // 0057
       'live_comments_redacted_final', // 0057
+      'messages_customer_not_erased', // 0060
       'order_export_versions_channel_guard', // 0044
       'order_export_versions_file_b_guard', // 0046
       'order_hold_events_append_only', // 0052
@@ -1004,6 +1009,7 @@ describe('temporary-table shadowing of database functions (migration 0040)', () 
       'order_hold_events_no_truncate', // 0052
       'order_holds_guard', // 0052
       'order_holds_no_truncate', // 0052
+      'orders_customer_not_erased', // 0060
       'role_permissions_dedicated_guard', // 0042
       'roles_dedicated_guard', // 0042
       'service_authorizations_guard', // 0045

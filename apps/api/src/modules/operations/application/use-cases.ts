@@ -1,5 +1,6 @@
 import { Injectable } from '@nestjs/common';
 import type { AuthContext } from '../../../shared/domain/auth-context';
+import { containsContactData } from '../../../shared/domain/contact-data';
 import { forbidden, invalid, notFound } from '../../../shared/application/errors';
 import { TransactionRunner } from '../../../shared/application/transaction';
 import { AuditLog } from '../../audit/application/audit-log.port';
@@ -31,6 +32,7 @@ export class GrantServiceAuthorization {
     requireOwnStaff(auth);
     const days = (p.validUntil.getTime() - Date.now()) / 86_400_000;
     if (days <= 0 || days > MAX_AUTHORIZATION_DAYS) throw invalid('INVALID_VALIDITY', { maxDays: MAX_AUTHORIZATION_DAYS });
+    if (containsContactData(p.reason)) throw invalid('CONTACT_DATA_IN_NOTE');
     return this.tx.inTenant(auth, async (t) => {
       const allowed = new Set(await this.ops.delegableScopes(t));
       const scopes = [...new Set(p.scopes)].sort();
@@ -84,6 +86,7 @@ export class RevokeServiceAuthorization {
   /** O-42: a reason is required; the update takes the shop's authorization lock exclusively (trigger of 0045). */
   execute(auth: AuthContext, id: string, reason: string): Promise<ServiceAuthorizationView> {
     requireOwnStaff(auth);
+    if (containsContactData(reason)) throw invalid('CONTACT_DATA_IN_NOTE');
     return this.tx.inTenant(auth, async (t) => {
       const existing = await this.ops.getAuthorization(t, id);
       if (!existing) throw notFound();

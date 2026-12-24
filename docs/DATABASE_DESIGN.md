@@ -49,58 +49,7 @@ Status: ✅ exists (Phase 0) · 🔁 rename (ADR-004) · 🆕 to create (phase n
 | integration_readiness | G | provider, level (ADR-010), evidence, verified_at | 🆕 P5 |
 | webhook_events | T | provider, provider_event_id UNIQUE per (tenant, provider), social_account_id, event_type, sent_at, payload_hash, payload, is_simulated, status, processed_at. **Changed (6.3):** only verified, routed events are stored, so tenant_id is NOT NULL; unknown accounts and bad signatures are logged and rate-limited, never stored (flood protection) | ✅ 0016 |
 | livestreams | T | social_account_id, platform_live_id, title, status SCHEDULED/LIVE/ENDED, scheduled/started/ended_at, UNIQUE(tenant_id, social_account_id, platform_live_id); `orders.livestream_id` FK added | ✅ 0017 |
-| livestream_items | T | livestream_id, **product_id** (changed: a code names a product; the parser picks the variant from size/colour words), live_code `^[A-Z]{1,3}[0-9]{1,4}# Database Design
-
-Version 1.0 · 2026-11-27 · PostgreSQL 16+ · Decisions: ADR-003 (money), ADR-004 (names), ADR-005 (operators), ADR-011 (data access)
-
-## 1. Conventions
-- **Keys and tenancy:**
-  - PK `id uuid` (UUIDv7, generated in the app, or `gen_random_uuid()` for platform rows);
-  - tenant-owned tables have `tenant_id uuid NOT NULL`, `UNIQUE (tenant_id, id)`, and **composite FKs** `(tenant_id, x_id) → x(tenant_id, id)`.
-- **Money:** `numeric(19,0)` plus a `currency char(3) DEFAULT 'VND' CHECK (currency = 'VND')` column on the same table.
-- **Timestamps:** `timestamptz`. Platform-origin times are kept separately (`platform_created_at`).
-- **Common columns:** `created_at`, `updated_at` (trigger), `created_by`, `version int` (optimistic locking) on mutable aggregates.
-- **Append-only tables** (marked **AO** below) get INSERT/SELECT grants only, plus the `forbid_mutation` trigger.
-- **RLS classes** (enforced by the classification test):
-  - **T** — tenant-isolated, the standard policy;
-  - **G** — global or platform tables;
-  - **TV** — tenant-isolated base table that also has an operator multi-tenant summary view.
-- **Simulation:** tables that can receive external or simulated data carry `is_simulated boolean NOT NULL DEFAULT false` (ADR-010).
-
-## 2. Table catalog
-Status: ✅ exists (Phase 0) · 🔁 rename (ADR-004) · 🆕 to create (phase noted).
-
-### 2.1 Tenancy, identity, access
-| Table | RLS | Key columns / constraints | Status |
-|---|---|---|---|
-| tenants | G (self-row policy) | slug UNIQUE, status | ✅ |
-| users | G (self + same-tenant read) | lower(email) UNIQUE, password_hash/totp_secret_enc not grantable | ✅ |
-| tenant_members | T | UNIQUE(tenant_id,user_id), status | 🔁 memberships |
-| roles / permissions / role_permissions | T / G / T | catalog-driven; `is_privileged` | ✅ |
-| tenant_member_roles | T | composite FKs; `exclusive_group` set only by trigger, partial UNIQUE(tenant_id, membership_id, exclusive_group) (DB-12); a dedicated role is inserted only with granted_by = the acting user, a shop_owner, never the recipient, to an eligible recipient (0042) | 🔁 membership_roles, 0042 |
-| dedicated_roles / dedicated_role_permissions | G (read-only for lsc_app) | the three dedicated carrier roles (exclusive group, eligible recipient roles, grantor role) and each dedicated permission with its only role; read by the 0042 triggers and mirrored in `identity/domain/dedicated-roles.ts` | ✅ 0042 |
-| refresh_tokens | T | token_hash UNIQUE, family_id | ✅ |
-| step_up_challenges | T | actor, step_up_policy_id (= the protected action), policy_version, permission, target_type/target_id, action, attempt_count 0–5, issued_at/expires_at (application clock), consumed_at (once), correlation_id, quota_refusal_audited_at; binding immutable (trigger); lsc_app updates only attempt_count, consumed_at, quota_refusal_audited_at (ADR-016 §3.4, O-22) | ✅ 0043 |
-| step_up_failed_verifications | T **AO** | actor, challenge (composite FK), step_up_policy_id, occurred_at, reason_code WRONG_CODE / STEP_ALREADY_USED, correlation_id; failures only, append-only for the owner too (`forbid_mutation`), no purge (O-22, STP-09) | ✅ 0043 |
-| platform_operators | G | user_id UNIQUE, status | 🆕 P5 |
-| operator_roles / operator_role_permissions | G | — | 🆕 P5 |
-| service_authorizations | T | scopes text[], valid_from/until, status, granted_by, revoked_by/at, terms_version; CHECK valid_until > valid_from; since 0045 grant_reason, revoke_reason, previous_authorization_id (re-grant), never re-activated after revocation, valid_until never extended by an update, every write serialised with the File B result import (DB-14) | 🆕 P5, 0045 |
-| operator_assignments | T | (tenant_id, operator_id, service_authorization_id) FK; validity within the authorization (trigger) | 🆕 P5 |
-| break_glass_grants | T | requested_by, approved_by, reason, expires_at ≤ 2 h | 🆕 P10 |
-| idempotency_keys | T | UNIQUE(tenant_id, scope, key), request_hash, response_body jsonb (the whole answer in clear text; an erasure replaces an order's ship-to in it), expires_at (24 h; expired rows are deleted by the next new key of the shop, 50 at a time, by an erasure and by a retention run) | ✅ 0008 |
-| audit_logs | T **AO** | hash chain (seq, prev_hash, hash), actor_kind; `data._trace {id, eventId}` on rows written by a request or a job (reserved key, covered by the hash; ADR-022 WO-2) | 🔁 audit_events |
-| outbox_events | T | status, attempts, available_at; since 0058 trace_id (uuid, NULL = none; filled from the setting `app.trace_id`); since 0059 replay_count (int, 0 = never replayed; raised only by `outbox_replay`) | 🔁 outbox |
-
-### 2.2 Integrations and livestreams
-| Table | RLS | Key columns / constraints | Status |
-|---|---|---|---|
-| social_accounts | T | platform (FACEBOOK_PAGE, TIKTOK_SHOP, MANUAL), external_id, display_name, status active/disconnected, is_simulated (SIM-02 guard); **UNIQUE(platform, external_id) among active accounts across shops** (webhook routing) | ✅ 0016 |
-| integration_credentials | T | owner_kind + owner_id, purpose, ciphertext (AES-256-GCM, `CREDENTIAL_ENCRYPTION_KEY`, AAD = tenant + id), key_id, expires_at, revoked_at; one live secret per owner+purpose. lsc_app has **column-level** SELECT without `ciphertext`; only `credential_reveal()` returns it and writes `credential_access_log` | ✅ 0016 |
-| credential_access_log | T **AO** | credential_id, actor_user_id (null for webhooks), reason, accessed_at | ✅ 0016 |
-| integration_readiness | G | provider, level (ADR-010), evidence, verified_at | 🆕 P5 |
-| webhook_events | T | provider, provider_event_id UNIQUE per (tenant, provider), social_account_id, event_type, sent_at, payload_hash, payload, is_simulated, status, processed_at. **Changed (6.3):** only verified, routed events are stored, so tenant_id is NOT NULL; unknown accounts and bad signatures are logged and rate-limited, never stored (flood protection) | ✅ 0016 |
-| livestreams | T | social_account_id, platform_live_id, title, status SCHEDULED/LIVE/ENDED, scheduled/started/ended_at, UNIQUE(tenant_id, social_account_id, platform_live_id); `orders.livestream_id` FK added | ✅ 0017 |
-, UNIQUE(tenant_id, livestream_id, live_code) | ✅ 0017 |
+| livestream_items | T | livestream_id, **product_id** (changed: a code names a product; the parser picks the variant from size/colour words), live_code `^[A-Z]{1,3}[0-9]{1,4}$`, UNIQUE(tenant_id, livestream_id, live_code) | ✅ 0017 |
 | live_comments | T | livestream_id, platform, platform_comment_id, author_platform_id, author_name, raw_text, platform_created_at, received_at, ordering_source (PLATFORM \| ARRIVAL), order_key (generated), edit_seq, parse_status PENDING/NO_INTENT/NEEDS_REVIEW/ORDERED/DISMISSED, parse_result, customer_id, order_item_id, webhook_event_id, is_simulated (SIM-02 guard; the social account's flag since 11.G, older imported rows may hold `false` on a simulated account); UNIQUE(tenant_id, platform, platform_comment_id); once `redacted_at` is set, text, author name, author id and parse result are final (triggers `live_comments_redaction`, `live_comments_redacted_final`) | ✅ 0017, 0037, 0057 |
 | live_comment_edits | T **AO** except one final redaction of both texts (trigger `live_comment_edits_redaction`; `lsc_app` may update only the texts and `redacted_at`) | comment_id, edit_seq, previous_text, new_text, edited_at, redacted_at | ✅ 0017, 0057 |
 | review_queue_items | T | kind COMMENT_PARSE/COMMENT_EDITED, comment_id, reasons, status OPEN/RESOLVED/DISMISSED, resolution, resolved_by; one OPEN item per (comment, kind). **Moved forward from P9** (the parser needs it); AI review items join it in P9 | ✅ 0017 |
@@ -201,6 +150,7 @@ Status: ✅ exists (Phase 0) · 🔁 rename (ADR-004) · 🆕 to create (phase n
 | DB-15 | A File B placeholder (MANUAL_SUBMITTING) and the FILE_B channel are written only by the acting user, recorded as created_by, who neither created the version nor decided on any version of its batch; placeholders only in a FILE_B version (ADR-016 O-41, O-43, O-45) | triggers on `carrier_batch_results` and `order_export_versions` with `file_b_starter_refusal()` (0046) |
 | DB-16 | A carrier row leaves MANUAL_RECONCILIATION only with a resolution of that row (`resolution_id`), and a placeholder leaves MANUAL_SUBMITTING only with the import (0047) or a resolution; the resolver is the acting user and differs from the row's creator, every dispatch requester of its item and the request's requester (ADR-016 MR2, O-13, A-5) | triggers on `carrier_batch_results` and `carrier_result_resolutions` (0050) |
 | DB-17 | No carrier row is inserted, and no row is restarted into REQUESTING, while the hold of its order is OPEN (triggers `carrier_batch_results_hold_insert_guard` and `_hold_restart_guard`); lookups, resolutions and the completion of an existing row are not blocked (12b, HD-3) | ✅ 0052 |
+| DB-20 | An erased customer gets no new order, address, platform account, message or consent, and an erased address is not filled again; an insert waits for an erasure that is running. Not covered on purpose: payments (a late refund), risk events, comments, and an update of only the two sealed columns of an address (key rotation) | triggers `*_customer_not_erased` on five tables and `customer_addresses_stay_erased`, all with `customer_not_erased()` (0060) |
 | DB-19 | K-2 (0055): the hold guard of 0052 also refuses a new carrier row, or a restart into REQUESTING, for an order with an adoption of a late waybill (message `K-2:`); an adopted waybill is never put on a carrier row (`carrier_batch_results_adopted_waybill_guard`); a KEEP_LATE_WAYBILL RESOLVED event commits only with its adoption (deferred). The 0041 index and DB-4/DB-6 are unchanged | ✅ 0055 |
 | DB-18 | A role change made by the system (tenant provisioning, seed, migration) is audited through `system_role_change_audit()` (0054): `membership.roles_changed` with `actor_user_id` NULL and, in the hashed data, a `principal` (`system:provisioning`, `system:seed`, `system:migration`), a fixed `reasonCode` and a `source`; unknown principals, mismatched pairs and a missing source are refused. A migration from 0054 on that writes `tenant_member_roles` must call it (static test). Not back-filled before 0054 (ROL-36, Z-2) |
 | DB-14 | No File B result import row while the shop has an effective `shipments.dispatch` authorization (active, not expired); every write of `service_authorizations` and every import are serialised on the shop's lock, so a grant and an import never both pass (ADR-016 O-40, O-42) | triggers on `service_authorizations` (exclusive) and `carrier_result_imports` (shared, re-check) (0045) |

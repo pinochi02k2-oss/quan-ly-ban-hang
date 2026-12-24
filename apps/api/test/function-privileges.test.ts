@@ -60,6 +60,7 @@ const NOT_APP_EXECUTABLE = [
   'public.order_holds_guard()',
   'public.carrier_batch_results_placeholder_guard()',
   'public.carrier_result_imports_operator_block()',
+  'public.customer_not_erased()', // 0060
   'public.customers_erasure_final()',
   'public.followup_attempts_only_while_active()',
   'public.forbid_mutation()',
