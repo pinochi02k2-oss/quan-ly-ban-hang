@@ -1,6 +1,7 @@
 import { createHash } from 'node:crypto';
 import { Injectable, Logger } from '@nestjs/common';
 import type { AuthContext } from '../../../shared/domain/auth-context';
+import { containsContactData } from '../../../shared/domain/contact-data';
 import { Clock } from '../../../shared/application/clock';
 import { AppError, conflict, forbidden, invalid, notFound } from '../../../shared/application/errors';
 import { TransactionRunner, type Tx } from '../../../shared/application/transaction';
@@ -41,6 +42,7 @@ export class OpenReconciliationRequest {
   async execute(auth: AuthContext, resultId: string, reason: string): Promise<RequestOpened> {
     if (!auth.permissions.has('shipments.dispatch')) throw forbidden();
     if (auth.actor.kind === 'operator') throw forbidden('OPERATOR_NOT_ALLOWED'); // O-19
+    if (containsContactData(reason)) throw invalid('CONTACT_DATA_IN_NOTE');
     return this.tx.inTenant(auth, async (t) => {
       const row = await this.results.get(t, resultId, true);
       if (!row) throw notFound();

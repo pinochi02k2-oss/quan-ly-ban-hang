@@ -1,3 +1,4 @@
+import { CONTACT_DATA_ERROR_TEXT } from './contact-data';
 import { HOLD_RESOLUTION_ERROR_TEXT } from './hold-resolution';
 
 /** The manual rows of a carrier result a person can work on (ADR-016 O-13). */
@@ -25,6 +26,7 @@ export function outcomeInputError(i: OutcomeInput): string | null {
 
 export const CARRIER_OUTCOME_ERROR_TEXT: Readonly<Record<string, string>> = {
   ...HOLD_RESOLUTION_ERROR_TEXT,
+  ...CONTACT_DATA_ERROR_TEXT,
   RESOLVER_ROLE_MISSING: 'Bạn chưa giữ vai trò giải quyết kết quả của hãng.',
   RESOLVER_NOT_ELIGIBLE: 'Bạn không đủ điều kiện giải quyết dòng này.',
   SEPARATION_OF_DUTIES: 'Người đã tạo, yêu cầu đối soát hoặc gửi đơn này sang hãng không được tự giải quyết.',

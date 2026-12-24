@@ -1,5 +1,6 @@
 import { Injectable } from '@nestjs/common';
 import type { AuthContext } from '../../../shared/domain/auth-context';
+import { containsContactData } from '../../../shared/domain/contact-data';
 import { conflict, forbidden, invalid, notFound } from '../../../shared/application/errors';
 import { TransactionRunner } from '../../../shared/application/transaction';
 import { AuditLog } from '../../audit/application/audit-log.port';
@@ -78,6 +79,8 @@ export class DecideApproval {
   ) {}
 
   execute(auth: AuthContext, versionId: string, input: DecisionInput, meta: DecisionMeta): Promise<DecisionResult> {
+    const reasons = input.decision === 'REJECT_VERSION' ? [input.reason] : input.decision === 'APPROVE_SELECTED' ? input.rejectItems.map((r) => r.reason) : [];
+    if (reasons.some(containsContactData)) throw invalid('CONTACT_DATA_IN_NOTE');
     return this.tx.inTenant(auth, async (t) => {
       // V-1: RLS hides other shops' versions; not found is the only answer (no existence leak).
       const v0 = await this.repo.getVersion(t, versionId);

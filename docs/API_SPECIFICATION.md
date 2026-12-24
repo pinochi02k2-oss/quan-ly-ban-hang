@@ -27,7 +27,7 @@ Any resource produced through a simulator includes `"isSimulated": true`. Client
 ```
 Code catalog (excerpt):
 - **Access:** `UNAUTHENTICATED`, `MFA_REQUIRED`, `MFA_ENROLLMENT_REQUIRED`, `FORBIDDEN`, `NOT_FOUND`.
-- **Request:** `VALIDATION_FAILED`, `IDEMPOTENCY_CONFLICT`, `VERSION_CONFLICT`, `RATE_LIMITED`.
+- **Request:** `VALIDATION_FAILED`, `IDEMPOTENCY_CONFLICT`, `VERSION_CONFLICT`, `RATE_LIMITED`; `CONTACT_DATA_IN_NOTE` (400): a reason or note that goes into the audit log holds a phone number, an e-mail address or a number of nine digits or more (`SECURITY_AND_PRIVACY.md` §3.5).
 - **Payments:** `DUPLICATE_PROVIDER_REF`, `SOD_VIOLATION`.
 - **Approval:** `STALE_VERSION`, `VERSION_NOT_CURRENT`, `ITEM_NOT_ELIGIBLE`, `FILES_MISSING`.
 - **Integrations:** `CARRIER_NOT_READY`, `INTEGRATION_UNAVAILABLE`.
@@ -132,6 +132,8 @@ Since 11.B.5 (O-42): `POST /service-authorizations` and `.../revoke` require `re
 | POST | /carrier-results:import (manual tracking import) | shipments.dispatch, IK |
 
 Since 11.B.4 (R-13 switch, off today): when R-13 is on, `POST /export-versions/:id/dispatch` and `.../dispatch/retry-failed` answer `409 VERSION_CHANNEL_FILE_B` for a FILE_B version or one holding portal-imported rows, and `POST /export-versions/:id/carrier-results/import` answers `409 VERSION_CHANNEL_API` for an API version. While it is off nothing changes.
+
+Since 2026-12-24 (ADR-016 O-08): `.../dispatch/retry-failed` on a version that is no longer the current one is still refused (`409 VERSION_NOT_CURRENT`, or `409 APPROVAL_INVALIDATED`) and sends nothing, but it closes the failed submissions of that version that cannot be at the carrier (`FAILED_FINAL`, error `STALE_AFTER_FAILURE`). Their orders are then free for the next version. The current one is checked again at once and replaced if it has not been sent yet; otherwise staff regenerate the batch.
 
 Since 11.B.6b: `POST /export-versions/:id/file-b-start` (`batches.submit_file_b`, Idempotency-Key) with `{challengeId, code, shippingAccountId}` records that a person starts a manual File B submission (ADR-016 §3.4).
 - **Answer:** `201 {versionId, submissionChannel: "FILE_B", status: "SUBMITTING", carrierCode, placeholders}`.

@@ -20,6 +20,7 @@ import { FROM_REQUEST } from './support/audit-trace';
 import { approvedScenario } from './support/flows';
 import { adminPool, bearer, createHarness, login, type Harness } from './support/harness';
 import { recordCalls } from './support/call-order';
+import { expectNotInAuditLog } from './support/typed-texts';
 import { createWorld, type TestUser, type World } from './support/world';
 
 const PDF = Buffer.from('%PDF-1.4\n% evidence\n').toString('base64');
@@ -440,6 +441,8 @@ describe('POST /orders/:id/hold-resolution and GET /orders/:id/hold (12d)', () =
     const again = await h.http().post('/step-up/challenges').set(bearer(second.token)).send({ action: ACTION, targetType: 'order', targetId: s2.orders.deposit });
     expect([again.status, again.body.code]).toEqual([403, 'FORBIDDEN']);
   });
+
+  it('SR-07 the reasons typed above (reports and resolutions) are not in the audit log', () => expectNotInAuditLog(admin, world.a.id, 'order_hold_events.reason', 2));
 
   it('HOLD-20 the pure rules: the role conditions in order (O-21, A-3)', () => {
     expect(holdResolverRoleRefusal(['shop_manager'])).toBe('RESOLVER_ROLE_MISSING');

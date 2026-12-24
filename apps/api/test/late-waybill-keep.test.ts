@@ -27,6 +27,7 @@ import { AdoptLateWaybill } from '../src/modules/shipping/application/adopt-late
 import { MAX_TRIES, ProcessDispatchItem, RetryLaterError } from '../src/modules/shipping/application/dispatch';
 import { approvedScenario, deliver } from './support/flows';
 import { adminPool, bearer, createHarness, login, type Harness } from './support/harness';
+import { expectNotInAuditLog } from './support/typed-texts';
 import { createWorld, type TestUser, type World } from './support/world';
 
 const PDF = Buffer.from('%PDF-1.4\n% keep evidence\n').toString('base64');
@@ -863,4 +864,5 @@ describe('keeping a late waybill (K-1 … K-8, 0055)', () => {
     expect(await rowsOfItem(t.s.deposit.id)).toBe(0);
   });
 
+  it('SR-07 the reasons typed above are not in the audit log', () => expectNotInAuditLog(admin, world.a.id, 'order_hold_events.reason', 2));
 });

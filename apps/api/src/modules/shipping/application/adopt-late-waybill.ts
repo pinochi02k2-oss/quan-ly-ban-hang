@@ -2,7 +2,7 @@ import { createHash } from 'node:crypto';
 import { Injectable } from '@nestjs/common';
 import type { AuthContext } from '../../../shared/domain/auth-context';
 import { conflict, forbidden, invalid, notFound } from '../../../shared/application/errors';
-import { TransactionRunner, type Tx } from '../../../shared/application/transaction';
+import { TransactionRunner } from '../../../shared/application/transaction';
 import { AuditLog } from '../../audit/application/audit-log.port';
 import { FileStore } from '../../exports/application/ports';
 import { SubmissionGate } from '../../exports/application/submission-gate';
@@ -15,7 +15,8 @@ import { EVIDENCE_MAX_BYTES, EVIDENCE_TYPES, evidenceMatchesType, type EvidenceT
 import { FileBStartRepository } from './file-b-start-ports';
 import { AdoptionRefusedByDatabase, LateWaybillRepository } from './late-waybill-ports';
 import { OrderHoldRepository } from './order-hold-ports';
-import { CarrierAdapters, CarrierResultRepository, ShippingAccountRepository, type CarrierResultRow } from './ports';
+import { CarrierAdapters, CarrierResultRepository, ShippingAccountRepository } from './ports';
+import { preSendErrorsOf } from './pre-send-errors';
 import { ShipmentRepository } from './shipment-ports';
 
 export interface AdoptLateWaybillInput {
@@ -168,7 +169,7 @@ export class AdoptLateWaybill {
         // K-4.1: no other row unsettled (C-2 for FAILED_RETRYABLE, with each row's adapter declaration).
         const others = rows.filter((r) => r.id !== source.id);
         const open = [];
-        for (const r of others) if (unsettled(r, await this.preSendErrors(t, r))) open.push({ resultId: r.id, status: r.status });
+        for (const r of others) if (unsettled(r, await preSendErrorsOf(t, r, this.accounts, this.adapters))) open.push({ resultId: r.id, status: r.status });
         if (open.length > 0) throw new KeepRefused('OTHER_ROW_UNSETTLED', { rows: open });
         // K-4.4: every other waybill attested cancelled; a SUCCEEDED row has its shipment. K-4.5: no other parcel moving.
         const shipments = await this.shipments.forOrder(t, orderId);
@@ -351,13 +352,6 @@ export class AdoptLateWaybill {
       return { kind: 'OTHER', answer: 'ERROR' };
     }
     return found.kind === 'FOUND' ? { kind: 'FOUND', waybill: found.ref.waybill, codAccepted: found.codAccepted } : { kind: 'OTHER', answer: found.kind };
-  }
-
-  /** The pre-send errors the row's adapter declares (W-1); none when the row has no account or no adapter. */
-  private async preSendErrors(t: Tx, r: CarrierResultRow): Promise<readonly string[]> {
-    if (r.shippingAccountId === null) return [];
-    const account = await this.accounts.get(t, r.shippingAccountId);
-    return (account && this.adapters.for(account)?.capabilities.preSendErrors) ?? [];
   }
 
   private async refuse(auth: AuthContext, orderId: string, r: KeepRefused): Promise<never> {

@@ -5,6 +5,7 @@ import { invalid, notFound } from '../../../shared/application/errors';
 import { PiiCipher } from '../../../shared/application/pii';
 import { TransactionRunner, type Tx } from '../../../shared/application/transaction';
 import { AuditLog } from '../../audit/application/audit-log.port';
+import { Outbox } from '../../outbox/application/outbox.port';
 import { PolicyReader } from '../../policies/application/policies';
 
 export type RetentionCategory = 'LIVE_COMMENT_TEXT' | 'WEBHOOK_PAYLOAD' | 'MESSAGE_BODY' | 'IDEMPOTENCY_KEY';
@@ -245,6 +246,7 @@ export class EraseCustomer {
     private readonly repo: PrivacyRepository,
     private readonly pii: PiiCipher,
     private readonly audit: AuditLog,
+    private readonly outbox: Outbox,
   ) {}
 
   execute(
@@ -305,6 +307,9 @@ export class EraseCustomer {
         shipToMark: SHIP_TO_MARK,
         messageBodyEnc: this.pii.seal(tenantId, 'message.body', REDACTED_BODY),
       });
+      // An export version that still waits and lists one of these orders no longer matches it. The event has it made again (ORD-02);
+      // without it the version could be neither approved nor rejected.
+      for (const o of orders) await this.outbox.enqueue(t, tenantId, 'order.changed', { orderId: o.orderId });
       const dsrId = await this.repo.recordDsr(t, { tenantId, customerId, kind: 'ERASE', status: 'COMPLETED', refusalReason: null, summary, requestedBy: auth.userId });
       await this.audit.record(t, {
         tenantId,

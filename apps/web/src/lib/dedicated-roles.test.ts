@@ -13,7 +13,7 @@ describe('dedicated roles on the members screen (11.B)', () => {
     expect(heldDedicated(['order_staff'])).toEqual([]);
   });
   it('ROLE-W3 every refusal the API gives for a grant or a revocation has a message, and an unknown code shows itself', () => {
-    for (const code of ['GRANTOR_NOT_OWNER', 'SELF_GRANT_NOT_ALLOWED', 'RECIPIENT_NOT_ELIGIBLE', 'ROLE_CONFLICT', 'MEMBER_NOT_ACTIVE', 'NOT_A_DEDICATED_ROLE', 'OPERATOR_NOT_ALLOWED']) {
+    for (const code of ['GRANTOR_NOT_OWNER', 'SELF_GRANT_NOT_ALLOWED', 'RECIPIENT_NOT_ELIGIBLE', 'ROLE_CONFLICT', 'MEMBER_NOT_ACTIVE', 'NOT_A_DEDICATED_ROLE', 'OPERATOR_NOT_ALLOWED', 'CONTACT_DATA_IN_NOTE']) {
       expect(DEDICATED_ROLE_ERROR_TEXT[code], code).toBeTruthy();
     }
     expect(dedicatedErrorText('ROLE_CONFLICT', 409)).toContain('cùng nhóm');

@@ -10,6 +10,7 @@ import { nothingAtCarrier } from '../domain/late-waybill';
 import { LOOKUP_DEFER_MS, nextLookupAt, thresholdReached } from '../domain/lookup-schedule';
 import { OrderHoldRepository } from './order-hold-ports';
 import { CarrierAdapters, CarrierResultRepository, OrderAlreadySubmittedError, ShippingAccountRepository, type CarrierAdapter, type CarrierResultRow, type RecordOutcome, type ResultStatus, type ShippingAccountRow } from './ports';
+import { preSendErrorsOf } from './pre-send-errors';
 
 export interface Actor {
   tenantId: string;
@@ -175,7 +176,7 @@ export class SubmitApprovedItem {
 
   /** Steps 2 and 3: the carrier call outside any transaction, then its outcome. */
   private async carry(actor: Actor, plan: Plan, stale: string | null): Promise<SubmitOutcome> {
-    if (stale) await this.markStale.execute(actor, { orderId: stale }, 'changed after approval (detected before the carrier call)');
+    if (stale) await this.recheck(actor, stale, 'changed after approval (detected before the carrier call)');
     if (plan.kind === 'done') return plan.out;
 
     const ctx = { tenantId: actor.tenantId, account: plan.account };
@@ -338,6 +339,36 @@ export class SubmitApprovedItem {
       data: { approvalItemId, orderId: row.orderId, reason, basis: c2.basis },
     });
     return true;
+  }
+
+  /**
+   * O-08 for a whole version: "retry failed" was refused before any item was looked at, because the version is no longer the
+   * current one or its approval was invalidated (neither can change back). Its failed rows are closed here by the same rules
+   * (C-1, C-2); otherwise their orders could be neither sent nor approved again. Nothing is sent. Locks as in Round 27: all
+   * orders by ascending id, then all rows by ascending id, and only then the first audit entry (DL-1). The recheck makes a new
+   * version where the current one has not been sent yet. It runs even when nothing was closed: that makes good one that was
+   * lost when an earlier call died after its commit.
+   */
+  async closeFailedOf(actor: Actor, versionId: string, reason: 'VERSION_NOT_CURRENT' | 'APPROVAL_INVALIDATED'): Promise<void> {
+    const orderId = await this.tx.inTenant(actor, async (t) => {
+      const rows = await this.results.listForVersion(t, versionId);
+      const failed = rows.filter((r) => r.status === 'FAILED_RETRYABLE');
+      for (const id of failed.map((r) => r.orderId).sort()) await this.gate.lockOrderShared(t, id);
+      const locked: CarrierResultRow[] = [];
+      for (const r of failed.sort((a, b) => (a.id < b.id ? -1 : 1))) {
+        if ((await this.holds.get(t, r.orderId))?.state === 'OPEN') continue; // the hold decides first
+        const row = await this.results.get(t, r.id, true);
+        if (row) locked.push(row);
+      }
+      for (const row of locked) await this.closeFailedRetry(t, actor, row, await preSendErrorsOf(t, row, this.accounts, this.adapters), row.approvalItemId, reason);
+      return rows[0]?.orderId; // every order of a version is of the same livestream, so one recheck covers them all
+    });
+    if (orderId) await this.recheck(actor, orderId, 'checked again after a refused retry of an older version');
+  }
+
+  /** A version made by this is the system's: whoever sent or retried may still approve it (SoD-2). */
+  private recheck(actor: Actor, orderId: string, cause: string): Promise<unknown> {
+    return this.markStale.execute({ tenantId: actor.tenantId, userId: null }, { orderId }, cause);
   }
 
   private async refuse(t: Tx, actor: Actor, approvalItemId: string, reason: string, detail: Record<string, string> = {}): Promise<SubmitOutcome> {
