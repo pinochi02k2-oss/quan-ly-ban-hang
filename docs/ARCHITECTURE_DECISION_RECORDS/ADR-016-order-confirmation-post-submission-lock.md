@@ -1147,7 +1147,7 @@ Founder Decision of 2026-12-22. The founder approved this text as recommended ("
 - **G-6. No migration, route, permission or web change.** Order, stock and money rules do not depend on the flag.
 
 ### 3.10 Changes for 11.D and 11.E (Founder Decision, 2026-12-24)
-The founder answered "Đồng ý cả chín" to nine points: the five of [STEP_11D_PLAN.md](../phase-12/STEP_11D_PLAN.md) §1 and the four of [STEP_11E_PLAN.md](../phase-12/STEP_11E_PLAN.md) §1. Question and answer are in Part 16 of the appendix. Where this section and an earlier clause differ, **this section prevails**. One small part of it is built: the import of carrier results writes its rows by order id (11.D-A5; PR #150, EXP-19). Nothing else is, and no mechanism counts as proven before its tests pass.
+The founder answered "Đồng ý cả chín" to nine points: the five of [STEP_11D_PLAN.md](../phase-12/STEP_11D_PLAN.md) §1 and the four of [STEP_11E_PLAN.md](../phase-12/STEP_11E_PLAN.md) §1. Question and answer are in Part 16 of the appendix. Where this section and an earlier clause differ, **this section prevails**. What of it is built is said step by step in [PROJECT_STATUS](../../PROJECT_STATUS.md), and no mechanism counts as proven before its tests pass.
 
 **Names.** The two plans number their items A-1 … A-10 and B-1 … B-15. A-1 … A-7 already exist here (amendment of 2026-12-07, §3.6). So this ADR writes `11.D-A1` … `11.D-A10` and `11.E-B1` … `11.E-B15`, with the same numbers.
 

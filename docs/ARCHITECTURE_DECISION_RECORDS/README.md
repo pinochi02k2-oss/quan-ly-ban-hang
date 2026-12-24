@@ -26,6 +26,6 @@ An ADR records one significant decision: its context, the decision itself, the a
 | [020](ADR-020-postgresql-18-ci-leg.md) | PostgreSQL 18.7 as a CI qualification leg, with PostgreSQL 16 kept required (adjusts only the 16-only clause of ADR-018) | Accepted (2026-12-07; gates 2 to 8 open) | 2026-12-04 |
 | [021](ADR-021-ai-agent-permission-policy.md) | AI agent permission policy: levels P0–P4, workspace, delivery and merge permissions, approval gates (no runtime permission granted; OP-2 and OP-3 implemented and verified 2026-12-10) | Accepted (2026-12-07) | 2026-12-07 |
 | [022](ADR-022-worker-operations.md) | Worker: job logs without personal data, trace id, queue routing, schedules through the outbox, dead-letter replay from PostgreSQL (replaces ADR-008 decision 4, narrows decision 3; nothing built yet) | Accepted (2026-12-22) | 2026-12-22 |
-| [023](ADR-023-audit-entries-last.md) | Audit entries written last in every transaction (LO-1), and a weaker lock of the step-up (LO-2, changes one term of ADR-016 §3.4); LO-3 not decided; nothing built yet | Accepted (2026-12-24, LO-1 and LO-2) | 2026-12-24 |
+| [023](ADR-023-audit-entries-last.md) | Audit entries written last in every transaction (LO-1), and a weaker lock of the step-up (LO-2, changes one term of ADR-016 §3.4); LO-3 not decided; built with steps 0 and 2 of 11.D | Accepted (2026-12-24, LO-1 and LO-2) | 2026-12-24 |
 
 Template: Context → Decision → Alternatives → Consequences → Verification.

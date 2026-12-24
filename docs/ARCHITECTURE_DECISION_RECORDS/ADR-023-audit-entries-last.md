@@ -1,6 +1,6 @@
 # ADR-023 — Audit entries are written last, and a weaker lock for the step-up
 
-**Status:** Accepted · 2026-12-24 by the founder ("Đồng ý cả chín", points 2 and 3) for **LO-1 and LO-2** · proposed 2026-12-23 · **LO-3 is not decided** (§6). Accepted means the design is fixed. **Nothing here is built.**
+**Status:** Accepted · 2026-12-24 by the founder ("Đồng ý cả chín", points 2 and 3) for **LO-1 and LO-2** · proposed 2026-12-23 · **LO-3 is not decided** (§6). Accepted means the design is fixed. What of it is built is said in [PROJECT_STATUS](../../PROJECT_STATUS.md).
 
 - **Source:** [ADR_LOCK_ORDER_PROPOSAL.md](../phase-12/ADR_LOCK_ORDER_PROPOSAL.md) (PR #145), with the lock map, the measurements and three reviews. Where this ADR and the proposal differ, this ADR applies.
 - **When it is built:** LO-2 in step 0 and LO-1 in step 2 of [11.D](../phase-12/STEP_11D_PLAN.md).
