@@ -58,6 +58,12 @@ export async function pendingScenario(h: Harness, admin: pg.Pool, p: ScenarioSho
   return { live, versionId, batchId: batch.id, orders: { paid: paid.id, deposit: deposit.id, unpaid: unpaid.id }, pay };
 }
 
+/** The owner gives a member the role for confirming orders by hand (step 5 of 11.D). Without it nobody can, not even the owner. */
+export async function letConfirm(h: Harness, owner: string, membershipId: string): Promise<void> {
+  const r = await h.http().post(`/members/${membershipId}/dedicated-roles/grant`).set(bearer(owner)).send({ role: 'order_confirmer', reason: 'phụ trách xác nhận đơn' });
+  expect(r.status, JSON.stringify(r.body)).toBe(200);
+}
+
 /** For `beforeEnd`: 30,000 on every order of the livestream. Who pays it is up to the policy `shipping_fee`, so a policy can then change a COD. */
 export const shippingFeeOnEveryOrder = (h: Harness, admin: pg.Pool, owner: string) => async (live: string) => {
   for (const o of (await admin.query<{ id: string; version: number }>('SELECT id, version FROM orders WHERE livestream_id = $1', [live])).rows)

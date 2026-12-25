@@ -76,7 +76,7 @@ export class GetRole {
 
 /**
  * Replaces a member's ordinary roles. Only owners may grant or revoke the owner role; the last owner stays. A reason is
- * required (Y-3). The dedicated carrier roles cannot be set here and the member's dedicated rows stay (11.B.2).
+ * required (Y-3). The dedicated roles cannot be set here and the member's dedicated rows stay (11.B.2).
  */
 @Injectable()
 export class SetMemberRoles {

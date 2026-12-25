@@ -2,12 +2,13 @@ import { Injectable } from '@nestjs/common';
 import type { Money } from '../../../shared/domain/money';
 import type { AuthContext } from '../../../shared/domain/auth-context';
 import { containsContactData } from '../../../shared/domain/contact-data';
-import { conflict, invalid, notFound } from '../../../shared/application/errors';
+import { conflict, forbidden, invalid, notFound } from '../../../shared/application/errors';
 import { TransactionRunner, type Tx } from '../../../shared/application/transaction';
 import { AuditLog } from '../../audit/application/audit-log.port';
 import { Outbox } from '../../outbox/application/outbox.port';
 import { holdCustomer } from '../../customers/application/hold-customer';
 import { CustomerRepository } from '../../customers/application/ports';
+import { confirmerRefusal, type ConfirmerRefusal } from '../domain/manual-confirmation';
 import { OrderService, versionConflict, type NewItemInput, type OrderSummaryView, type OrderView } from './order-service';
 import { OrderRepository, type OrderSource, type OrderStatus } from './ports';
 
@@ -243,8 +244,14 @@ export class ConfirmOrder {
     private readonly outbox: Outbox,
   ) {}
 
-  /** DRAFT → CONFIRMED, only with an address, at least one item, and nothing waitlisted. */
-  execute(auth: AuthContext, id: string, expectedVersion: number): Promise<OrderView> {
+  /**
+   * DRAFT → CONFIRMED by hand, only with an address, at least one item, and nothing waitlisted. It gives no right to send the order: that
+   * takes an approval, which confirms it as well. Only the role `order_confirmer` allows it; that is decided here and not at the route,
+   * because such a refusal is audited (ADR-016 W-4).
+   */
+  async execute(auth: AuthContext, id: string, expectedVersion: number): Promise<OrderView> {
+    const refusal = confirmerRefusal(auth);
+    if (refusal) return this.refuse(auth, id, refusal);
     return this.tx.inTenant(auth, async (t) => {
       const o = await this.service.lockForChange(t, id, expectedVersion);
       if (!o) throw notFound();
@@ -254,6 +261,15 @@ export class ConfirmOrder {
       if (!(await this.orders.updateOrder(t, id, expectedVersion, { status: 'CONFIRMED' }))) throw versionConflict();
       return finish(t, auth, { audit: this.audit, outbox: this.outbox, service: this.service }, id, 'order.confirmed', 'order.confirmed', {});
     });
+  }
+
+  /** An order that is not of this shop is not found, whoever asks, and nothing is written about it. */
+  private async refuse(auth: AuthContext, id: string, reason: ConfirmerRefusal): Promise<never> {
+    await this.tx.inTenant(auth, async (t) => {
+      if (!(await this.orders.getOrder(t, id))) throw notFound();
+      await this.audit.record(t, { tenantId: auth.tenantId, actorUserId: auth.userId, action: 'order.confirm_refused', entityType: 'order', entityId: id, data: { reason, actorKind: auth.actor.kind } });
+    });
+    throw forbidden(reason);
   }
 }
 

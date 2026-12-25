@@ -33,8 +33,8 @@ describe('RBAC and member role management', () => {
   it('every tenant gets the full set of system roles on provisioning', async () => {
     const res = await h.http().get('/roles').set(bearer(owner));
     expect(res.body.items.map((r: { code: string }) => r.code)).toEqual(
-      // The three dedicated carrier roles since 11.B.2 (migration 0042), with no member.
-      ['auditor', 'carrier_file_submitter', 'carrier_outcome_resolver', 'carrier_reconciliation_resolver', 'customer_service', 'finance_reviewer', 'live_host_assistant', 'order_staff', 'shop_admin', 'shop_manager', 'shop_owner'],
+      // With the dedicated roles, which have no member: the three for the carrier (0042) and order_confirmer (0064).
+      ['auditor', 'carrier_file_submitter', 'carrier_outcome_resolver', 'carrier_reconciliation_resolver', 'customer_service', 'finance_reviewer', 'live_host_assistant', 'order_confirmer', 'order_staff', 'shop_admin', 'shop_manager', 'shop_owner'],
     );
     const shopManager = res.body.items.find((r: { code: string }) => r.code === 'shop_manager');
     expect(shopManager.permissions).toContain('batches.approve');

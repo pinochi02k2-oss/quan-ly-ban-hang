@@ -51,8 +51,8 @@ Earlier designs that wrote the three event names as audit actions are **supersed
 | `auth.step_up.quota_exceeded` | action (as proposed) | a step-up quota (attempts per challenge, failures per actor and tenant, or new challenges per binding) was exceeded. Only the first refusal in each rolling 15-minute window is audited; the window start is tracked by the column `quota_refusal_audited_at` (Round 26, option B). Since 11.B.3 it is emitted for the challenge quota only (the other limits refuse without an audit event) | same documents. **Emitted since 11.B.3**; `data`: action, policyVersion, issuedInWindow, limit |
 The three `auth.step_up.*` names match the audit rule of section 2 and equal no name in section 7. **Since 11.B.3 (2026-12-10) they are emitted** by the step-up infrastructure, as audit actions, with the `data` keys above, and are also listed in section 5.3; the rows stay here for their history. No protected action exists yet, so in production they appear only when a member holding a dedicated carrier permission requests a challenge.
 
-### 5.3 Inventory of actions found in the code (97)
-Sources: the AST scan of `audit.record` (88 distinct literal names, including four conditionals of two literals; `shipping.import_row_refused` added by 11.B.1, `membership.role_granted`, `membership.role_revoked` by 11.B.2, the three `auth.step_up.*` names by 11.B.3 and `carrier.import_refused` by 11.B.5 on 2026-12-10) plus 9 names that reach `audit.record` through helper functions of the orders and payments modules (found by the regular-expression search). Producer = files under `apps/api/src` that contain the literal. Schema: none found beyond `data jsonb`.
+### 5.3 Inventory of actions found in the code (120)
+Sources: the AST scan of `audit.record` (88 distinct literal names, including four conditionals of two literals; `shipping.import_row_refused` added by 11.B.1, `membership.role_granted`, `membership.role_revoked` by 11.B.2, the three `auth.step_up.*` names by 11.B.3 and `carrier.import_refused` by 11.B.5 on 2026-12-10) plus 9 names that reach `audit.record` through helper functions of the orders and payments modules (found by the regular-expression search). The names of later steps are added by hand. On 2026-12-25 the table was compared with every name of this form in the code, also those that go through a helper or are written in SQL: thirteen were missing, one of them new (`order.confirm_refused`), and are in it now. Producer = files under `apps/api/src` that contain the literal. Schema: none found beyond `data jsonb`.
 | Action | Producer files | Schema | Status |
 |---|---|---|---|
 | `analytics.dashboard_read` | modules/analytics/application/dashboard.ts | none found | INVENTORY |
@@ -75,6 +75,7 @@ Sources: the AST scan of `audit.record` (88 distinct literal names, including fo
 | `carrier.outcome_resolved` | modules/shipping/application/resolution.ts | none found; `data`: resolutionId, requestId, outcome (FOUND / CONFIRMED_ABSENT), from (MANUAL_RECONCILIATION / MANUAL_SUBMITTING), waybill, evidenceSha256, stepUp (method, step; never the code) (ADR-016 MR2, 11.B.9b) | INVENTORY |
 | `carrier.resolution_refused` | modules/shipping/application/resolution.ts | none found; `data`: reason (`OPERATOR_NOT_ALLOWED` / `RESOLVER_ROLE_MISSING` / `ROLE_CONFLICT` / `RESOLVER_NOT_ELIGIBLE` / `SEPARATION_OF_DUTIES` / `NO_ELIGIBLE_RESOLVER`), actorKind, rule; written in its own transaction, the resolution rolled back (ADR-016 O-21, O-25, 11.B.9b) | INVENTORY |
 | `carrier.import_refused` | modules/shipping/application/result-import.ts | none found; `data`: reason (`OPERATOR_NOT_ALLOWED` / `IDENTITY_UNVERIFIED`), actorKind, assignmentId; written in its own transaction (ADR-016 O-36, O-40, 11.B.5) | INVENTORY |
+| `carrier.post_submission_change` | modules/shipping/application/tracking.ts | none found; `data`: carrierCodSent, carrierCodAccepted, liveFinalCod, resultStatus; the COD of an order changed after it was sent, for a carrier row that has no shipment (ADR-016 O-07) | INVENTORY |
 | `catalog.product_created` | modules/catalog/application/use-cases.ts | none found | INVENTORY |
 | `catalog.product_updated` | modules/catalog/application/use-cases.ts | none found | INVENTORY |
 | `catalog.variant_created` | modules/catalog/application/use-cases.ts | none found | INVENTORY |
@@ -87,6 +88,7 @@ Sources: the AST scan of `audit.record` (88 distinct literal names, including fo
 | `customer.risk_event_recorded` | modules/risk/application/risk.ts | none found | INVENTORY |
 | `customer.updated` | modules/customers/application/use-cases.ts | none found | INVENTORY |
 | `customer.viewed` | modules/customers/application/use-cases.ts | none found | INVENTORY |
+| `drill.data_generated` | cli/drill/one06-data.ts (SQL) | none found; `data`: via, runId, ordersPerTenant; only in a shop of the ONE-06 drill | INVENTORY |
 | `export.file_downloaded` | modules/exports/application/files.ts | none found | INVENTORY |
 | `export.files_generated` | modules/exports/application/files.ts | none found | INVENTORY |
 | `export.version_generated` | modules/exports/application/versions.ts | none found | INVENTORY |
@@ -98,9 +100,10 @@ Sources: the AST scan of `audit.record` (88 distinct literal names, including fo
 | `live.created` | modules/live/application/use-cases.ts | none found | INVENTORY |
 | `live.ended` | modules/live/application/use-cases.ts | none found | INVENTORY |
 | `live.started` | modules/live/application/use-cases.ts | none found | INVENTORY |
+| `membership.created` | modules/tenancy/infrastructure/provisioning.ts (SQL) | none found; `data`: roles, via `platform`; a member added by the platform or by the seed | INVENTORY |
 | `membership.role_granted` | modules/identity/application/use-cases/dedicated-roles.ts | none found; `data`: kind `GRANT`, role, recipientUserId, before, after, reason (11.B.2, O-20, Y-3) | INVENTORY |
 | `membership.role_revoked` | modules/identity/application/use-cases/dedicated-roles.ts | none found; `data`: kind `REVOKE` or `SELF_REVOKE` (actor = the member), role, recipientUserId, before, after, reason (11.B.2, O-33) | INVENTORY |
-| `membership.roles_changed` | modules/identity/application/use-cases/members.ts | none found; since 11.B.2 `data` also has `reason` (Y-3) and `after` is read back (dedicated roles kept) | INVENTORY |
+| `membership.roles_changed` | modules/identity/application/use-cases/members.ts<br>the function `system_role_change_audit` (SQL, 0054) | none found; since 11.B.2 `data` also has `reason` (Y-3) and `after` is read back (dedicated roles kept) | INVENTORY |
 | `message.cancelled` | modules/messaging/application/messaging.ts | none found | INVENTORY |
 | `message.drafted` | modules/messaging/application/messaging.ts | none found | INVENTORY |
 | `message.refused` | modules/messaging/application/messaging.ts | none found | INVENTORY |
@@ -112,7 +115,12 @@ Sources: the AST scan of `audit.record` (88 distinct literal names, including fo
 | `ops.request` | modules/identity/application/use-cases/authenticate-request.ts | none found | INVENTORY |
 | `order.cancelled` | modules/orders/application/use-cases.ts | none found | INVENTORY |
 | `order.confirmed` | modules/orders/application/use-cases.ts (by hand)<br>modules/exports/application/approvals.ts (one for each draft that a decision approves) | none found; `data`: empty by hand, decisionId and source `approval` by a decision (ADR-016 §3.1, step 4 of 11.D) | INVENTORY |
+| `order.confirm_refused` | modules/orders/application/use-cases.ts | none found; `data`: reason (`CONFIRMER_ROLE_MISSING` / `CONFIRMER_NOT_ELIGIBLE` / `OPERATOR_NOT_ALLOWED`), actorKind; somebody who may not do it tried to confirm an order by hand; written in its own transaction (ADR-016 W-4, step 5 of 11.D) | INVENTORY |
 | `order.created` | modules/orders/application/use-cases.ts | none found | INVENTORY |
+| `order.hold_opened` | modules/shipping/application/order-hold.ts | none found; `data`: holdId, caseNo, event, source | INVENTORY |
+| `order.hold_evidence_read` | modules/shipping/application/hold-resolution.ts | none found; `data`: eventId, caseNo, evidenceSha256 | INVENTORY |
+| `order.hold_resolved` | modules/shipping/application/hold-resolution.ts, adopt-late-waybill.ts | none found; `data`: holdId, caseNo, decision, evidenceSha256, stepUp | INVENTORY |
+| `order.hold_resolution_refused` | modules/shipping/application/hold-resolution.ts | none found; `data`: reason, actorKind, requiredRole and the detail of the refusal; written in its own transaction | INVENTORY |
 | `order.late_waybill_kept` | modules/shipping/application/adopt-late-waybill.ts | none found; `data`: holdId, caseNo, adoptionId, shipmentId, sourceResultId, carrierCode, waybill, sourceAttempts, sourceLastSentAt, evidenceGrade, evidenceVerified, lookup, codSent, codAccepted, codAcceptedSource, codAcceptedVerified, exceptionCode, liveFinalCod, paymentStatus, codChangeAcknowledged, attestedCancelled, cancellationIsAttestation (ADR-016 K-1, K-5, K-6; 2026-12-21; written with `order.hold_resolved` decision `KEEP_LATE_WAYBILL`) | INVENTORY |
 | `order.late_waybill_keep_refused` | modules/shipping/application/adopt-late-waybill.ts | none found; `data`: reason (role, separation of duties or a K-4 / K-6 code), actorKind, requiredRole and the detail of the refusal; written in its own transaction (ADR-016 K-3, K-4) | INVENTORY |
 | `order.item_added` | modules/live/application/comment-processor.ts<br>modules/orders/application/use-cases.ts | none found | INVENTORY |
@@ -143,7 +151,9 @@ Sources: the AST scan of `audit.record` (88 distinct literal names, including fo
 | `shipment.created` | modules/shipping/application/tracking.ts<br>modules/shipping/application/adopt-late-waybill.ts | none found; the kept shipment adds `origin` LATE_WAYBILL_ADOPTION and `adoptionId` (K-1) | INVENTORY |
 | `carrier.absence_declaration_incident` | modules/shipping/application/adopt-late-waybill.ts | none found; `data`: sourceResultId, carrierCode, absenceVerifiedAt, adoptionId, evidenceGrade; an adoption contradicted a verified absence (E-1 … E-5), an incident against the adapter's E-4 declaration (ADR-016 K-5, Q11) | INVENTORY |
 | `shipment.exception_resolved` | modules/shipping/application/tracking.ts | none found | INVENTORY |
+| `shipment.followup_handed_to_staff` | modules/shipping/application/followup.ts | none found; `data`: shipmentId, reason (`NO_CHANNEL` / `LEVELS_EXHAUSTED`), level, actor `system:followup` | INVENTORY |
 | `shipment.followup_resolved` | modules/shipping/application/followup.ts | none found | INVENTORY |
+| `shipment.followup_sent` | modules/shipping/application/followup.ts | none found; `data`: shipmentId, level, channel, nextDueAt, actor `system:followup` | INVENTORY |
 | `shipment.followup_started` | modules/shipping/application/followup.ts | none found | INVENTORY |
 | `shipment.followup_stopped` | modules/shipping/application/followup.ts | none found | INVENTORY |
 | `shipment.post_submission_change` | modules/shipping/application/tracking.ts | none found | INVENTORY |
@@ -157,14 +167,17 @@ Sources: the AST scan of `audit.record` (88 distinct literal names, including fo
 | `shipping.import_row_refused` | modules/shipping/application/result-import.ts | none found; `data`: versionId, reason (`ORDER_ALREADY_SUBMITTED`), lineNo, approvalItemId, liveResultId, liveSource, liveStatus (ADR-016 PC-2, 11.B.1) | INVENTORY |
 | `shipping.results_imported` | modules/shipping/application/result-import.ts | none found; since 11.B.1 `data` also has `orderAlreadySubmitted` (count) | INVENTORY |
 | `shipping.retry_started` | modules/shipping/application/dispatch.ts | none found | INVENTORY |
+| `shipping.retry_closed_stale` | modules/shipping/application/submit-approved-item.ts | none found; `data`: approvalItemId, orderId, reason, basis; a failed attempt that cannot be at the carrier is closed, because its version or its approval no longer counts (ADR-016 O-08) | INVENTORY |
 | `shipping.simulator_faults_queued` | modules/shipping/application/accounts.ts | none found | INVENTORY |
 | `shipping.submission_refused` | modules/shipping/application/submit-approved-item.ts | none found; for `reason` = `ORDER_ALREADY_SUBMITTED` (11.B.1) `data` also has orderId and detectedBy (`PRECHECK` with liveResultId, liveStatus, liveSource; or `UNIQUE_INDEX`, written in a fresh transaction, R-16) | INVENTORY |
 | `shipping.submission_requested` | modules/shipping/application/submit-approved-item.ts | none found | INVENTORY |
 | `shipping.submission_result` | modules/shipping/application/submit-approved-item.ts | none found | INVENTORY |
 | `shipping.absence_checked` | modules/shipping/application/submit-approved-item.ts | none found; `data`: carrier, shippingAccountId, clientOrderCode, answer `ABSENT`, criteria `{e1 … e5}`, simulated, outcome (`ABSENT_VERIFIED` / `ABSENT_NOT_VERIFIED` / `ABSENCE_ALREADY_RECORDED`); the evidence of every ABSENT lookup (ADR-016 Y-1, Z-1, 11.B.8a) | INVENTORY |
+| `tenant.provisioned` | the function `platform_provision_tenant` (SQL, 0054) | none found; `data`: slug, owner_user_id, principal, reasonCode | INVENTORY |
+| `tenant.bootstrapped` | cli/bootstrap/bootstrap-tenant-core.ts (SQL) | none found; `data`: via, principal, ownerUserId; the first shop of an environment | INVENTORY |
 
-## 6. Event/Message Catalog (outbox topics) (30)
-Sources: the AST scan of `outbox.enqueue` (24 distinct literal names) plus 6 names that reach it through the helpers of the orders and payments modules. Consumer = a handler of that name in `apps/api/src/worker-handlers.ts` (split from `worker.ts` in 11.H.1; the table still says "worker.ts handler"). **No schema registry exists**; the payload is an object built at the call site. The trace id of an event is a column (`outbox_events.trace_id`, 0058) and an optional field of the queued job, never part of the payload (ADR-022 WO-2); the same holds for the replay number (`outbox_events.replay_count`, 0059). A new handler topic also needs a line in `modules/worker-operations/application/topic-permissions.ts`, or its dead events cannot be replayed; a test compares the two. In audit `data` the key `_trace` is reserved for the audit writer.
+## 6. Event/Message Catalog (outbox topics) (35)
+Sources: the AST scan of `outbox.enqueue` (24 distinct literal names) plus 6 names that reach it through the helpers of the orders and payments modules. The names of later steps are added by hand; on 2026-12-25 the table was compared with the handlers, and the three that were missing are in it now. Consumer = a handler of that name in `apps/api/src/worker-handlers.ts` (split from `worker.ts` in 11.H.1; the table still says "worker.ts handler"). **No schema registry exists**; the payload is an object built at the call site. The trace id of an event is a column (`outbox_events.trace_id`, 0058) and an optional field of the queued job, never part of the payload (ADR-022 WO-2); the same holds for the replay number (`outbox_events.replay_count`, 0059). A new handler topic also needs a line in `modules/worker-operations/application/topic-permissions.ts`, or its dead events cannot be replayed; a test compares the two. In audit `data` the key `_trace` is reserved for the audit writer.
 | Topic | Producer files | Consumer | Schema | Status |
 |---|---|---|---|---|
 | `ai.review_decided` | modules/ai/application/ai.ts | worker.ts handler | none found | INVENTORY |
@@ -173,6 +186,7 @@ Sources: the AST scan of `outbox.enqueue` (24 distinct literal names) plus 6 nam
 | `approval.rejected` | modules/exports/application/approvals.ts<br>modules/notifications/application/notifications.ts | worker.ts handler | none found | INVENTORY |
 | `approval.requested` | modules/exports/application/approvals.ts<br>modules/notifications/application/notifications.ts | worker.ts handler | none found | INVENTORY |
 | `carrier.cod_mismatch` | modules/shipping/application/result-import.ts<br>modules/shipping/application/submit-approved-item.ts | worker.ts handler | none found | INVENTORY |
+| `carrier.exception_opened` | modules/shipping/application/tracking.ts | worker.ts handler (does nothing) | `{ resultId, orderId, kind }`, kind `POST_SUBMISSION_FINANCIAL_CHANGE` (ADR-016 O-07) | INVENTORY |
 | `carrier.item_failed` | modules/shipping/application/submit-approved-item.ts | worker.ts handler | none found | INVENTORY |
 | `carrier.item_succeeded` | modules/shipping/application/result-import.ts<br>modules/shipping/application/submit-approved-item.ts | worker.ts handler | none found; since 11.B.7 a File B completion adds `orderId` and `late` (approval no longer effective): the handler then also runs the post-submission COD check after creating the shipment (OD-7 (5), O-07) | INVENTORY |
 | `carrier.submit_item` | modules/shipping/application/dispatch.ts | worker.ts handler | none found | INVENTORY |
@@ -188,6 +202,8 @@ Sources: the AST scan of `outbox.enqueue` (24 distinct literal names) plus 6 nam
 | `order.changed` | modules/live/application/comment-processor.ts<br>modules/live/application/consolidation.ts<br>modules/orders/application/use-cases.ts<br>modules/privacy/application/privacy.ts (an erasure, for each order whose ship-to it replaced) | worker.ts handler | none found | INVENTORY |
 | `order.confirmed` | modules/orders/application/use-cases.ts (by hand)<br>modules/exports/application/approvals.ts (one for each draft that a decision approves) | worker.ts handler: a check of the versions after a confirmation by hand, nothing after one by a decision (ADR-016 11.D-A5) | `{ orderId, version }`, from a decision also `{ decisionId, source: 'approval' }` | INVENTORY |
 | `order.created` | modules/orders/application/use-cases.ts | worker.ts handler | none found | INVENTORY |
+| `order.hold_opened` | modules/shipping/application/order-hold.ts | worker.ts handler (does nothing) | `{ orderId, holdId, caseNo }` | INVENTORY |
+| `order.hold_resolved` | modules/shipping/application/hold-resolution.ts<br>modules/shipping/application/adopt-late-waybill.ts | worker.ts handler (does nothing) | `{ orderId, holdId, caseNo, decision }` | INVENTORY |
 | `order.late_waybill_kept` | modules/shipping/application/adopt-late-waybill.ts | worker.ts handler: the post-submission COD check of the order (N-2, ADR-016 K-6) | `{ orderId, adoptionId, shipmentId, codChangeAcknowledged }` | INVENTORY |
 | `carrier.absence_declaration_incident` | modules/shipping/application/adopt-late-waybill.ts | worker.ts handler (no-op until the web screens) | `{ orderId, sourceResultId, carrierCode, absenceVerifiedAt, adoptionId, evidenceGrade }` (ADR-016 K-5, Q11) | INVENTORY |
 | `payment.recorded` | modules/payments/application/reconciliation.ts<br>modules/payments/application/use-cases.ts | worker.ts handler | none found | INVENTORY |
@@ -200,7 +216,7 @@ Sources: the AST scan of `outbox.enqueue` (24 distinct literal names) plus 6 nam
 | `shipping.dispatch_completed` | modules/shipping/application/dispatch.ts | worker.ts handler | none found | INVENTORY |
 | `webhook.received` | modules/integrations/application/use-cases.ts | worker.ts handler | none found | INVENTORY |
 
-### 6.1 Handler keys in `worker.ts` that are not outbox topics as far as I found (4)
+### 6.1 Handler keys in `worker.ts` that are not outbox topics as far as I found (5)
 | Name | Where | Producer | Note |
 |---|---|---|---|
 | `audit.anchor` | worker.ts handler key | no `outbox.enqueue` producer found | not an outbox topic as far as I found |

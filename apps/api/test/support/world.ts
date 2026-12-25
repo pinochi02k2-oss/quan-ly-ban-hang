@@ -35,6 +35,12 @@ async function makeUser(admin: pg.Pool, name: string, sfx: string): Promise<Omit
   return { id, email, password };
 }
 
+/** One more member of a shop, who has these roles from the start. */
+export async function addShopMember(admin: pg.Pool, tenantId: string, name: string, roleCodes: string[]): Promise<TestUser> {
+  const u = await makeUser(admin, name, randomBytes(3).toString('hex'));
+  return { ...u, membershipId: await addMember(admin, { tenantId, userId: u.id, roleCodes }) };
+}
+
 async function makeTenant(admin: pg.Pool, prefix: string, sfx: string, schemaBefore0054 = false): Promise<TestTenant> {
   const slug = `${prefix}-${sfx}`;
   const ownerU = await makeUser(admin, `owner-${prefix}`, sfx);

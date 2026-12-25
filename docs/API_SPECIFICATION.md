@@ -41,8 +41,8 @@ Code catalog (excerpt):
 | POST | /auth/login · /auth/login/mfa · /auth/refresh | public | ✅ |
 | POST | /auth/mfa/enroll · /auth/mfa/activate · /auth/logout | self | ✅ |
 | GET | /me | self | ✅ |
-| GET/PUT | /members, /members/:id, /members/:id/roles | members.* | ✅ (since 11.B.2 the PUT body needs `reason`; it refuses the dedicated carrier roles `DEDICATED_ROLE_NOT_SETTABLE` and keeps the member's dedicated rows) |
-| POST | /members/:id/dedicated-roles/grant, /members/:id/dedicated-roles/revoke | members.manage + caller holds shop_owner | ✅ 11.B.2: `{role, reason}`, one dedicated carrier role; idempotent (`changed`); 403 `GRANTOR_NOT_OWNER`, `SELF_GRANT_NOT_ALLOWED`, `OPERATOR_NOT_ALLOWED`; 409 `RECIPIENT_NOT_ELIGIBLE`, `ROLE_CONFLICT`, `MEMBER_NOT_ACTIVE`; 400 `NOT_A_DEDICATED_ROLE` |
+| GET/PUT | /members, /members/:id, /members/:id/roles | members.* | ✅ (since 11.B.2 the PUT body needs `reason`; it refuses the dedicated roles `DEDICATED_ROLE_NOT_SETTABLE` and keeps the member's dedicated rows) |
+| POST | /members/:id/dedicated-roles/grant, /members/:id/dedicated-roles/revoke | members.manage + caller holds shop_owner | ✅ 11.B.2: `{role, reason}`, one dedicated role: the three for the carrier, and `order_confirmer` since step 5 of 11.D; idempotent (`changed`); 403 `GRANTOR_NOT_OWNER`, `SELF_GRANT_NOT_ALLOWED`, `OPERATOR_NOT_ALLOWED`; 409 `RECIPIENT_NOT_ELIGIBLE`, `ROLE_CONFLICT`, `MEMBER_NOT_ACTIVE`; 400 `NOT_A_DEDICATED_ROLE` |
 | POST | /step-up/challenges | the protected action's permission + TOTP enabled | ✅ 11.B.3: `{action, targetType, targetId}` → `{challengeId, action, targetType, targetId, expiresAt, reused}` (201); one challenge per binding while unexpired; 400 `UNKNOWN_STEP_UP_ACTION`, `STEP_UP_TARGET_TYPE`; 403; 409 `MFA_NOT_ENROLLED`; 429 `STEP_UP_QUOTA_EXCEEDED`. The second request is the protected action itself with `challengeId` and the code; a refusal there is `401 STEP_UP_REQUIRED`. No protected action exists yet (R-13) |
 | POST | /me/dedicated-roles/revoke | self (also with the restricted token of a member without TOTP) | ✅ 11.B.2: `{role, reason}`, gives up one's own dedicated role (O-33, O-35, O-38) |
 | GET | /roles, /roles/:id | members.read | ✅ |
@@ -103,7 +103,8 @@ Since 11.B.5 (O-42): `POST /service-authorizations` and `.../revoke` require `re
 | GET | /customers/:id/history | orders.read |
 | GET/POST | /orders (POST: IK; 201 created, 200 = existing order for the same source + sourceRef) · GET /orders/:id · PATCH /orders/:id (If-Match) | orders.read / orders.manage |
 | POST/PATCH | POST /orders/:id/items · PATCH /order-items/:id · POST /order-items/:id/remove — If-Match = the **order** version; 409 INSUFFICIENT_STOCK, COMMENT_ALREADY_ORDERED | orders.manage |
-| POST | /orders/:id/confirm (409 ORDER_NOT_CONFIRMABLE with reasons; the approval of a version confirms its orders by itself) · /orders/:id/cancel (releases stock) — If-Match | orders.manage |
+| POST | /orders/:id/confirm, by hand (409 ORDER_NOT_CONFIRMABLE with reasons; the approval of a version confirms its orders by itself) — If-Match | the dedicated role `order_confirmer` (`orders.confirm`) and `orders.manage`. The operation checks them, not the route: 403 `CONFIRMER_ROLE_MISSING`, `CONFIRMER_NOT_ELIGIBLE`, `OPERATOR_NOT_ALLOWED`, each audited |
+| POST | /orders/:id/cancel (releases stock) — If-Match | orders.manage |
 | GET | /orders/:id/financial-summary | payments.read — the calculator output with reason codes, counted and ignored transactions |
 | POST/GET | /orders/:id/payments (POST: IK; PENDING; 409 DUPLICATE_PROVIDER_REF) | payments.record / payments.read |
 | POST | /payments/:id/verify (evidenceRef required → VERIFIED + MANUALLY_CONFIRMED; 403 SEPARATION_OF_DUTIES) · /payments/:id/reject (403 SEPARATION_OF_DUTIES for the recorder, ADR-016 D3) | payments.verify |
@@ -134,6 +135,8 @@ Since 11.B.5 (O-42): `POST /service-authorizations` and `.../revoke` require `re
 Since step 3 of 11.D (`0063`): `orderVersion` in the items of `GET /export-versions/:id` says how often the content of the order had changed when the snapshot was made. It is not the `version` that `If-Match` takes; that one is only in the answer of the order.
 
 Since step 4 of 11.D: `POST /export-versions/:id/approval-decisions` also confirms the orders that it approves (`DRAFT` → `CONFIRMED`). That raises their `version`, so a change with an `ETag` from before the approval answers `412 VERSION_CONFLICT`: load the order again. An order without a product carries `NO_ITEMS` and cannot be approved.
+
+Since step 5 of 11.D (`0064`): `POST /orders/:id/confirm` needs the dedicated role `order_confirmer`, which a `shop_owner` gives to a member (`/members/:id/dedicated-roles/grant`). `orders.manage` alone answers `403 CONFIRMER_ROLE_MISSING`. With the role but without `orders.manage` at that moment the answer is `403 CONFIRMER_NOT_ELIGIBLE`, and an operator always gets `403 OPERATOR_NOT_ALLOWED`. An order that is not of the shop stays `404` for everybody.
 
 Since 11.B.4 (R-13 switch, off today): when R-13 is on, `POST /export-versions/:id/dispatch` and `.../dispatch/retry-failed` answer `409 VERSION_CHANNEL_FILE_B` for a FILE_B version or one holding portal-imported rows, and `POST /export-versions/:id/carrier-results/import` answers `409 VERSION_CHANNEL_API` for an API version. While it is off nothing changes.
 

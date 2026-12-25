@@ -16,7 +16,7 @@ import { SubmitApprovedItem } from '../src/modules/shipping/application/submit-a
 import type { SimulatedCarrier } from '../src/modules/shipping/infrastructure/simulated-carrier';
 import { KeyManagement } from '../src/shared/application/keys';
 import { isOutcomeUnknown, TransactionRunner, type Tx } from '../src/shared/application/transaction';
-import { approveAll, pendingScenario } from './support/flows';
+import { approveAll, letConfirm, pendingScenario } from './support/flows';
 import { adminPool, bearer, createHarness, login, type Harness } from './support/harness';
 import { recordTransactions, type Statement } from './support/statements';
 import { createWorld, type World } from './support/world';
@@ -79,12 +79,13 @@ describe('the write paths of an order (11.D steps 3 and 4: CV-01 to 03, 06 to 08
     return { content: after.content - before.content, version: after.version - before.version };
   };
   /** An action of staff on an order or one of its lines, as the screen sends it: with the version it shows. */
-  const act = (orderId: string, method: 'post' | 'patch', url: string, body: object = {}) =>
+  const act = (orderId: string, method: 'post' | 'patch', url: string, body: object = {}, token = owner) =>
     ok(
       counters(orderId)
-        .then(({ version }) => h.http()[method](url).set(bearer(owner)).set('If-Match', `"${version}"`).send(body))
+        .then(({ version }) => h.http()[method](url).set(bearer(token)).set('If-Match', `"${version}"`).send(body))
         .then((r) => ({ status: r.status, body: r.body as Record<string, unknown> })),
     );
+  const confirm = (orderId: string) => act(orderId, 'post', `/orders/${orderId}/confirm`, {}, staff);
   const product = async (sellableQty = 50) => {
     const sku = `AO-${randomUUID().slice(0, 8)}`;
     const p = (await ok(post('/products', { name: sku, variants: [{ sku, price: '200000', sellableQty }] }))) as { id: string; variants: { id: string }[] };
@@ -125,6 +126,7 @@ describe('the write paths of an order (11.D steps 3 and 4: CV-01 to 03, 06 to 08
     h = await createHarness();
     owner = (await login(h, world.a.owner, world.a.slug)).accessToken;
     staff = (await login(h, world.a.staff, world.a.slug)).accessToken;
+    await letConfirm(h, owner, world.a.staff.membershipId);
     social = await idOf(post('/social-accounts', { platform: 'MANUAL', externalId: `m-${randomUUID().slice(0, 8)}`, displayName: 'Bán tay' }));
     recorded = recordTransactions();
   });
@@ -154,7 +156,7 @@ describe('the write paths of an order (11.D steps 3 and 4: CV-01 to 03, 06 to 08
       ['the discount of a line', 1, () => act(o.id, 'patch', `/order-items/${line}`, { lineDiscount: '5000' })],
       ['the quantity and the discount of a line', 1, () => act(o.id, 'patch', `/order-items/${line}`, { quantity: 2, lineDiscount: '6000' })],
       ['a line less', 1, () => act(o.id, 'post', `/order-items/${line}/remove`)],
-      ['the confirmation', 0, () => act(o.id, 'post', `/orders/${o.id}/confirm`)],
+      ['the confirmation', 0, () => confirm(o.id)],
       ['the notes of a confirmed order', 1, () => act(o.id, 'patch', `/orders/${o.id}`, { notes: 'Giao buổi chiều' })],
       ['the cancellation', 1, () => act(o.id, 'post', `/orders/${o.id}/cancel`, { reason: 'Khách đổi ý' })],
     ];
@@ -265,7 +267,7 @@ describe('the write paths of an order (11.D steps 3 and 4: CV-01 to 03, 06 to 08
     // Paid, deposit, unpaid: made by a comment, and the first two then got an address.
     expect(numbers).toEqual([{ frozen: 2, content: 2, version: 3 }, { frozen: 2, content: 2, version: 3 }, { frozen: 1, content: 1, version: 2 }]);
     const recheck = () => h.app.get(MarkStaleVersions).execute({ tenantId: world.a.id, userId: null }, { orderId: s.orders.paid }, 'order changed');
-    expect(await moved(s.orders.paid, () => act(s.orders.paid, 'post', `/orders/${s.orders.paid}/confirm`))).toEqual({ content: 0, version: 1 });
+    expect(await moved(s.orders.paid, () => confirm(s.orders.paid))).toEqual({ content: 0, version: 1 });
     expect(await recheck()).toEqual({ stale: 0, regenerated: 0 });
     await act(s.orders.paid, 'patch', `/orders/${s.orders.paid}`, { notes: 'Giao buổi sáng' });
     expect(await recheck()).toEqual({ stale: 1, regenerated: 1 });

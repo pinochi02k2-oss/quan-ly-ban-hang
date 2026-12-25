@@ -5,6 +5,7 @@ import type { PolicyKey } from '../../src/modules/policies/domain/policies';
 import { CarrierAdapters, type ShippingAccountRow } from '../../src/modules/shipping/application/ports';
 import { SubmitApprovedItem } from '../../src/modules/shipping/application/submit-approved-item';
 import type { SimulatedCarrier } from '../../src/modules/shipping/infrastructure/simulated-carrier';
+import { letConfirm } from './flows';
 import { bearer, login, type Harness } from './harness';
 import { createWorld } from './world';
 
@@ -21,7 +22,7 @@ export interface Decided {
  * what holds for the whole shop (an approved policy cannot be taken back) or that damage it.
  */
 export async function openShop(h: Harness, admin: pg.Pool, label: string) {
-  const { a } = await createWorld(admin, label);
+  const { a, bEntities } = await createWorld(admin, label);
   const owner = (await login(h, a.owner, a.slug)).accessToken;
   const staff = (await login(h, a.staff, a.slug)).accessToken;
   const created = async <T extends { id: string }>(path: string, body: object, token = owner) => {
@@ -38,9 +39,18 @@ export async function openShop(h: Harness, admin: pg.Pool, label: string) {
   });
   const actor = { tenantId: a.id, userId: null };
   const approve = (id: string, token = owner) => h.http().post(`/policy-versions/${id}/approve`).set(bearer(token)).then((r) => r); // sent now
+  /** An action of somebody on an order or one of its lines, as the screen sends it: with the version it shows. */
+  const act = async (orderId: string, method: 'post' | 'patch', path: string, body: object = {}, token = owner) => {
+    const { version } = (await admin.query<{ version: number }>('SELECT version FROM orders WHERE id = $1', [orderId])).rows[0]!;
+    const r = await h.http()[method](path).set(bearer(token)).set('If-Match', `"${version}"`).send(body);
+    expect(r.status, JSON.stringify(r.body)).toBeLessThan(300);
+  };
+  let staffMayConfirm: Promise<void> | undefined;
   const propose = async (key: PolicyKey, value: object) => (await created(`/policies/${key}/versions`, { value, reason: 'Theo quyết định của chủ shop' })).id;
   return {
     a,
+    /** What another shop has, by kind. */
+    others: bEntities,
     owner,
     staff,
     actor,
@@ -61,11 +71,11 @@ export async function openShop(h: Harness, admin: pg.Pool, label: string) {
         .set('Idempotency-Key', key)
         .send({ ...decision, contentHashSeen })
         .then((r) => ({ status: r.status, body: r.body as Decided, replayed: r.headers['idempotent-replayed'] === 'true' })),
-    /** An action of staff on an order or one of its lines, as the screen sends it: with the version it shows. */
-    act: async (orderId: string, method: 'post' | 'patch', path: string, body: object = {}) => {
-      const { version } = (await admin.query<{ version: number }>('SELECT version FROM orders WHERE id = $1', [orderId])).rows[0]!;
-      const r = await h.http()[method](path).set(bearer(owner)).set('If-Match', `"${version}"`).send(body);
-      expect(r.status, JSON.stringify(r.body)).toBeLessThan(300);
+    act,
+    /** Staff confirm an order by hand. The owner gives them the role before the first one. */
+    confirmByHand: async (orderId: string) => {
+      await (staffMayConfirm ??= letConfirm(h, owner, a.staff.membershipId));
+      await act(orderId, 'post', `/orders/${orderId}/confirm`, {}, staff);
     },
     submit: (approvalItemId: string) => h.app.get(SubmitApprovedItem).execute(actor, { approvalItemId, shippingAccountId: account.id }),
     calls: () => ({ ...(h.app.get(CarrierAdapters).for(account) as SimulatedCarrier).calls }),

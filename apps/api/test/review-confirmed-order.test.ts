@@ -67,7 +67,7 @@ describe('a review item whose buyer has a confirmed order (RVW-02)', { timeout: 
     expect(d.status, JSON.stringify(d.body)).toBe(201);
     return d.body.items.find((i) => i.orderId === s.order)!.id;
   };
-  const confirmByHand = (s: Pick<Scenario, 'order'>) => x.act(s.order, 'post', `/orders/${s.order}/confirm`);
+  const confirmByHand = (s: Pick<Scenario, 'order'>) => x.confirmByHand(s.order);
   /** Starts the dispatch of the version: it is being sent now, and nothing is at the carrier yet. The result sends what was approved. */
   const start = (s: Scenario) => startDispatch(h, admin, { ...x.seller, shippingAccountId: x.account.id }, s.versionId);
   /** Dispatches the version; the carrier answers with these faults first. */

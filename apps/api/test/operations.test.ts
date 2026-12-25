@@ -1,35 +1,13 @@
-import { randomBytes } from 'node:crypto';
 import pg from 'pg';
 import { afterAll, beforeAll, describe, expect, inject, it } from 'vitest';
-import { addMember, createUser, provisionTenant } from '../src/modules/tenancy/infrastructure/provisioning';
 import { adminPool, bearer, createHarness, login, type Harness } from './support/harness';
+import { platformTenant, platformUser } from './support/operator';
 import { createWorld, type TestUser, type World } from './support/world';
 
 /**
  * Central Managed Operations (Directive §4B, ADR-005): OPS-01..10.
  * Platform tenant P (our company) with operator O and operations admin M; shops A and B.
  */
-async function platformTenant(admin: pg.Pool): Promise<{ id: string; slug: string }> {
-  const existing = await admin.query<{ id: string; slug: string }>("SELECT id, slug FROM tenants WHERE kind = 'platform'");
-  if (existing.rows[0]) return existing.rows[0];
-  const ownerPw = `Pw-${randomBytes(9).toString('base64url')}`;
-  const ownerId = await createUser(admin, { email: `platform-owner.${randomBytes(3).toString('hex')}@example.test`, displayName: 'Platform owner', password: ownerPw });
-  const slug = `platform-${randomBytes(3).toString('hex')}`;
-  const id = await provisionTenant(admin, { slug, name: 'LSC Operations Center', ownerUserId: ownerId });
-  await admin.query('SELECT platform_mark_platform_tenant($1)', [id]);
-  return { id, slug };
-}
-
-async function platformUser(admin: pg.Pool, platformId: string, label: string, opts: { operator: boolean; opsAdmin: boolean }): Promise<TestUser> {
-  const sfx = randomBytes(3).toString('hex');
-  const email = `${label}.${sfx}@example.test`;
-  const password = `Pw-${randomBytes(9).toString('base64url')}`;
-  const id = await createUser(admin, { email, displayName: label, password });
-  const membershipId = await addMember(admin, { tenantId: platformId, userId: id, roleCodes: ['auditor'] });
-  if (opts.operator) await admin.query('SELECT platform_register_operator($1, $2)', [id, opts.opsAdmin]);
-  return { id, email, password, membershipId };
-}
-
 describe('Central Operations Mode', () => {
   let admin: pg.Pool;
   let h: Harness;

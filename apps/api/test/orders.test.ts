@@ -1,6 +1,7 @@
 import { randomUUID } from 'node:crypto';
 import type pg from 'pg';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { letConfirm } from './support/flows';
 import { adminPool, bearer, createHarness, login, type Harness } from './support/harness';
 import { createWorld, type World } from './support/world';
 
@@ -19,6 +20,7 @@ describe('orders and stock reservation (FR-ORD-1..4, FR-PRD-2)', () => {
   let h: Harness;
   let world: World;
   let owner: string;
+  let confirmer: string;
   let customerId: string;
   let addressId: string;
 
@@ -27,6 +29,8 @@ describe('orders and stock reservation (FR-ORD-1..4, FR-PRD-2)', () => {
     world = await createWorld(admin, 'ord');
     h = await createHarness();
     owner = (await login(h, world.a.owner, world.a.slug)).accessToken;
+    confirmer = (await login(h, world.a.staff, world.a.slug)).accessToken;
+    await letConfirm(h, owner, world.a.staff.membershipId);
     customerId = ((await h.http().post('/customers').set(bearer(owner)).send({ displayName: 'Chị Mai', phone: '0911222333' })).body as { id: string }).id;
     const addr = await h
       .http()
@@ -101,7 +105,7 @@ describe('orders and stock reservation (FR-ORD-1..4, FR-PRD-2)', () => {
     expect(o.warnings).toContain('STOCK_SHORTAGE');
     expect(o.financial.merchandiseTotal).toBe('0'); // waitlisted units are not sold yet
     expect(await stock(v)).toBe(1);
-    const confirm = await h.http().post(`/orders/${o.id}/confirm`).set(bearer(owner)).set('If-Match', '"1"');
+    const confirm = await h.http().post(`/orders/${o.id}/confirm`).set(bearer(confirmer)).set('If-Match', '"1"');
     expect(confirm.status).toBe(409);
     expect(confirm.body.code).toBe('ORDER_NOT_CONFIRMABLE');
     // Lowering the quantity retries the reservation.
@@ -172,12 +176,12 @@ describe('orders and stock reservation (FR-ORD-1..4, FR-PRD-2)', () => {
     const v = await variant(2);
     const o = (await createOrder({ customerId: other, items: [{ variantId: v, quantity: 1 }] })).body as OrderBody;
     expect(o.shipTo).toBeNull();
-    expect((await h.http().post(`/orders/${o.id}/confirm`).set(bearer(owner))).status).toBe(428);
-    const noAddress = await h.http().post(`/orders/${o.id}/confirm`).set(bearer(owner)).set('If-Match', '"1"');
+    expect((await h.http().post(`/orders/${o.id}/confirm`).set(bearer(confirmer))).status).toBe(428);
+    const noAddress = await h.http().post(`/orders/${o.id}/confirm`).set(bearer(confirmer)).set('If-Match', '"1"');
     expect(noAddress.status).toBe(409);
     expect(noAddress.body.meta?.reasons ?? noAddress.body.reasons).toEqual(['ADDRESS_MISSING']);
     const done = await createOrder({ items: [{ variantId: v, quantity: 1 }] });
-    const confirmed = await h.http().post(`/orders/${(done.body as OrderBody).id}/confirm`).set(bearer(owner)).set('If-Match', '"1"');
+    const confirmed = await h.http().post(`/orders/${(done.body as OrderBody).id}/confirm`).set(bearer(confirmer)).set('If-Match', '"1"');
     expect(confirmed.status, JSON.stringify(confirmed.body)).toBe(200);
     expect(confirmed.body).toMatchObject({ status: 'CONFIRMED', version: 2 });
     const stale = await h.http().patch(`/orders/${(done.body as OrderBody).id}`).set(bearer(owner)).set('If-Match', '"1"').send({ notes: 'x' });

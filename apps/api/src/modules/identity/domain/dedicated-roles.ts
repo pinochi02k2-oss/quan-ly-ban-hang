@@ -1,6 +1,7 @@
 /**
- * The dedicated carrier roles (ADR-016 §3.6, amendment of 2026-12-07 A-1 to A-4; Phase 11 step 11.B.2). Pure.
- * The database holds the same rules in `dedicated_roles` and `dedicated_role_permissions` (migration 0042) and
+ * The dedicated roles (ADR-016 §3.6): the three for the carrier (amendment of 2026-12-07 A-1 to A-4; step 11.B.2) and the one for
+ * confirming orders by hand (X-1, Z-3; step 5 of 11.D). Pure.
+ * The database holds the same rules in `dedicated_roles` and `dedicated_role_permissions` (migrations 0042 and 0064) and
  * enforces them with triggers; test/dedicated-roles.test.ts asserts that this copy equals the database.
  *
  * Each role is given and taken one at a time (O-20), only by a `shop_owner`, never to oneself (O-27, O-29, O-31),
@@ -29,6 +30,13 @@ export const DEDICATED_ROLES: readonly DedicatedRole[] = Object.freeze([
     grantorRole: OWNER_ROLE,
   },
   { code: 'carrier_outcome_resolver', permissions: ['carrier.reconciliation.resolve'], exclusiveGroup: 'carrier_duty', eligibleRoles: ['shop_owner', 'shop_manager'], grantorRole: OWNER_ROLE },
+  {
+    code: 'order_confirmer',
+    permissions: ['orders.confirm'],
+    exclusiveGroup: 'order_confirmation', // of its own: it can be held next to a role for the carrier
+    eligibleRoles: ['shop_owner', 'shop_admin', 'shop_manager', 'order_staff', 'customer_service'], // the ones with `orders.manage`
+    grantorRole: OWNER_ROLE,
+  },
 ]);
 
 export function dedicatedRole(code: string): DedicatedRole | undefined {

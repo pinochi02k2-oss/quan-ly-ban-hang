@@ -26,7 +26,8 @@ export const PERMISSIONS = [
   'reconciliation.manage',
   'tenant.authorize_operations',
   'analytics.read',
-  // Dedicated carrier roles only (ADR-016 A-1, A-2; migration 0042). Privileged; no route uses them yet.
+  // Dedicated roles only (ADR-016 §3.6; migrations 0042 and 0064): no ordinary role has one of these.
+  'orders.confirm', // not privileged (T-1); the four for the carrier are
   'batches.submit_file_b',
   'carrier.reconciliation.resolve',
   'shipments.reconciliation.resolve',

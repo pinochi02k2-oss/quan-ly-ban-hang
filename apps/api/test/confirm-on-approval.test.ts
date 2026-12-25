@@ -311,9 +311,9 @@ describe('a decision confirms the orders it approves (11.D step 4)', { timeout: 
 
   it('CNF-01 an order that somebody has confirmed by hand is approved like the others, without a second entry or event', async () => {
     const s = await pending();
-    await x.act(s.orders.paid, 'post', `/orders/${s.orders.paid}/confirm`);
+    await x.confirmByHand(s.orders.paid);
     const [before, by] = [await order(s.orders.paid), await confirmations(s.orders.paid)];
-    expect(by).toEqual({ audit: [{ by: x.a.owner.id, data: {} }], events: [{ orderId: s.orders.paid, version: before.version }] });
+    expect(by).toEqual({ audit: [{ by: x.a.staff.id, data: {} }], events: [{ orderId: s.orders.paid, version: before.version }] });
     const d = await x.decide(s.versionId, await x.hashOf(s.versionId));
     expect(d.status, JSON.stringify(d.body)).toBe(201);
     expect(d.body.items.find((i) => i.orderId === s.orders.paid)).toMatchObject({ outcome: 'APPROVED' });

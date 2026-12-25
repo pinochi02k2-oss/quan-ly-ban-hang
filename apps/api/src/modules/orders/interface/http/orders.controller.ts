@@ -179,10 +179,13 @@ export class OrdersController {
     return o;
   }
 
+  /**
+   * By hand; the approval of an export version confirms its orders by itself. The use case checks who may, after the order is found (another
+   * shop's id is 404), and audits each refusal: 403 CONFIRMER_ROLE_MISSING / CONFIRMER_NOT_ELIGIBLE / OPERATOR_NOT_ALLOWED.
+   */
   @Post('orders/:id/confirm')
   @HttpCode(200)
   @TenantResource('order', { exampleHeaders: ifMatch })
-  @RequirePermission('orders.manage')
   async confirm(
     @Auth() auth: AuthContext,
     @Param('id', ParseUUIDPipe) id: string,
