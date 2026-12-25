@@ -3,7 +3,7 @@ import { z } from 'zod';
 import { PiiCipher } from '../../../shared/application/pii';
 import type { Tx } from '../../../shared/application/transaction';
 import { MONEY_POLICIES, PolicyReader } from '../../policies/application/policies';
-import { contentHash, itemHash, type FrozenRow } from '../domain/snapshot';
+import { contentHash, sameAsFrozen, type FrozenRow } from '../domain/snapshot';
 import { ApprovalRepository, type SubmissionFacts } from './approval-ports';
 import { ExportRepository } from './ports';
 import { R13Switch } from './r13-switch';
@@ -264,8 +264,7 @@ export class SubmissionGate {
 
   /** Layer 2: does the order, computed now from live data, still equal what was approved? */
   async stillFresh(tx: Tx, actor: { tenantId: string; userId: string | null }, f: SubmissionFacts): Promise<boolean> {
-    const live = await this.builder.buildOrder(tx, actor, f.orderId, f.versionId);
-    return live !== undefined && live.orderVersion === f.orderVersion && live.money.finalCod === f.finalCod && itemHash(live) === f.itemHash;
+    return sameAsFrozen(await this.builder.buildOrder(tx, actor, f.orderId, f.versionId), f);
   }
 
   approvedItemIds(tx: Tx, decisionId: string): Promise<string[]> {

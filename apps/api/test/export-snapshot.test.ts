@@ -211,7 +211,7 @@ describe('the frozen items of a livestream, rebuilt from live data (EXP-13, EXP-
       [7, 'NEEDS_REVIEW', 'UNPAID', '150000', 'AO-DO-M', 'ADDRESS_NEEDS_REVIEW'], // a district code and a short line
       [8, 'VALID', 'UNPAID', '150000', 'AO-DO-M', 'STOCK_CONFLICT'], // one line is waitlisted
       [9, 'VALID', 'PAYMENT_REVIEW_REQUIRED', '450000', 'AO-DO-M', 'PAYMENT_REVIEW_REQUIRED'], // a pending payment; one line was removed
-      [10, 'VALID', 'FULLY_PAID', '0', '', 'ZERO_VALUE_ORDER'], // no line
+      [10, 'VALID', 'FULLY_PAID', '0', '', 'NO_ITEMS+ZERO_VALUE_ORDER'], // no line
       [12, 'VALID', 'PARTIALLY_REFUNDED', '50000', 'AO-DO-M', ''], // 11 is cancelled
       [13, 'INVALID', 'UNPAID', '150000', 'AO-DO-M', 'ADDRESS_INVALID'], // an address without its id counts as none
     ]);
@@ -260,7 +260,9 @@ describe('the frozen items of a livestream, rebuilt from live data (EXP-13, EXP-
     // A stored version is compared with this hash. A change of the frozen content, even a harmless one, makes every
     // current version STALE and drops its approval, so it must be a decision and never a side effect. New administrative
     // units, another default shipping or payment policy and a new calculator version change it too, here and for real versions.
-    expect(contentHash(items)).toBe('b595433dee560c58f3c5f502830a336e2c50fa69d2bf698a8b4389754a00c5a7');
+    // The first hash leaves out order 10, which has no line. 11.D step 4 has changed only that one, by NO_ITEMS (ADR-016 §3.1).
+    expect(contentHash(items.filter((i) => i.row.products.length > 0))).toBe('2bc160014279edf9984eb1e383b8fb0b3a73887a687b7d8f729db9b2b20b4cc6');
+    expect(contentHash(items)).toBe('59b6a42a6e4ba4fb96a58d62a7d6df3bb1ec06c22adfc83eed7515f32492c982');
   });
 
   it('EXP-14 a rebuild takes the same number of statements for one order and for many', async () => {

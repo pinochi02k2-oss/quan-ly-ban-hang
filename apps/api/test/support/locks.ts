@@ -43,13 +43,16 @@ export function lockProbe(admin: pg.Pool) {
 }
 
 /**
- * Stops the next call of `method` of a singleton of the running app after it did its work, inside its transaction, until `release()`.
- * `pid` is the backend that then holds the locks. Calls after it run as they are; `when` leaves out calls that are not the one meant.
+ * Stops the next call of `method` of a singleton of the running app after it did its work, inside its transaction, until `release()`,
+ * or until `fail(e)`: then it ends with that error instead. `pid` is the backend that then holds the locks. Calls after it run as they
+ * are; `when` leaves out calls that are not the one meant.
  */
 export function holdNext<T extends object>(target: T, method: keyof T & string, when: (args: unknown[]) => boolean = () => true) {
   const original = target[method] as unknown as (...args: unknown[]) => Promise<unknown>;
   let release!: () => void;
-  const released = new Promise<void>((resolve) => (release = resolve));
+  let fail!: (e: unknown) => void;
+  const released = new Promise<void>((resolve, reject) => ((release = resolve), (fail = reject)));
+  released.catch(() => undefined);
   let reached!: (pid: number) => void;
   let failed!: (e: unknown) => void;
   const pid = new Promise<number>((resolve, reject) => ((reached = resolve), (failed = reject)));
@@ -70,5 +73,5 @@ export function holdNext<T extends object>(target: T, method: keyof T & string, 
       }
     },
   });
-  return { pid, release: () => (restore(), release()) };
+  return { pid, release: () => (restore(), release()), fail: (e: unknown) => (restore(), fail(e)) };
 }

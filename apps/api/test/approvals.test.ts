@@ -33,7 +33,7 @@ describe('approval decision rules (ORDER_APPROVAL §4, pure)', () => {
     expect(ineligibility(items[1]!)).toEqual(['ADDRESS_INVALID']);
     expect(ineligibility(items[2]!)).toEqual([]);
     expect(ineligibility(items[3]!)).toEqual(['BLOCKS_SUBMISSION']);
-    for (const c of ['PAYMENT_REVIEW_REQUIRED', 'REFUND_PENDING', 'DEPOSIT_REQUIRED_MISSING', 'STOCK_CONFLICT', 'DUPLICATE_ORDER_SUSPECTED']) expect(ineligibility(it_('x', { exceptionCodes: [c] }))).toEqual([c]);
+    for (const c of ['PAYMENT_REVIEW_REQUIRED', 'REFUND_PENDING', 'DEPOSIT_REQUIRED_MISSING', 'STOCK_CONFLICT', 'NO_ITEMS', 'DUPLICATE_ORDER_SUSPECTED']) expect(ineligibility(it_('x', { exceptionCodes: [c] }))).toEqual([c]);
   });
 
   it('APPROVE_ALL approves the eligible and rejects the rest with reasons; every item gets an outcome', () => {

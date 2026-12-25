@@ -1,14 +1,18 @@
 import { createHash, randomUUID } from 'node:crypto';
 import type pg from 'pg';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
-import type { ShippingAccountRow } from '../src/modules/shipping/application/ports';
+import { OpenApprovalRequest } from '../src/modules/exports/application/approvals';
+import { GenerateExportFiles } from '../src/modules/exports/application/files';
+import { CreateBatchForRun } from '../src/modules/exports/application/versions';
 import { ConsolidateLivestream } from '../src/modules/live/application/consolidation';
+import { OrderRepository } from '../src/modules/orders/application/ports';
+import { CarrierResultRepository, type ShippingAccountRow } from '../src/modules/shipping/application/ports';
 import { SubmitApprovedItem } from '../src/modules/shipping/application/submit-approved-item';
 import { CreateShipment } from '../src/modules/shipping/application/tracking';
 import { parseResultCsv, ResultFileError } from '../src/modules/shipping/domain/result-import';
-import { approvedScenario } from './support/flows';
+import { approveAll, approvedScenario } from './support/flows';
 import { adminPool, bearer, createHarness, login, type Harness } from './support/harness';
-import { lockProbe } from './support/locks';
+import { holdNext, lockProbe } from './support/locks';
 import { createWorld, type World } from './support/world';
 
 describe('carrier result file parsing (EXCEL §7, pure)', () => {
@@ -184,6 +188,57 @@ describe('manual import of carrier results (8.5, EXP-12)', () => {
       await waitsFor(first);
     });
     expect([await consolidating, (await importing).status]).toEqual(['done', 201]);
+  });
+
+  describe('EXP-21 a file about an approved version, while a later batch with the same orders is decided; neither waits for the other', () => {
+    /** The two orders, and a second batch of their livestream that waits for its decision. */
+    const twoBatches = async () => {
+      const s = await twoOrders();
+      const actor = { tenantId: world.a.id, userId: null };
+      const run = await h.app.get(ConsolidateLivestream).execute(actor, s.live, 'MANUAL');
+      const later = (await h.app.get(CreateBatchForRun).execute(actor, { runId: run.id, livestreamId: s.live })).batch.currentVersionId!;
+      await h.app.get(GenerateExportFiles).execute(actor, later);
+      await h.app.get(OpenApprovalRequest).execute(actor, later);
+      const decide = async () => {
+        const r = await approveAll(h, owner, later);
+        return { status: r.status, body: r.body as { code: string; meta: { reason: string; orderId: string }; items: { id: string; orderId: string; outcome: string }[] } };
+      };
+      return { ...s, decide };
+    };
+
+    it('the file is stored after the decision has compared its version: the decision looks at its orders again and refuses (STALE_VERSION)', async () => {
+      const { low, high, send, decide } = await twoBatches();
+      const held = holdNext(h.app.get(OrderRepository), 'lockForDecision');
+      const deciding = decide();
+      try {
+        await held.pid;
+        expect((await send()).status).toBe(201);
+      } finally {
+        held.release();
+      }
+      const { status, body } = await deciding;
+      expect([status, body.code, body.meta.reason]).toEqual([409, 'STALE_VERSION', 'ORDER_CHANGED']);
+      expect([low, high]).toContain(body.meta.orderId);
+    });
+
+    it('the decision ends while the rows of the file are being stored: it stands, and the orders are not sent a second time', async () => {
+      const { low, high, send, decide } = await twoBatches();
+      const held = holdNext(h.app.get(CarrierResultRepository), 'insertImported');
+      const importing = send();
+      let decided!: Awaited<ReturnType<typeof decide>>;
+      try {
+        await held.pid;
+        decided = await decide();
+      } finally {
+        held.release();
+      }
+      expect([decided.status, (await importing).status]).toEqual([201, 201]);
+      for (const orderId of [low, high]) {
+        const item = decided.body.items.find((i) => i.orderId === orderId)!;
+        expect(item.outcome).toBe('APPROVED');
+        expect(await h.app.get(SubmitApprovedItem).execute({ tenantId: world.a.id, userId: null }, { approvalItemId: item.id, shippingAccountId: account.id })).toEqual({ outcome: 'REFUSED', reason: 'ORDER_ALREADY_SUBMITTED' });
+      }
+    });
   });
 
   it('a version that is not approved, or whose approval was invalidated, accepts no portal results', async () => {

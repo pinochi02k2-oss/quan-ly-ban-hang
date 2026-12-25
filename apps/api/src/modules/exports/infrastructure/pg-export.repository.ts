@@ -1,6 +1,7 @@
 import { Injectable } from '@nestjs/common';
 import { z } from 'zod';
 import type { Tx } from '../../../shared/application/transaction';
+import { carrierLockedSql } from '../../../shared/infrastructure/db/carrier-locked';
 import { execute, queryMany, queryOne } from '../../../shared/infrastructure/db/sql';
 import { ExportRepository, LIVE_STATUSES, type BatchRow, type BatchSummary, type ExportFileRow, type StoredItem, type VersionEventRow, type VersionRow, type VersionStatus } from '../application/ports';
 import type { CarrierTemplate, ExportContext } from '../domain/workbooks';
@@ -258,8 +259,7 @@ export class PgExportRepository extends ExportRepository {
     const rows = await queryMany(
       tx,
       z.object({ id: z.string() }),
-      `SELECT order_id AS id FROM carrier_batch_results WHERE order_id = ANY($1::uuid[]) AND status <> 'FAILED_FINAL' AND ($2::uuid IS NULL OR version_id <> $2)
-       UNION SELECT order_id FROM late_waybill_adoptions WHERE order_id = ANY($1::uuid[])`,
+      carrierLockedSql('$1::uuid[]', '($2::uuid IS NULL OR version_id <> $2)'),
       [orderIds, exceptVersionId],
     );
     return new Set(rows.map((r) => r.id));

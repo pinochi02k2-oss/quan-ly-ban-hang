@@ -32,7 +32,7 @@ Side states: `STALE` (data changed) · `SUPERSEDED` (a newer version exists).
 | 4 | manager | Opens the batch: per order sees recipient, phone, address + validation, items, quantities, payment status, merchandise total, verified paid, COD, warnings | read-only snapshot view |
 | 5 | manager | **Edit** (address, recipient, notes) or **flag** an order | an edit changes the **order**, never the snapshot; the version becomes STALE; the system regenerates v2 automatically |
 | 6 | manager | Decision on the current version: approve all eligible · approve selected · reject selected (with reason) · reject the version | §4 checks |
-| 7 | backend | Validates the decision, writes `approval_decisions` + `approval_items`, audit + outbox `approval.granted` | §4 |
+| 7 | backend | Validates the decision, writes `approval_decisions` + `approval_items`, confirms the approved orders (§8c), audit + outbox `approval.granted` | §4 |
 | 8 | system | Carrier submission queued for **approved items only** | SHIPPING per INTEGRATION_SPECIFICATION §3 |
 
 ## 4. Backend validation of a decision (all must pass, in one DB transaction)
@@ -42,8 +42,8 @@ Side states: `STALE` (data changed) · `SUPERSEDED` (a newer version exists).
 | V-2 | Actor has `batches.approve` (or an operator assignment with that scope, active) | `FORBIDDEN` |
 | V-3 | SoD-2 satisfied or waived | `SOD_VIOLATION` |
 | V-4 | Version is the batch's current version and its state is PENDING_APPROVAL | `VERSION_NOT_CURRENT` |
-| V-5 | `content_hash_seen` (sent by the client) equals the version's stored hash, **and** a fresh recomputation from live data still equals it (nothing changed underneath) | `STALE_VERSION` |
-| V-6 | Every approved item: no critical error (`ALREADY_SUBMITTED` (11.B.1: the order has a live carrier submission elsewhere), `ADDRESS_INVALID`, `PAYMENT_REVIEW_REQUIRED`, `REFUND_PENDING`, `DEPOSIT_REQUIRED_MISSING` when blocking, `STOCK_CONFLICT`, `DUPLICATE_ORDER_SUSPECTED`) | `ITEM_NOT_ELIGIBLE` (lists the items) |
+| V-5 | `content_hash_seen` (sent by the client) equals the version's stored hash, **and** a fresh recomputation from live data still equals it (nothing changed underneath). When every other check has passed, the approved orders are locked and each is compared once more (§8c) | `STALE_VERSION` |
+| V-6 | Every approved item: no critical error (`ALREADY_SUBMITTED` (11.B.1: the order has a live carrier submission elsewhere), `ADDRESS_INVALID`, `PAYMENT_REVIEW_REQUIRED`, `REFUND_PENDING`, `DEPOSIT_REQUIRED_MISSING` when blocking, `STOCK_CONFLICT`, `NO_ITEMS` (no line, or every line waits for stock), `DUPLICATE_ORDER_SUSPECTED`) | `ITEM_NOT_ELIGIBLE` (lists the items) |
 | V-7 | Approved item IDs ⊆ version items | `UNKNOWN_ITEM` |
 | V-8 | File A and File B exist with checksums for this version | `FILES_MISSING` |
 | V-9 | Request idempotency key not already used with different content | `IDEMPOTENCY_CONFLICT` |
@@ -111,7 +111,7 @@ Already-succeeded carrier results stay valid. Only items not yet submitted are a
 ## 8a. Built in 7.6
 - **Request:** `export.files_generated` → `OpenApprovalRequest` (current version only, once): GENERATED → PENDING_APPROVAL, audit `approval.requested`, outbox `approval.requested` (notifications in 7.8).
 - **Decision:** `POST /export-versions/{id}/approval-decisions` (Idempotency-Key, `batches.approve`), body `{decision, contentHashSeen, approveItemIds?, rejectItems?, reason?}`.
-  - The checks run in one transaction with the batch and the version locked in the same order as invalidation, in this order: V-1, V-2, V-3, V-4, V-5 (seen hash, then live re-hash), V-7/V-6, V-8. V-9 is the idempotency interceptor. Since 0062 the policies that a decision reads (`approval`, `payment_rules`, `shipping_fee`) are locked between V-2 and V-3, so none of them changes before the decision is stored (R-09).
+  - The checks run in one transaction with the batch and the version locked in the same order as invalidation, in this order: V-1, V-2, V-3, V-4, V-5 (seen hash, then live re-hash), V-7/V-6, V-8, then V-5 again for each approved order under its lock (§8c). V-9 is the idempotency interceptor. Since 0062 the policies that a decision reads (`approval`, `payment_rules`, `shipping_fee`) are locked between V-2 and V-3, so none of them changes before the decision is stored (R-09).
   - APPROVE_ALL approves the eligible items and rejects the rest as `NOT_ELIGIBLE: …`. With APPROVE_SELECTED, unlisted items are REJECTED as `NOT_SELECTED`. Every item gets an outcome, and a decision with nothing approved is refused (`NOTHING_TO_APPROVE`).
   - Eligibility (V-6) is hard-coded in `exports/domain/approval.ts`: the critical exceptions of §4 or a calculator block. File B uses the same rule, so the approvable set and File B agree. ADDRESS_NEEDS_REVIEW is approvable (the manager has reviewed it).
   - Outcomes: APPROVED / PARTIALLY_APPROVED / REJECTED; the request becomes DECIDED; audit `approval.decided` + `approval.item_rejected` per rejected item; outbox `approval.granted` (approved items) or `approval.rejected`.
@@ -130,5 +130,15 @@ Already-succeeded carrier results stay valid. Only items not yet submitted are a
 - **Decision controls** (only with `batches.approve` while the request is OPEN): approve all eligible, approve selected (ineligible orders cannot be ticked), reject the version with a reason. The browser sends an Idempotency-Key per click through `/bff/approvals`; the API re-checks everything, and its refusal codes are shown in Vietnamese.
 - **Not yet:** version diff (vN vs vN-1) and the warning filters inside a batch. Notifications were added in 7.8 (AUTOMATION_WORKFLOWS §8).
 
+## 8c. Built in Phase 12, step 4 of 11.D: an approval confirms its orders (ADR-016 §3.1)
+- **What it does:** the approved orders that are drafts become CONFIRMED in the transaction of the decision. Rejected and unselected orders stay as they are. An order that somebody has confirmed by hand before is approved like the others, and nothing more is written about it.
+- **Compared under a lock:** when the checks of §4 have passed, the approved orders are locked by ascending id and computed again from live data. If one differs from what the version froze (content, COD, exceptions), the whole decision is refused: `409 STALE_VERSION`, `meta.reason` `ORDER_CHANGED`, `meta.orderId`. Nothing is stored and no order is confirmed. A change that comes after the lock waits until the decision is stored, and then ends the approval like any later change (§6). One thing does not wait: a file of carrier results for an earlier version that holds the same order. If it is stored while the decision ends, the decision stands, and the submission refuses the order (`ORDER_ALREADY_SUBMITTED`).
+- **Records:** one audit entry and one event `order.confirmed` for each order that was a draft, with `decisionId` and `source: "approval"`. The worker starts no check of the versions for these events, because the decision has just compared the orders.
+- **CONFIRMED is no right to send.** §7 still asks for an approved item of the current version.
+- **Never back to a draft:** not when the approval ends, not after a later rejection, not in a new version. Until the order is sent it can still be changed (new version, new approval) or cancelled.
+- **The `version` of a confirmed order goes up.** Whoever had the order open before the approval gets `412 VERSION_CONFLICT` and has to load it again.
+- **An order without a product** cannot be approved (`NO_ITEMS`). Without this rule it would be confirmed and never sent.
+- **A review item whose buyer has a confirmed order:** AUTOMATION_WORKFLOWS §1.
+
 ## 9. Tests
-APR-01 no approval → 0 carrier calls · APR-02 invalid approval (wrong permission, SoD, ineligible item) → 0 calls · APR-03 stale approval → 0 calls · APR-04 tenant A cannot approve tenant B's batch (404) · APR-05 retrying a successful submission → no new waybill · APR-06 partial failure → only failed items retried · APR-07 every decision and invalidation is in the audit log, and the chain verifies · APR-08 an operator without `batches.approve` scope is refused · APR-09 an edit during review → STALE → v2 generated · APR-10 concurrent approve + payment verify → exactly one of {approval rejected as stale, approval invalidated}; never approved with a stale COD.
+APR-01 no approval → 0 carrier calls · APR-02 invalid approval (wrong permission, SoD, ineligible item) → 0 calls · APR-03 stale approval → 0 calls · APR-04 tenant A cannot approve tenant B's batch (404) · APR-05 retrying a successful submission → no new waybill · APR-06 partial failure → only failed items retried · APR-07 every decision and invalidation is in the audit log, and the chain verifies · APR-08 an operator without `batches.approve` scope is refused · APR-09 an edit during review → STALE → v2 generated · APR-10 concurrent approve + payment verify → exactly one of {approval rejected as stale, approval invalidated}; never approved with a stale COD · CNF-01 … CNF-30 ([TEST_STRATEGY](TEST_STRATEGY.md) §2.6): the confirmation by an approval, also at the same moment as changes, payments, imports and submissions.

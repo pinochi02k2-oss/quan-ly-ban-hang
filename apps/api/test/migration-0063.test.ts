@@ -4,8 +4,8 @@
  * restore drill with lines added, and a shop with one version that waits for its approval and one that is approved. Then 0063 is
  * applied and the build of today goes on with what it finds.
  *
- * The two builds send the same statements. They differ in one thing: the build before 0063 freezes and compares `version`, the one of
- * today `content_version` (snapshot-builder.ts). So the older one is the application of today with that number put back.
+ * The older build is the application of today with two things put back: it freezes and compares `version`, not `content_version`
+ * (snapshot-builder.ts), and an approval does not confirm the orders (that came with step 4). The other statements are the same.
  */
 import { randomBytes, randomUUID } from 'node:crypto';
 import type { INestApplicationContext } from '@nestjs/common';
@@ -74,13 +74,15 @@ describe('migration 0063 on shops at work (CV-04, CV-09, CV-10)', { timeout: 120
     running.push(h);
     if (build === 'older') {
       const orders = h.app.get(OrderRepository);
-      const [one, many] = [orders.getOrder.bind(orders), orders.livestreamOrders.bind(orders)];
+      const [one, many, approved] = [orders.getOrder.bind(orders), orders.livestreamOrders.bind(orders), orders.lockForDecision.bind(orders)];
       const older = (o: OrderRow): OrderRow => ({ ...o, contentVersion: o.version });
       orders.getOrder = async (...args) => {
         const o = await one(...args);
         return o && older(o);
       };
       orders.livestreamOrders = async (...args) => (await many(...args)).map(older);
+      orders.lockForDecision = async (...args) => (await approved(...args)).map(older);
+      orders.confirmDrafts = (_tx, ids) => Promise.resolve(ids.length);
     }
     h.clock.advance(running.length * 600_000); // a one-time code is accepted once, and every start signs in again
     return { h, owner: (await login(h, world.a.owner, world.a.slug)).accessToken, staff: (await login(h, world.a.staff, world.a.slug)).accessToken };

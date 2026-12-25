@@ -42,7 +42,8 @@ export function buildHandlers(app: INestApplicationContext): OutboxHandlers {
     // Phase 7 consumers: invalidate affected export versions (ORDER_APPROVAL_WORKFLOW), refresh projections.
     'order.created': recheck('order created'),
     'order.changed': recheck('order changed'),
-    'order.confirmed': recheck('order confirmed'),
+    // ADR-016 §3.1 (11.D-A5): a decision has just compared the orders that it confirms. Only a confirmation by hand is looked at.
+    'order.confirmed': (event) => (event.payload.source === 'approval' ? Promise.resolve() : recheck('order confirmed')(event)),
     'order.cancelled': recheck('order cancelled'),
     // Phase 7: a ledger change marks affected export/approval versions stale (COD-12).
     'payment.recorded': recheck('payment recorded'),

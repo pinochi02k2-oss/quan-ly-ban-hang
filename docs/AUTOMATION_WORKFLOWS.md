@@ -19,10 +19,17 @@ comment.received
 - **Implemented (6.4, RULES-1):**
   - **Parser:** `modules/live/domain/comment-parser.ts`, pure and deterministic. A comment naming several codes, a cancel word, an unknown code next to a purchase word, a quantity above 10, or an ambiguous variant goes to review. It never guesses.
   - **Resolving a review item (Phase 12, 11.F part 1; ADR-016 §3.3 point 7):** a person may choose only one of the parser's candidate variants, or, when it gave none, a variant from the livestream's lineup, also after the livestream has ended. Known limit (founder, 2026-12-22): accepting an AI proposal does not check the candidates; its variant always comes from the lineup.
+  - **A buyer whose order is confirmed (step 4 of 11.D):** approving a version confirms its orders, so a comment can meet a confirmed order. A line that nobody has looked at (from the rules, or from an AI that is sure) never goes into it: the comment goes to review. A person can put the line in, by resolving the item or accepting the proposal.
+    - The order stays confirmed. Its version is replaced, and the next one needs a new approval.
+    - Refused with `ORDER_NOT_DRAFT` when there is or may be a parcel: the order is at the carrier or may be there, it is being sent, it has an open hold, or its late waybill was kept. Refused with `INSUFFICIENT_STOCK` when the stock is short. The item stays open.
+    - **LSC does not know that somebody has uploaded File B to the portal of a carrier by hand** until the results of the portal are imported (as long as the start of a File B is not recorded, R-13). Until then a line can still be put into such an order, as staff can change it. So import the results before working on the review items of these buyers.
+    - The worker carries out an accepted proposal of the AI a moment later. If the line is refused then, the acceptance stays recorded and nobody gets a message: the review item is still open, and a person goes on from there.
+    - Goods for a buyer whose order has been sent need an order that staff create by hand. (Until step 4 a sent order was still a draft, so it took the line although its parcel had gone.)
+    - When the carrier has refused the order for good, or its version was sent without it, no new version comes by itself; the next consolidation takes the order. Somebody has to start it through the API (`POST /livestreams/:id/consolidate`); the web has no button for it.
   - **New buyers:** a buyer without a customer record gets one, together with their platform account, in one step. If the same buyer turns up in two livestreams at the same moment, the second flow waits for the first and takes the customer that is there (LOR-08). Known limit: two livestreams that share two or more new buyers, in the opposite order and at the same moment, can still block each other. Then PostgreSQL ends one of the two and nothing of it is stored: a comment from the platform is repeated by the worker, an import of a file has to be sent again.
   - **Draft orders:** one per (customer, livestream), keyed `live:<livestream>:<customer>`.
   - **Processing order:** PENDING comments are processed under a livestream row lock, in `order_key` order (platform time, or arrival time flagged ARRIVAL). Since 2026-12-23 the orders that their buyers already have in this livestream are locked first, by ascending id, before any order or stock is written (X-2, ADR-016 §3.1; CON-08).
-  - **Late arrivals:** a comment that *arrives* after later-timestamped comments were processed is waitlisted at first. Consolidation (7.1) then reallocates stock among DRAFT orders strictly by platform time, so it gets its unit back. CONFIRMED orders keep what they hold.
+  - **Late arrivals:** a comment that *arrives* after later-timestamped comments were processed is waitlisted at first. Consolidation (7.1) then reallocates stock among DRAFT orders strictly by platform time, so it gets its unit back. CONFIRMED orders keep what they hold. They get no stock back by themselves either: when staff add a line by hand and the stock is short, the line waits, and the order cannot be approved until the line is changed or removed.
   - **AI extraction:** not built (Phase 9). Uncertain comments go to the review queue.
 - Defaults: `t_high = 0.90`, `t_low = 0.60` (per tenant).
 
@@ -127,7 +134,7 @@ stop immediately (and cancel all pending timers) when: DELIVERED | CANCELLED | R
   - the `shipment.status_changed` consumer records one event per shipment and kind: DELIVERY_FAILED (reason = the carrier's status), RETURNED, or DELIVERED → PAID_ON_TIME (COD paid on delivery);
   - staff record UNREACHABLE_CONFIRMATION by hand (`customers.manage`, a reason without personal data). It is the only kind a person can enter.
 - **Weights at read time:** the weights come from the owner-approved `risk` policy when the risk is read, so a policy change re-weighs history. Defaults:
-  - window 180 days, minimum 3 confirmed orders, minimum 2 negative events;
+  - window 180 days, minimum 3 confirmed orders (the approval of a version confirms its orders since step 4 of 11.D, so buyers reach this number sooner), minimum 2 negative events;
   - thresholds MEDIUM ≥ 3, HIGH ≥ 6;
   - weights: DELIVERY_FAILED 3, RETURNED 4, UNREACHABLE 2, PAID_ON_TIME −1.
 - **Floor on negative events:** the policy schema refuses minNegativeEvents below 2, and the scorer applies the floor again.

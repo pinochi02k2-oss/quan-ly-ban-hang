@@ -29,7 +29,7 @@ Code catalog (excerpt):
 - **Access:** `UNAUTHENTICATED`, `MFA_REQUIRED`, `MFA_ENROLLMENT_REQUIRED`, `FORBIDDEN`, `NOT_FOUND`.
 - **Request:** `VALIDATION_FAILED`, `IDEMPOTENCY_CONFLICT`, `VERSION_CONFLICT`, `RATE_LIMITED`; `CONTACT_DATA_IN_NOTE` (400): a reason or note that goes into the audit log holds a phone number, an e-mail address or a number of nine digits or more (`SECURITY_AND_PRIVACY.md` §3.5).
 - **Payments:** `DUPLICATE_PROVIDER_REF`, `SOD_VIOLATION`.
-- **Approval:** `STALE_VERSION`, `VERSION_NOT_CURRENT`, `ITEM_NOT_ELIGIBLE`, `FILES_MISSING`.
+- **Approval:** `STALE_VERSION` (`meta.reason`: `CONTENT_HASH_SEEN_MISMATCH`, `LIVE_DATA_CHANGED`, or `ORDER_CHANGED` with `orderId`: this order changed while the decision ran), `VERSION_NOT_CURRENT`, `ITEM_NOT_ELIGIBLE`, `FILES_MISSING`.
 - **Integrations:** `CARRIER_NOT_READY`, `INTEGRATION_UNAVAILABLE`.
 
 ## 4. Endpoint catalog
@@ -70,7 +70,7 @@ Since 11.B.5 (O-42): `POST /service-authorizations` and `.../revoke` require `re
 | GET | /livestreams/:id/comments?status&limit | live.manage |
 | POST | /livestreams/:id/consolidate (MANUAL run; 409 LIVESTREAM_NOT_ENDED) · GET /livestreams/:id/consolidation-runs. The automatic run follows `livestream.ended` once | live.manage |
 | POST | /livestreams/:id/comments/import — `{comments:[…]}` or `{csv}` (header: comment_id, author_id, author_name, text, created_at); returns outcomes (new/duplicate/edited/edited_after_order) and ordered/review/noIntent counts. Comments take the social account's simulated flag; 409 SIMULATION_NOT_ALLOWED for a simulated account in a database labelled production | live.manage, IK |
-| GET | /review-queue?status · POST /review-queue/:id/resolve `{action: CREATE_ITEM, variantId, quantity}` or `{action: DISMISS}` (Idempotency-Key required). The variant must be one of the comment's `parseResult.candidateVariantIds`, or in the livestream's lineup when there are none: else 409 REVIEW_VARIANT_NOT_ALLOWED with `meta.allowed` `CANDIDATES` or `LINEUP`. Other refusals: 409 REVIEW_ALREADY_CLOSED, REVIEW_NOT_ORDERABLE, VARIANT_NOT_SELLABLE, ORDER_NOT_DRAFT. The answer holds ids and states only | orders.manage, IK |
+| GET | /review-queue?status · POST /review-queue/:id/resolve `{action: CREATE_ITEM, variantId, quantity}` or `{action: DISMISS}` (Idempotency-Key required). The variant must be one of the comment's `parseResult.candidateVariantIds`, or in the livestream's lineup when there are none: else 409 REVIEW_VARIANT_NOT_ALLOWED with `meta.allowed` `CANDIDATES` or `LINEUP`. Other refusals: 409 REVIEW_ALREADY_CLOSED, REVIEW_NOT_ORDERABLE, VARIANT_NOT_SELLABLE, ORDER_NOT_DRAFT (the buyer's order was cancelled, or it is confirmed and there is or may be a parcel), INSUFFICIENT_STOCK (only for a confirmed order; in a draft the line goes on the waiting list). After a refusal the item stays open. The answer holds ids and states only | orders.manage, IK |
 
 ### Addresses [P7, step 7.2]
 | Method | Path | P |
@@ -103,7 +103,7 @@ Since 11.B.5 (O-42): `POST /service-authorizations` and `.../revoke` require `re
 | GET | /customers/:id/history | orders.read |
 | GET/POST | /orders (POST: IK; 201 created, 200 = existing order for the same source + sourceRef) · GET /orders/:id · PATCH /orders/:id (If-Match) | orders.read / orders.manage |
 | POST/PATCH | POST /orders/:id/items · PATCH /order-items/:id · POST /order-items/:id/remove — If-Match = the **order** version; 409 INSUFFICIENT_STOCK, COMMENT_ALREADY_ORDERED | orders.manage |
-| POST | /orders/:id/confirm (409 ORDER_NOT_CONFIRMABLE with reasons) · /orders/:id/cancel (releases stock) — If-Match | orders.manage |
+| POST | /orders/:id/confirm (409 ORDER_NOT_CONFIRMABLE with reasons; the approval of a version confirms its orders by itself) · /orders/:id/cancel (releases stock) — If-Match | orders.manage |
 | GET | /orders/:id/financial-summary | payments.read — the calculator output with reason codes, counted and ignored transactions |
 | POST/GET | /orders/:id/payments (POST: IK; PENDING; 409 DUPLICATE_PROVIDER_REF) | payments.record / payments.read |
 | POST | /payments/:id/verify (evidenceRef required → VERIFIED + MANUALLY_CONFIRMED; 403 SEPARATION_OF_DUTIES) · /payments/:id/reject (403 SEPARATION_OF_DUTIES for the recorder, ADR-016 D3) | payments.verify |
@@ -127,11 +127,13 @@ Since 11.B.5 (O-42): `POST /service-authorizations` and `.../revoke` require `re
 | POST | /export-batches/:id/regenerate | batches.generate, IK |
 | GET | /export-versions/:id · /export-versions/:id/items?filter | batches.read |
 | GET | /export-versions/:id/files/:fileId/download → 302 presigned | batches.read (audited) |
-| POST | /export-versions/:id/decisions body `{ decision, approvedItemIds[], rejected[{itemId, reason}], contentHashSeen }` | batches.approve, IK |
+| POST | /export-versions/:id/approval-decisions body `{ decision, contentHashSeen, approveItemIds?, rejectItems?: [{itemId, reason}], reason? }` | batches.approve, IK |
 | GET | /export-batches/:id/approval-history | batches.read |
 | POST | /carrier-results:import (manual tracking import) | shipments.dispatch, IK |
 
 Since step 3 of 11.D (`0063`): `orderVersion` in the items of `GET /export-versions/:id` says how often the content of the order had changed when the snapshot was made. It is not the `version` that `If-Match` takes; that one is only in the answer of the order.
+
+Since step 4 of 11.D: `POST /export-versions/:id/approval-decisions` also confirms the orders that it approves (`DRAFT` → `CONFIRMED`). That raises their `version`, so a change with an `ETag` from before the approval answers `412 VERSION_CONFLICT`: load the order again. An order without a product carries `NO_ITEMS` and cannot be approved.
 
 Since 11.B.4 (R-13 switch, off today): when R-13 is on, `POST /export-versions/:id/dispatch` and `.../dispatch/retry-failed` answer `409 VERSION_CHANNEL_FILE_B` for a FILE_B version or one holding portal-imported rows, and `POST /export-versions/:id/carrier-results/import` answers `409 VERSION_CHANNEL_API` for an API version. While it is off nothing changes.
 

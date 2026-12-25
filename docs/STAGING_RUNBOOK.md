@@ -152,8 +152,8 @@ Open the address. The login page should load. There is no user yet: step 6.1 cre
 2. Run the helper lines of step 5 again, because the one-off task has a new definition. Then run `migrate` (step 5, point 3).
 3. Set the three counts back to 1 and apply.
 
-Some builds ask for more, for example that an earlier one was in use before: `DEPLOYMENT_AND_OPERATIONS.md` §3, points 5
-and 6.
+Some builds ask for more: that an earlier one was in use before, or `oneoff dist/cli/exports-recheck.js` between points 2
+and 3. See `DEPLOYMENT_AND_OPERATIONS.md` §3, points 5 to 7.
 
 ### 6.1 The first shop and its owner (one-off task `bootstrap`)
 **Before you start**

@@ -1,4 +1,3 @@
-import { randomUUID } from 'node:crypto';
 import type pg from 'pg';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { z } from 'zod';
@@ -6,15 +5,12 @@ import { SubmissionGate } from '../src/modules/exports/application/submission-ga
 import { MarkStaleVersions, VersionService } from '../src/modules/exports/application/versions';
 import { PolicyReader, PolicyRepository } from '../src/modules/policies/application/policies';
 import { POLICY_DEFAULTS, POLICY_KEYS, type PolicyKey } from '../src/modules/policies/domain/policies';
-import { CarrierAdapters, type ShippingAccountRow } from '../src/modules/shipping/application/ports';
-import { SubmitApprovedItem } from '../src/modules/shipping/application/submit-approved-item';
-import type { SimulatedCarrier } from '../src/modules/shipping/infrastructure/simulated-carrier';
 import { TransactionRunner, type Tx } from '../src/shared/application/transaction';
 import { execute, queryOne } from '../src/shared/infrastructure/db/sql';
 import { approvedScenario, pendingScenario, shippingFeeOnEveryOrder } from './support/flows';
 import { adminPool, bearer, createHarness, login, type Harness } from './support/harness';
 import { holdNext, lockProbe } from './support/locks';
-import { createWorld } from './support/world';
+import { openShop } from './support/shop';
 
 /** The buyer pays the shipping fee, also after a deposit: 30,000 more on the COD of the deposit order of the scenario. */
 const COLLECTED = { collectFromRecipient: true, appliesTo: 'UNPAID_AND_PARTIAL' };
@@ -36,62 +32,13 @@ describe('policy heads (11.D step 1: CNF-15, 19, 23, 26 to 29)', { timeout: 60_0
     await admin?.end();
   });
 
-  /** A shop for each test: an approved policy cannot be taken back, and some tests damage their shop. */
   const shop = async () => {
-    const { a } = await createWorld(admin, 'heads');
-    const owner = (await login(h, a.owner, a.slug)).accessToken;
-    const staff = (await login(h, a.staff, a.slug)).accessToken;
-    const created = async (path: string, body: object) => {
-      const r = await h.http().post(path).set(bearer(owner)).send(body);
-      expect(r.status, JSON.stringify(r.body)).toBe(201);
-      return r.body as { id: string };
-    };
-    const socialAccountId = (await created('/social-accounts', { platform: 'MANUAL', externalId: `m-${randomUUID().slice(0, 8)}`, displayName: 'Bán tay' })).id;
-    const account = (await created('/shipping-accounts', {
-      carrierCode: 'GHN',
-      displayName: 'GHN mô phỏng',
-      simulated: true,
-      pickup: { name: 'Kho', phone: '0901234567', addressLine: '12 Lê Lợi, kho 2', provinceCode: '01', wardCode: '00004' },
-    })) as ShippingAccountRow;
-    const actor = { tenantId: a.id, userId: null };
-    const approve = (id: string, token = owner) => h.http().post(`/policy-versions/${id}/approve`).set(bearer(token)).then((r) => r); // sent now
-    const propose = async (key: PolicyKey, value: object) => (await created(`/policies/${key}/versions`, { value, reason: 'Theo quyết định của chủ shop' })).id;
+    const x = await openShop(h, admin, 'heads');
     return {
-      a,
-      owner,
-      actor,
-      propose,
-      approve,
-      activate: async (key: PolicyKey, value: object) => expect((await approve(await propose(key, value))).status).toBe(200),
-      activeVersion: async (key: PolicyKey) => (await admin.query<{ version: number }>("SELECT version FROM automation_policies WHERE tenant_id = $1 AND key = $2 AND status = 'ACTIVE'", [a.id, key])).rows[0]?.version ?? null,
-      /** For the scenarios of `support/flows`; every order gets a shipping fee, so a policy decides on the COD. */
-      seller: {
-        tenantId: a.id,
-        owner,
-        staff,
-        socialAccountId,
-        beforeEnd: shippingFeeOnEveryOrder(h, admin, owner),
-      },
-      hashOf: async (versionId: string) => ((await h.http().get(`/export-versions/${versionId}`).set(bearer(owner))).body as { contentHash: string }).contentHash,
-      decide: (versionId: string, contentHashSeen: string) =>
-        h.http().post(`/export-versions/${versionId}/approval-decisions`).set(bearer(owner)).set('Idempotency-Key', randomUUID()).send({ decision: 'APPROVE_ALL', contentHashSeen }).then((r) => r),
-      submit: (approvalItemId: string) => h.app.get(SubmitApprovedItem).execute(actor, { approvalItemId, shippingAccountId: account.id }),
-      calls: () => ({ ...(h.app.get(CarrierAdapters).for(account) as SimulatedCarrier).calls }),
-      sent: async (approvalItemId: string) => (await admin.query<{ status: string; cod: string }>('SELECT status, cod_sent::text AS cod FROM carrier_batch_results WHERE approval_item_id = $1', [approvalItemId])).rows,
-      /** Everything a refused or failed call could have left behind. */
-      written: async () =>
-        (
-          await admin.query<Record<string, unknown>>(
-            `SELECT (SELECT string_agg(key || ' ' || version || ' ' || status, ', ' ORDER BY key, version) FROM automation_policies WHERE tenant_id = $1) AS policies,
-                    (SELECT string_agg(version_no || ' ' || status, ', ' ORDER BY generated_at, version_no) FROM order_export_versions WHERE tenant_id = $1) AS versions,
-                    (SELECT count(*)::int FROM approval_decisions WHERE tenant_id = $1) AS decisions,
-                    (SELECT count(*)::int FROM approval_items WHERE tenant_id = $1) AS items,
-                    (SELECT count(*)::int FROM carrier_batch_results WHERE tenant_id = $1) AS results,
-                    (SELECT count(*)::int FROM outbox_events WHERE tenant_id = $1) AS events,
-                    (SELECT count(*)::int FROM audit_logs WHERE tenant_id = $1) AS audit`,
-            [a.id],
-          )
-        ).rows[0],
+      ...x,
+      /** Every order gets a shipping fee, so a policy decides on the COD. */
+      seller: { ...x.seller, beforeEnd: shippingFeeOnEveryOrder(h, admin, x.owner) },
+      activeVersion: async (key: PolicyKey) => (await admin.query<{ version: number }>("SELECT version FROM automation_policies WHERE tenant_id = $1 AND key = $2 AND status = 'ACTIVE'", [x.a.id, key])).rows[0]?.version ?? null,
     };
   };
 
@@ -166,7 +113,8 @@ describe('policy heads (11.D step 1: CNF-15, 19, 23, 26 to 29)', { timeout: 60_0
       }
       const [approved, decided] = [await approving, await deciding];
       expect([approved.status, decided.status], JSON.stringify(decided.body)).toEqual([200, 201]);
-      expect(watch.read.filter((r) => r.key === key).map((r) => r.version)).toEqual([2]);
+      // The money is computed twice: for the comparison with the version, and again once the orders are locked.
+      expect([...new Set(watch.read.filter((r) => r.key === key).map((r) => r.version))]).toEqual([2]);
     });
 
     it('CNF-15 a policy that changes a COD is approved while a decision runs: it waits, then the version goes STALE and nothing is sent with the old COD', async () => {
@@ -188,10 +136,10 @@ describe('policy heads (11.D step 1: CNF-15, 19, 23, 26 to 29)', { timeout: 60_0
       expect([decided.status, (await approving).status]).toEqual([201, 200]);
       // What the worker does with the event of the approval.
       expect(await h.app.get(MarkStaleVersions).execute(x.actor, { all: true }, 'policy activated')).toEqual({ stale: 1, regenerated: 1 });
-      expect((await x.written())!.versions).toBe('1 SUPERSEDED, 2 GENERATED');
+      expect((await x.written()).versions).toBe('1 SUPERSEDED, 2 GENERATED');
       expect((await admin.query<{ s: string }>('SELECT to_status AS s FROM order_export_version_events WHERE version_id = $1 ORDER BY created_at, id', [s.versionId])).rows.map((e) => e.s)).toContain('STALE');
       const before = x.calls();
-      const items = (decided.body as { items: { id: string; outcome: string }[] }).items.filter((i) => i.outcome === 'APPROVED');
+      const items = decided.body.items.filter((i) => i.outcome === 'APPROVED');
       expect(items.length).toBeGreaterThan(0);
       for (const i of items) expect(await x.submit(i.id)).toEqual({ outcome: 'REFUSED', reason: 'APPROVAL_INVALIDATED' });
       expect(x.calls()).toEqual(before);
@@ -276,7 +224,7 @@ describe('policy heads (11.D step 1: CNF-15, 19, 23, 26 to 29)', { timeout: 60_0
       expect(decided.status, JSON.stringify(decided.body)).toBe(201);
       expect([...new Set(watch.read.map((r) => r.key))].sort()).toEqual(['approval', 'payment_rules', 'shipping_fee']);
       expect(watch.read.filter((r) => !r.headLocked)).toEqual([]);
-      const item = (decided.body as { items: { id: string; orderId: string }[] }).items.find((i) => i.orderId === s.orders.deposit)!;
+      const item = decided.body.items.find((i) => i.orderId === s.orders.deposit)!;
       watch.locked.length = watch.read.length = 0;
       expect(await x.submit(item.id)).toMatchObject({ outcome: 'SUCCEEDED' });
       expect([...new Set(watch.read.map((r) => r.key))].sort()).toEqual(['payment_rules', 'shipping_fee']);

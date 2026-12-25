@@ -7,6 +7,7 @@ import { CatalogRepository } from '../../catalog/application/ports';
 import { CustomerRepository, type IdentityPlatform } from '../../customers/application/ports';
 import type { SocialPlatform } from '../../integrations/application/ports';
 import { OrderService } from '../../orders/application/order-service';
+import type { OrderRow } from '../../orders/application/ports';
 import { Outbox } from '../../outbox/application/outbox.port';
 import { PARSER_VERSION, parseComment, type LineupEntry, type ParseResult } from '../domain/comment-parser';
 import { LiveRepository, type CommentRow, type LivestreamRow, type NewComment } from './ports';
@@ -105,7 +106,7 @@ export class CommentProcessor {
     return this.customers.holdByIdentities(tx, comments.map((c) => ({ platform: IDENTITY_PLATFORM[c.platform], platformUserId: c.authorPlatformId })));
   }
 
-  /** Puts one order line for a comment into the customer's live draft order. */
+  /** Puts one order line for a comment into the customer's order of the livestream. A refusal has written nothing. */
   async orderLine(tx: Tx, actor: Actor, live: LivestreamRow, c: CommentRow, line: { variantId: string; quantity: number }, via: 'parser' | 'review' | 'ai' | 'ai-review', extra: Record<string, unknown> = {}): Promise<{ ok: true; itemStatus: string } | { ok: false; reason: string }> {
     // Checked before anything is written, so a refusal never leaves an empty draft or an aborted transaction.
     const variant = await this.catalog.getVariant(tx, line.variantId);
@@ -113,8 +114,10 @@ export class CommentProcessor {
     if (!variant || variant.status !== 'active' || product?.status !== 'active') return { ok: false, reason: 'VARIANT_NOT_SELLABLE' };
     const customerId = await this.resolveCustomer(tx, actor, c);
     const order = await this.orders.ensureLiveDraft(tx, actor, customerId, live.id);
-    if (order.status !== 'DRAFT') return { ok: false, reason: 'ORDER_NOT_DRAFT' };
-    const item = await this.orders.addItem(tx, actor, order.id, { variantId: line.variantId, quantity: line.quantity, lineDiscount: Money.zero(), sourceCommentId: c.id });
+    if (!(await this.takesLine(tx, order, via === 'review' || via === 'ai-review'))) return { ok: false, reason: 'ORDER_NOT_DRAFT' };
+    // Only drafts get stock back by themselves: in a confirmed order a line that waits for stock would take the approval away and stay.
+    const item = await this.orders.addItem(tx, actor, order.id, { variantId: line.variantId, quantity: line.quantity, lineDiscount: Money.zero(), sourceCommentId: c.id }, order.status === 'DRAFT');
+    if (!item) return { ok: false, reason: 'INSUFFICIENT_STOCK' };
     await this.orders.bumpVersion(tx, order);
     await this.orders.refresh(tx, actor, order.id);
     await this.live.setParse(tx, c.id, { status: 'ORDERED', result: { parser: PARSER_VERSION, via, ...line, ...extra }, customerId, orderItemId: item.id });
@@ -128,6 +131,15 @@ export class CommentProcessor {
     });
     await this.outbox.enqueue(tx, actor.tenantId, 'order.changed', { orderId: order.id, version: order.version + 1 });
     return { ok: true, itemStatus: item.status };
+  }
+
+  /**
+   * Whether a line from a comment may go into this locked order. A line that a person has looked at also goes into a confirmed one, as staff
+   * can add one by hand, unless there is or may be a parcel (RVW-02). The export version then goes STALE and waits for a new approval.
+   */
+  private async takesLine(tx: Tx, order: OrderRow, seenByPerson: boolean): Promise<boolean> {
+    if (order.status !== 'CONFIRMED') return order.status === 'DRAFT';
+    return seenByPerson && !(await this.orders.mayHaveParcel(tx, order.id));
   }
 
   /**

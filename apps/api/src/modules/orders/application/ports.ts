@@ -85,6 +85,18 @@ export abstract class OrderRepository {
   abstract getOrder(tx: Tx, id: string, lock?: boolean): Promise<OrderRow | undefined>;
   /** The orders by id; `lock` takes their row locks in that order. */
   abstract getOrders(tx: Tx, ids: readonly string[], lock?: boolean): Promise<OrderRow[]>;
+  /**
+   * The orders that a decision approves, locked by ascending id (R-05), as they are once the locks are held; a cancelled one is left out.
+   * FOR NO KEY UPDATE: a change of one of them waits for the commit; a row that only refers to it, for example of a carrier, does not.
+   */
+  abstract lockForDecision(tx: Tx, ids: readonly string[]): Promise<OrderRow[]>;
+  /** DRAFT → CONFIRMED, `version` + 1, for those of these orders that are drafts. Returns how many. The caller holds their locks. */
+  abstract confirmDrafts(tx: Tx, ids: readonly string[]): Promise<number>;
+  /**
+   * Whether there is a parcel for this order, may be one, or may be one in a moment: it is carrier-locked, it has an open hold, or it is
+   * approved in a version that is being sent and has no answer yet. The caller holds the lock of the order, so no submission of it is under way.
+   */
+  abstract mayHaveParcel(tx: Tx, id: string): Promise<boolean>;
   /** DRAFT and CONFIRMED orders (their payment summaries follow policy changes). */
   abstract openOrderIds(tx: Tx): Promise<string[]>;
   /**

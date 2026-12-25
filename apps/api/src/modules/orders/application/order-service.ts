@@ -163,7 +163,8 @@ export class OrderService {
   }
 
   /**
-   * The one draft order per (customer, livestream) that comment items go into (AUTOMATION_WORKFLOWS §1).
+   * The one order per (customer, livestream) that comment items go into (AUTOMATION_WORKFLOWS §1), made as a draft when there is none.
+   * It may be confirmed by now, or cancelled: the caller looks whether it still takes a line.
    * Idempotent through (source COMMENT, sourceRef live:<livestream>:<customer>). Returned locked.
    */
   async ensureLiveDraft(tx: Tx, auth: TenantRef & { userId: string | null }, customerId: string, livestreamId: string): Promise<OrderRow> {
@@ -200,6 +201,11 @@ export class OrderService {
     return this.orders.lockLivestreamOrders(tx, livestreamId, customerIds);
   }
 
+  /** Whether there is a parcel for this order, or may be one now or in a moment. The caller holds the lock of the order. */
+  mayHaveParcel(tx: Tx, orderId: string): Promise<boolean> {
+    return this.orders.mayHaveParcel(tx, orderId);
+  }
+
   async defaultAddressId(tx: Tx, customerId: string): Promise<string | undefined> {
     return (await this.customers.addressesFor(tx, customerId)).find((a) => a.isDefault && a.status === 'active')?.id;
   }
@@ -207,13 +213,17 @@ export class OrderService {
   /**
    * Adds an item at the variant's current price and reserves its full quantity. When the stock is
    * short the item is WAITLISTED with no reservation (FR-PRD-2); partial reservations are not made.
+   * With `waitlist` false a short stock adds nothing: the result is then undefined.
    */
-  async addItem(tx: Tx, auth: TenantRef, orderId: string, input: NewItemInput): Promise<{ id: string; status: ItemStatus }> {
+  addItem(tx: Tx, auth: TenantRef, orderId: string, input: NewItemInput): Promise<{ id: string; status: ItemStatus }>;
+  addItem(tx: Tx, auth: TenantRef, orderId: string, input: NewItemInput, waitlist: boolean): Promise<{ id: string; status: ItemStatus } | undefined>;
+  async addItem(tx: Tx, auth: TenantRef, orderId: string, input: NewItemInput, waitlist = true): Promise<{ id: string; status: ItemStatus } | undefined> {
     const variant = await this.catalog.getVariant(tx, input.variantId);
     const product = variant ? await this.catalog.getProduct(tx, variant.productId) : undefined;
     if (!variant || !product || variant.status !== 'active' || product.status !== 'active') throw invalid('VARIANT_NOT_SELLABLE', { variantId: input.variantId });
     if (input.lineDiscount.compare(variant.price.times(input.quantity)) > 0) throw invalid('LINE_DISCOUNT_TOO_LARGE', { variantId: input.variantId });
     const reserved = await this.catalog.takeStock(tx, variant.id, input.quantity);
+    if (!reserved && !waitlist) return undefined;
     const status: ItemStatus = reserved ? 'ACTIVE' : 'WAITLISTED';
     const id = await this.orders.addItem(tx, {
       tenantId: auth.tenantId,

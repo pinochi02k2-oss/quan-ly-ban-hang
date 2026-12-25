@@ -3,8 +3,11 @@ import { readFileSync, readdirSync } from 'node:fs';
 import { join } from 'node:path';
 import type pg from 'pg';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { AiProviders } from '../src/modules/ai/application/ports';
+import type { BoundAiProviders } from '../src/modules/ai/infrastructure/providers';
 import { MarkStaleVersions } from '../src/modules/exports/application/versions';
 import { ReencryptTenant } from '../src/modules/keys/application/reencrypt';
+import { ApplyAiReview, type ReviewDecided } from '../src/modules/live/application/apply-ai-review';
 import { OrderRepository } from '../src/modules/orders/application/ports';
 import { RefreshOrderSummaries } from '../src/modules/orders/application/use-cases';
 import { orderRef } from '../src/modules/payments/application/order-financials';
@@ -13,8 +16,9 @@ import { SubmitApprovedItem } from '../src/modules/shipping/application/submit-a
 import type { SimulatedCarrier } from '../src/modules/shipping/infrastructure/simulated-carrier';
 import { KeyManagement } from '../src/shared/application/keys';
 import { isOutcomeUnknown, TransactionRunner, type Tx } from '../src/shared/application/transaction';
-import { approvedScenario, pendingScenario } from './support/flows';
+import { approveAll, pendingScenario } from './support/flows';
 import { adminPool, bearer, createHarness, login, type Harness } from './support/harness';
+import { recordTransactions, type Statement } from './support/statements';
 import { createWorld, type World } from './support/world';
 
 /**
@@ -42,13 +46,14 @@ const sources = [
 /** How often each file matches, files without a match left out. */
 const matching = (pattern: RegExp) => Object.fromEntries(sources.map((s) => [s.file, [...s.text.matchAll(pattern)].length] as const).filter(([, n]) => n > 0));
 
-describe('the write paths of an order (11.D step 3: CV-01 to 03, 06 to 08, 16, 17)', { timeout: 60_000 }, () => {
+describe('the write paths of an order (11.D steps 3 and 4: CV-01 to 03, 06 to 08, 16, 17, CNF-11, CNF-21)', { timeout: 60_000 }, () => {
   let admin: pg.Pool;
   let h: Harness;
   let world: World;
   let owner: string;
   let staff: string;
   let social: string;
+  let recorded: ReturnType<typeof recordTransactions>;
 
   type Answer = { status: number; body: Record<string, unknown> };
   const post = async (url: string, body: object = {}, token = owner): Promise<Answer> => {
@@ -121,18 +126,21 @@ describe('the write paths of an order (11.D step 3: CV-01 to 03, 06 to 08, 16, 1
     owner = (await login(h, world.a.owner, world.a.slug)).accessToken;
     staff = (await login(h, world.a.staff, world.a.slug)).accessToken;
     social = await idOf(post('/social-accounts', { platform: 'MANUAL', externalId: `m-${randomUUID().slice(0, 8)}`, displayName: 'Bán tay' }));
+    recorded = recordTransactions();
   });
   afterAll(async () => {
+    recorded?.stop();
     await h?.close();
     await admin?.end();
   });
 
   it('CV-01 / CV-02 / CV-07 what staff do with an order: every change of its content counts once, the confirmation and a text that stays the same do not', async () => {
     const { customerId, addresses } = await buyer();
-    const [first, second] = [await product(), await product()];
+    const [first, second, scarce] = [await product(), await product(), await product(2)];
     const o = (await ok(post('/orders', { customerId, addressId: addresses[0], items: [{ variantId: first.variantId, quantity: 1 }, { variantId: second.variantId, quantity: 1 }] }))) as { id: string; items: { id: string }[] };
     expect(await counters(o.id), 'an order made by hand').toEqual({ content: 1, version: 1 });
     const line = o.items[0]!.id;
+    const waiting = async () => (await admin.query<{ id: string }>("SELECT id FROM order_items WHERE order_id = $1 AND status = 'WAITLISTED'", [o.id])).rows[0]!.id;
     const steps: [string, number, () => Promise<unknown>][] = [
       ['another address', 1, () => act(o.id, 'patch', `/orders/${o.id}`, { addressId: addresses[1] })],
       ['the shipping fee', 1, () => act(o.id, 'patch', `/orders/${o.id}`, { shippingFee: '30000' })],
@@ -140,6 +148,8 @@ describe('the write paths of an order (11.D step 3: CV-01 to 03, 06 to 08, 16, 1
       ['the notes', 1, () => act(o.id, 'patch', `/orders/${o.id}`, { notes: 'Giao buổi sáng' })],
       ['the same notes again', 0, () => act(o.id, 'patch', `/orders/${o.id}`, { notes: 'Giao buổi sáng' })],
       ['a line more', 1, () => act(o.id, 'post', `/orders/${o.id}/items`, { variantId: first.variantId, quantity: 1 })],
+      ['a line more, of which there is not enough stock', 1, () => act(o.id, 'post', `/orders/${o.id}/items`, { variantId: scarce.variantId, quantity: 3 })],
+      ['less of it, which is in stock', 1, async () => act(o.id, 'patch', `/order-items/${await waiting()}`, { quantity: 2 })],
       ['the quantity of a line', 1, () => act(o.id, 'patch', `/order-items/${line}`, { quantity: 3 })],
       ['the discount of a line', 1, () => act(o.id, 'patch', `/order-items/${line}`, { lineDiscount: '5000' })],
       ['the quantity and the discount of a line', 1, () => act(o.id, 'patch', `/order-items/${line}`, { quantity: 2, lineDiscount: '6000' })],
@@ -206,6 +216,13 @@ describe('the write paths of an order (11.D step 3: CV-01 to 03, 06 to 08, 16, 1
     const review = (await admin.query<{ id: string }>("SELECT r.id FROM review_queue_items r JOIN live_comments c ON c.id = r.comment_id WHERE c.livestream_id = $1 AND r.status = 'OPEN'", [live])).rows[0]!.id;
     const variantId = (await admin.query<{ v: string }>('SELECT variant_id AS v FROM order_items WHERE order_id = $1 LIMIT 1', [lan])).rows[0]!.v;
     expect(await moved(lan, () => ok(post(`/review-queue/${review}/resolve`, { action: 'CREATE_ITEM', variantId, quantity: 1 })))).toEqual({ content: 1, version: 1 });
+    // One that the rules cannot read: the AI is not sure either, and a person accepts what it proposes.
+    (h.app.get(AiProviders) as BoundAiProviders).simulator!.enqueue({ kind: 'OK', output: { isOrder: true, liveCode: 'A1', quantity: 1, variantHint: null }, confidence: 0.7, model: 'sim-1', inputTokens: 1, outputTokens: 1 });
+    await comments(live, [['Lan', 'chốt Z9']]);
+    const proposal = (await admin.query<{ id: string }>("SELECT parse_result->'ai'->>'reviewId' AS id FROM live_comments WHERE livestream_id = $1 AND raw_text = 'chốt Z9'", [live])).rows[0]!.id;
+    await ok(post(`/ai-reviews/${proposal}/decide`, { decision: 'ACCEPT' }));
+    const event = (await admin.query<{ payload: ReviewDecided }>("SELECT payload FROM outbox_events WHERE topic = 'ai.review_decided' AND payload->>'reviewId' = $1", [proposal])).rows[0]!.payload;
+    expect(await moved(lan, async () => expect(await h.app.get(ApplyAiReview).execute(world.a.id, event)).toMatchObject({ applied: true }))).toEqual({ content: 1, version: 1 });
   });
 
   it('CV-01 / CV-07 a consolidation that shares the stock again counts once for each order it changes, and leaves the others alone', async () => {
@@ -254,18 +271,22 @@ describe('the write paths of an order (11.D step 3: CV-01 to 03, 06 to 08, 16, 1
     expect(await recheck()).toEqual({ stale: 1, regenerated: 1 });
   });
 
-  it('CV-06 an approved order that was confirmed by hand is sent; one that was changed and changed back is not: STALE_ITEM, zero calls', async () => {
+  it('CV-02 / CV-06 / CV-07 an approval confirms the order and leaves its content alone, so it is sent; one that was then changed and changed back is not: STALE_ITEM, zero calls', async () => {
     const account = (await ok(
       post('/shipping-accounts', { carrierCode: 'GHN', displayName: 'GHN mô phỏng', simulated: true, pickup: { name: 'Kho', phone: '0901234567', addressLine: '12 Lê Lợi, kho 2', provinceCode: '01', wardCode: '00004' } }),
     )) as unknown as ShippingAccountRow;
     const submit = (approvalItemId: string) => h.app.get(SubmitApprovedItem).execute({ tenantId: world.a.id, userId: null }, { approvalItemId, shippingAccountId: account.id });
     const created = () => (h.app.get(CarrierAdapters).for(account) as SimulatedCarrier).calls.create;
-    const s = await approvedScenario(h, admin, shop());
-    await act(s.orders.paid, 'post', `/orders/${s.orders.paid}/confirm`);
-    expect(await submit(s.paid.id)).toMatchObject({ outcome: 'SUCCEEDED' });
+    const { orders, versionId } = await pendingScenario(h, admin, shop());
+    const unpaid = await counters(orders.unpaid);
+    let items!: { id: string; orderId: string }[];
+    expect(await moved(orders.paid, async () => (items = (await ok(approveAll(h, owner, versionId).then((r) => r))).items as typeof items))).toEqual({ content: 0, version: 1 });
+    expect(await counters(orders.unpaid), 'it has no address, so it is not approved').toEqual(unpaid);
+    const itemOf = (id: string) => items.find((i) => i.orderId === id)!.id;
+    expect(await submit(itemOf(orders.paid))).toMatchObject({ outcome: 'SUCCEEDED' });
     const sent = created();
-    for (const notes of ['Giao buổi sáng', null]) await act(s.orders.deposit, 'patch', `/orders/${s.orders.deposit}`, { notes });
-    expect(await submit(s.deposit.id)).toEqual({ outcome: 'REFUSED', reason: 'STALE_ITEM' });
+    for (const notes of ['Giao buổi sáng', null]) await act(orders.deposit, 'patch', `/orders/${orders.deposit}`, { notes });
+    expect(await submit(itemOf(orders.deposit))).toEqual({ outcome: 'REFUSED', reason: 'STALE_ITEM' });
     expect(created()).toBe(sent);
   });
 
@@ -275,13 +296,14 @@ describe('the write paths of an order (11.D step 3: CV-01 to 03, 06 to 08, 16, 1
       expect(matching(/\b(INSERT\s+INTO|UPDATE|DELETE\s+FROM|MERGE\s+INTO)\s+(ONLY\s+)?(public\.)?"?orders\b|orders_reseal_address\(/gi)).toEqual({
         'cli/drill/one06-data.ts': 1, // orders of the restore drill, on a database made for it
         'modules/keys/infrastructure/pg-sealed-columns.repository.ts': 1, // the key rotation
-        'modules/orders/infrastructure/pg-order.repository.ts': 2, // insertOrder, updateOrder
+        'modules/orders/infrastructure/pg-order.repository.ts': 3, // insertOrder, updateOrder, confirmDrafts
         'modules/privacy/infrastructure/pg-privacy.repository.ts': 1, // the erasure
       });
       expect(matching(/\b(INSERT\s+INTO|UPDATE|DELETE\s+FROM|MERGE\s+INTO)\s+(ONLY\s+)?(public\.)?"?order_items\b/gi)).toEqual({ 'modules/orders/infrastructure/pg-order.repository.ts': 2 }); // addItem, updateItem
       // The table is put in at run time, so the lists above cannot see it: the other sealed columns of a key rotation (`orders` goes through its function).
       expect(matching(/\b(INSERT\s+INTO|UPDATE|DELETE\s+FROM|MERGE\s+INTO)\s+"?\$\{/gi)).toEqual({ 'modules/keys/infrastructure/pg-sealed-columns.repository.ts': 1 });
-      expect(matching(/\.(insertOrder|updateOrder|bumpVersion|addItem|updateItem|setAllocation|ensureLiveDraft)\(/g)).toEqual({
+      expect(matching(/\.(insertOrder|updateOrder|confirmDrafts|bumpVersion|addItem|updateItem|setAllocation|ensureLiveDraft)\(/g)).toEqual({
+        'modules/exports/application/approvals.ts': 1, // an approval: confirmDrafts
         'modules/live/application/comment-processor.ts': 3, // a comment, a review, an AI proposal: ensureLiveDraft, addItem, bumpVersion
         'modules/live/application/consolidation.ts': 2, // the stock shared again: setAllocation, bumpVersion
         'modules/orders/application/order-service.ts': 8, // the shared parts: insertOrder 2, addItem 1, updateItem 4 (quantity 2, allocation 2), updateOrder 1 (bumpVersion)
@@ -289,8 +311,82 @@ describe('the write paths of an order (11.D step 3: CV-01 to 03, 06 to 08, 16, 1
       });
     });
 
+    it('CNF-11 nothing sets an order back to a draft: whatever sets the status of an order names another one', () => {
+      const all = (pattern: RegExp) => sources.flatMap((s) => [...s.text.matchAll(pattern)].map((m) => m[1]));
+      // The statements: updateOrder takes the status from its caller, confirmDrafts and the erasure name what they need.
+      expect(all(/\bUPDATE orders SET\s[^;`"]*?\bstatus = (coalesce\(\$\d+|'\w+')/g).sort()).toEqual(["'CONFIRMED'", 'coalesce($12']);
+      expect(all(/\.updateOrder\([^;]*?\bstatus: ([^,}\s]+)/g).sort()).toEqual(["'CANCELLED'", "'CONFIRMED'"]);
+    });
+
+    it('CNF-21 the statements that write a reservation or the stock, and the places that call them, are the ones tested above', () => {
+      expect(matching(/\b(INSERT\s+INTO|UPDATE|DELETE\s+FROM|MERGE\s+INTO)\s+(ONLY\s+)?(public\.)?"?(stock_reservations|product_variants)\b/gi)).toEqual({
+        'modules/catalog/infrastructure/pg-catalog.repository.ts': 4, // a new variant and its change by staff, both without an order; takeStock, returnStock
+        'modules/orders/infrastructure/pg-order.repository.ts': 3, // a reservation: made, changed, released
+      });
+      expect(matching(/\.(takeStock|returnStock|createReservation|setReservationQuantity|releaseReservation)\(/g)).toEqual({
+        'modules/orders/application/order-service.ts': 11, // the shared parts: addItem 2, changeQuantity 5, setAllocation 2, release 2
+      });
+      expect(matching(/\bservice\.(changeQuantity|release)\(/g)).toEqual({ 'modules/orders/application/use-cases.ts': 3 }); // staff: change a line, remove a line, cancel
+      expect(matching(/\.orderLine\(/g)).toEqual({
+        'modules/live/application/apply-ai-review.ts': 1, // a proposal of the AI that a person has accepted
+        'modules/live/application/comment-processor.ts': 2, // a comment that the rules read, or the AI
+        'modules/live/application/use-cases.ts': 1, // a review
+      });
+    });
+
+    it('CNF-21 every transaction of the flows above that wrote a line, a reservation or stock had locked the order before, or had made it', async () => {
+      const map = async (sql: string) => new Map((await admin.query<{ id: string; of: string }>(sql, [world.a.id])).rows.map((r) => [r.id, r.of]));
+      const orderOfLine = await map('SELECT id, order_id AS of FROM order_items WHERE tenant_id = $1');
+      const lineOfReservation = await map('SELECT id, order_item_id AS of FROM stock_reservations WHERE tenant_id = $1');
+      const orders = (await admin.query<{ id: string; live: string | null; customer: string }>('SELECT id, livestream_id AS live, customer_id AS customer FROM orders WHERE tenant_id = $1', [world.a.id])).rows;
+      /** The orders that a statement locks or makes. */
+      const held = ({ text, params, rows }: Statement): string[] => {
+        if (/^INSERT INTO orders\b/.test(text)) return rows.map((r) => r.id as string);
+        if (!/\bFROM orders\b.*\bFOR (NO KEY )?UPDATE$/.test(text)) return [];
+        if (/ WHERE id = \$1 /.test(text)) return [params[0] as string];
+        if (/ WHERE id = ANY\(\$1::uuid\[\]\) /.test(text)) return params[0] as string[];
+        if (/ WHERE livestream_id = \$1 /.test(text)) return orders.filter((o) => o.live === params[0] && (!params[1] || (params[1] as string[]).includes(o.customer))).map((o) => o.id);
+        throw new Error(`which orders are these: ${text}`);
+      };
+      /** The order that a statement writes to; `stock` where the statement does not tell. */
+      const written = ({ text, params }: Statement): string | undefined => {
+        const id = params[0] as string;
+        if (/^INSERT INTO order_items\b/.test(text)) return params[1] as string;
+        if (/^UPDATE order_items\b/.test(text)) return orderOfLine.get(id);
+        if (/^INSERT INTO stock_reservations\b/.test(text)) return orderOfLine.get(params[2] as string);
+        if (/^UPDATE stock_reservations\b/.test(text)) return orderOfLine.get(lineOfReservation.get(id)!);
+        return /^UPDATE product_variants SET sellable_qty\b/.test(text) ? 'stock' : undefined;
+      };
+      const paths = new Set<string>(); // each by its audit entries
+      for (const statements of recorded.committed) {
+        const writes = statements.map(written);
+        if (writes.every((w) => w === undefined)) continue;
+        const locked = new Set<string>();
+        for (const [i, s] of statements.entries()) {
+          for (const id of held(s)) locked.add(id);
+          // Stock is taken for the line that is written next, or given back for the one before.
+          const order = writes[i] === 'stock' ? (writes.slice(i).find((w) => w && w !== 'stock') ?? writes.slice(0, i).findLast((w) => w && w !== 'stock')) : writes[i];
+          if (writes[i]) expect(locked.has(order!), s.text).toBe(true);
+        }
+        const entries = statements.filter((s) => /^INSERT INTO audit_logs\b/.test(s.text)).flatMap((s) => JSON.parse(s.params[0] as string) as { action: string }[]);
+        paths.add([...new Set(entries.map((e) => e.action))].sort().join(', '));
+      }
+      expect([...paths].sort()).toEqual([
+        'customer.created, order.item_added', // the first comment of a buyer
+        'live.consolidated, order.stock_reallocated',
+        'order.cancelled',
+        'order.created',
+        'order.item_added', // staff, or a comment of a buyer who has an order
+        'order.item_added, review.resolved',
+        'order.item_added, review.resolved_by_ai_proposal',
+        'order.item_removed',
+        'order.item_updated',
+      ]);
+    });
+
     it('CV-16 nothing that freezes or compares a snapshot also changes the content of an order', () => {
-      const freezes = matching(/\b(builder|snapshots|gate|versions)\.(build|buildLocked|buildOrder|stillFresh|liveHash|nextItems)\(/g);
+      const freezes = matching(/\b(builder|snapshots|gate|versions)\.(build|buildLocked|buildOrder|freeze|stillFresh|liveHash|nextItems)\(/g);
+      // Without confirmDrafts: an approval compares the orders and confirms them, which is no change of their content.
       const changes = matching(/\.(insertOrder|updateOrder|bumpVersion|addItem|updateItem|setAllocation|ensureLiveDraft|orderLine|processPending|erase)\(/g);
       expect(Object.keys(freezes).length).toBeGreaterThan(2);
       expect(Object.keys(changes).length).toBeGreaterThan(4);

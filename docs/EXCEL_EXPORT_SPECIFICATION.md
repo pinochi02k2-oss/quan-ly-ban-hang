@@ -18,7 +18,7 @@
    - **Built in 7.2:** the bundled dataset is `vnpd-v5.2.0` (public, MIT; see `packages/db/data/admin-units/README.md`), readiness NOT_VERIFIED.
    - **Reasons:** ADDRESS_MISSING, PROVINCE_UNKNOWN, WARD_UNKNOWN, WARD_NOT_IN_PROVINCE → INVALID; DATASET_UNAVAILABLE, LEGACY_DISTRICT_CODE, ADDRESS_LINE_TOO_SHORT, CARRIER_MAPPING_MISSING → NEEDS_REVIEW.
    - Consolidation validates every order.
-5. **Exception codes:** `ALREADY_SUBMITTED` (the order has a live carrier submission through another export item: listed in File A, not approvable, excluded from File B; ADR-016 D2.3, 11.B.1), `ADDRESS_INVALID`, `ADDRESS_NEEDS_REVIEW`, `PHONE_INVALID`, `PAYMENT_REVIEW_REQUIRED`, `REFUND_PENDING`, `DEPOSIT_REQUIRED_MISSING`, `STOCK_CONFLICT`, `DUPLICATE_ORDER_SUSPECTED`, `ZERO_VALUE_ORDER`.
+5. **Exception codes:** `ALREADY_SUBMITTED` (the order has a live carrier submission through another export item: listed in File A, not approvable, excluded from File B; ADR-016 D2.3, 11.B.1), `ADDRESS_INVALID`, `ADDRESS_NEEDS_REVIEW`, `PHONE_INVALID`, `PAYMENT_REVIEW_REQUIRED`, `REFUND_PENDING`, `DEPOSIT_REQUIRED_MISSING`, `STOCK_CONFLICT`, `NO_ITEMS` (the order has no line, or every line waits for stock: listed in File A, not approvable, not in File B; step 4 of 11.D), `DUPLICATE_ORDER_SUSPECTED`, `ZERO_VALUE_ORDER`.
 
 ## 3. File A — Shop Order Summary (`.xlsx`)
 **Invariant X-1:** every order of the version appears **exactly once** in *All Orders*, whatever its payment status. The category sheets are filtered views. Their counts and totals reconcile to *Statistics*, and this is tested.

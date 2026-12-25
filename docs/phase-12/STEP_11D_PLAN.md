@@ -1,6 +1,6 @@
 # Phase 12 — 11.D: step plan for the code
 
-**Status:** 2026-12-23, third draft, after two rounds of review by a second agent (§9). **Steps 0 to 3 are built** (2026-12-24 and 25; migrations 0061 to 0063; Task Records of [step 0](../tasks/2026-12-24-phase-12-11d-step0.md), [step 1](../tasks/2026-12-24-phase-12-11d-step1.md), [step 2](../tasks/2026-12-25-phase-12-11d-step2.md) and [step 3](../tasks/2026-12-25-phase-12-11d-step3.md)); steps 4 and 5 are not. **The founder accepted all five points of §1 on 2026-12-24** ("Đồng ý cả chín"): they are in [ADR-016](../ARCHITECTURE_DECISION_RECORDS/ADR-016-order-confirmation-post-submission-lock.md) §3.10, where A-1 to A-10 are called `11.D-A1` to `11.D-A10`, and in [ADR-023](../ARCHITECTURE_DECISION_RECORDS/ADR-023-audit-entries-last.md). The design and its evidence are in [STEP_11D_PROOF.md](STEP_11D_PROOF.md); this plan says in which order it is built, how it is tested and how it is put into use.
+**Status:** 2026-12-23, third draft, after two rounds of review by a second agent (§9). **Steps 0 to 4 are built** (2026-12-24 and 25; migrations 0061 to 0063; Task Records of [step 0](../tasks/2026-12-24-phase-12-11d-step0.md), [step 1](../tasks/2026-12-24-phase-12-11d-step1.md), [step 2](../tasks/2026-12-25-phase-12-11d-step2.md), [step 3](../tasks/2026-12-25-phase-12-11d-step3.md) and [step 4](../tasks/2026-12-25-phase-12-11d-step4.md)); step 5 is not. **The founder accepted all five points of §1 on 2026-12-24** ("Đồng ý cả chín"): they are in [ADR-016](../ARCHITECTURE_DECISION_RECORDS/ADR-016-order-confirmation-post-submission-lock.md) §3.10, where A-1 to A-10 are called `11.D-A1` to `11.D-A10`, and in [ADR-023](../ARCHITECTURE_DECISION_RECORDS/ADR-023-audit-entries-last.md). The design and its evidence are in [STEP_11D_PROOF.md](STEP_11D_PROOF.md); this plan says in which order it is built, how it is tested and how it is put into use.
 
 **Basis:** the code of PR #150 (migrations up to 0060). 11.H.3 brings 0061. The migrations of this plan take the next free numbers. The migrator refuses a file below one that was applied, so of two branches with a migration the one that is merged second gets a new number.
 
@@ -44,10 +44,10 @@ One pull request each, with a Task Record, a review by a second agent and green 
 
 | Row | What is missing, and when it comes |
 |---|---|
-| CV-02 | The half about approvals: step 4 |
-| CV-07 | The decision: step 4. Change requests: 11.E |
+| CV-02 | The half about approvals: step 4 (done) |
+| CV-07 | The decision: step 4 (done). Change requests: 11.E |
 | CV-08 | Step 0 raises `version`, step 3 the counter (both done). That an erasure leaves orders at the carrier alone (R-03, O-05) comes with 11.I. Today it still changes the address of a delivered order |
-| CNF-20 | Partly done since 11.B.11. Step 4 adds the run through the worker |
+| CNF-20 | Partly done since 11.B.11. Step 4 adds the run through the worker (done) |
 | ROL-30 to 34, 37 to 39 | The halves about `order_change_approver`: 11.E |
 
 ---
@@ -167,7 +167,7 @@ Nothing is deployed today. These rules go into `DEPLOYMENT_AND_OPERATIONS.md` an
 | 1 | migrate, then deploy | the older build ignores the heads. During that time a policy can again change beside a decision, as today |
 | 2 | ordinary deployment, but stop the old build before the new one starts (or approve no payment policy and withdraw no consent while both run) | the same |
 | 3 | **Step 0 must be in use before.** Stop the API and the worker, migrate, start the new build. No rolling deployment. The migration takes 4.0 s for 200,000 orders | First let running dispatches end (no version is `SUBMITTING`). The older build works on the new schema, but compares `version` with the frozen number. The two differ for every order whose `version` went up without its content: one made from a comment after the migration (from the start), or one confirmed by hand. So run `exports:recheck` of that build before the API and the worker start: the batches concerned get a new version and have to be approved again. The same when the new build comes back. Without the command such an item ends as `STALE_ITEM`, and staff have to regenerate the batch through the API. Nothing is ever sent with other content |
-| 4 | **Stop the API and the worker together,** start the new build, run `exports:recheck`. Old and new build disagree about an order without a product, and each would replace the versions of the other. (Without `NO_ITEMS` an ordinary deployment is enough) | Run `exports:recheck` as well. Confirmed orders stay confirmed. Approvals stay valid, except in a version that holds an order without a product: it is replaced, and all its orders need a new approval. The older build adds no line from a review to a confirmed order; the review item stays open |
+| 4 | **Stop the API and the worker together,** run `exports:recheck` of the new build, then start it (as in step 3). Old and new build disagree about an order without a product, and each would replace the versions of the other. (Without `NO_ITEMS` an ordinary deployment is enough) | Run `exports:recheck` as well. Confirmed orders stay confirmed. Approvals stay valid, except in a version that holds an order without a product: it is replaced, and all its orders need a new approval. The older build adds no line from a review to a confirmed order; the review item stays open |
 | 5 | migrate, then deploy. Tell the shops before | the older build asks for `orders.manage` again |
 
 - **After a restore from a dump into another server:** clear `content_tx` in both tables with the triggers off (A-9). The restore test of 10.6 gets this step.
@@ -181,8 +181,8 @@ Nothing is deployed today. These rules go into `DEPLOYMENT_AND_OPERATIONS.md` an
 | # | Risk | What is done |
 |---|---|---|
 | 1 | A write path is missed, and content changes without the counter | The database refuses it at the commit. The table of write paths is a test |
-| 2 | A deadlock that the proof did not see | The forced runs are repeated on the real code. If one comes up, the step stops and the design goes back to the proof |
-| 3 | A large approval blocks the shop for seconds | Measured in the load test. If 5 s is passed, the audit entries and events are written together |
+| 2 | A deadlock that the proof did not see | The forced runs are repeated on the real code. If one comes up, the step stops and the design goes back to the proof. Done in step 4: 5,134 forced runs (2,479 with a wait), 3,855 broken-off runs and 400 mixed rounds without a deadlock and without an odd end |
+| 3 | A large approval blocks the shop for seconds | Measured in the load test: 1.8 s for 2,250 orders. If 5 s is passed, the audit entries and events are written together |
 | 4 | Shops are surprised: approved orders need a reload, manual confirmation is gone | Listed in §1 of the proof and in the release notes of steps 4 and 5 |
 | 5 | More buyers get the risk level HIGH, because more orders are confirmed | It stays advice. The number is watched on staging |
 | 6 | Two sessions change the same files | Only the pairs of §2 run side by side. The shared lists and documents are merged by the coordinating session |

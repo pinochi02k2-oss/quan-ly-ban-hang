@@ -111,7 +111,7 @@ Sources: the AST scan of `audit.record` (88 distinct literal names, including fo
 | `ops.dashboard_read` | modules/operations/application/use-cases.ts | none found | INVENTORY |
 | `ops.request` | modules/identity/application/use-cases/authenticate-request.ts | none found | INVENTORY |
 | `order.cancelled` | modules/orders/application/use-cases.ts | none found | INVENTORY |
-| `order.confirmed` | modules/orders/application/use-cases.ts | none found | INVENTORY |
+| `order.confirmed` | modules/orders/application/use-cases.ts (by hand)<br>modules/exports/application/approvals.ts (one for each draft that a decision approves) | none found; `data`: empty by hand, decisionId and source `approval` by a decision (ADR-016 §3.1, step 4 of 11.D) | INVENTORY |
 | `order.created` | modules/orders/application/use-cases.ts | none found | INVENTORY |
 | `order.late_waybill_kept` | modules/shipping/application/adopt-late-waybill.ts | none found; `data`: holdId, caseNo, adoptionId, shipmentId, sourceResultId, carrierCode, waybill, sourceAttempts, sourceLastSentAt, evidenceGrade, evidenceVerified, lookup, codSent, codAccepted, codAcceptedSource, codAcceptedVerified, exceptionCode, liveFinalCod, paymentStatus, codChangeAcknowledged, attestedCancelled, cancellationIsAttestation (ADR-016 K-1, K-5, K-6; 2026-12-21; written with `order.hold_resolved` decision `KEEP_LATE_WAYBILL`) | INVENTORY |
 | `order.late_waybill_keep_refused` | modules/shipping/application/adopt-late-waybill.ts | none found; `data`: reason (role, separation of duties or a K-4 / K-6 code), actorKind, requiredRole and the detail of the refusal; written in its own transaction (ADR-016 K-3, K-4) | INVENTORY |
@@ -186,7 +186,7 @@ Sources: the AST scan of `outbox.enqueue` (24 distinct literal names) plus 6 nam
 | `message.sent` | modules/messaging/application/messaging.ts | worker.ts handler | none found | INVENTORY |
 | `order.cancelled` | modules/orders/application/use-cases.ts | worker.ts handler | none found | INVENTORY |
 | `order.changed` | modules/live/application/comment-processor.ts<br>modules/live/application/consolidation.ts<br>modules/orders/application/use-cases.ts<br>modules/privacy/application/privacy.ts (an erasure, for each order whose ship-to it replaced) | worker.ts handler | none found | INVENTORY |
-| `order.confirmed` | modules/orders/application/use-cases.ts | worker.ts handler | none found | INVENTORY |
+| `order.confirmed` | modules/orders/application/use-cases.ts (by hand)<br>modules/exports/application/approvals.ts (one for each draft that a decision approves) | worker.ts handler: a check of the versions after a confirmation by hand, nothing after one by a decision (ADR-016 11.D-A5) | `{ orderId, version }`, from a decision also `{ decisionId, source: 'approval' }` | INVENTORY |
 | `order.created` | modules/orders/application/use-cases.ts | worker.ts handler | none found | INVENTORY |
 | `order.late_waybill_kept` | modules/shipping/application/adopt-late-waybill.ts | worker.ts handler: the post-submission COD check of the order (N-2, ADR-016 K-6) | `{ orderId, adoptionId, shipmentId, codChangeAcknowledged }` | INVENTORY |
 | `carrier.absence_declaration_incident` | modules/shipping/application/adopt-late-waybill.ts | worker.ts handler (no-op until the web screens) | `{ orderId, sourceResultId, carrierCode, absenceVerifiedAt, adoptionId, evidenceGrade }` (ADR-016 K-5, Q11) | INVENTORY |
