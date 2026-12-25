@@ -147,6 +147,14 @@ tofu output -raw url
 ```
 Open the address. The login page should load. There is no user yet: step 6.1 creates the first shop and its owner.
 
+**A newer build later (not tried yet).** Stop the services for it:
+1. In `staging.auto.tfvars`: the new `image_tag`, and the three counts = 0. Apply.
+2. Run the helper lines of step 5 again, because the one-off task has a new definition. Then run `migrate` (step 5, point 3).
+3. Set the three counts back to 1 and apply.
+
+Some builds ask for more, for example that an earlier one was in use before: `DEPLOYMENT_AND_OPERATIONS.md` §3, points 5
+and 6.
+
 ### 6.1 The first shop and its owner (one-off task `bootstrap`)
 **Before you start**
 - The image of step 3 was built from a commit that contains `dist/cli/bootstrap-tenant.js`, and the apply of step 6
@@ -264,6 +272,8 @@ sudo -u postgres psql -d lsc_drill_copy -Atc "SELECT pg_size_pretty(pg_database_
 ```
 The dump holds no role: `lsc_app` and `postgres` are the same on this host, so the copy keeps their grants and
 row-level security. The restore is written to the WAL like any change, and the WAL is archived to S3 (a little cost).
+The copy is on the same server, so the transaction numbers in `orders` and `order_items` stay valid. A dump that is
+restored into **another** server needs them cleared first (`DEPLOYMENT_AND_OPERATIONS.md` §5).
 
 **8.4 Checks on the copy (one-off tasks, back in CloudShell).** `on-database.ts` runs one read-only command of the
 migration package against another database of the same server: only the database name of `DATABASE_ADMIN_URL`

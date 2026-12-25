@@ -66,6 +66,8 @@ These events mark the affected version **STALE**. If it was approved, they also 
 - a policy change that alters `final_cod`;
 - order cancellation.
 
+What does not: confirming an order (since `0063`), a payment that leaves the summary as it is, a key rotation. The database itself counts the changes of an order that matter here (`content_version`, DB-21), so a change that is undone again still counts.
+
 Detection works three ways:
 1. domain events → an invalidation handler;
 2. defence in depth: re-hash at approval time (V-5) and again before each carrier call (§7);
@@ -75,13 +77,13 @@ Already-succeeded carrier results stay valid. Only items not yet submitted are a
 
 ## 7. Enforcement at carrier submission (four layers)
 1. **Job service:** loads the item, its decision and the version. It requires decision APPROVE*, the item APPROVED, the decision not invalidated, and the version not STALE.
-2. **Per-item recheck:** it recomputes the financial summary from live data. If the result ≠ the frozen `final_cod`, or the order version ≠ the frozen one, it aborts, marks the version STALE, and makes zero carrier calls.
+2. **Per-item recheck:** it recomputes the financial summary from live data. If the result ≠ the frozen `final_cod`, or the order's content version ≠ the frozen one, it aborts, marks the version STALE, and makes zero carrier calls.
 3. **Database:** inserting `carrier_batch_results` requires a valid `approval_item_id`. A trigger verifies APPROVED, not invalidated, version current, and `cod_sent = order_export_items.final_cod` (DB-4, DB-6).
 4. **Architecture test:** the carrier adapters' `createOrder` is importable only from `shipping/application/submit-approved-item.ts`.
 
 ### Built in 8.2
 - **Layer 1:** `SubmissionGate.load` (exports module) refuses an item that is not APPROVED, a non-approving or invalidated decision, a version that is not current, or a version that is not in APPROVED / PARTIALLY_APPROVED / SUBMITTING / PARTIALLY_SUBMITTED.
-- **Layer 2:** `SubmissionGate.stillFresh` rebuilds the order from live data and compares the order version, the final COD and the item hash with the frozen item. On a mismatch: zero calls, refusal `STALE_ITEM`, then `MarkStaleVersions` (the decision is invalidated). The policies `payment_rules` and `shipping_fee` (0062) and the order (11.B.10) are locked before that, until the submission is recorded, so neither the approval of a policy nor an edit of the order can change the COD in between.
+- **Layer 2:** `SubmissionGate.stillFresh` rebuilds the order from live data and compares the order's content version (0063), the final COD and the item hash with the frozen item. On a mismatch: zero calls, refusal `STALE_ITEM`, then `MarkStaleVersions` (the decision is invalidated). The policies `payment_rules` and `shipping_fee` (0062) and the order (11.B.10) are locked before that, until the submission is recorded, so neither the approval of a policy nor an edit of the order can change the COD in between.
 - **Layer 3:** a trigger on `carrier_batch_results` (insert, and every restart to REQUESTING) enforces DB-4 and DB-6. DB-5 is a partial unique index. The submission facts are immutable, and SUCCEEDED and FAILED_FINAL are final.
 - **Layer 4:** ESLint forbids calling `createOrder` anywhere except `shipping/application/submit-approved-item.ts`.
 - **Exception:** a lost answer (UNKNOWN, or REQUESTING after its lease) is looked up even if the approval was invalidated since, because the order may already exist at the carrier. Nothing new is ever created without layers 1–3.

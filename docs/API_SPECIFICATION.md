@@ -131,6 +131,8 @@ Since 11.B.5 (O-42): `POST /service-authorizations` and `.../revoke` require `re
 | GET | /export-batches/:id/approval-history | batches.read |
 | POST | /carrier-results:import (manual tracking import) | shipments.dispatch, IK |
 
+Since step 3 of 11.D (`0063`): `orderVersion` in the items of `GET /export-versions/:id` says how often the content of the order had changed when the snapshot was made. It is not the `version` that `If-Match` takes; that one is only in the answer of the order.
+
 Since 11.B.4 (R-13 switch, off today): when R-13 is on, `POST /export-versions/:id/dispatch` and `.../dispatch/retry-failed` answer `409 VERSION_CHANNEL_FILE_B` for a FILE_B version or one holding portal-imported rows, and `POST /export-versions/:id/carrier-results/import` answers `409 VERSION_CHANNEL_API` for an API version. While it is off nothing changes.
 
 Since 2026-12-24 (ADR-016 O-08): `.../dispatch/retry-failed` on a version that is no longer the current one is still refused (`409 VERSION_NOT_CURRENT`, or `409 APPROVAL_INVALIDATED`) and sends nothing, but it closes the failed submissions of that version that cannot be at the carrier (`FAILED_FINAL`, error `STALE_AFTER_FAILURE`). Their orders are then free for the next version. The current one is checked again at once and replaced if it has not been sent yet; otherwise staff regenerate the batch.

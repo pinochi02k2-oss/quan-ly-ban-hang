@@ -71,7 +71,7 @@ export class SnapshotBuilder {
       };
       return {
         orderId: o.id,
-        orderVersion: o.version,
+        orderVersion: o.contentVersion,
         row: {
           orderRef: orderRef(o.id),
           customerName: shipTo?.recipientName ?? '',

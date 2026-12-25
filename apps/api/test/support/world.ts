@@ -77,15 +77,15 @@ export async function createWorld(admin: pg.Pool, label: string, opts: { schemaB
       [b.id, bCustomer],
     )
   ).rows[0]!.id;
-  const bOrder = (
-    await admin.query<{ id: string }>("INSERT INTO orders (tenant_id, customer_id, source, notes) VALUES ($1, $2, 'MANUAL', 'B secret order') RETURNING id", [b.id, bCustomer])
-  ).rows[0]!.id;
-  const bOrderItem = (
-    await admin.query<{ id: string }>(
-      "INSERT INTO order_items (tenant_id, order_id, variant_id, sku, product_name, quantity, unit_price, status) VALUES ($1, $2, $3, 'B-SKU', 'B secret product', 1, 99000, 'WAITLISTED') RETURNING id",
-      [b.id, bOrder, bVariant],
+  // One statement, so one transaction: a line is stored together with its order, or the order needs a higher version (0063).
+  const { order: bOrder, item: bOrderItem } = (
+    await admin.query<{ order: string; item: string }>(
+      `WITH o AS (INSERT INTO orders (tenant_id, customer_id, source, notes) VALUES ($1, $2, 'MANUAL', 'B secret order') RETURNING id)
+       INSERT INTO order_items (tenant_id, order_id, variant_id, sku, product_name, quantity, unit_price, status)
+         SELECT $1, o.id, $3, 'B-SKU', 'B secret product', 1, 99000, 'WAITLISTED' FROM o RETURNING order_id AS "order", id AS item`,
+      [b.id, bCustomer, bVariant],
     )
-  ).rows[0]!.id;
+  ).rows[0]!;
   const bPayment = (
     await admin.query<{ id: string }>(
       "INSERT INTO payment_transactions (tenant_id, order_id, customer_id, amount, method, type, purpose, occurred_at, recorded_by) VALUES ($1, $2, $3, 50000, 'CASH', 'PAYMENT', 'DEPOSIT', now(), $4) RETURNING id",

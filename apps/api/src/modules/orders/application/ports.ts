@@ -21,7 +21,10 @@ export interface OrderRow {
   exceptionCodes: string[];
   cancelReason: string | null;
   cancelledAt: Date | null;
+  /** Every change raises it, a change of status too: the ETag. */
   version: number;
+  /** Raised by the database when something changes that a snapshot freezes (0063). Only for comparing a snapshot with its order. */
+  contentVersion: number;
   createdAt: Date;
   updatedAt: Date;
 }

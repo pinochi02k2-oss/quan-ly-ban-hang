@@ -1,0 +1,308 @@
+import { randomUUID } from 'node:crypto';
+import { readFileSync, readdirSync } from 'node:fs';
+import { join } from 'node:path';
+import type pg from 'pg';
+import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { MarkStaleVersions } from '../src/modules/exports/application/versions';
+import { ReencryptTenant } from '../src/modules/keys/application/reencrypt';
+import { OrderRepository } from '../src/modules/orders/application/ports';
+import { RefreshOrderSummaries } from '../src/modules/orders/application/use-cases';
+import { orderRef } from '../src/modules/payments/application/order-financials';
+import { CarrierAdapters, type ShippingAccountRow } from '../src/modules/shipping/application/ports';
+import { SubmitApprovedItem } from '../src/modules/shipping/application/submit-approved-item';
+import type { SimulatedCarrier } from '../src/modules/shipping/infrastructure/simulated-carrier';
+import { KeyManagement } from '../src/shared/application/keys';
+import { isOutcomeUnknown, TransactionRunner, type Tx } from '../src/shared/application/transaction';
+import { approvedScenario, pendingScenario } from './support/flows';
+import { adminPool, bearer, createHarness, login, type Harness } from './support/harness';
+import { createWorld, type World } from './support/world';
+
+/**
+ * What every path that writes an order does to its two counters (ADR-016 §3.1, R-01): `version` goes up with every change,
+ * `content_version` only when something changes that a snapshot freezes. Here through the API and the use cases; the rules of the
+ * database behind it are in content-version.test.ts.
+ */
+
+/** Every source file of the API (its path from src/) and of the database package (from packages/), and its text without comments. */
+const sources = [
+  ['../src', ''],
+  ['../../../packages/db/src', 'packages/db/src/'],
+].flatMap(([dir, name]) => {
+  const root = join(__dirname, dir!);
+  return readdirSync(root, { recursive: true, withFileTypes: true })
+    .filter((f) => f.isFile() && f.name.endsWith('.ts'))
+    .map((f) => join(f.parentPath, f.name))
+    .map((path) => ({
+      file: name + path.slice(root.length + 1).replaceAll('\\', '/'),
+      text: readFileSync(path, 'utf8')
+        .replace(/\/\*[\s\S]*?\*\//g, '')
+        .replace(/(^|\s)\/\/.*$/gm, ''),
+    }));
+});
+/** How often each file matches, files without a match left out. */
+const matching = (pattern: RegExp) => Object.fromEntries(sources.map((s) => [s.file, [...s.text.matchAll(pattern)].length] as const).filter(([, n]) => n > 0));
+
+describe('the write paths of an order (11.D step 3: CV-01 to 03, 06 to 08, 16, 17)', { timeout: 60_000 }, () => {
+  let admin: pg.Pool;
+  let h: Harness;
+  let world: World;
+  let owner: string;
+  let staff: string;
+  let social: string;
+
+  type Answer = { status: number; body: Record<string, unknown> };
+  const post = async (url: string, body: object = {}, token = owner): Promise<Answer> => {
+    const r = await h.http().post(url).set(bearer(token)).set('Idempotency-Key', randomUUID()).send(body);
+    return { status: r.status, body: r.body as Record<string, unknown> };
+  };
+  const ok = async (answer: Promise<Answer>) => {
+    const r = await answer;
+    expect(r.status, JSON.stringify(r.body)).toBeLessThan(300);
+    return r.body;
+  };
+  const idOf = async (answer: Promise<Answer>) => (await ok(answer)).id as string;
+  /** The counter of the content, and the version. */
+  const counters = async (id: string) => {
+    const r = (await admin.query<{ c: number; v: number }>('SELECT content_version AS c, version AS v FROM orders WHERE id = $1', [id])).rows[0]!;
+    return { content: r.c, version: r.v };
+  };
+  /** How far something moves the two counters of an order. */
+  const moved = async (id: string, run: () => Promise<unknown>) => {
+    const before = await counters(id);
+    await run();
+    const after = await counters(id);
+    return { content: after.content - before.content, version: after.version - before.version };
+  };
+  /** An action of staff on an order or one of its lines, as the screen sends it: with the version it shows. */
+  const act = (orderId: string, method: 'post' | 'patch', url: string, body: object = {}) =>
+    ok(
+      counters(orderId)
+        .then(({ version }) => h.http()[method](url).set(bearer(owner)).set('If-Match', `"${version}"`).send(body))
+        .then((r) => ({ status: r.status, body: r.body as Record<string, unknown> })),
+    );
+  const product = async (sellableQty = 50) => {
+    const sku = `AO-${randomUUID().slice(0, 8)}`;
+    const p = (await ok(post('/products', { name: sku, variants: [{ sku, price: '200000', sellableQty }] }))) as { id: string; variants: { id: string }[] };
+    return { id: p.id, variantId: p.variants[0]!.id };
+  };
+  const buyer = async () => {
+    const customerId = await idOf(post('/customers', { displayName: 'Chị Hoa', phone: '0912345678' }));
+    const address = (line: string) => idOf(post(`/customers/${customerId}/addresses`, { recipientName: 'Chị Hoa', phone: '0912345678', provinceCode: '01', wardCode: '00004', line }));
+    return { customerId, addresses: [await address('5 Hàng Bài'), await address('12 Lý Thường Kiệt')] as [string, string] };
+  };
+  const shop = () => ({ tenantId: world.a.id, owner, staff, socialAccountId: social });
+  /** A running livestream that sells these products under these codes. */
+  const livestream = async (codes: Record<string, string>) => {
+    const id = await idOf(post('/livestreams', { socialAccountId: social, title: 'Live' }));
+    for (const [liveCode, productId] of Object.entries(codes)) await ok(post(`/livestreams/${id}/items`, { liveCode, productId }));
+    await ok(post(`/livestreams/${id}/start`));
+    return id;
+  };
+  /** Comments [author, text], the first one the oldest unless the minutes say otherwise. */
+  const comments = (live: string, list: [author: string, text: string, minutesAgo?: number][]) =>
+    ok(
+      post(`/livestreams/${live}/comments/import`, {
+        comments: list.map(([author, text, minutesAgo], i) => ({
+          platformCommentId: randomUUID(),
+          authorPlatformId: `${author}-${live}`,
+          authorName: author,
+          text,
+          platformCreatedAt: new Date(Date.now() - (minutesAgo ?? 5) * 60_000 + i * 1000).toISOString(),
+        })),
+      }),
+    );
+  const orderOf = async (live: string, author: string) =>
+    (await admin.query<{ id: string }>('SELECT o.id FROM orders o JOIN customer_identities i ON i.tenant_id = o.tenant_id AND i.customer_id = o.customer_id WHERE o.livestream_id = $1 AND i.platform_user_id = $2', [live, `${author}-${live}`])).rows[0]!.id;
+
+  beforeAll(async () => {
+    admin = adminPool();
+    world = await createWorld(admin, 'paths');
+    h = await createHarness();
+    owner = (await login(h, world.a.owner, world.a.slug)).accessToken;
+    staff = (await login(h, world.a.staff, world.a.slug)).accessToken;
+    social = await idOf(post('/social-accounts', { platform: 'MANUAL', externalId: `m-${randomUUID().slice(0, 8)}`, displayName: 'Bán tay' }));
+  });
+  afterAll(async () => {
+    await h?.close();
+    await admin?.end();
+  });
+
+  it('CV-01 / CV-02 / CV-07 what staff do with an order: every change of its content counts once, the confirmation and a text that stays the same do not', async () => {
+    const { customerId, addresses } = await buyer();
+    const [first, second] = [await product(), await product()];
+    const o = (await ok(post('/orders', { customerId, addressId: addresses[0], items: [{ variantId: first.variantId, quantity: 1 }, { variantId: second.variantId, quantity: 1 }] }))) as { id: string; items: { id: string }[] };
+    expect(await counters(o.id), 'an order made by hand').toEqual({ content: 1, version: 1 });
+    const line = o.items[0]!.id;
+    const steps: [string, number, () => Promise<unknown>][] = [
+      ['another address', 1, () => act(o.id, 'patch', `/orders/${o.id}`, { addressId: addresses[1] })],
+      ['the shipping fee', 1, () => act(o.id, 'patch', `/orders/${o.id}`, { shippingFee: '30000' })],
+      ['the discount', 1, () => act(o.id, 'patch', `/orders/${o.id}`, { orderDiscount: '10000' })],
+      ['the notes', 1, () => act(o.id, 'patch', `/orders/${o.id}`, { notes: 'Giao buổi sáng' })],
+      ['the same notes again', 0, () => act(o.id, 'patch', `/orders/${o.id}`, { notes: 'Giao buổi sáng' })],
+      ['a line more', 1, () => act(o.id, 'post', `/orders/${o.id}/items`, { variantId: first.variantId, quantity: 1 })],
+      ['the quantity of a line', 1, () => act(o.id, 'patch', `/order-items/${line}`, { quantity: 3 })],
+      ['the discount of a line', 1, () => act(o.id, 'patch', `/order-items/${line}`, { lineDiscount: '5000' })],
+      ['the quantity and the discount of a line', 1, () => act(o.id, 'patch', `/order-items/${line}`, { quantity: 2, lineDiscount: '6000' })],
+      ['a line less', 1, () => act(o.id, 'post', `/order-items/${line}/remove`)],
+      ['the confirmation', 0, () => act(o.id, 'post', `/orders/${o.id}/confirm`)],
+      ['the notes of a confirmed order', 1, () => act(o.id, 'patch', `/orders/${o.id}`, { notes: 'Giao buổi chiều' })],
+      ['the cancellation', 1, () => act(o.id, 'post', `/orders/${o.id}/cancel`, { reason: 'Khách đổi ý' })],
+    ];
+    for (const [what, content, run] of steps) expect([what, await moved(o.id, run)]).toEqual([what, { content, version: 1 }]);
+    // The screen does not show the counter.
+    expect(JSON.stringify((await h.http().get(`/orders/${o.id}`).set(bearer(owner))).body)).not.toMatch(/contentVersion|content_version/);
+  });
+
+  it('CV-17 a path that changes a line and forgets the version fails at its commit: nothing is stored, and the next one works', async () => {
+    const { customerId } = await buyer();
+    const { variantId } = await product();
+    const { id, items } = (await ok(post('/orders', { customerId, items: [{ variantId, quantity: 1 }] }))) as { id: string; items: { id: string }[] };
+    const inShop = <T>(fn: (t: Tx) => Promise<T>) => h.app.get(TransactionRunner).inTenant({ tenantId: world.a.id }, fn);
+    const orders = h.app.get(OrderRepository);
+    const failed = await inShop((t) => orders.updateItem(t, items[0]!.id, { quantity: 9 })).then(
+      () => undefined,
+      (err: unknown) => err,
+    );
+    expect(failed).toMatchObject({ code: '23000', message: 'the lines of an order changed without its version' });
+    expect(isOutcomeUnknown(failed), 'the server has answered: nothing was stored').toBe(false);
+    expect((await admin.query<{ q: number }>('SELECT quantity AS q FROM order_items WHERE order_id = $1', [id])).rows).toEqual([{ q: 1 }]);
+    expect(await moved(id, () => act(id, 'patch', `/order-items/${items[0]!.id}`, { quantity: 2 }))).toEqual({ content: 1, version: 1 });
+  });
+
+  it('CV-02 / CV-07 money, a check of the address and the summaries leave both counters alone', async () => {
+    const { customerId, addresses } = await buyer();
+    const { variantId } = await product();
+    const id = await idOf(post('/orders', { customerId, addressId: addresses[0], items: [{ variantId, quantity: 2 }] }));
+    const record = async (amount: string) => ((await ok(post(`/orders/${id}/payments`, { amount, method: 'BANK_TRANSFER', purpose: 'DEPOSIT', occurredAt: new Date().toISOString() }, staff))).transaction as { id: string }).id;
+    const steps: [string, () => Promise<unknown>][] = [
+      ['a payment that is verified, and its refund', async () => {
+        const payment = await record('100000');
+        await ok(post(`/payments/${payment}/verify`, { evidenceRef: 'sk#1' }));
+        await ok(post(`/payments/${payment}/refunds`, { amount: '50000', method: 'BANK_TRANSFER', occurredAt: new Date().toISOString(), reason: 'Khách trả bớt' }));
+      }],
+      ['a payment that is rejected', async () => ok(post(`/payments/${await record('70000')}/reject`, { reason: 'Không có trong sao kê' }))],
+      ['a bank statement', async () => {
+        const payments = async () => (await admin.query('SELECT 1 FROM payment_transactions WHERE order_id = $1', [id])).rowCount!;
+        const before = await payments();
+        await ok(post('/reconciliation/statements', { format: 'GENERIC_CSV', filename: 'sao-ke.csv', content: `date,amount,description,reference\n${new Date().toISOString()},300000,"LSC ${orderRef(id)}",FT-${randomUUID().slice(0, 8)}` }));
+        expect(await payments(), 'the line names this order').toBe(before + 1);
+      }],
+      ['a check of the address', () => ok(post(`/orders/${id}/validate-address`))],
+      ['the summaries after a policy', () => h.app.get(RefreshOrderSummaries).execute(world.a.id)],
+    ];
+    for (const [what, run] of steps) expect([what, await moved(id, run)]).toEqual([what, { content: 0, version: 0 }]);
+  });
+
+  it('CV-01 / CV-07 comments: the order they make starts with content 1 and version 2, and a batch counts once however many lines it adds', async () => {
+    const live = await livestream({ A1: (await product()).id, B2: (await product()).id });
+    await comments(live, [['Lan', 'chốt A1']]);
+    const lan = await orderOf(live, 'Lan');
+    expect(await counters(lan)).toEqual({ content: 1, version: 2 });
+    await comments(live, [['Mai', 'chốt A1'], ['Mai', 'chốt B2']]);
+    expect(await counters(await orderOf(live, 'Mai')), 'two comments in the batch that makes the order').toEqual({ content: 1, version: 3 });
+    expect(await moved(lan, () => comments(live, [['Lan', 'chốt A1'], ['Lan', 'chốt B2'], ['Mai', 'chốt B2']]))).toEqual({ content: 1, version: 2 });
+    // A comment that names two products goes to a person, who decides for one of them.
+    await comments(live, [['Lan', 'A1 hay B2 nhỉ']]);
+    const review = (await admin.query<{ id: string }>("SELECT r.id FROM review_queue_items r JOIN live_comments c ON c.id = r.comment_id WHERE c.livestream_id = $1 AND r.status = 'OPEN'", [live])).rows[0]!.id;
+    const variantId = (await admin.query<{ v: string }>('SELECT variant_id AS v FROM order_items WHERE order_id = $1 LIMIT 1', [lan])).rows[0]!.v;
+    expect(await moved(lan, () => ok(post(`/review-queue/${review}/resolve`, { action: 'CREATE_ITEM', variantId, quantity: 1 })))).toEqual({ content: 1, version: 1 });
+  });
+
+  it('CV-01 / CV-07 a consolidation that shares the stock again counts once for each order it changes, and leaves the others alone', async () => {
+    const live = await livestream({ A1: (await product(1)).id, B2: (await product()).id });
+    await comments(live, [['Late', 'chốt A1', 1]]);
+    await comments(live, [['Early', 'chốt A1', 9], ['Other', 'chốt B2', 9]]);
+    const [late, early, other] = [await orderOf(live, 'Late'), await orderOf(live, 'Early'), await orderOf(live, 'Other')];
+    const lines = async () => (await admin.query<{ s: string }>('SELECT status AS s FROM order_items WHERE order_id = ANY($1::uuid[]) ORDER BY array_position($1::uuid[], order_id)', [[late, early, other]])).rows.map((r) => r.s);
+    expect(await lines()).toEqual(['ACTIVE', 'WAITLISTED', 'ACTIVE']);
+    await ok(post(`/livestreams/${live}/end`));
+    const before = [await counters(late), await counters(early), await counters(other)];
+    await ok(post(`/livestreams/${live}/consolidate`));
+    expect(await lines()).toEqual(['WAITLISTED', 'ACTIVE', 'ACTIVE']);
+    const after = [await counters(late), await counters(early), await counters(other)];
+    expect(after.map((a, i) => [a.content - before[i]!.content, a.version - before[i]!.version])).toEqual([[1, 1], [1, 1], [0, 0]]);
+  });
+
+  it('CV-07 / CV-08 an erasure counts for every order whose ship-to it replaces; a key rotation counts for none', async () => {
+    const { customerId, addresses } = await buyer();
+    const [withAddress, without] = [await idOf(post('/orders', { customerId, addressId: addresses[0], items: [] })), await idOf(post('/orders', { customerId, addressId: null, items: [] }))];
+    const sealed = async () => (await admin.query<{ s: string }>('SELECT ship_address_enc AS s FROM orders WHERE id = $1', [withAddress])).rows[0]!.s;
+    const old = await sealed();
+    const rotate = async () => {
+      const { keyId } = await h.app.get(KeyManagement).rotateDataKey(world.a.id);
+      await h.app.get(ReencryptTenant).execute(world.a.id);
+      expect(await sealed()).toMatch(new RegExp(`^v2\\.${keyId}\\.`));
+    };
+    expect(await moved(withAddress, rotate)).toEqual({ content: 0, version: 0 });
+    expect(await sealed()).not.toBe(old);
+    for (const id of [withAddress, without]) await act(id, 'post', `/orders/${id}/cancel`, { reason: 'Khách đổi ý' });
+    const before = await counters(without);
+    expect(await moved(withAddress, async () => expect((await ok(post(`/customers/${customerId}/dsr/erase`, { confirm: true }))).status).toBe('COMPLETED'))).toEqual({ content: 1, version: 1 });
+    expect(await counters(without), 'an order without a ship-to holds nothing of the buyer').toEqual(before);
+  });
+
+  it('CV-03 a snapshot freezes the counter of the content, not the version; a confirmation by hand leaves it up to date', async () => {
+    const s = await pendingScenario(h, admin, shop());
+    const rows = (await admin.query<{ id: string; frozen: number }>('SELECT order_id AS id, order_version AS frozen FROM order_export_items WHERE version_id = $1', [s.versionId])).rows;
+    const numbers = await Promise.all(Object.values(s.orders).map(async (id) => ({ frozen: rows.find((r) => r.id === id)?.frozen, ...(await counters(id)) })));
+    // Paid, deposit, unpaid: made by a comment, and the first two then got an address.
+    expect(numbers).toEqual([{ frozen: 2, content: 2, version: 3 }, { frozen: 2, content: 2, version: 3 }, { frozen: 1, content: 1, version: 2 }]);
+    const recheck = () => h.app.get(MarkStaleVersions).execute({ tenantId: world.a.id, userId: null }, { orderId: s.orders.paid }, 'order changed');
+    expect(await moved(s.orders.paid, () => act(s.orders.paid, 'post', `/orders/${s.orders.paid}/confirm`))).toEqual({ content: 0, version: 1 });
+    expect(await recheck()).toEqual({ stale: 0, regenerated: 0 });
+    await act(s.orders.paid, 'patch', `/orders/${s.orders.paid}`, { notes: 'Giao buổi sáng' });
+    expect(await recheck()).toEqual({ stale: 1, regenerated: 1 });
+  });
+
+  it('CV-06 an approved order that was confirmed by hand is sent; one that was changed and changed back is not: STALE_ITEM, zero calls', async () => {
+    const account = (await ok(
+      post('/shipping-accounts', { carrierCode: 'GHN', displayName: 'GHN mô phỏng', simulated: true, pickup: { name: 'Kho', phone: '0901234567', addressLine: '12 Lê Lợi, kho 2', provinceCode: '01', wardCode: '00004' } }),
+    )) as unknown as ShippingAccountRow;
+    const submit = (approvalItemId: string) => h.app.get(SubmitApprovedItem).execute({ tenantId: world.a.id, userId: null }, { approvalItemId, shippingAccountId: account.id });
+    const created = () => (h.app.get(CarrierAdapters).for(account) as SimulatedCarrier).calls.create;
+    const s = await approvedScenario(h, admin, shop());
+    await act(s.orders.paid, 'post', `/orders/${s.orders.paid}/confirm`);
+    expect(await submit(s.paid.id)).toMatchObject({ outcome: 'SUCCEEDED' });
+    const sent = created();
+    for (const notes of ['Giao buổi sáng', null]) await act(s.orders.deposit, 'patch', `/orders/${s.orders.deposit}`, { notes });
+    expect(await submit(s.deposit.id)).toEqual({ outcome: 'REFUSED', reason: 'STALE_ITEM' });
+    expect(created()).toBe(sent);
+  });
+
+  describe('the list of the write paths is complete', () => {
+    it('CV-07 the statements that write an order or a line, and the places that call them, are the ones tested above', () => {
+      // A new entry here needs its row in the table of ADR-016 §3.1 (R-01) and a step in a test above.
+      expect(matching(/\b(INSERT\s+INTO|UPDATE|DELETE\s+FROM|MERGE\s+INTO)\s+(ONLY\s+)?(public\.)?"?orders\b|orders_reseal_address\(/gi)).toEqual({
+        'cli/drill/one06-data.ts': 1, // orders of the restore drill, on a database made for it
+        'modules/keys/infrastructure/pg-sealed-columns.repository.ts': 1, // the key rotation
+        'modules/orders/infrastructure/pg-order.repository.ts': 2, // insertOrder, updateOrder
+        'modules/privacy/infrastructure/pg-privacy.repository.ts': 1, // the erasure
+      });
+      expect(matching(/\b(INSERT\s+INTO|UPDATE|DELETE\s+FROM|MERGE\s+INTO)\s+(ONLY\s+)?(public\.)?"?order_items\b/gi)).toEqual({ 'modules/orders/infrastructure/pg-order.repository.ts': 2 }); // addItem, updateItem
+      // The table is put in at run time, so the lists above cannot see it: the other sealed columns of a key rotation (`orders` goes through its function).
+      expect(matching(/\b(INSERT\s+INTO|UPDATE|DELETE\s+FROM|MERGE\s+INTO)\s+"?\$\{/gi)).toEqual({ 'modules/keys/infrastructure/pg-sealed-columns.repository.ts': 1 });
+      expect(matching(/\.(insertOrder|updateOrder|bumpVersion|addItem|updateItem|setAllocation|ensureLiveDraft)\(/g)).toEqual({
+        'modules/live/application/comment-processor.ts': 3, // a comment, a review, an AI proposal: ensureLiveDraft, addItem, bumpVersion
+        'modules/live/application/consolidation.ts': 2, // the stock shared again: setAllocation, bumpVersion
+        'modules/orders/application/order-service.ts': 8, // the shared parts: insertOrder 2, addItem 1, updateItem 4 (quantity 2, allocation 2), updateOrder 1 (bumpVersion)
+        'modules/orders/application/use-cases.ts': 11, // staff: create 2, update 1, add a line 2, change a line 2, remove a line 2, confirm 1, cancel 1
+      });
+    });
+
+    it('CV-16 nothing that freezes or compares a snapshot also changes the content of an order', () => {
+      const freezes = matching(/\b(builder|snapshots|gate|versions)\.(build|buildLocked|buildOrder|stillFresh|liveHash|nextItems)\(/g);
+      const changes = matching(/\.(insertOrder|updateOrder|bumpVersion|addItem|updateItem|setAllocation|ensureLiveDraft|orderLine|processPending|erase)\(/g);
+      expect(Object.keys(freezes).length).toBeGreaterThan(2);
+      expect(Object.keys(changes).length).toBeGreaterThan(4);
+      expect(Object.keys(freezes).filter((f) => f in changes)).toEqual([]);
+    });
+
+    // An order keeps only the transaction that counted it last; what came before it is left to the test above.
+    it('CV-16 no transaction of the flows above stored a snapshot of an order that it had counted itself', async () => {
+      const both = await admin.query('SELECT e.order_id FROM order_export_items e JOIN orders o ON o.tenant_id = e.tenant_id AND o.id = e.order_id WHERE o.content_tx::xid = e.xmin AND o.tenant_id = $1', [world.a.id]);
+      expect(both.rows).toEqual([]);
+      const items = await admin.query('SELECT 1 FROM order_export_items WHERE tenant_id = $1', [world.a.id]);
+      expect(items.rowCount).toBeGreaterThan(5);
+    });
+  });
+});

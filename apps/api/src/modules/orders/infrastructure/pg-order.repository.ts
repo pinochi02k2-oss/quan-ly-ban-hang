@@ -24,6 +24,7 @@ const orderRow = z
     cancelReason: z.string().nullable(),
     cancelledAt: z.date().nullable(),
     version: z.number().int(),
+    contentVersion: z.number().int(),
     createdAt: z.date(),
     updatedAt: z.date(),
   })
@@ -62,7 +63,7 @@ const ledgerRow = z
 const ORDER_SELECT = `SELECT id, customer_id AS "customerId", livestream_id AS "livestreamId", source, source_ref AS "sourceRef", status,
   ship_address_id AS "shipAddressId", ship_address_enc AS "shipAddressEnc", shipping_fee::text AS "shippingFee",
   order_discount::text AS "orderDiscount", notes, exception_codes AS "exceptionCodes", cancel_reason AS "cancelReason",
-  cancelled_at AS "cancelledAt", version, created_at AS "createdAt", updated_at AS "updatedAt" FROM orders`;
+  cancelled_at AS "cancelledAt", version, content_version AS "contentVersion", created_at AS "createdAt", updated_at AS "updatedAt" FROM orders`;
 const ITEM_SELECT = `SELECT id, order_id AS "orderId", variant_id AS "variantId", sku, product_name AS "productName", quantity,
   unit_price::text AS "unitPrice", line_discount::text AS "lineDiscount", source_comment_id AS "sourceCommentId", status FROM order_items`;
 

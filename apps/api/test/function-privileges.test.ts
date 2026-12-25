@@ -96,6 +96,9 @@ const NOT_APP_EXECUTABLE = [
   'public.tenant_member_roles_dedicated_guard()',
   'public.tenants_default_subscription()',
   'public.tenants_policy_heads()', // 0062
+  'public.order_items_content()', // 0063
+  'public.order_items_counted()', // 0063
+  'public.orders_content_version()', // 0063
   'public.usage_meter_ai()',
   'public.usage_meter_message()',
   'public.usage_meter_order()',

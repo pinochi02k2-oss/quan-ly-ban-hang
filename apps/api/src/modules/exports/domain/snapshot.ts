@@ -36,6 +36,7 @@ export interface FrozenMoney {
 
 export interface FrozenItem {
   orderId: string;
+  /** How often the content of the order had changed (`content_version`, 0063). The name is older and part of the hash. */
   orderVersion: number;
   row: FrozenRow;
   money: FrozenMoney;

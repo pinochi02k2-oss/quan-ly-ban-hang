@@ -5,7 +5,7 @@
 ## 1. Batch and version model
 - **Batch:** `order_export_batches` holds one row per (tenant, livestream, consolidation run).
 - **Version:** `order_export_versions` (immutable) holds `version_no`, status, `content_hash`, `calc_version`, `generated_by`, `generated_at`, `order_count`, `order_ids uuid[]`, and the source run.
-- **Items:** `order_export_items` (immutable) holds one row per order, with every §9.1 field frozen as values plus `order_version`, `exception_codes[]` and `item_hash`.
+- **Items:** `order_export_items` (immutable) holds one row per order, with every §9.1 field frozen as values plus `order_version`, `exception_codes[]` and `item_hash`. Since `0063` `order_version` is the `content_version` of the order, which the database raises only when something frozen here changes. A confirmation raises `version` and leaves it, so it no longer makes a waiting version out of date.
 - **Files:** `export_files` holds `kind` (SHOP_SUMMARY | CARRIER_IMPORT), `carrier_code`, `template_id`, `template_version`, `storage_key`, `sha256`, `byte_size`, `generated_at` and `status`.
 - **Integrity record** (directive §9.3): tenant, livestream, batch, timestamp, export version, order count, order IDs, financial calculation version, checksum, status, creator and approval status. All of these come from the version + files + approval tables.
 - **Hashes:** `content_hash = sha256(canonical JSON of the ordered items)`. File checksums are SHA-256 of the exact bytes stored.
@@ -94,7 +94,7 @@ Multi-item orders are shown as **one row per order**, with items joined by line 
 ## 6. Staleness and regeneration
 **Built in 7.4:**
 - **Generation:** `consolidation.completed` creates one batch per run with v1.
-- **Hashes:** `content_hash` = SHA-256 of the canonical (order id, item hash) list. `item_hash` covers the frozen row, the money, address result, exception codes and order version.
+- **Hashes:** `content_hash` = SHA-256 of the canonical (order id, item hash) list. `item_hash` covers the frozen row, the money, address result, exception codes and the order's content version (`order_version`, §1).
 - **Invalidation:** order and ledger events (`order.*`, `payment.*`) re-check the current version of the order's livestream; `policy.activated` re-checks all versions. If the live hash moved, the version becomes STALE with the cause, and v(n+1) is generated at once (the old one becomes SUPERSEDED). Unchanged versions are left alone.
 - **Cost of a check (since 2026-12-22):** a check rebuilds the whole livestream from live data, so it also notices changes that send no event for the order. It reads each kind of data once for all orders: the number of statements is the same for 1 order and for 2,000 (EXP-14, LOAD-03).
 - **Locks (since 2026-12-22):** a new version is read from orders that are locked first, by ascending id, and stay locked until it is stored. An edit or a payment of such an order waits; what was written to it before is in the version (EXP-15, EXP-16). An order added meanwhile is not, and starts a check of its own. No audit record is written before these locks, and each batch has its own transaction (ADR-016 §6, DL-1 and DL-2; EXP-17, EXP-18).

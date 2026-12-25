@@ -27,6 +27,12 @@ Secrets: secret manager + KMS · Observability: OTel collector → logs/metrics/
 3. **Production:** manual approval in a GitHub Environment by an authorized person → blue-green/rolling deploy → post-deploy smoke → contract migrations later.
 4. **Rollback:** redeploy the previous image. Migrations are backward-compatible (expand/contract), so the database rollback is "do nothing".
 5. **Step 2 of 11.D (audit entries written last), into use and back:** stop the old build before the new one starts. Both write correct audit chains, also side by side, but three pairs of actions are only kept apart when both sides run on the same build. If both builds have to run for a moment, nobody approves a payment policy or withdraws a consent meanwhile.
+6. **Migration `0063` (step 3 of 11.D: the database counts the content of an order), into use and back:**
+   - **Before:** a build with step 0 of 11.D is in use. The database refuses the erasure and the key rotation of an older one.
+   - **Into use:** stop the API and the worker, migrate, start the new build. No rolling deployment: the older build compares `version`, the new one `content_version`, and side by side each would replace the versions of the other. The migration took 0.3 s for 10,000 orders and 4.0 s for 200,000. Whatever waits for an approval or is approved stays as it is.
+   - **Back to the build before:** the older build works on the new schema, and the migration stays. First let running dispatches end (no version is `SUBMITTING`). Stop the API and the worker, run `npm run exports:recheck` of the older build, and only then start it. The two numbers differ for every order whose `version` went up without its content, for example one made from a comment or confirmed by hand after `0063`. What one build has frozen for such an order the other refuses, so these batches get a new version and have to be approved again. Do the same when the new build comes back.
+   - **A version that was sent in part** is not checked by the command. If a failed item of it is tried again, it can end as `STALE_ITEM`: nothing is sent, and the failed attempt is closed where it is certain that the carrier has nothing (ADR-016 O-08). A new version of the batch takes the order (`POST /export-batches/:id/regenerate`).
+   - **Without `exports:recheck`** the approved versions behave in the same way, and one that waits can be neither approved nor rejected until staff make a new version. Nothing is ever sent with other content than was approved (CV-09).
 
 **Current state:**
 - Steps 2–4 are not built: there is no staging environment and no deployment.
@@ -98,8 +104,18 @@ One JSON line for each job attempt that ends. **Never logged:** payload, error m
   1. `pg_dump -Fc -f drill.dump <db>` (or the provider's snapshot / PITR target);
   2. `createdb <db>_restored` and `pg_restore --exit-on-error -d <db>_restored drill.dump` on an isolated server, with the same roles (`lsc_app`);
   3. check the migrations, the row counts of every table, `audit_verify_chain` for every tenant, RLS (the app role sees nothing without a tenant);
-  4. start the API on the restored copy with the **same encryption keys** and recompute a sample of order summaries. Without the keys the restored PII is unreadable: the keys are backed up separately (KMS, 10.6);
-  5. record the times and the result in PROJECT_STATUS.md.
+  4. on another server: clear the transaction numbers of the orders (below);
+  5. start the API on the restored copy with the **same encryption keys** and recompute a sample of order summaries. Without the keys the restored PII is unreadable: the keys are backed up separately (KMS, 10.6);
+  6. record the times and the result in PROJECT_STATUS.md.
+- **After a dump was restored into another server,** or the data came there by logical replication, clear the transaction numbers in the two tables of orders, before the API and the worker start:
+  ```sql
+  BEGIN;
+  SET LOCAL session_replication_role = replica; -- the triggers stay out of it: this is no change of an order
+  UPDATE orders SET content_tx = NULL WHERE content_tx IS NOT NULL;
+  UPDATE order_items SET content_tx = NULL WHERE content_tx IS NOT NULL;
+  COMMIT;
+  ```
+  `content_tx` names the transaction that changed an order last (`0063`, DB-21). Another server counts its transactions from the beginning. Sooner or later one of them has a number that is stored here, and a change it makes would not be counted. It needs the admin connection. A snapshot, a point-in-time recovery and a copy inside the same server keep the count of the server, so they do not need this step; it does no harm there.
 - **Not provable before hosting:** PITR and WAL archiving (RPO ≤ 5 min), cross-region copies, and the real RTO with production data volume.
 
 ## 6. Operations procedures
@@ -206,6 +222,7 @@ Each runbook names its signal, its first actions and its exit. Every operator ac
    - **Actions:** check `audit:verify` and the DLQ afterwards.
 7. **Restore from backup:**
    - **Procedure:** follow §5. Restore with the **same keys**: `DATA_KEKS` (or the KMS key), `PII_HMAC_KEY`, `TOTP_ENCRYPTION_KEY`, `CREDENTIAL_ENCRYPTION_KEY`.
+   - **A dump restored into another server:** clear the transaction numbers of the orders first (§5).
    - **Then:** run `audit:verify`. Anchors newer than the backup report `anchored event missing`. This is expected after a restore and must be written down in the incident record.
    - **Erased buyers come back.** A database restored to an older point holds everybody who was erased since then, and the record of the erasure is gone as well. Nothing in LSC notices this today, and **a command for it is missing** (`docs/phase-12/STEP_11I_DESIGN.md` §8). Until it exists, by hand:
      1. **Before the restore,** if the old database can still be read, note shop and customer id of every row of `dsr_requests` with `kind = 'ERASE'` and `status = 'COMPLETED'` that is newer than the backup. To read across shops this needs the admin connection to the database. The ids alone name nobody. Keep the list outside the database. If the old database cannot be read, ask every shop which buyers it has erased since the time of the backup.

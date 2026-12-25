@@ -86,13 +86,13 @@ describe('the frozen items of a livestream, rebuilt from live data (EXP-13, EXP-
 
   const inTenant = <T>(fn: (tx: Tx) => Promise<T>) => h.app.get(TransactionRunner).inTenant({ tenantId: world.a.id }, fn);
 
-  const livestream = async (title: string, specs: Spec[]): Promise<string> => {
+  const store = async (db: pg.PoolClient, title: string, specs: Spec[]): Promise<string> => {
     const t = world.a.id;
-    const live = (await admin.query<{ id: string }>('INSERT INTO livestreams (tenant_id, social_account_id, title) VALUES ($1, $2, $3) RETURNING id', [t, socialId, title])).rows[0]!.id;
+    const live = (await db.query<{ id: string }>('INSERT INTO livestreams (tenant_id, social_account_id, title) VALUES ($1, $2, $3) RETURNING id', [t, socialId, title])).rows[0]!.id;
     const at = (minutes: number) => new Date(Date.UTC(2026, 11, 1, 12, minutes));
     for (const s of specs) {
       const enc = s.shipTo ? await inTenant(() => Promise.resolve(h.app.get(PiiCipher).seal(t, 'order.ship_address', JSON.stringify(s.shipTo)))) : null;
-      await admin.query(
+      await db.query(
         `INSERT INTO orders (tenant_id, id, customer_id, livestream_id, source, status, version, ship_address_id, ship_address_enc, ship_province_code, ship_ward_code,
                              shipping_fee, order_discount, notes, cancel_reason, cancelled_at, created_at)
          VALUES ($1, $2, $3, $4, 'MANUAL', $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16)`,
@@ -122,7 +122,7 @@ describe('the frozen items of a livestream, rebuilt from live data (EXP-13, EXP-
       for (const s of specs) {
         const i = s.items?.[n];
         if (i) {
-          await admin.query(
+          await db.query(
             `INSERT INTO order_items (tenant_id, id, order_id, variant_id, sku, product_name, quantity, unit_price, line_discount, status, created_at)
              VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11)`,
             [t, `${String(i.id).padStart(8, '0')}-e131-4000-8000-000000000000`, orderId(s.id), variantId, i.sku, i.name, i.quantity, i.price, i.discount ?? '0', i.status ?? 'ACTIVE', at(s.at)],
@@ -133,8 +133,8 @@ describe('the frozen items of a livestream, rebuilt from live data (EXP-13, EXP-
           const verified = (p.status ?? 'VERIFIED') === 'VERIFIED';
           const type = p.type ?? 'PAYMENT';
           const original =
-            type === 'REFUND' ? (await admin.query<{ id: string }>("SELECT id FROM payment_transactions WHERE order_id = $1 AND type = 'PAYMENT'", [orderId(s.id)])).rows[0]!.id : null;
-          await admin.query(
+            type === 'REFUND' ? (await db.query<{ id: string }>("SELECT id FROM payment_transactions WHERE order_id = $1 AND type = 'PAYMENT'", [orderId(s.id)])).rows[0]!.id : null;
+          await db.query(
             `INSERT INTO payment_transactions (tenant_id, order_id, customer_id, amount, method, type, purpose, status, reconciliation_status, occurred_at, original_transaction_id,
                                                evidence_ref, recorded_by, verified_by, verified_at)
              VALUES ($1, $2, $3, $4, 'BANK_TRANSFER', $5, $6, $7, $8, $9, $10, 'sk#1', $11, $12, $13)`,
@@ -158,6 +158,22 @@ describe('the frozen items of a livestream, rebuilt from live data (EXP-13, EXP-
       }
     }
     return live;
+  };
+
+  /** One transaction: a line then needs no higher version of its order (0063), so every order keeps the version of its spec. */
+  const livestream = async (title: string, specs: Spec[]): Promise<string> => {
+    const db = await admin.connect();
+    try {
+      await db.query('BEGIN');
+      const live = await store(db, title, specs);
+      await db.query('COMMIT');
+      return live;
+    } catch (e) {
+      await db.query('ROLLBACK');
+      throw e;
+    } finally {
+      db.release();
+    }
   };
 
   beforeAll(async () => {

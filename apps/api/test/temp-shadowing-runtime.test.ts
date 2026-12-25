@@ -963,7 +963,7 @@ describe('temporary-table shadowing of database functions (migration 0040)', () 
   });
 
   it('SHD-02 0040 changes no trigger binding', () => {
-    // "After" is everything pending, so later migrations may add triggers (0042, 0043, 0045 and 0046 add three each, 0044 eight, 0047 and 0048 one each, 0050 six, 0052 six, 0055 eight, 0057 two, 0060 six, 0062 one). Every binding that
+    // "After" is everything pending, so later migrations may add triggers (0042, 0043, 0045 and 0046 add three each, 0044 eight, 0047 and 0048 one each, 0050 six, 0052 six, 0055 eight, 0057 two, 0060 six, 0062 one, 0063 three). Every binding that
     // existed before is unchanged, and the only new ones are those named here: a new one must be added on purpose.
     const key = (t: unknown) => JSON.stringify(t);
     const before = new Set(catalogs.before.triggers.map(key));
@@ -1009,6 +1009,9 @@ describe('temporary-table shadowing of database functions (migration 0040)', () 
       'order_hold_events_no_truncate', // 0052
       'order_holds_guard', // 0052
       'order_holds_no_truncate', // 0052
+      'order_items_content', // 0063
+      'order_items_counted', // 0063
+      'orders_content_version', // 0063
       'orders_customer_not_erased', // 0060
       'role_permissions_dedicated_guard', // 0042
       'roles_dedicated_guard', // 0042

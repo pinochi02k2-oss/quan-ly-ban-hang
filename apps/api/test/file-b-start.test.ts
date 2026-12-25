@@ -320,8 +320,7 @@ describe('StartFileBSubmission (11.B.6b)', () => {
 
   it('NR-5 / OD-6 a change of an order since the version was generated refuses the start STALE_VERSION', async () => {
     const s = await scenario();
-    await admin.query("UPDATE orders SET notes = coalesce(notes, '') || ' đổi' WHERE id = $1", [s.orders.paid]);
-    await admin.query("UPDATE order_items SET quantity = quantity + 1 WHERE order_id = $1", [s.orders.paid]);
+    await admin.query("UPDATE orders SET notes = coalesce(notes, '') || ' đổi', version = version + 1 WHERE id = $1", [s.orders.paid]);
     const r = await go(starter, starterToken, s.versionId);
     expect([r.status, r.body.code]).toEqual([409, 'STALE_VERSION']);
     await unchanged(s.versionId);
