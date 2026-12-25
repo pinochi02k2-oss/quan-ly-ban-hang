@@ -42,7 +42,7 @@ export class ApplyAiReview {
       if (!review || review.status !== 'ACCEPTED' || !parsed.success) return { applied: false, reason: 'NO_ACCEPTED_PROPOSAL' };
       const comment = await this.live.getComment(t, e.subjectId, true);
       if (!comment || comment.parseStatus !== 'NEEDS_REVIEW') return { applied: false, reason: 'COMMENT_NOT_WAITING' };
-      const live = await this.live.getLivestream(t, comment.livestreamId, true);
+      const live = await this.processor.lockLive(t, comment.livestreamId);
       if (!live) return { applied: false, reason: 'LIVESTREAM_NOT_FOUND' };
       if (!parsed.data.isOrder) return { applied: false, reason: 'NOT_AN_ORDER' };
       const resolved = this.processor.resolveIntent(parsed.data, await this.processor.lineup(t, live.id));

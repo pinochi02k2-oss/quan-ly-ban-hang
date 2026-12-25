@@ -26,6 +26,7 @@ Secrets: secret manager + KMS · Observability: OTel collector → logs/metrics/
 2. **Merge to `main`:** deploy to staging automatically → migrations (expand phase) → smoke tests → E2E.
 3. **Production:** manual approval in a GitHub Environment by an authorized person → blue-green/rolling deploy → post-deploy smoke → contract migrations later.
 4. **Rollback:** redeploy the previous image. Migrations are backward-compatible (expand/contract), so the database rollback is "do nothing".
+5. **Step 2 of 11.D (audit entries written last), into use and back:** stop the old build before the new one starts. Both write correct audit chains, also side by side, but three pairs of actions are only kept apart when both sides run on the same build. If both builds have to run for a moment, nobody approves a payment policy or withdraws a consent meanwhile.
 
 **Current state:**
 - Steps 2–4 are not built: there is no staging environment and no deployment.
@@ -125,7 +126,7 @@ One JSON line for each job attempt that ends. **Never logged:** payload, error m
 | Client retries a request | Idempotency-Key replays the first answer | idempotency tests |
 | DB connection lost while a request is being stored, or after that and before its answer is kept | The Idempotency-Key stays taken: a repeat gets 409 `IDEMPOTENCY_IN_PROGRESS` until the key expires (24 hours), and nothing is done twice | IDEM-12 |
 | Concurrent webhooks on one livestream | Serialized by the livestream lock (taken before the insert) | WHK-02 |
-| The owner approves a policy while versions are being approved, orders are being sent or File Bs are being started without a pause, or while one of these takes longer than 3 s | After 3 s: `409 POLICY_BUSY`, nothing changed. Make the same call again | CNF-29 |
+| The owner approves a policy while versions are being approved, orders are being sent or File Bs are being started without a pause, or while one of these takes longer than 3 s. For the payment policies also while several livestreams have a backlog of comments, or while a long file of comments is imported (from about 300 lines on) | After 3 s: `409 POLICY_BUSY`, nothing changed. Make the same call again. Figures: `phase-12/STEP_11D2_PLAN.md` §6 | CNF-29 |
 | A policy was approved once and has no active version (only a change by hand in the database can cause it) | Nothing is computed with it: the actions that need it end with an error, `GET /policies` too, and the log names the policy. The default is never used in its place. Repair: propose a version of this policy and let the owner approve it | CNF-28 |
 
 ## 8. Scheduled jobs

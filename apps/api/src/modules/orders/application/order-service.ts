@@ -8,9 +8,9 @@ import type { Tx } from '../../../shared/application/transaction';
 import { CatalogRepository } from '../../catalog/application/ports';
 import { CustomerRepository } from '../../customers/application/ports';
 import { CustomerPii } from '../../customers/application/use-cases';
-import { PolicyReader } from '../../policies/application/policies';
+import { MONEY_POLICIES, PolicyReader } from '../../policies/application/policies';
 import { computeOrderFinancials, type FinancialPolicy, type FinancialSummary, type LedgerTransaction, type PaymentStatus, type ReasonCode } from '../../payments/application/order-financials';
-import { OrderRepository, type ItemRow, type ItemStatus, type OrderRow, type OrderSource, type OrderStatus, type ShipAddressSnapshot } from './ports';
+import { OrderRepository, type ItemRow, type ItemStatus, type NewOrderRow, type OrderRow, type OrderSource, type OrderStatus, type ShipAddressSnapshot } from './ports';
 
 export interface ShipTo {
   addressId: string;
@@ -149,6 +149,20 @@ export class OrderService {
   }
 
   /**
+   * A transaction that can create an order calls this before it touches a customer, an order or the stock (ADR-023 §2). A policy is then
+   * approved before it or after its commit, so the refresh that follows the approval finds the new order.
+   */
+  lockPaymentPolicies(tx: Tx): Promise<void> {
+    return this.policies.lock(tx, MONEY_POLICIES);
+  }
+
+  /** The one place that stores a new order. Undefined when there is one with this source already. */
+  async insertOrder(tx: Tx, p: NewOrderRow): Promise<string | undefined> {
+    if (!this.policies.isLocked(tx, MONEY_POLICIES)) throw new Error('a new order needs the lock on the payment policies first (lockPaymentPolicies)');
+    return this.orders.insertOrder(tx, p);
+  }
+
+  /**
    * The one draft order per (customer, livestream) that comment items go into (AUTOMATION_WORKFLOWS §1).
    * Idempotent through (source COMMENT, sourceRef live:<livestream>:<customer>). Returned locked.
    */
@@ -158,7 +172,7 @@ export class OrderService {
     if (!found) {
       const addressId = await this.defaultAddressId(tx, customerId);
       const shipAddress = addressId ? await this.snapshotAddress(tx, auth, customerId, addressId) : null;
-      await this.orders.insertOrder(tx, {
+      await this.insertOrder(tx, {
         tenantId: auth.tenantId,
         customerId,
         livestreamId,
@@ -179,8 +193,8 @@ export class OrderService {
   }
 
   /**
-   * X-2 (ADR-016 §3.1): a flow that writes several orders of a livestream locks them here first, before it writes any order, stock
-   * or audit entry. The caller holds the livestream, so nobody adds an order to it meanwhile.
+   * X-2 (ADR-016 §3.1): a flow that writes several orders of a livestream locks them here first, before it writes any order or
+   * stock. The caller holds the livestream, so nobody adds an order to it meanwhile.
    */
   lockLiveOrders(tx: Tx, livestreamId: string, customerIds?: readonly string[]): Promise<void> {
     return this.orders.lockLivestreamOrders(tx, livestreamId, customerIds);

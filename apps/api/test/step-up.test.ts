@@ -133,7 +133,7 @@ describe('step-up TOTP (11.B.3: STP-02, 03, 04, 06, 07, 09)', () => {
     expect((await act(c, code())).method).toBe('totp');
   });
 
-  it('STP-03 / STP-09 at most 5 attempts per challenge and 5 failed step-ups per actor in 15 minutes, counted from the failure records; failures are committed with their audit; the table is append-only', async () => {
+  it('STP-03 / STP-09 / LOR-04 at most 5 attempts per challenge and 5 failed step-ups per actor in 15 minutes, counted from the failure records; failures are committed with their audit; the table is append-only', async () => {
     freshWindow();
     nextStep();
     const c = await newChallenge();

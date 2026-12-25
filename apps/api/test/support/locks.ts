@@ -31,7 +31,7 @@ export function lockProbe(admin: pg.Pool) {
     /** Advisory locks a backend holds; the only one the transactions under test know is the audit lock of the shop. */
     auditLocks: async (pid: number) => (await admin.query("SELECT 1 FROM pg_locks WHERE pid = $1 AND locktype = 'advisory' AND granted", [pid])).rowCount,
     /** Whether nobody has locked the row. */
-    isFree: (table: 'orders' | 'product_variants', id: string): Promise<boolean> =>
+    isFree: (table: 'orders' | 'product_variants' | 'messages', id: string): Promise<boolean> =>
       admin.query(`SELECT 1 FROM ${table} WHERE id = $1 FOR UPDATE NOWAIT`, [id]).then(
         () => true,
         (e: { code?: string }) => {

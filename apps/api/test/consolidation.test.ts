@@ -158,7 +158,7 @@ describe('post-livestream consolidation (7.1, EXCEL §2, AUTOMATION_WORKFLOWS §
     expect(await consolidate(nobody)).toMatchObject({ status: 'COMPLETED', stats: { orders: 0, addresses: { VALID: 0, NEEDS_REVIEW: 0, INVALID: 0 } } });
   });
 
-  /** ADR-016 X-2: the livestream, then its orders by ascending id, before any order, stock or audit entry is written. */
+  /** ADR-016 X-2: the livestream, then its orders by ascending id, before any order or stock is written. No audit lock: see also LOR-01. */
   describe('locks the orders first', { timeout: 60_000 }, () => {
     const { holding, waitsFor, auditLocks, isFree } = lockProbe(admin);
 
@@ -234,7 +234,7 @@ describe('post-livestream consolidation (7.1, EXCEL §2, AUTOMATION_WORKFLOWS §
       expect(await consolidating).toMatchObject({ status: 'COMPLETED', stats: { orders: 3 } });
     });
 
-    it('CON-08 comment processing locks the orders its buyers already have by ascending id, before it takes stock or writes an audit entry', async () => {
+    it('CON-08 comment processing locks the orders its buyers already have by ascending id, before it takes stock', async () => {
       const { live, variant } = await setup(9);
       const { low, middle, high } = await threeOrders(live);
       let importing!: ReturnType<typeof batch>;

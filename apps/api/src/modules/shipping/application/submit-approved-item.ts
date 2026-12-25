@@ -346,9 +346,8 @@ export class SubmitApprovedItem {
    * O-08 for a whole version: "retry failed" was refused before any item was looked at, because the version is no longer the
    * current one or its approval was invalidated (neither can change back). Its failed rows are closed here by the same rules
    * (C-1, C-2); otherwise their orders could be neither sent nor approved again. Nothing is sent. Locks as in Round 27: all
-   * orders by ascending id, then all rows by ascending id, and only then the first audit entry (DL-1). The recheck makes a new
-   * version where the current one has not been sent yet. It runs even when nothing was closed: that makes good one that was
-   * lost when an earlier call died after its commit.
+   * orders by ascending id, then all rows by ascending id. The recheck makes a new version where the current one has not been
+   * sent yet. It runs even when nothing was closed: that makes good one that was lost when an earlier call died after its commit.
    */
   async closeFailedOf(actor: Actor, versionId: string, reason: 'VERSION_NOT_CURRENT' | 'APPROVAL_INVALIDATED'): Promise<void> {
     const orderId = await this.tx.inTenant(actor, async (t) => {

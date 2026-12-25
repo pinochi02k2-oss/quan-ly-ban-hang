@@ -19,8 +19,9 @@ comment.received
 - **Implemented (6.4, RULES-1):**
   - **Parser:** `modules/live/domain/comment-parser.ts`, pure and deterministic. A comment naming several codes, a cancel word, an unknown code next to a purchase word, a quantity above 10, or an ambiguous variant goes to review. It never guesses.
   - **Resolving a review item (Phase 12, 11.F part 1; ADR-016 §3.3 point 7):** a person may choose only one of the parser's candidate variants, or, when it gave none, a variant from the livestream's lineup, also after the livestream has ended. Known limit (founder, 2026-12-22): accepting an AI proposal does not check the candidates; its variant always comes from the lineup.
+  - **New buyers:** a buyer without a customer record gets one, together with their platform account, in one step. If the same buyer turns up in two livestreams at the same moment, the second flow waits for the first and takes the customer that is there (LOR-08). Known limit: two livestreams that share two or more new buyers, in the opposite order and at the same moment, can still block each other. Then PostgreSQL ends one of the two and nothing of it is stored: a comment from the platform is repeated by the worker, an import of a file has to be sent again.
   - **Draft orders:** one per (customer, livestream), keyed `live:<livestream>:<customer>`.
-  - **Processing order:** PENDING comments are processed under a livestream row lock, in `order_key` order (platform time, or arrival time flagged ARRIVAL). Since 2026-12-23 the orders that their buyers already have in this livestream are locked first, by ascending id, before any stock or audit entry is written (X-2, ADR-016 §3.1; CON-08).
+  - **Processing order:** PENDING comments are processed under a livestream row lock, in `order_key` order (platform time, or arrival time flagged ARRIVAL). Since 2026-12-23 the orders that their buyers already have in this livestream are locked first, by ascending id, before any order or stock is written (X-2, ADR-016 §3.1; CON-08).
   - **Late arrivals:** a comment that *arrives* after later-timestamped comments were processed is waitlisted at first. Consolidation (7.1) then reallocates stock among DRAFT orders strictly by platform time, so it gets its unit back. CONFIRMED orders keep what they hold.
   - **AI extraction:** not built (Phase 9). Uncertain comments go to the review queue.
 - Defaults: `t_high = 0.90`, `t_low = 0.60` (per tenant).
@@ -160,7 +161,7 @@ Templates are per tenant and per locale. AI may draft. Sending requires a human,
   - a draft that adds or drops a variable, or no usable answer, falls back to the template as written (`aiFallback`);
   - an AI draft is only ever sent by a person.
 - **Send:**
-  - consent is checked at the moment of sending: the latest record for (purpose, contact channel) must be GRANTED;
+  - consent is checked at the moment of sending: the latest record for (purpose, contact channel) must be GRANTED. Sending and recording a consent run one after the other for a customer: a withdrawal that is stored first stops the message, and one that comes second is stored after it (LOR-06);
   - otherwise the message is REFUSED with `NO_CONSENT` or `CONSENT_WITHDRAWN`. The refusal is recorded and audited, not thrown away;
   - delivery CLIPBOARD returns the text for the person to paste into their own app. SIMULATED delivers to the simulator (`isSimulated`, refused in production);
   - no real channel is connected;
@@ -203,6 +204,7 @@ Channels: in-app + email (MVP); others via adapters later.
   - `approval` {sodWaiver} (7.6): SoD-2 waiver for single-person shops. Every approval made under it records `sod_waived`. It can never skip the approval itself.
 - **Lifecycle:** each change is a new version, PROPOSED by `tenant.settings_manage`, and ACTIVE only after the **shop owner** approves it (an operator never can). Values are immutable and history is kept.
 - **A policy in use does not change (step 1 of 11.D, migration 0062):** a decision on a version, a submission and the start of a File B lock the policies they compute with before they read them, and keep them until they are stored. The approval of a policy waits for them, at most 3 s (then `409 POLICY_BUSY`, nothing changed), and they wait for an approval that is running.
+- **The same for new orders (step 2 of 11.D):** every flow that can create an order locks `payment_rules` and `shipping_fee` before it touches a customer, an order or the stock: an order made by hand, an import of comments, a comment from the platform, consolidation, resolving a review item into an order line, and accepting an AI proposal. A batch keeps them until it ends. So the refresh that follows an approval finds every order that was computed with the old rules. A new order without this lock is an error (LOR-07).
 - **The default** counts only for a policy that was never approved. An approved history without an active version is an error, and nothing is computed with it.
 - **Hard rules:** schemas are strict, so no key can override a 🔒 rule. Fully paid ⇒ COD 0 holds whatever `shipping_fee` says (COD-13).
 - **Effect:** `OrderService` reads the active policy for every calculation. The stored payment summaries of open orders are recomputed by the `policy.activated` consumer, 500 orders at a time, each part with its orders locked (POL-08, POL-09).

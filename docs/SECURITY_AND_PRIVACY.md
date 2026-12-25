@@ -72,6 +72,12 @@ Hash chain per tenant (Phase 0). Covered actions:
 - DSR actions;
 - break-glass.
 
+**When an entry is written (step 2 of 11.D, ADR-023 LO-1):** the use case records its entries as it goes on, and all of them are written with one statement just before the commit of the same transaction.
+- **An action and its entries are stored together, or neither is.** If the database refuses an entry, the action is undone.
+- **Order in the chain:** the entries of one transaction stand together, in the order in which they were recorded. Between two transactions the order of their commits counts. `occurred_at` is the end of the transaction.
+- **An entry cannot get lost:** recording one outside a transaction of `Db`, or after its end, is an error (LOR-05).
+- **Not changed:** the table, its trigger and the check of the chain. Entries that SQL functions write themselves (opening a shop, role changes by a migration) are written at once, as before.
+
 **No contact data (SR-03, SR-07):** nothing can be erased from the audit log. So a reason or a note that a person types beside an action, and that is copied into the log, is refused with `400 CONTACT_DATA_IN_NOTE` when it holds a phone number, an e-mail address or a number of nine digits or more.
 - **Where:** cancelling an order; rejecting a payment, a bank match, an order or a version; asking for a reconciliation; role changes; authorizations of the operating centre; policy proposals; and, since 10.1, the notes on parcel exceptions, follow-ups, AI reviews and risks. The reason for replaying a dead event (a command, no route) is masked instead of refused.
 - **Not refused, because it stays on its record and is not copied:** the notes on customers, orders and payments, and the reasons of refunds, holds, carrier outcomes and dismissed comments.

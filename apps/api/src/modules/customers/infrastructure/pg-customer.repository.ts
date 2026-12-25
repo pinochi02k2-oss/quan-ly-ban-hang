@@ -90,8 +90,27 @@ export class PgCustomerRepository extends CustomerRepository {
     return r.id;
   }
 
-  hold(tx: Tx, id: string): Promise<{ erased: boolean } | undefined> {
-    return queryOne(tx, z.object({ erased: z.boolean() }), 'SELECT erased_at IS NOT NULL AS erased FROM customers WHERE id = $1 FOR KEY SHARE', [id]);
+  async createFromPlatform(tx: Tx, p: { tenantId: string; displayName: string; platform: IdentityPlatform; platformUserId: string; createdBy: string | null }): Promise<string | undefined> {
+    // The account first: when another transaction is storing it, this waits for that one and then stores nothing. The foreign key is
+    // checked at the end of the statement, when the customer is there.
+    const r = await queryOne(
+      tx,
+      idRow,
+      `WITH linked AS (
+         INSERT INTO customer_identities (tenant_id, customer_id, platform, platform_user_id, display_name)
+         VALUES ($1, gen_random_uuid(), $2, $3, $4)
+         ON CONFLICT (tenant_id, platform, platform_user_id) DO NOTHING
+         RETURNING customer_id)
+       INSERT INTO customers (tenant_id, id, display_name, created_by)
+       SELECT $1, customer_id, $4, $5 FROM linked
+       RETURNING id`,
+      [p.tenantId, p.platform, p.platformUserId, p.displayName, p.createdBy],
+    );
+    return r?.id;
+  }
+
+  hold(tx: Tx, id: string, alone = false): Promise<{ erased: boolean } | undefined> {
+    return queryOne(tx, z.object({ erased: z.boolean() }), `SELECT erased_at IS NOT NULL AS erased FROM customers WHERE id = $1 FOR ${alone ? 'NO KEY UPDATE' : 'KEY SHARE'}`, [id]);
   }
 
   async holdByIdentities(tx: Tx, identities: readonly { platform: IdentityPlatform; platformUserId: string }[]): Promise<string[]> {

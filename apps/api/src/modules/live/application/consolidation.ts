@@ -48,7 +48,7 @@ export class ConsolidateLivestream {
 
   execute(actor: Actor, livestreamId: string, trigger: 'LIVESTREAM_ENDED' | 'MANUAL'): Promise<ConsolidationRunRow> {
     return this.tx.inTenant({ tenantId: actor.tenantId, userId: actor.userId }, async (t) => {
-      const live = await this.live.getLivestream(t, livestreamId, true);
+      const live = await this.processor.lockLive(t, livestreamId);
       if (!live) throw notFound();
       if (live.status !== 'ENDED') throw conflict('LIVESTREAM_NOT_ENDED', { status: live.status });
       const runId = await this.live.createRun(t, { tenantId: actor.tenantId, livestreamId, trigger, startedBy: actor.userId });

@@ -20,7 +20,6 @@ function useCase(parseResult: unknown, o: { kind?: string; parseStatus?: string;
   const live = {
     getReview: async () => ({ id: 'r-1', kind: o.kind ?? 'COMMENT_PARSE', commentId: 'c-1', reasons: ['VARIANT_AMBIGUOUS'], status, resolution: { note: 'gọi 0901234567' }, resolvedBy: 'u', resolvedAt: null, createdAt: new Date(0) }),
     getComment: async () => comment(),
-    getLivestream: async () => ({ id: 'live-1', status: 'ENDED' }),
     lineup: async (_t: unknown, livestreamId: string) => (livestreamId === 'live-1' ? LINEUP : []).map((productId, i) => ({ id: `l-${i}`, liveCode: `X${i}`, productId })),
     closeReview: async (_t: unknown, _id: string, p: { status: string }) => {
       status = p.status;
@@ -29,6 +28,7 @@ function useCase(parseResult: unknown, o: { kind?: string; parseStatus?: string;
     setParse: async () => void writes.push('parse'),
   };
   const processor = {
+    lockLive: async () => ({ id: 'live-1', status: 'ENDED' }),
     orderLine: async (_t: unknown, _a: unknown, _l: unknown, _c: unknown, line: { variantId: string }) => {
       if (o.orderLine) return o.orderLine;
       writes.push(`line ${line.variantId}`);

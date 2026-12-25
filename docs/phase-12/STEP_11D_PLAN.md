@@ -1,6 +1,6 @@
 # Phase 12 — 11.D: step plan for the code
 
-**Status:** 2026-12-23, third draft, after two rounds of review by a second agent (§9). **Steps 0 and 1 are built** (2026-12-24; migrations 0061 and 0062; Task Records of [step 0](../tasks/2026-12-24-phase-12-11d-step0.md) and [step 1](../tasks/2026-12-24-phase-12-11d-step1.md)); steps 2 to 5 are not. **The founder accepted all five points of §1 on 2026-12-24** ("Đồng ý cả chín"): they are in [ADR-016](../ARCHITECTURE_DECISION_RECORDS/ADR-016-order-confirmation-post-submission-lock.md) §3.10, where A-1 to A-10 are called `11.D-A1` to `11.D-A10`, and in [ADR-023](../ARCHITECTURE_DECISION_RECORDS/ADR-023-audit-entries-last.md). The design and its evidence are in [STEP_11D_PROOF.md](STEP_11D_PROOF.md); this plan says in which order it is built, how it is tested and how it is put into use.
+**Status:** 2026-12-23, third draft, after two rounds of review by a second agent (§9). **Steps 0 to 2 are built** (2026-12-24 and 25; migrations 0061 and 0062; Task Records of [step 0](../tasks/2026-12-24-phase-12-11d-step0.md), [step 1](../tasks/2026-12-24-phase-12-11d-step1.md) and [step 2](../tasks/2026-12-25-phase-12-11d-step2.md)); steps 3 to 5 are not. **The founder accepted all five points of §1 on 2026-12-24** ("Đồng ý cả chín"): they are in [ADR-016](../ARCHITECTURE_DECISION_RECORDS/ADR-016-order-confirmation-post-submission-lock.md) §3.10, where A-1 to A-10 are called `11.D-A1` to `11.D-A10`, and in [ADR-023](../ARCHITECTURE_DECISION_RECORDS/ADR-023-audit-entries-last.md). The design and its evidence are in [STEP_11D_PROOF.md](STEP_11D_PROOF.md); this plan says in which order it is built, how it is tested and how it is put into use.
 
 **Basis:** the code of PR #150 (migrations up to 0060). 11.H.3 brings 0061. The migrations of this plan take the next free numbers. The migrator refuses a file below one that was applied, so of two branches with a migration the one that is merged second gets a new number.
 
@@ -74,7 +74,7 @@ This is the release that has to be in use before step 3 (§5).
 5. **Tests:** the rows of §2, and the second half of LOR-07: the approval of a policy and the start of a File B, forced against each other, both finish.
 
 ### Step 2: audit entries last (only if LO-1 is accepted)
-As written in the lock proposal. It gets a short plan of its own, because the three fixes touch other places than 11.D. Three points are fixed here:
+As written in the lock proposal. It has a short plan of its own ([STEP_11D2_PLAN](STEP_11D2_PLAN.md)), because the three fixes touch other places than 11.D. Three points are fixed here:
 1. **The first fix locks the heads** `payment_rules` and `shipping_fee` with `FOR SHARE`, not the policy rows. Every transaction that can create an order takes them first: an order created by hand, the import and the webhook processing of comments, consolidation, resolving a review item, accepting an AI proposal. A lock on the rows would give the approval of a policy a second wait, without a limit.
 2. **The proof did not try this combination.** The forced runs get a batch of comments against the approval of a policy, both ways round.
 3. **A batch keeps the heads until it ends.** So during a busy livestream the approval of a payment policy can be answered with `POLICY_BUSY` ("try again"). Today it waits, without a limit. The step measures how often this happens.
@@ -165,7 +165,7 @@ Nothing is deployed today. These rules go into `DEPLOYMENT_AND_OPERATIONS.md` an
 |---|---|---|
 | 0 | migrate, then deploy | ordinary; the function stays |
 | 1 | migrate, then deploy | the older build ignores the heads. During that time a policy can again change beside a decision, as today |
-| 2 | ordinary deployment | ordinary |
+| 2 | ordinary deployment, but stop the old build before the new one starts (or approve no payment policy and withdraw no consent while both run) | the same |
 | 3 | **Step 0 must be in use before.** Stop the API and the worker, migrate, start the new build. No rolling deployment. The migration takes 4.0 s for 200,000 orders | First let running dispatches end (no version is `SUBMITTING`). The older build works on the new schema, but compares `version` with the frozen number. For an order made from a comment after the migration the two differ from the start. So run `exports:recheck` right after the start, before anything is sent: the batches concerned get a new version and have to be approved again. The same when the new build comes back. Without the command such an item ends as `STALE_ITEM`, and staff have to regenerate the batch through the API. Nothing is ever sent with other content |
 | 4 | **Stop the API and the worker together,** start the new build, run `exports:recheck`. Old and new build disagree about an order without a product, and each would replace the versions of the other. (Without `NO_ITEMS` an ordinary deployment is enough) | Run `exports:recheck` as well. Confirmed orders stay confirmed. Approvals stay valid, except in a version that holds an order without a product: it is replaced, and all its orders need a new approval. The older build adds no line from a review to a confirmed order; the review item stays open |
 | 5 | migrate, then deploy. Tell the shops before | the older build asks for `orders.manage` again |
@@ -186,7 +186,7 @@ Nothing is deployed today. These rules go into `DEPLOYMENT_AND_OPERATIONS.md` an
 | 4 | Shops are surprised: approved orders need a reload, manual confirmation is gone | Listed in §1 of the proof and in the release notes of steps 4 and 5 |
 | 5 | More buyers get the risk level HIGH, because more orders are confirmed | It stays advice. The number is watched on staging |
 | 6 | Two sessions change the same files | Only the pairs of §2 run side by side. The shared lists and documents are merged by the coordinating session |
-| 7 | A payment policy cannot be approved during a busy livestream | `POLICY_BUSY` says so within 3 s, and nothing is changed. Measured in step 2 |
+| 7 | A payment policy cannot be approved during a busy livestream | `POLICY_BUSY` says so within 3 s, and nothing is changed. Measured in step 2: it does not happen at 50 comments a second, also spread over four livestreams; it does with a backlog on several livestreams and during the import of a long file ([figures](STEP_11D2_PLAN.md)) |
 | 8 | A dispatch starts just after a review line was allowed into the order | The item ends as `STALE_ITEM`: nothing is sent with other content. The next consolidation takes the order, as after a change by hand today. The web has no button for that consolidation, only the API |
 | 9 | Staff add a line without stock to a confirmed order by hand | As today: the line waits, the order cannot be approved until it is changed. Only drafts get stock back by themselves |
 

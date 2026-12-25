@@ -71,20 +71,35 @@ export class CommentProcessor {
     return out;
   }
 
+  /**
+   * How every flow begins that may add orders to a livestream: it locks the livestream, then the payment policies (ADR-023 §2, in the
+   * order of ADR-016 §3.4), and only then touches a customer, an order or the stock.
+   */
+  async lockLive(tx: Tx, livestreamId: string): Promise<LivestreamRow | undefined> {
+    const live = await this.live.getLivestream(tx, livestreamId, true);
+    if (live) await this.orders.lockPaymentPolicies(tx);
+    return live;
+  }
+
   async resolveCustomer(tx: Tx, actor: Actor, c: CommentRow): Promise<string> {
     if (c.customerId) return c.customerId;
     const platform = IDENTITY_PLATFORM[c.platform];
     const [known] = await this.holdBuyers(tx, [c]);
     if (known) return known;
-    const id = await this.customers.createCustomer(tx, { tenantId: actor.tenantId, displayName: c.authorName, phone: null, note: null, createdBy: actor.userId });
-    await this.customers.linkIdentity(tx, { tenantId: actor.tenantId, customerId: id, platform, platformUserId: c.authorPlatformId, displayName: c.authorName });
+    const id = await this.customers.createFromPlatform(tx, { tenantId: actor.tenantId, displayName: c.authorName, platform, platformUserId: c.authorPlatformId, createdBy: actor.userId });
+    if (!id) {
+      // Another flow has just stored this buyer, perhaps for another livestream: it is the same person.
+      const [theirs] = await this.holdBuyers(tx, [c]);
+      if (!theirs) throw new Error('the platform account of the buyer is taken, but no customer has it');
+      return theirs;
+    }
     await this.audit.record(tx, { tenantId: actor.tenantId, actorUserId: actor.userId, action: 'customer.created', entityType: 'customer', entityId: id, data: { source: 'live_comment', commentId: c.id, identities: [platform] } });
     return id;
   }
 
   /**
    * The customers who wrote these comments, as far as they exist, held so that an erasure waits. A flow with several comments
-   * holds them all at once, before it writes an order or an audit entry (STEP_ERASURE_RACE_PLAN §2.2).
+   * holds them all at once, before it writes an order (STEP_ERASURE_RACE_PLAN §2.2).
    */
   holdBuyers(tx: Tx, comments: readonly Pick<CommentRow, 'platform' | 'authorPlatformId'>[]): Promise<string[]> {
     return this.customers.holdByIdentities(tx, comments.map((c) => ({ platform: IDENTITY_PLATFORM[c.platform], platformUserId: c.authorPlatformId })));
@@ -120,7 +135,7 @@ export class CommentProcessor {
    * already have are locked first (X-2); consolidation, which goes on to every order of the livestream, has them all locked.
    */
   async processPending(tx: Tx, actor: Actor, livestreamId: string, lockAllOrders = false): Promise<{ ordered: number; review: number; noIntent: number }> {
-    const live = await this.live.getLivestream(tx, livestreamId, true);
+    const live = await this.lockLive(tx, livestreamId);
     if (!live) throw new Error(`livestream ${livestreamId} not found`);
     const stats = { ordered: 0, review: 0, noIntent: 0 };
     const pending = await this.live.pendingComments(tx, livestreamId);

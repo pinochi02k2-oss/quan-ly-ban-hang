@@ -54,6 +54,8 @@ export interface EffectivePolicy<K extends PolicyKey> {
 /** Effective policy values for calculations, with the version that produced them (for audit and hashing). */
 @Injectable()
 export class PolicyReader {
+  private readonly held = new WeakMap<Tx, Set<PolicyKey>>();
+
   constructor(private readonly repo: PolicyRepository) {}
 
   /**
@@ -61,8 +63,15 @@ export class PolicyReader {
    * approved until its commit. It comes before the first `get`, which then sees the approval this may have waited for, and before the locks
    * on orders.
    */
-  lock(tx: Tx, keys: readonly PolicyKey[]): Promise<void> {
-    return this.repo.lockHeads(tx, keys);
+  async lock(tx: Tx, keys: readonly PolicyKey[]): Promise<void> {
+    await this.repo.lockHeads(tx, keys);
+    this.held.set(tx, new Set([...(this.held.get(tx) ?? []), ...keys]));
+  }
+
+  /** Whether this transaction has locked all of them. The handle of a transaction is never used again, so an earlier one does not count. */
+  isLocked(tx: Tx, keys: readonly PolicyKey[]): boolean {
+    const held = this.held.get(tx);
+    return keys.every((key) => held?.has(key));
   }
 
   async get<K extends PolicyKey>(tx: Tx, key: K): Promise<EffectivePolicy<K>> {

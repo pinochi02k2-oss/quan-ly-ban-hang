@@ -449,7 +449,7 @@ describe('dispatch of an approved version and retry of failed items only (8.3)',
       expect((await rows(s.versionId)).map((r) => r.status)).toEqual(['FAILED_FINAL', 'FAILED_FINAL']);
     });
 
-    it('every failed row is locked, by ascending id, before the first audit entry (Round 27, DL-1)', async () => {
+    it('every failed row is locked, by ascending id, and no audit lock is held meanwhile (Round 27, DL-1; LOR-01)', async () => {
       const s = await replaced(2);
       const [low, high] = s.failed.map((r) => r.id).sort();
       const probe = lockProbe(admin);

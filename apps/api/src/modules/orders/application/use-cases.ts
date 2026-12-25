@@ -65,10 +65,11 @@ export class CreateOrder {
       };
       if (existing) return replay(existing.id);
 
-      await holdCustomer(this.customers, t, p.customerId, () => invalid('UNKNOWN_CUSTOMER', { customerId: p.customerId }));
+      await this.service.lockPaymentPolicies(t);
+      await holdCustomer(this.customers, t, p.customerId, { missing: () => invalid('UNKNOWN_CUSTOMER', { customerId: p.customerId }) });
       const addressId = p.addressId === undefined ? await this.service.defaultAddressId(t, p.customerId) : p.addressId;
       const shipAddress = addressId ? await this.service.snapshotAddress(t, auth, p.customerId, addressId) : null;
-      const id = await this.orders.insertOrder(t, {
+      const id = await this.service.insertOrder(t, {
         tenantId: auth.tenantId,
         customerId: p.customerId,
         livestreamId: null,

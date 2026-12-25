@@ -335,13 +335,13 @@ describe('an erasure and new data of the same customer', { timeout: 60_000 }, ()
     expect(await erase(b)).toMatchObject(COMPLETED);
   });
 
-  it('DSR-16 an import that has already written an audit entry for another buyer, and an erasure, both finish', async () => {
+  it('DSR-16 an import that has already recorded an audit entry for another buyer, and an erasure, both finish', async () => {
     const [first, stops, last] = [await newBuyer(), await newBuyer(), await newBuyer()];
     let [imported, erasing]: Promise<Answer>[] = [];
     await holding(VARIANT, c8, async (holder) => {
       imported = importing(say(first.author, 'B7'), say(stops.author, 'C8'), say(last.author, 'B7'));
       const importer = await waitsFor(holder);
-      expect(await auditLocks(importer)).toBe(1);
+      expect(await auditLocks(importer)).toBe(0); // since LO-1 the entries wait for the commit; what the erasure waits for is the buyer
       erasing = erase(last);
       expect(await answersOrWaits(erasing, importer)).toBe('waits');
     });

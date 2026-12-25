@@ -83,7 +83,7 @@ Since 11.B.5 (O-42): `POST /service-authorizations` and `.../revoke` require `re
 |---|---|---|
 | GET | /policies — effective value (default until approved), active version, history per key | tenant.settings_manage |
 | POST | /policies/:key/versions `{value, reason}` (400 POLICY_VALUE_INVALID — strict schema; 409 POLICY_PROPOSAL_OPEN) | tenant.settings_manage |
-| POST | /policy-versions/:id/approve · /reject — **shop owner only** (403 SHOP_OWNER_REQUIRED); approval emits `policy.activated`. `409 POLICY_BUSY` on /approve: decisions, submissions or File B starts kept using this policy for more than 3 s; nothing was changed, the same call can be made again | tenant.settings_manage |
+| POST | /policy-versions/:id/approve · /reject — **shop owner only** (403 SHOP_OWNER_REQUIRED); approval emits `policy.activated`. `409 POLICY_BUSY` on /approve: decisions, submissions, File B starts or (payment policies) new orders and batches of comments kept using this policy for more than 3 s; nothing was changed, the same call can be made again | tenant.settings_manage |
 
 ### Integrations and webhooks [P6, step 6.3]
 | Method | Path | P |

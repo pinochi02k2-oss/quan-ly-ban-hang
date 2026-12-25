@@ -1,6 +1,7 @@
 import { Injectable } from '@nestjs/common';
 import { z } from 'zod';
 import type { Tx } from '../../../shared/application/transaction';
+import { writeLast } from '../../../shared/infrastructure/db/db';
 import { execute, queryMany, queryOne } from '../../../shared/infrastructure/db/sql';
 import { AuditLog, type AuditChainStatus, type AuditEventInput, type AuditEventView } from '../application/audit-log.port';
 
@@ -26,21 +27,46 @@ const chainRow = z.object({
 
 const seqHash = z.object({ seq: z.number().int(), hash: z.string() });
 
-@Injectable()
-export class PgAuditLog extends AuditLog {
-  /** Adds `_trace` inside `data`, where the hash chain covers it (ADR-022 WO-2). The key is reserved: a caller's own is dropped. */
-  async record(tx: Tx, e: AuditEventInput): Promise<void> {
+interface KeptEntry {
+  action: string;
+  json: string;
+}
+
+/**
+ * All entries of a transaction with one statement, just before its commit, so the audit lock of the shop is held for a moment only.
+ * The trigger of the table builds the chain row by row, in the order of the calls. Adds `_trace` inside `data`, where the hash chain
+ * covers it (ADR-022 WO-2); the key is reserved: a caller's own is dropped.
+ */
+async function writeEntries(tx: Tx, entries: readonly KeptEntry[]): Promise<void> {
+  try {
     await execute(
       tx,
       `INSERT INTO audit_logs (tenant_id, actor_user_id, action, entity_type, entity_id, data)
-       VALUES ($1, $2, $3, $4, $5, ($6::jsonb - '_trace') || CASE
-         WHEN nullif(current_setting('app.trace_id', true), '') IS NULL THEN '{}'::jsonb
-         ELSE jsonb_build_object('_trace', jsonb_build_object(
-           'id', current_setting('app.trace_id', true),
-           'eventId', nullif(current_setting('app.trace_event_id', true), '')))
-       END)`,
-      [e.tenantId, e.actorUserId, e.action, e.entityType, e.entityId ?? null, JSON.stringify(e.data ?? {})],
+       SELECT e.tenant_id, e.actor_user_id, e.action, e.entity_type, e.entity_id, (e.data - '_trace') || CASE
+                WHEN nullif(current_setting('app.trace_id', true), '') IS NULL THEN '{}'::jsonb
+                ELSE jsonb_build_object('_trace', jsonb_build_object(
+                  'id', current_setting('app.trace_id', true),
+                  'eventId', nullif(current_setting('app.trace_event_id', true), '')))
+              END
+         FROM ROWS FROM (jsonb_to_recordset($1::jsonb)
+                AS ("tenantId" uuid, "actorUserId" uuid, action text, "entityType" text, "entityId" text, data jsonb))
+              WITH ORDINALITY AS e(tenant_id, actor_user_id, action, entity_type, entity_id, data, n)
+        ORDER BY e.n`,
+      [`[${entries.map((e) => e.json).join(',')}]`],
     );
+  } catch (err) {
+    // Far from the calls, so the error says which entries it is about. It stays the same error: the worker logs its class and code.
+    if (err instanceof Error) err.message = `audit entries (${[...new Set(entries.map((e) => e.action))].join(', ')}): ${err.message}`;
+    throw err;
+  }
+}
+
+@Injectable()
+export class PgAuditLog extends AuditLog {
+  async record(tx: Tx, e: AuditEventInput): Promise<void> {
+    // The text is made now: what the caller changes later does not reach the entry.
+    const json = JSON.stringify({ tenantId: e.tenantId, actorUserId: e.actorUserId, action: e.action, entityType: e.entityType, entityId: e.entityId ?? null, data: e.data ?? {} });
+    writeLast(tx, writeEntries, { action: e.action, json });
   }
 
   list(tx: Tx, afterSeq: number, limit: number): Promise<AuditEventView[]> {
