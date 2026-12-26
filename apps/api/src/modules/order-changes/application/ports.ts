@@ -1,13 +1,15 @@
 import type { KeysetPage, KeysetPosition } from '../../../shared/application/keyset';
 import type { Tx } from '../../../shared/application/transaction';
-import type { FailureReason, Outcome, ParcelRef, ParcelState, Part } from '../domain/change';
+import type { CancellationFailure, ParcelEnd } from '../domain/cancellation';
+import type { Outcome, ParcelRef, ParcelState, Part } from '../domain/change';
 
 export type RequestKind = 'CHANGE' | 'CANCEL_AFTER_SUBMISSION';
 export type RequestStatus = 'REQUESTED' | 'APPROVED' | 'REJECTED' | 'WITHDRAWN' | 'APPLIED' | 'FAILED';
 
-/** What a request says from its first moment on. `before` and `proposed` are in clear; the address and the notes of both are sealed (B-11). */
+/** What a request says from its first moment on. */
 interface Facts extends ParcelRef {
   orderId: string;
+  kind: RequestKind;
   /** The order that the person saw. */
   orderVersion: number;
   exportItemId: string;
@@ -20,8 +22,6 @@ interface Facts extends ParcelRef {
   noPickupStated: boolean;
   parts: readonly Part[];
   undoParts: readonly Part[];
-  before: unknown;
-  proposed: unknown;
   reason: string;
   requestedBy: string;
 }
@@ -29,17 +29,19 @@ interface Facts extends ParcelRef {
 export interface NewChangeRequest extends Facts {
   tenantId: string;
   itemHash: string;
-  beforeEnc: string;
-  proposedEnc: string;
+  /** Goods and money in clear, address and notes sealed (B-11). Null for a cancellation, which changes nothing in the order. */
+  content: { before: unknown; beforeEnc: string; proposed: unknown; proposedEnc: string } | null;
 }
 
 export interface ChangeRequestRow extends Facts {
   id: string;
-  kind: RequestKind;
   status: RequestStatus;
-  /** Null once the buyer has been erased. */
+  before: unknown;
+  /** Null for a cancellation, and once the buyer has been erased. */
   beforeEnc: string | null;
+  proposed: unknown;
   proposedEnc: string | null;
+  erased: boolean;
   requestedAt: Date;
   decidedBy: string | null;
   decidedAt: Date | null;
@@ -69,31 +71,43 @@ export interface OutcomeRow {
   outcome: Outcome;
   reason: string | null;
   codOnPortal: string | null;
+  /** How the parcel ended, for a cancellation that was carried out. */
+  parcelEnd: ParcelEnd | null;
+  hasEvidence: boolean;
   note: string | null;
+  /** Null for what the carrier itself reported. */
   recordedBy: string | null;
   recordedAt: Date;
 }
 
+/** An outcome of a change is about one part of it, one of a cancellation about the whole parcel. */
 export interface NewOutcome extends ParcelRef {
   tenantId: string;
   requestId: string;
   orderId: string;
-  part: Part;
+  id?: string;
+  part?: Part;
   outcome: Outcome;
-  reason: FailureReason | null;
-  codOnPortal: string | null;
-  note: string | null;
-  recordedBy: string;
+  reason?: CancellationFailure | null;
+  codOnPortal?: string | null;
+  parcelEnd?: ParcelEnd;
+  evidence?: { storageKey: string; sha256: string } | null;
+  note?: string | null;
+  /** Either a person, or the event of the parcel in which the carrier reported it. */
+  source: { recordedBy: string } | { shipmentEventId: string };
 }
 
-/** `to_decide`: nobody has decided yet. `on_portal`: applied, and at least one part is still to do on the portal of the carrier. */
-export type WorkList = 'to_decide' | 'on_portal';
+/**
+ * `to_decide`: nobody has decided yet. `on_portal`: approved, and something is still to do on the portal of the carrier. `to_finish`: a
+ * cancellation without a parcel there (any more), which waits for something else.
+ */
+export type WorkList = 'to_decide' | 'on_portal' | 'to_finish';
 
 /** Everybody who writes a request holds the lock of its order. */
 export abstract class ChangeRequestRepository {
   abstract get(tx: Tx, id: string, lock?: boolean): Promise<ChangeRequestRow | undefined>;
   /** The open request of an order; there is at most one. */
-  abstract openOf(tx: Tx, orderId: string): Promise<{ id: string } | undefined>;
+  abstract openOf(tx: Tx, orderId: string): Promise<ChangeRequestRow | undefined>;
   /** The latest first. */
   abstract ofOrder(tx: Tx, orderId: string): Promise<ChangeRequestRow[]>;
   /** The oldest first. */
@@ -104,10 +118,16 @@ export abstract class ChangeRequestRepository {
   abstract portalOf(tx: Tx, ids: readonly string[]): Promise<Map<string, PortalPart[]>>;
   /** The oldest first. */
   abstract outcomesOf(tx: Tx, id: string): Promise<OutcomeRow[]>;
+  /** What was recorded last about this parcel. */
+  abstract lastOutcome(tx: Tx, id: string, parcel: ParcelRef): Promise<{ outcome: Outcome; parcelEnd: ParcelEnd | null } | undefined>;
+  /** The file of an outcome of this request. */
+  abstract evidenceOf(tx: Tx, id: string, outcomeId: string): Promise<{ storageKey: string; sha256: string } | undefined>;
 
   abstract insert(tx: Tx, r: NewChangeRequest): Promise<string>;
   abstract decide(tx: Tx, id: string, p: { status: 'APPROVED' | 'REJECTED'; by: string; note: string | null }): Promise<void>;
-  abstract markApplied(tx: Tx, id: string, p: { contentVersion: number; codAfter: string }): Promise<void>;
+  /** `content`: what a change led to; null for a cancellation. */
+  abstract markApplied(tx: Tx, id: string, content: { contentVersion: number; codAfter: string } | null): Promise<void>;
+  abstract markFailed(tx: Tx, id: string): Promise<void>;
   abstract withdraw(tx: Tx, id: string, p: { by: string; reason: string }): Promise<void>;
   /** Also puts it on the request as its latest outcome. */
   abstract addOutcome(tx: Tx, o: NewOutcome): Promise<void>;

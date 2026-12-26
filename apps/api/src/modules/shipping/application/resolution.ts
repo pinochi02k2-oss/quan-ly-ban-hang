@@ -1,9 +1,9 @@
-import { createHash } from 'node:crypto';
 import { Injectable, Logger } from '@nestjs/common';
 import type { AuthContext } from '../../../shared/domain/auth-context';
 import { containsContactData } from '../../../shared/domain/contact-data';
 import { Clock } from '../../../shared/application/clock';
 import { AppError, conflict, forbidden, invalid, notFound } from '../../../shared/application/errors';
+import { receiveEvidence, type EvidenceInput } from '../../../shared/application/evidence';
 import { TransactionRunner, type Tx } from '../../../shared/application/transaction';
 import { AuditLog } from '../../audit/application/audit-log.port';
 import { FileStore } from '../../exports/application/ports';
@@ -11,7 +11,7 @@ import { SubmissionGate } from '../../exports/application/submission-gate';
 import { StepUpVerifier } from '../../identity/application/use-cases/step-up';
 import { Outbox } from '../../outbox/application/outbox.port';
 import { clientOrderCode } from '../domain/carrier';
-import { EVIDENCE_MAX_BYTES, EVIDENCE_TYPES, evidenceMatchesType, resolverRoleRefusal, type EvidenceType, type ResolverRefusal } from '../domain/resolution';
+import { resolverRoleRefusal, type ResolverRefusal } from '../domain/resolution';
 import { FileBStartRepository } from './file-b-start-ports';
 import { CarrierAdapters, CarrierResultRepository, ShippingAccountRepository } from './ports';
 import { ResolutionRepository } from './resolution-ports';
@@ -64,7 +64,7 @@ export interface ResolveInput {
   waybill?: string;
   codAccepted?: string;
   reason: string;
-  evidence: { contentType: EvidenceType; base64: string };
+  evidence: EvidenceInput;
 }
 
 export interface OutcomeResolved {
@@ -134,12 +134,9 @@ export class ResolveCarrierOutcome {
     if (!(await this.tx.inTenant(auth, async (t) => (await this.results.get(t, resultId)) !== undefined))) throw notFound();
     if (!auth.permissions.has('carrier.reconciliation.resolve')) throw forbidden();
     if (auth.actor.kind === 'operator') return this.refuse(auth, resultId, new ResolverRefused('OPERATOR_NOT_ALLOWED'));
-    const bytes = Buffer.from(input.evidence.base64, 'base64');
-    if (bytes.length === 0 || bytes.length > EVIDENCE_MAX_BYTES) throw invalid('EVIDENCE_SIZE', { maxBytes: EVIDENCE_MAX_BYTES });
-    if (!evidenceMatchesType(bytes, input.evidence.contentType)) throw invalid('EVIDENCE_TYPE_MISMATCH', { contentType: input.evidence.contentType });
+    const { bytes, sha256: sha, extension } = receiveEvidence(input.evidence);
     if (input.outcome === 'FOUND' && (!input.waybill || input.codAccepted === undefined)) throw invalid('FOUND_NEEDS_WAYBILL_AND_COD');
     if (input.outcome === 'CONFIRMED_ABSENT' && (input.waybill !== undefined || input.codAccepted !== undefined)) throw invalid('ABSENT_HAS_NO_WAYBILL');
-    const sha = createHash('sha256').update(bytes).digest('hex');
     try {
       return await this.stepUp.run(auth, { action: 'carrier_outcome_resolve', targetType: 'carrier_result', targetId: resultId, challengeId: input.challengeId, code: input.code }, async (t, proof) => {
         await this.roles.lockRolesShared(t, auth.tenantId);
@@ -167,7 +164,7 @@ export class ResolveCarrierOutcome {
         const absence = input.outcome === 'CONFIRMED_ABSENT' ? await this.requireAbsenceEvidence(t, auth.tenantId, row) : null;
         if (input.outcome === 'FOUND' && (await this.results.waybillInUse(t, row.carrierCode, input.waybill!))) throw conflict('WAYBILL_IN_USE');
 
-        const key = `t/${auth.tenantId}/carrier-resolutions/${resultId}/${sha}.${EVIDENCE_TYPES[input.evidence.contentType]}`;
+        const key = `t/${auth.tenantId}/carrier-resolutions/${resultId}/${sha}.${extension}`;
         await this.files.put(t, auth.tenantId, key, bytes);
         const found = input.outcome === 'FOUND';
         const resolutionId = await this.resolutions.insertResolution(t, {

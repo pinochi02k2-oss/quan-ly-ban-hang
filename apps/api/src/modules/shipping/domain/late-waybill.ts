@@ -57,9 +57,6 @@ export function unsettled(row: KeepRowFacts, preSendErrors: readonly string[]): 
   return row.status === 'FAILED_RETRYABLE' && !nothingAtCarrier(row, preSendErrors).ok;
 }
 
-/** K-4.5: a parcel still waiting for pickup, or cancelled, is not moving. */
-export const NOT_MOVING: readonly string[] = Object.freeze(['CREATED', 'PICKUP_PENDING', 'CANCELLED']);
-
 export const sameWaybill = (a: { carrierCode: string; waybill: string }, b: { carrierCode: string; waybill: string }): boolean => a.carrierCode === b.carrierCode && a.waybill === b.waybill;
 
 /**

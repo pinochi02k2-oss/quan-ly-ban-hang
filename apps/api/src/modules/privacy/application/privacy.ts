@@ -203,10 +203,12 @@ export class ExportCustomerData {
           paymentStatus: o.paymentStatus,
           items: o.items,
           changeRequests: o.changeRequests.map((q) => {
+            const asked = { kind: q.kind, status: q.status, requestedAt: q.requestedAt };
+            if (q.kind !== 'CHANGE') return asked; // a cancellation holds nothing about the buyer
             // The notes stay out, as they do for the order itself, and so does the reason: staff wrote them.
             const { notes: _held, ...before } = readBefore(this.pii, auth.tenantId, q).content;
             const { notes: _asked, ...change } = readChange(this.pii, auth.tenantId, q);
-            return { kind: q.kind, status: q.status, requestedAt: q.requestedAt, parts: [...q.parts, ...q.undoParts], before, change };
+            return { ...asked, parts: [...q.parts, ...q.undoParts], before, change };
           }),
         })),
         payments: r.payments,

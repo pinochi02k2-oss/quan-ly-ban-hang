@@ -4,7 +4,7 @@ import { z } from 'zod';
 import type { Tx } from '../../../shared/application/transaction';
 import { execute, queryMany, queryOne } from '../../../shared/infrastructure/db/sql';
 import { ShipmentRepository, type ExceptionKind, type LiveCarrierRow, type ShipmentEventRow, type ShipmentExceptionRow, type ShipmentRow } from '../application/shipment-ports';
-import { SHIPMENT_STATUSES, TERMINAL, type ShipmentStatus } from '../domain/tracking';
+import { SHIPMENT_STATUSES, TERMINAL, WATCHED_DAYS, type ShipmentStatus } from '../domain/tracking';
 
 const status = z.enum(SHIPMENT_STATUSES);
 const shipmentRow: z.ZodType<ShipmentRow> = z.object({
@@ -22,6 +22,7 @@ const shipmentRow: z.ZodType<ShipmentRow> = z.object({
   status,
   codAmount: z.string(),
   lastEventAt: z.date().nullable(),
+  endUnconfirmedSince: z.date().nullable(),
   isSimulated: z.boolean(),
   createdAt: z.date(),
   updatedAt: z.date(),
@@ -40,7 +41,7 @@ const exceptionRow: z.ZodType<ShipmentExceptionRow> = z.object({
   id: z.string(),
   shipmentId: z.string(),
   waybill: z.string(),
-  kind: z.enum(['INVALID_TRANSITION', 'UNKNOWN_CARRIER_STATUS', 'CARRIER_COD_MISMATCH', 'POST_SUBMISSION_FINANCIAL_CHANGE', 'COD_REMITTANCE_DIFFERENCE', 'SECONDARY_SHIPMENT_MOVED']),
+  kind: z.enum(['INVALID_TRANSITION', 'UNKNOWN_CARRIER_STATUS', 'CARRIER_COD_MISMATCH', 'POST_SUBMISSION_FINANCIAL_CHANGE', 'COD_REMITTANCE_DIFFERENCE', 'SECONDARY_SHIPMENT_MOVED', 'MOVED_AFTER_CANCELLATION']),
   detail: z.record(z.string(), z.unknown()),
   status: z.enum(['OPEN', 'RESOLVED']),
   resolution: z.string().nullable(),
@@ -49,14 +50,14 @@ const exceptionRow: z.ZodType<ShipmentExceptionRow> = z.object({
   resolvedAt: z.date().nullable(),
 });
 const S_SELECT = `SELECT id, result_id AS "resultId", origin, adoption_id AS "adoptionId", version_id AS "versionId", export_item_id AS "exportItemId", order_id AS "orderId", shipping_account_id AS "shippingAccountId",
-  carrier_code AS "carrierCode", waybill, status, cod_amount::text AS "codAmount", last_event_at AS "lastEventAt", is_simulated AS "isSimulated", created_at AS "createdAt", updated_at AS "updatedAt",
+  carrier_code AS "carrierCode", waybill, status, cod_amount::text AS "codAmount", last_event_at AS "lastEventAt", end_unconfirmed_since AS "endUnconfirmedSince", is_simulated AS "isSimulated", created_at AS "createdAt", updated_at AS "updatedAt",
   NOT ${notSecondaryShipment('shipments')} AS secondary FROM shipments`;
 const X_SELECT = `SELECT x.id, x.shipment_id AS "shipmentId", s.waybill, x.kind, x.detail, x.status, x.resolution, x.resolved_by AS "resolvedBy", x.created_at AS "createdAt", x.resolved_at AS "resolvedAt"
   FROM shipment_exceptions x JOIN shipments s ON s.tenant_id = x.tenant_id AND s.id = x.shipment_id`;
 
 @Injectable()
 export class PgShipmentRepository extends ShipmentRepository {
-  async insertAdopted(tx: Tx, s: Omit<ShipmentRow, 'id' | 'resultId' | 'origin' | 'secondary' | 'status' | 'lastEventAt' | 'createdAt' | 'updatedAt'> & { tenantId: string; adoptionId: string; shippingAccountId: string }): Promise<string> {
+  async insertAdopted(tx: Tx, s: Omit<ShipmentRow, 'id' | 'resultId' | 'origin' | 'secondary' | 'status' | 'lastEventAt' | 'endUnconfirmedSince' | 'createdAt' | 'updatedAt'> & { tenantId: string; adoptionId: string; shippingAccountId: string }): Promise<string> {
     const r = await queryOne(
       tx,
       z.object({ id: z.string() }),
@@ -68,7 +69,7 @@ export class PgShipmentRepository extends ShipmentRepository {
     return r.id;
   }
 
-  async insert(tx: Tx, s: Omit<ShipmentRow, 'id' | 'resultId' | 'origin' | 'adoptionId' | 'secondary' | 'status' | 'lastEventAt' | 'createdAt' | 'updatedAt'> & { tenantId: string; resultId: string }): Promise<string | undefined> {
+  async insert(tx: Tx, s: Omit<ShipmentRow, 'id' | 'resultId' | 'origin' | 'adoptionId' | 'secondary' | 'status' | 'lastEventAt' | 'endUnconfirmedSince' | 'createdAt' | 'updatedAt'> & { tenantId: string; resultId: string }): Promise<string | undefined> {
     return (
       await queryOne(
         tx,
@@ -101,15 +102,29 @@ export class PgShipmentRepository extends ShipmentRepository {
   }
 
   active(tx: Tx, limit: number): Promise<ShipmentRow[]> {
-    return queryMany(tx, shipmentRow, `${S_SELECT} WHERE NOT (status = ANY($1::text[])) ORDER BY coalesce(last_event_at, created_at), id LIMIT $2`, [TERMINAL, limit]);
+    return queryMany(
+      tx,
+      shipmentRow,
+      `${S_SELECT} WHERE shipping_account_id IS NOT NULL AND (NOT (status = ANY($1::text[])) OR (status = 'CANCELLED' AND end_unconfirmed_since > now() - make_interval(days => $3)))
+        ORDER BY coalesce(last_event_at, created_at), id LIMIT $2`,
+      [TERMINAL, limit, WATCHED_DAYS],
+    );
+  }
+
+  async holdOrder(tx: Tx, id: string): Promise<void> {
+    await execute(tx, 'SELECT 1 FROM orders WHERE id = (SELECT order_id FROM shipments WHERE id = $1) FOR KEY SHARE', [id]);
   }
 
   async setStatus(tx: Tx, id: string, s: ShipmentStatus, lastEventAt: Date): Promise<void> {
-    await execute(tx, 'UPDATE shipments SET status = $2, last_event_at = $3, updated_at = now() WHERE id = $1', [id, s, lastEventAt]);
+    await execute(tx, 'UPDATE shipments SET status = $2, last_event_at = $3, end_unconfirmed_since = NULL, updated_at = now() WHERE id = $1', [id, s, lastEventAt]);
   }
 
   async touch(tx: Tx, id: string, lastEventAt: Date): Promise<void> {
-    await execute(tx, 'UPDATE shipments SET last_event_at = greatest(coalesce(last_event_at, $2), $2), updated_at = now() WHERE id = $1', [id, lastEventAt]);
+    await execute(tx, 'UPDATE shipments SET last_event_at = greatest(coalesce(last_event_at, $2), $2), end_unconfirmed_since = NULL, updated_at = now() WHERE id = $1', [id, lastEventAt]);
+  }
+
+  async recordEnd(tx: Tx, id: string, end: 'CANCELLED' | 'RETURNED', at: Date): Promise<void> {
+    await execute(tx, 'UPDATE shipments SET status = $2, end_unconfirmed_since = $3, updated_at = now() WHERE id = $1', [id, end, at]);
   }
 
   async insertEvent(tx: Tx, e: Omit<ShipmentEventRow, 'id' | 'receivedAt'> & { tenantId: string; shipmentId: string }): Promise<boolean> {

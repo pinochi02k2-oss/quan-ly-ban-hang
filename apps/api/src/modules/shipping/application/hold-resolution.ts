@@ -1,7 +1,7 @@
-import { createHash } from 'node:crypto';
 import { Injectable } from '@nestjs/common';
 import type { AuthContext } from '../../../shared/domain/auth-context';
-import { AppError, conflict, forbidden, invalid, notFound } from '../../../shared/application/errors';
+import { AppError, conflict, forbidden, notFound } from '../../../shared/application/errors';
+import { receiveEvidence, verifyEvidence, type EvidenceFile, type EvidenceInput } from '../../../shared/application/evidence';
 import { TransactionRunner } from '../../../shared/application/transaction';
 import { AuditLog } from '../../audit/application/audit-log.port';
 import { FileStore } from '../../exports/application/ports';
@@ -9,7 +9,7 @@ import { SubmissionGate } from '../../exports/application/submission-gate';
 import { StepUpVerifier } from '../../identity/application/use-cases/step-up';
 import { Outbox } from '../../outbox/application/outbox.port';
 import { HOLD_RESOLVER_ROLE, holdResolverRoleRefusal, type HoldDecision } from '../domain/hold-resolution';
-import { EVIDENCE_MAX_BYTES, EVIDENCE_TYPES, evidenceMatchesType, type EvidenceType, type ResolverRefusal } from '../domain/resolution';
+import type { ResolverRefusal } from '../domain/resolution';
 import { FileBStartRepository } from './file-b-start-ports';
 import { OrderHoldRepository, type HoldEventRow, type OrderHoldRow } from './order-hold-ports';
 
@@ -18,7 +18,7 @@ export interface ResolveHoldInput {
   code: string;
   decision: HoldDecision;
   reason: string;
-  evidence: { contentType: EvidenceType; base64: string };
+  evidence: EvidenceInput;
 }
 
 export interface HoldResolved {
@@ -80,10 +80,7 @@ export class ResolveHold {
     if (!(await this.tx.inTenant(auth, (t) => this.holds.orderExists(t, orderId)))) throw notFound();
     if (!auth.permissions.has('shipments.reconciliation.resolve')) throw forbidden();
     if (auth.actor.kind === 'operator') return this.refuse(auth, orderId, new HoldResolutionRefused('OPERATOR_NOT_ALLOWED'));
-    const bytes = Buffer.from(input.evidence.base64, 'base64');
-    if (bytes.length === 0 || bytes.length > EVIDENCE_MAX_BYTES) throw invalid('EVIDENCE_SIZE', { maxBytes: EVIDENCE_MAX_BYTES });
-    if (!evidenceMatchesType(bytes, input.evidence.contentType)) throw invalid('EVIDENCE_TYPE_MISMATCH', { contentType: input.evidence.contentType });
-    const sha = createHash('sha256').update(bytes).digest('hex');
+    const { bytes, sha256: sha, extension } = receiveEvidence(input.evidence);
     try {
       return await this.stepUp.run(auth, { action: 'shipment_hold_resolve', targetType: 'order', targetId: orderId, challengeId: input.challengeId, code: input.code }, async (t, proof) => {
         await this.roles.lockRolesShared(t, auth.tenantId);
@@ -99,7 +96,7 @@ export class ResolveHold {
           throw new HoldResolutionRefused(other ? 'SEPARATION_OF_DUTIES' : 'NO_ELIGIBLE_RESOLVER', { rule: sod });
         }
 
-        const key = `t/${auth.tenantId}/order-holds/${hold.id}/${hold.caseNo}-${sha}.${EVIDENCE_TYPES[input.evidence.contentType]}`;
+        const key = `t/${auth.tenantId}/order-holds/${hold.id}/${hold.caseNo}-${sha}.${extension}`;
         await this.files.put(t, auth.tenantId, key, bytes);
         await this.holds.addEvent(t, {
           tenantId: auth.tenantId,
@@ -190,15 +187,6 @@ export class ReadOrderHold {
   }
 }
 
-export interface HoldEvidenceFile {
-  bytes: Buffer;
-  contentType: EvidenceType;
-  sha256: string;
-  filename: string;
-}
-
-const TYPE_OF_EXTENSION: Record<string, EvidenceType> = { png: 'image/png', jpg: 'image/jpeg', pdf: 'application/pdf' };
-
 /**
  * The stored evidence file of one hold event (`shipments.reconciliation.read_evidence`, checked after the order is found; another
  * shop's order is 404 for anyone). The bytes are re-hashed against the digest in the storage key and against their declared type, and
@@ -213,21 +201,17 @@ export class ReadHoldEvidence {
     private readonly audit: AuditLog,
   ) {}
 
-  async execute(auth: AuthContext, orderId: string, eventId: string): Promise<HoldEvidenceFile> {
-    const out = await this.tx.inTenant(auth, async (t): Promise<HoldEvidenceFile | undefined> => {
+  async execute(auth: AuthContext, orderId: string, eventId: string): Promise<{ caseNo: number; file: EvidenceFile }> {
+    const out = await this.tx.inTenant(auth, async (t) => {
       if (!(await this.holds.orderExists(t, orderId))) return undefined;
       if (!auth.permissions.has('shipments.reconciliation.read_evidence')) throw forbidden();
       const event = await this.holds.eventOfOrder(t, orderId, eventId);
       const key = event?.evidenceStorageKey;
       if (!event || !key) return undefined;
-      const m = /\/(\d+)-([0-9a-f]{64})\.(png|jpg|pdf)$/.exec(key);
-      const bytes = await this.files.get(t, key);
-      if (!m || !bytes) throw new Error(`HOLD_EVIDENCE_UNAVAILABLE (event ${eventId})`);
-      const contentType = TYPE_OF_EXTENSION[m[3]!]!;
-      const sha256 = createHash('sha256').update(bytes).digest('hex');
-      if (sha256 !== m[2] || !evidenceMatchesType(bytes, contentType)) throw new Error(`HOLD_EVIDENCE_CORRUPT (event ${eventId})`); // not audited; the error log carries the event
-      await this.audit.record(t, { tenantId: auth.tenantId, actorUserId: auth.userId, action: 'order.hold_evidence_read', entityType: 'order', entityId: orderId, data: { eventId, caseNo: event.caseNo, evidenceSha256: sha256 } });
-      return { bytes, contentType, sha256, filename: `hold-${event.caseNo}-${sha256.slice(0, 12)}.${m[3]}` };
+      const digest = /-([0-9a-f]{64})\.[a-z]+$/.exec(key)?.[1] ?? '';
+      const file = verifyEvidence({ key, bytes: await this.files.get(t, key) }, digest, `hold event ${eventId}`);
+      await this.audit.record(t, { tenantId: auth.tenantId, actorUserId: auth.userId, action: 'order.hold_evidence_read', entityType: 'order', entityId: orderId, data: { eventId, caseNo: event.caseNo, evidenceSha256: file.sha256 } });
+      return { caseNo: event.caseNo, file };
     });
     if (!out) throw notFound();
     return out;

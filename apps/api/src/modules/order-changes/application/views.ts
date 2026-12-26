@@ -7,7 +7,9 @@ import { PiiCipher } from '../../../shared/application/pii';
 import { TransactionRunner, type Tx } from '../../../shared/application/transaction';
 import { ApplyOrderChange, type OrderChange } from '../../orders/application/apply-change';
 import { OrderRepository } from '../../orders/application/ports';
+import type { WaitsFor } from '../domain/cancellation';
 import { PARTS, type Part } from '../domain/change';
+import { CancellationStanding } from './cancellation-standing';
 import { readBefore, readChange, type BeforeView, type ChangeView } from './content';
 import { ChangeRequestRepository, type ChangeRequestRow, type OutcomeRow, type PortalPart, type WorkList } from './ports';
 
@@ -16,22 +18,27 @@ export interface ChangeRequestSummary extends Pick<ChangeRequestRow, 'id' | 'ord
   /** The parcel that somebody asked about, as it was then. */
   parcel: { carrierCode: string; waybill: string | null; codSent: string; state: string; tracked: boolean };
   portal: PortalPart[];
+  /** What has to happen next. Null when the request has ended and nothing is left to do for it. */
+  waitsFor: WaitsFor | null;
 }
 
 export interface ChangeRequestDetail extends ChangeRequestSummary, Pick<ChangeRequestRow, 'orderVersion' | 'reason' | 'noPickupStated' | 'decisionNote' | 'withdrawnBy' | 'withdrawnAt' | 'withdrawReason'> {
-  /** What the parcel holds. Nobody has said yet what the carrier did with the parts in `unknown`: they are shown as the order had them. */
-  before: BeforeView & { unknown: Part[] };
+  /**
+   * What the parcel holds. Nobody has said yet what the carrier did with the parts in `unknown`: they are shown as the order had them.
+   * Null for a cancellation, as are `exact` and `change`.
+   */
+  before: (BeforeView & { unknown: Part[] }) | null;
   /** False when the order was also changed in another way since it was sent, so that `before` can differ from the parcel. */
-  exact: boolean;
-  change: ChangeView;
-  /** `after` is what the change leads to: as it would be now for an open request, as it was for an applied one, otherwise null. */
+  exact: boolean | null;
+  change: ChangeView | null;
+  /** `after` is what a change leads to: as it would be now for an open request, as it was for an applied one, otherwise null. */
   cod: { now: Money; after: Money | string | null };
   /** The buyer was erased: address and notes are gone. */
   erased: boolean;
   events: OutcomeRow[];
 }
 
-const summary = (r: ChangeRequestRow, portal: PortalPart[] = []): ChangeRequestSummary => ({
+const summary = (r: ChangeRequestRow, portal: PortalPart[], waitsFor: WaitsFor | null): ChangeRequestSummary => ({
   id: r.id,
   orderId: r.orderId,
   kind: r.kind,
@@ -46,6 +53,7 @@ const summary = (r: ChangeRequestRow, portal: PortalPart[] = []): ChangeRequestS
   appliedAt: r.appliedAt,
   codAfter: r.codAfter,
   portal,
+  waitsFor,
 });
 
 /** The stored values of a request, for the order. */
@@ -63,6 +71,7 @@ export class ReadChangeRequests {
     private readonly requests: ChangeRequestRepository,
     private readonly orders: OrderRepository,
     private readonly apply: ApplyOrderChange,
+    private readonly standing: CancellationStanding,
     private readonly pii: PiiCipher,
   ) {}
 
@@ -86,10 +95,9 @@ export class ReadChangeRequests {
       const r = await this.requests.get(t, id);
       const o = r && (await this.orders.getOrder(t, r.orderId));
       if (!r || !o) throw notFound();
-      const { exact, basis, content } = readBefore(this.pii, auth.tenantId, r);
-      const change = readChange(this.pii, auth.tenantId, r);
+      const asked = r.kind === 'CHANGE' ? { ...readBefore(this.pii, auth.tenantId, r), change: readChange(this.pii, auth.tenantId, r) } : null;
       const items = await this.orders.itemsFor(t, [o.id]);
-      const preview = () =>
+      const preview = (change: ChangeView) =>
         this.apply.codWith(t, o, items, toOrderChange(change)).catch((e: unknown) => {
           if (e instanceof AppError) return null; // it can no longer be approved as it is; the approval gives the reason
           throw e;
@@ -103,11 +111,11 @@ export class ReadChangeRequests {
         withdrawnBy: r.withdrawnBy,
         withdrawnAt: r.withdrawnAt,
         withdrawReason: r.withdrawReason,
-        exact,
-        before: { ...content, unknown: PARTS.filter((part) => basis[part] === 'UNKNOWN') },
-        change,
-        cod: { now: await this.apply.codWith(t, o, items, {}), after: r.status === 'REQUESTED' ? await preview() : r.codAfter },
-        erased: r.beforeEnc === null,
+        exact: asked && asked.exact,
+        before: asked && { ...asked.content, unknown: PARTS.filter((part) => asked.basis[part] === 'UNKNOWN') },
+        change: asked && asked.change,
+        cod: { now: await this.apply.codWith(t, o, items, {}), after: asked && r.status === 'REQUESTED' ? await preview(asked.change) : r.codAfter },
+        erased: r.erased,
         events: await this.requests.outcomesOf(t, r.id),
       };
     });
@@ -126,6 +134,18 @@ export class ReadChangeRequests {
 
   private async summaries(t: Tx, rows: ChangeRequestRow[]): Promise<ChangeRequestSummary[]> {
     const portal = await this.requests.portalOf(t, rows.map((r) => r.id));
-    return rows.map((r) => summary(r, portal.get(r.id)));
+    const all: ChangeRequestSummary[] = [];
+    for (const r of rows) {
+      const parts = portal.get(r.id) ?? [];
+      all.push(summary(r, parts, await this.waitsFor(t, r, parts)));
+    }
+    return all;
+  }
+
+  private async waitsFor(t: Tx, r: ChangeRequestRow, portal: readonly PortalPart[]): Promise<WaitsFor | null> {
+    if (r.status === 'REQUESTED') return 'DECISION';
+    if (r.kind === 'CHANGE') return portal.some((p) => p.toDo) ? 'PORTAL' : null;
+    const o = r.status === 'APPROVED' ? await this.orders.getOrder(t, r.orderId) : undefined;
+    return o ? (await this.standing.of(t, o, r)).waitsFor : null;
   }
 }

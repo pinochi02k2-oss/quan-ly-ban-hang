@@ -79,11 +79,15 @@ Out-of-order events (by carrier `occurred_at`) are stored, but they move the sta
   - INVALID_TRANSITION, UNKNOWN_STATUS: open an exception for a person.
   The database enforces the same edges (`shipment_transition_allowed`).
 - **Sources:**
-  - polling: `POST /shipments/{id}/refresh`, and the `tracking.poll` job per shop (`PollActiveShipments`); the 30-minute schedule is a deployment setting, not wired yet;
+  - polling: `POST /shipments/{id}/refresh`, and the `tracking.poll` job per shop (`PollActiveShipments`); the 30-minute schedule is a deployment setting, not wired yet. The job asks about every parcel with tracking that has not ended, and since step E2 of 11.E also about one whose cancellation only a person recorded, for 14 days or until the carrier confirms it. One run takes at most 200 parcels of a shop, those first whose last news is the oldest;
   - the simulator's feed: `POST /shipping-accounts/{id}/simulator/tracking`;
   - **webhooks are not built**: no carrier webhook format is claimed before 8.7.
 - **Status mappings:** `carrier_status_mappings` holds only the simulator's `SIM` profile.
-- **ORDER_APPROVAL §6:** after an order or ledger event, `CheckPostSubmissionChange` compares the live final COD with each non-cancelled, non-returned shipment's COD. A difference opens `POST_SUBMISSION_FINANCIAL_CHANGE` (once per new value). The order is not re-approved; staff fix it with the carrier.
+- **An end that a person recorded (step E2 of 11.E, ADR-016 11.E-B4 and B6, migration 0066):** the outcome of a cancellation on the portal ends the parcel as `CANCELLED`, or as `RETURNED` for one that LSC does not track. It is an event of the parcel with the source `MANUAL`, and follow-ups stop. The parcel keeps a mark (`end_unconfirmed_since`) until the carrier says something:
+  - it reports the same end: the mark goes, and the end is final (audit `shipment.end_confirmed`);
+  - it reports a state from the pickup on: a `CANCELLED` parcel takes that state, whatever time the report carries, and `MOVED_AFTER_CANCELLATION` opens. This is the only way out of `CANCELLED`;
+  - anything else changes nothing, as for every parcel that has ended.
+- **ORDER_APPROVAL §6:** after an order or ledger event, `CheckPostSubmissionChange` compares the live final COD with each non-cancelled, non-returned shipment's COD. A difference opens `POST_SUBMISSION_FINANCIAL_CHANGE` (once per new value). The order is not re-approved; staff fix it with the carrier. Since step E2 of 11.E the same comparison runs when a parcel leaves `CANCELLED` again.
 - **Exceptions:** `GET /shipment-exceptions`, `POST /shipment-exceptions/{id}/resolve` (`shipments.dispatch`, with a resolution note). The web page `/app/shipments` lists shipments and open exceptions.
 
 ## 5. Shipper follow-up (directive §12)
@@ -118,6 +122,7 @@ stop immediately (and cancel all pending timers) when: DELIVERED | CANCELLED | R
   - staff can resolve one (`POST /shipment-followups/:id/resolve`, `shipments.dispatch`);
   - a disabled shipping account stops it (AUTHORIZATION_WITHDRAWN).
 - **Restarts:** a closed follow-up is not restarted unless the carrier reports new activity.
+- **Cancelled orders (since step E2 of 11.E):** a follow-up asks the carrier to deliver, so none begins for a parcel whose order is cancelled, and one that has begun rests: it stays `ACTIVE` without a further message, because there is no stop reason for this yet. This matters for a parcel that moves after its cancellation (11.E-B4).
 - **🔒 FUP-03, three layers:**
   - each run locks the follow-up and then the shipment, and checks every stop condition first;
   - the attempt is recorded before the request is made, in the same locked transaction (a deliberate exception to "carrier calls outside transactions": the lock is the guarantee);
@@ -131,8 +136,9 @@ stop immediately (and cancel all pending timers) when: DELIVERED | CANCELLED | R
 
 **Built in 9.4:**
 - **Events** (`customer_risk_events`, append-only):
-  - the `shipment.status_changed` consumer records one event per shipment and kind: DELIVERY_FAILED (reason = the carrier's status), RETURNED, or DELIVERED → PAID_ON_TIME (COD paid on delivery);
-  - staff record UNREACHABLE_CONFIRMATION by hand (`customers.manage`, a reason without personal data). It is the only kind a person can enter.
+  - the `shipment.status_changed` consumer records one event per shipment and kind: DELIVERY_FAILED (reason = the carrier's status), RETURNED, or DELIVERED → PAID_ON_TIME (COD paid on delivery). A return that a person recorded for a parcel without tracking (step E2 of 11.E) counts like one of the carrier, with the reason `MANUAL_RETURNED`;
+  - staff record UNREACHABLE_CONFIRMATION by hand (`customers.manage`, a reason without personal data). It is the only kind a person can enter;
+  - a parcel that moved although its cancellation was recorded (`MOVED_AFTER_CANCELLATION`, step E2 of 11.E) counts neither for nor against the buyer, like a secondary parcel (ADR-016 K-7): they had cancelled in time.
 - **Weights at read time:** the weights come from the owner-approved `risk` policy when the risk is read, so a policy change re-weighs history. Defaults:
   - window 180 days, minimum 3 confirmed orders (the approval of a version confirms its orders since step 4 of 11.D, so buyers reach this number sooner), minimum 2 negative events;
   - thresholds MEDIUM ≥ 3, HIGH ≥ 6;
@@ -200,7 +206,10 @@ Channels: in-app + email (MVP); others via adapters later.
 - **Content:** texts carry the livestream title, the version and counts only, never buyer data, and link to `/app/batches/{id}`.
 - **API and web:** `GET /notifications` (own, with `unreadCount`), `POST /notifications/{id}/read` (404 for another user's), `POST /notifications/read-all`. The web shows an unread badge in the navigation and a list at `/app/notifications`.
 - **Changes of sent orders (step E1 of 11.E):** `order.change_requested` → every member who can decide about the request at that moment (the role `order_change_approver`, owner or manager, second factor switched on), except the person who asked. If that is nobody, the shop owners are told that somebody needs the role, with a link to the members page. `order.change_decided` → the person who asked, as long as they are a member; the text says whether the parcel still has to be changed on the portal of the carrier. The other messages link to the order; none holds buyer data. If a request was decided or withdrawn before `order.change_requested` is handled, nobody is asked to decide about it any more; the person who asked still hears of the decision.
+- **Cancellations of sent orders (step E2 of 11.E):** the same two messages, with words of their own. The one about the decision says what is next: cancel the parcel on the portal and write down the result with a file, or nothing at the carrier, or that the order is cancelled already. New is `order.change_ended` → the person who asked, when somebody else or the carrier has brought an approved cancellation to its end: the order is cancelled, or it could not be. Whoever ends it themselves gets no message.
 - **Not yet:** email needs a verified sender (INTEGRATION_SPECIFICATION §7). Operators are not notified in the shop's inbox. Livestream-ended, address and payment notifications arrive with their workflows.
+
+**What the worker does for a cancellation (step E2 of 11.E, ORDER_APPROVAL_WORKFLOW §8e):** after `payment.verified`, `payment.rejected`, `shipment.status_changed` and `order.hold_resolved` (also when a late waybill is kept) it looks whether the order has an approved cancellation that waited for this, and takes it as far as it goes (`FinishCancellation`). A second delivery of the event changes nothing.
 
 ## 9. Policy catalog (excerpt)
 **Built in 6.9:**

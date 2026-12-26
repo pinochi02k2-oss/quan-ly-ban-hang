@@ -27,6 +27,7 @@ import { FollowUpsController } from './interface/http/followups.controller';
 import { CarrierAdapters, CarrierResultRepository, ShippingAccountRepository } from './application/ports';
 import { SubmitApprovedItem } from './application/submit-approved-item';
 import { OrderParcels } from './application/parcel';
+import { RecordParcelEnd } from './application/parcel-end';
 import { RunDueLookups } from './application/lookups';
 import { DispatchVersion, ProcessDispatchItem, ReadSubmissions } from './application/dispatch';
 import { DispatchRepository } from './application/dispatch-ports';
@@ -105,6 +106,7 @@ import { ShippingAccountsController } from './interface/http/shipping-accounts.c
     QueueSimulatorFaults,
     SubmitApprovedItem,
     OrderParcels,
+    RecordParcelEnd,
     DispatchVersion,
     ProcessDispatchItem,
     ReadSubmissions,
@@ -123,6 +125,6 @@ import { ShippingAccountsController } from './interface/http/shipping-accounts.c
     ImportCodRemittance,
     ReadRemittances,
   ],
-  exports: [RunFollowUps, StopFollowUps, CarrierAdapters, ShippingAccountRepository, SubmitApprovedItem, OrderParcels, ProcessDispatchItem, CreateShipment, PollActiveShipments, CheckPostSubmissionChange, RunDueLookups],
+  exports: [RunFollowUps, StopFollowUps, CarrierAdapters, ShippingAccountRepository, SubmitApprovedItem, OrderParcels, RecordParcelEnd, ProcessDispatchItem, CreateShipment, PollActiveShipments, CheckPostSubmissionChange, RunDueLookups],
 })
 export class ShippingModule {}

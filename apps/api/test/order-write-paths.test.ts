@@ -13,9 +13,11 @@ import { RefreshOrderSummaries } from '../src/modules/orders/application/use-cas
 import { orderRef } from '../src/modules/payments/application/order-financials';
 import { CarrierAdapters, type ShippingAccountRow } from '../src/modules/shipping/application/ports';
 import { SubmitApprovedItem } from '../src/modules/shipping/application/submit-approved-item';
+import { CreateShipment } from '../src/modules/shipping/application/tracking';
 import type { SimulatedCarrier } from '../src/modules/shipping/infrastructure/simulated-carrier';
 import { KeyManagement } from '../src/shared/application/keys';
 import { isOutcomeUnknown, TransactionRunner, type Tx } from '../src/shared/application/transaction';
+import { CANCELLED_THERE } from './support/changes';
 import { approveAll, letConfirm, pendingScenario } from './support/flows';
 import { adminPool, bearer, createHarness, login, type Harness } from './support/harness';
 import { recordTransactions, type Statement } from './support/statements';
@@ -292,7 +294,7 @@ describe('the write paths of an order (11.D steps 3 and 4: CV-01 to 03, 06 to 08
     expect(created()).toBe(sent);
   });
 
-  it('CV-07 / CNF-11 a change of an order that a carrier has counts once with its approval, whatever it holds, and so does the undo; asking and writing down what the carrier did count for none', async () => {
+  it('CV-07 / CNF-11 a change of an order that a carrier has counts once with its approval, whatever it holds, and so does the undo; a cancellation counts once at its end. Asking and writing down what the carrier did count for none', async () => {
     const account = (await ok(
       post('/shipping-accounts', { carrierCode: 'GHN', displayName: 'GHN mô phỏng 2', simulated: true, pickup: { name: 'Kho', phone: '0901234567', addressLine: '12 Lê Lợi, kho 2', provinceCode: '01', wardCode: '00004' } }),
     )) as unknown as ShippingAccountRow;
@@ -309,8 +311,13 @@ describe('the write paths of an order (11.D steps 3 and 4: CV-01 to 03, 06 to 08
     };
     const { orders, versionId } = await pendingScenario(h, admin, { ...shop(), beforeEnd });
     const id = orders.deposit;
-    const item = ((await ok(approveAll(h, owner, versionId).then((r) => r))).items as { id: string; orderId: string }[]).find((i) => i.orderId === id)!;
-    expect(await h.app.get(SubmitApprovedItem).execute({ tenantId: world.a.id, userId: null }, { approvalItemId: item.id, shippingAccountId: account.id })).toMatchObject({ outcome: 'SUCCEEDED' });
+    const items = (await ok(approveAll(h, owner, versionId).then((r) => r))).items as { id: string; orderId: string }[];
+    const send = async (orderId: string) => {
+      const sent = await h.app.get(SubmitApprovedItem).execute({ tenantId: world.a.id, userId: null }, { approvalItemId: items.find((i) => i.orderId === orderId)!.id, shippingAccountId: account.id });
+      if (sent.outcome !== 'SUCCEEDED') throw new Error(JSON.stringify(sent));
+      await h.app.get(CreateShipment).execute({ tenantId: world.a.id, userId: null }, sent.resultId);
+    };
+    await send(id);
 
     const customer = (await admin.query<{ id: string }>('SELECT customer_id AS id FROM orders WHERE id = $1', [id])).rows[0]!.id;
     const addressId = await idOf(post(`/customers/${customer}/addresses`, { recipientName: 'Chị Hoa', phone: '0912345678', provinceCode: '01', wardCode: '00004', line: '12 Lý Thường Kiệt' }));
@@ -327,6 +334,25 @@ describe('the write paths of an order (11.D steps 3 and 4: CV-01 to 03, 06 to 08
       ['a request that is taken back', 0, async () => (await ask({ lines: [{ itemId: await lineOf(id, true), remove: true }] }), ok(post(`/order-change-requests/${request}/withdraw`, { reason: 'khách thôi không đổi nữa' }, staff)))],
     ];
     for (const [what, n, run] of steps) expect([what, await moved(id, run)]).toEqual([what, { content: n, version: n }]);
+
+    const other = orders.paid;
+    await send(other);
+    const finance = await addShopMember(admin, world.a.id, 'finance', ['finance_reviewer']);
+    const verifies = (await login(h, finance, world.a.slug)).accessToken;
+    const paid = (await admin.query<{ id: string; amount: string }>('SELECT id, amount::text FROM payment_transactions WHERE order_id = $1', [other])).rows[0]!;
+    const refund = async () => {
+      const r = (await ok(post(`/payments/${paid.id}/refunds`, { amount: paid.amount, method: 'CASH', occurredAt: new Date().toISOString(), reason: 'trả lại tiền cho khách' }))) as { transaction: { id: string } };
+      await ok(post(`/payments/${r.transaction.id}/verify`, { evidenceRef: 'phiếu chi 7' }, verifies));
+    };
+    const cancelled: [string, number, () => Promise<unknown>][] = [
+      ['a request to cancel it', 0, async () => (request = await idOf(post(`/orders/${other}/cancellation-requests`, { orderVersion: (await counters(other)).version, reason: 'khách không mua nữa' }, staff)))],
+      ['its approval', 0, approve],
+      ['the parcel is cancelled at the carrier', 0, () => ok(post(`/order-change-requests/${request}/cancellation-outcomes`, CANCELLED_THERE, staff))],
+      ['the money goes back', 0, refund],
+      ['the end', 1, () => ok(post(`/order-change-requests/${request}/finish`, {}, staff))],
+      ['the end again', 0, () => ok(post(`/order-change-requests/${request}/finish`, {}, staff))],
+    ];
+    for (const [what, n, run] of cancelled) expect([what, await moved(other, run)]).toEqual([what, { content: n, version: n }]);
   });
 
   describe('the list of the write paths is complete', () => {
@@ -346,8 +372,9 @@ describe('the write paths of an order (11.D steps 3 and 4: CV-01 to 03, 06 to 08
         'modules/live/application/comment-processor.ts': 3, // a comment, a review, an AI proposal: ensureLiveDraft, addItem, bumpVersion
         'modules/live/application/consolidation.ts': 2, // the stock shared again: setAllocation, bumpVersion
         'modules/orders/application/apply-change.ts': 3, // an approved change of an order that a carrier has: updateItem 2 (a line taken out, its discount), updateOrder 1
+        'modules/orders/application/cancel.ts': 1, // the end of an order, by staff or by an approved request: updateOrder
         'modules/orders/application/order-service.ts': 9, // the shared parts: insertOrder 2, addItem 1, updateItem 5 (quantity 2, allocation 2, a line put back 1), updateOrder 1 (bumpVersion)
-        'modules/orders/application/use-cases.ts': 11, // staff: create 2, update 1, add a line 2, change a line 2, remove a line 2, confirm 1, cancel 1
+        'modules/orders/application/use-cases.ts': 10, // staff: create 2, update 1, add a line 2, change a line 2, remove a line 2, confirm 1
       });
     });
 
@@ -368,7 +395,8 @@ describe('the write paths of an order (11.D steps 3 and 4: CV-01 to 03, 06 to 08
       });
       expect(matching(/\bservice\.(changeQuantity|release|restoreLine)\(/g)).toEqual({
         'modules/orders/application/apply-change.ts': 3, // an approved change: less of a line, no line, a line put back
-        'modules/orders/application/use-cases.ts': 3, // staff: change a line, remove a line, cancel
+        'modules/orders/application/cancel.ts': 1, // the end of an order
+        'modules/orders/application/use-cases.ts': 2, // staff: change a line, remove a line
       });
       expect(matching(/\.orderLine\(/g)).toEqual({
         'modules/live/application/apply-ai-review.ts': 1, // a proposal of the AI that a person has accepted
@@ -418,6 +446,7 @@ describe('the write paths of an order (11.D steps 3 and 4: CV-01 to 03, 06 to 08
         'customer.created, order.item_added', // the first comment of a buyer
         'live.consolidated, order.stock_reallocated',
         'order.cancelled',
+        'order.cancelled, order.change_ended', // an approved cancellation of an order that a carrier had
         'order.change_applied, order.change_approved', // a second person approves a change of an order that a carrier has
         'order.created',
         'order.item_added', // staff, or a comment of a buyer who has an order

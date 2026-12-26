@@ -1,6 +1,7 @@
 import { Injectable } from '@nestjs/common';
 import { z } from 'zod';
 import type { Tx } from '../../../shared/application/transaction';
+import { parcelAtCarrier } from '../../../shared/infrastructure/db/secondary-shipment';
 import { execute, queryMany, queryOne } from '../../../shared/infrastructure/db/sql';
 import { NotificationRepository, type NotificationRow } from '../application/notifications';
 import { NOTIFICATION_KINDS, type Message, type VersionFacts } from '../domain/messages';
@@ -64,8 +65,10 @@ export class PgNotificationRepository extends NotificationRepository {
   changeRequestFacts(tx: Tx, id: string) {
     return queryOne(
       tx,
-      z.object({ orderId: z.string(), status: z.string(), requestedBy: z.string(), onPortal: z.boolean() }),
-      `SELECT order_id AS "orderId", status, requested_by AS "requestedBy", cardinality(parts) > 0 AND parcel_state <> 'SENDING_FAILED' AS "onPortal" FROM order_change_requests WHERE id = $1`,
+      z.object({ orderId: z.string(), cancel: z.boolean(), status: z.string(), requestedBy: z.string(), onPortal: z.boolean() }),
+      `SELECT q.order_id AS "orderId", q.kind = 'CANCEL_AFTER_SUBMISSION' AS cancel, q.status, q.requested_by AS "requestedBy",
+              CASE q.kind WHEN 'CHANGE' THEN cardinality(q.parts) > 0 AND q.parcel_state <> 'SENDING_FAILED' ELSE ${parcelAtCarrier('q.order_id')} END AS "onPortal"
+         FROM order_change_requests q WHERE q.id = $1`,
       [id],
     );
   }

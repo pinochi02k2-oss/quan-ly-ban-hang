@@ -7,7 +7,8 @@ import { RefreshOrderSummaries } from './modules/orders/application/use-cases';
 import { CreateBatchForRun, MarkStaleVersions } from './modules/exports/application/versions';
 import { GenerateExportFiles } from './modules/exports/application/files';
 import { OpenApprovalRequest } from './modules/exports/application/approvals';
-import { NotifyApprovalEvent, NotifyChangeDecided, NotifyChangeRequested, NotifyFollowUpHandedToStaff } from './modules/notifications/application/notifications';
+import { NotifyApprovalEvent, NotifyChangeDecided, NotifyChangeEnded, NotifyChangeRequested, NotifyFollowUpHandedToStaff } from './modules/notifications/application/notifications';
+import { FinishCancellation } from './modules/order-changes/application/cancellation-use-cases';
 import { RecordShipmentOutcome } from './modules/risk/application/risk';
 import { RunFollowUps, StopFollowUps } from './modules/shipping/application/followup';
 import { RunRetention } from './modules/privacy/application/privacy';
@@ -38,6 +39,10 @@ export function buildHandlers(app: INestApplicationContext): OutboxHandlers {
     // 8.4: an order that already shipped and changed its money needs a person (POST_SUBMISSION_FINANCIAL_CHANGE).
     await app.get(CheckPostSubmissionChange).execute(actor, orderId);
   };
+  // Step E2 of 11.E: something happened that the approved cancellation of an order may have waited for.
+  const finishCancellation = async (event: { tenantId: string; payload: unknown }) => {
+    await app.get(FinishCancellation).after(event.tenantId, orderEvent.parse(event.payload).orderId);
+  };
   return {
     'membership.roles_changed': () => Promise.resolve(),
     // Phase 7 consumers: invalidate affected export versions (ORDER_APPROVAL_WORKFLOW), refresh projections.
@@ -46,17 +51,27 @@ export function buildHandlers(app: INestApplicationContext): OutboxHandlers {
     // ADR-016 §3.1 (11.D-A5): a decision has just compared the orders that it confirms. Only a confirmation by hand is looked at.
     'order.confirmed': (event) => (event.payload.source === 'approval' ? Promise.resolve() : recheck('order confirmed')(event)),
     'order.cancelled': recheck('order cancelled'),
-    // Step E1 of 11.E: a request to change an order that a carrier has. The order itself changes with an approval, which sends `order.changed`.
+    // Steps E1 and E2 of 11.E: a request to change or to cancel an order that a carrier has. The order itself sends `order.changed` and
+    // `order.cancelled`.
     'order.change_requested': async (event) => {
       await app.get(NotifyChangeRequested).execute(event.tenantId, { id: event.id, ...changeRequestEvent.parse(event.payload) });
     },
     'order.change_decided': async (event) => {
       await app.get(NotifyChangeDecided).execute(event.tenantId, { id: event.id, ...changeRequestEvent.parse(event.payload) });
     },
+    'order.change_ended': async (event) => {
+      await app.get(NotifyChangeEnded).execute(event.tenantId, { id: event.id, ...changeRequestEvent.parse(event.payload) });
+    },
     // Phase 7: a ledger change marks affected export/approval versions stale (COD-12).
     'payment.recorded': recheck('payment recorded'),
-    'payment.verified': recheck('payment verified'),
-    'payment.rejected': recheck('payment rejected'),
+    'payment.verified': async (event) => {
+      await recheck('payment verified')(event);
+      await finishCancellation(event);
+    },
+    'payment.rejected': async (event) => {
+      await recheck('payment rejected')(event);
+      await finishCancellation(event);
+    },
     'payment.refund_recorded': recheck('refund recorded'),
     // Step 6.4: stored webhook events become comments, then orders or review items (idempotent).
     'webhook.received': async (event) => {
@@ -108,7 +123,8 @@ export function buildHandlers(app: INestApplicationContext): OutboxHandlers {
     'carrier.exception_opened': () => Promise.resolve(),
     // 12b: a hold was opened on an order; the notification and the work list come with the web screens.
     'order.hold_opened': () => Promise.resolve(),
-    'order.hold_resolved': () => Promise.resolve(),
+    // Also when a late waybill was kept: `order.late_waybill_kept` is sent together with it.
+    'order.hold_resolved': finishCancellation,
     // ADR-016 K-6 (N-2): after a late waybill is kept, the post-submission COD check runs for the order (POST_SUBMISSION_FINANCIAL_CHANGE).
     'order.late_waybill_kept': async (event) => {
       await app.get(CheckPostSubmissionChange).execute({ tenantId: event.tenantId, userId: null }, orderEvent.parse(event.payload).orderId);
@@ -123,9 +139,14 @@ export function buildHandlers(app: INestApplicationContext): OutboxHandlers {
     // 9.4: delivery outcomes become explainable customer risk events (idempotent per shipment and kind).
     // 9.5: a final status stops every open follow-up of the shipment at once.
     'shipment.status_changed': async (event) => {
-      const p = z.object({ shipmentId: z.uuid(), to: z.string() }).parse(event.payload);
+      // An event from before E2 has no order in it. There was no cancellation to finish then, and no parcel that left CANCELLED.
+      const { orderId, from, ...p } = z.object({ shipmentId: z.uuid(), orderId: z.uuid().optional(), from: z.string().optional(), to: z.string() }).parse(event.payload);
       await app.get(StopFollowUps).execute(event.tenantId, p);
       await app.get(RecordShipmentOutcome).execute(event.tenantId, p);
+      if (!orderId) return;
+      await app.get(FinishCancellation).after(event.tenantId, orderId);
+      // 11.E-B4: a parcel that was cancelled is on its way after all. Its money counts again.
+      if (from === 'CANCELLED') await app.get(CheckPostSubmissionChange).execute({ tenantId: event.tenantId, userId: null }, orderId);
     },
     // 9.5: scheduled per shop like tracking.poll: start follow-ups for stalled shipments and run the due ones.
     'followup.tick': async (event) => {

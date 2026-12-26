@@ -59,6 +59,7 @@ describe('requests to change an order that a carrier has', { timeout: 60_000 }, 
           appliedAt: null,
           codAfter: null,
           portal: [],
+          waitsFor: 'DECISION',
         },
       ]);
       expect(row).toMatchObject({ order_version: order.version, export_item_id: o.exportItemId, carrier_result_id: o.result, adoption_id: null, no_pickup_stated: false, reason: 'khách chuyển nhà và bớt hàng' });

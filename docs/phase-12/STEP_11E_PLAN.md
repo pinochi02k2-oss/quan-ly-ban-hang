@@ -1,6 +1,6 @@
 # Phase 12 — 11.E: step plan (change requests, then the lock after submission)
 
-**Status:** 2026-12-24, fourth draft, after three reviews by a second agent (§12). E1 is built (2026-12-26, migration 0065, [Task Record](../tasks/2026-12-25-phase-12-11e-e1.md)); E2 to E4 are not. **The founder accepted all four points of §1 on 2026-12-24** ("Đồng ý cả chín"). They are in [ADR-016](../ARCHITECTURE_DECISION_RECORDS/ADR-016-order-confirmation-post-submission-lock.md) §3.10, where B-1 to B-15 are called `11.E-B1` to `11.E-B15`.
+**Status:** 2026-12-24, fourth draft, after three reviews by a second agent (§12). E1 is built (2026-12-26, migration 0065, [Task Record](../tasks/2026-12-25-phase-12-11e-e1.md)), and so is E2 (2026-12-26, migration 0066, [Task Record](../tasks/2026-12-26-phase-12-11e-e2.md); what is different from the plan: §5, E2, point 12). E3 and E4 are not. **The founder accepted all four points of §1 on 2026-12-24** ("Đồng ý cả chín"). They are in [ADR-016](../ARCHITECTURE_DECISION_RECORDS/ADR-016-order-confirmation-post-submission-lock.md) §3.10, where B-1 to B-15 are called `11.E-B1` to `11.E-B15`.
 
 **Basis:** ADR-016 §3.3 (D2.1 to D2.7, the cancellation table), the late waybill (K-1 to K-8) and the two roles of X-1 (§3.6), the approved plan of Phase 12 (Q6, Q7), and the code of PR #153 (`6efad1d`, migrations up to 0060). 11.H.3 brings 0061. The migrations of this plan take the next free numbers when they are merged.
 
@@ -167,6 +167,13 @@ One pull request each, with a Task Record, a review by a second agent and green 
 11. **Left by E1 for this step** (2026-12-26):
     - A cancellation has no parts and no `before` or `proposed`; the database refuses them. Opening a request, the data export and `application/content.ts` read only a `CHANGE` today and have to learn this.
     - An outcome that the carrier itself reported names an event of a parcel. The database does not check yet that it is an event of *this* parcel. The guard of `order_change_request_events` gets this rule.
+12. **As built (2026-12-26),** where it is different from the points above:
+    - Point 3: a parcel that came back goes from `CREATED` to `RETURNED` in one step. The database allows it only together with the mark. The states in between would have been events that nobody saw.
+    - Point 3: two routes, because a change and a cancellation say different things about the portal. Each refuses the other kind (`NOT_A_CHANGE`, `NOT_A_CANCELLATION`). The rule of the evidence file is shared as functions (`shared/*/evidence.ts`); storing it and writing the audit entry stay with each flow.
+    - Point 5: the poll leaves out parcels without tracking, whether or not they have ended. Before, they failed in every run and took the place of others.
+    - Point 7: `shipment.status_changed` carries the id of the order, so that the worker finds its request. An event of an older build without it is still taken.
+    - Not planned: no follow-up asks the carrier to deliver a parcel whose order is cancelled, and what becomes of a parcel that moved after its cancellation is not held against the buyer (CHG-33). When such a parcel moves, the COD of its order is compared again.
+    - A carrier can report a later state without a pickup before it (`CREATED`, then `DELIVERED`). LSC does not take such a state; it opens an exception, as before (TRK-02). The request then goes on waiting. A success is refused, and a person records `AFTER_PICKUP`.
 
 ### E3: the lock
 1. **One condition,** as one shared piece of SQL, like the one for secondary parcels: a carrier row that is not `FAILED_FINAL`, or a kept late waybill (K-2), or an open hold (B-2). `ExportRepository.carrierLockedOrders` uses it for the first two parts. The snapshot keeps its meaning, so no version changes.
@@ -233,7 +240,7 @@ Nothing is deployed today.
 | Step | Into use | Back to the build before |
 |---|---|---|
 | E1 | migrate, then deploy. The owner gives the role to somebody | The older build ignores the table. Changes that were applied stay |
-| E2 | migrate, then deploy | A refund is possible again at any time. A parcel whose end a person recorded stays `CANCELLED` and is not polled; its order can be cancelled directly, as before E3 |
+| E2 | stop, migrate, deploy (`DEPLOYMENT_AND_OPERATIONS.md` §3, point 10) | A refund is possible again at any time. A parcel whose end a person recorded stays `CANCELLED` and is not polled; its order can be cancelled directly, as before E3 |
 | E3 | ordinary deployment. **Tell the shops before.** Edits of sent orders are refused from this moment | The older build accepts them again |
 | E4 | ordinary deployment of the web | ordinary |
 

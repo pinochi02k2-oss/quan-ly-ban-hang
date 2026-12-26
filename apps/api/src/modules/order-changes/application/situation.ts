@@ -5,16 +5,22 @@ import type { Tx } from '../../../shared/application/transaction';
 import { SubmissionGate } from '../../exports/application/submission-gate';
 import { OrderService, type TenantRef } from '../../orders/application/order-service';
 import { OrderRepository, type ItemRow, type OrderRow } from '../../orders/application/ports';
-import { OrderParcels, type OrderParcel } from '../../shipping/application/parcel';
+import { OrderParcels } from '../../shipping/application/parcel';
 import { PARTS, basisOf, heldAsOrdered, lastAbout, parcelRefusal, takesGoodsOut, type AppliedChange, type HeldContent, type OrderContent, type ParcelRef, type ParcelState, type Part, type Refusal } from '../domain/change';
 import { heldOf, readBefore } from './content';
 import { ChangeRequestRepository, type ChangeRequestRow } from './ports';
 
 export const refusal = (r: Refusal): AppError => (r.kind === 'invalid' ? invalid(r.code, r.details) : conflict(r.code, r.details));
+export const assertAllowed = (r: Refusal | null): void => {
+  if (r) throw refusal(r);
+};
 
+/** What a request is about: the parcel that counts, or a sending that failed for certain. */
 export interface Parcel extends ParcelRef {
   exportItemId: string;
   itemHash: string;
+  /** The content of the order that was frozen for it. */
+  contentVersion: number;
   carrierCode: string;
   waybill: string | null;
   codSent: string;
@@ -46,13 +52,22 @@ export class ChangeSituation {
   ) {}
 
   /** Refuses an order that no request can be about at this moment. The caller holds its lock. */
-  async read(t: Tx, auth: TenantRef, o: OrderRow): Promise<Situation> {
-    const onHold = await this.parcels.onHold(t, o.id);
-    const p = await this.parcels.of(t, o.id);
+  async parcel(t: Tx, orderId: string): Promise<Parcel> {
+    const onHold = await this.parcels.onHold(t, orderId);
+    const p = await this.parcels.of(t, orderId);
     if (p.kind === 'NONE' && !onHold) throw conflict('ORDER_NOT_LOCKED');
     if (p.kind === 'NONE' || onHold) throw conflict('ORDER_HOLD_OPEN');
     if (p.kind === 'UNKNOWN') throw conflict('CARRIER_OUTCOME_UNKNOWN', { status: p.status });
 
+    const { resultId, adoptionId, exportItemId, carrierCode, codSent } = p;
+    const sent = { resultId, adoptionId, exportItemId, ...(await this.gate.frozenItem(t, exportItemId)), carrierCode, codSent };
+    // 11.E-B3: after a failed sending nothing is at the carrier.
+    return p.kind === 'FAILED' ? { ...sent, waybill: null, state: 'SENDING_FAILED', tracked: true } : { ...sent, waybill: p.waybill, state: p.status ?? 'NO_SHIPMENT', tracked: p.tracked };
+  }
+
+  /** The order with what the parcel holds of it, for a change. Refuses as `parcel` does. */
+  async read(t: Tx, auth: TenantRef, o: OrderRow): Promise<Situation> {
+    const parcel = await this.parcel(t, o.id);
     const items = await this.orders.itemsFor(t, [o.id]);
     const now: OrderContent = {
       address: this.service.shipTo(auth, o),
@@ -61,15 +76,10 @@ export class ChangeSituation {
       shippingFee: o.shippingFee,
       orderDiscount: o.orderDiscount,
     };
-    if (p.kind === 'FAILED') {
-      // 11.E-B3: nothing is at the carrier, so there is only the order as it is.
-      const { itemHash } = await this.gate.frozenItem(t, p.exportItemId);
-      const parcel: Parcel = { resultId: p.resultId, adoptionId: null, exportItemId: p.exportItemId, itemHash, carrierCode: p.carrierCode, waybill: null, codSent: p.codSent, state: 'SENDING_FAILED', tracked: true };
-      return { items, now, parcel, held: heldAsOrdered(now), basis: { ADDRESS: 'ORDER', NOTES: 'ORDER', GOODS: 'ORDER', MONEY: 'ORDER' }, exact: true, applied: [] };
-    }
+    // There is only the order as it is.
+    if (parcel.state === 'SENDING_FAILED') return { items, now, parcel, held: heldAsOrdered(now), basis: { ADDRESS: 'ORDER', NOTES: 'ORDER', GOODS: 'ORDER', MONEY: 'ORDER' }, exact: true, applied: [] };
 
-    const { frozen, rows, applied } = await this.since(t, o.id, p);
-    const parcel: Parcel = { resultId: p.resultId, adoptionId: p.adoptionId, exportItemId: p.exportItemId, itemHash: frozen.itemHash, carrierCode: p.carrierCode, waybill: p.waybill, codSent: p.codSent, state: p.status ?? 'NO_SHIPMENT', tracked: p.tracked };
+    const { rows, applied } = await this.since(t, o.id, parcel.contentVersion);
     const basis = Object.fromEntries(PARTS.map((part) => [part, basisOf(part, applied, parcel)])) as Record<Part, string>;
     const held = heldAsOrdered(now);
     const readFrom = <P extends Part>(part: P) => {
@@ -78,19 +88,20 @@ export class ChangeSituation {
     };
     for (const part of PARTS) readFrom(part);
     // Every applied change raises the content by one; more than that came in another way.
-    return { items, now, parcel, held, basis, exact: o.contentVersion === frozen.contentVersion + rows.length, applied };
+    return { items, now, parcel, held, basis, exact: o.contentVersion === parcel.contentVersion + rows.length, applied };
   }
 
   /** The parcel that counts, with the changes that its content does not have. Undefined when no carrier has a parcel of the order. */
   async onPortal(t: Tx, orderId: string): Promise<{ parcel: ParcelRef; applied: AppliedChange[] } | undefined> {
     const p = await this.parcels.of(t, orderId);
-    return p.kind === 'PARCEL' ? { parcel: p, applied: (await this.since(t, orderId, p)).applied } : undefined;
+    if (p.kind !== 'PARCEL') return undefined;
+    const { contentVersion } = await this.gate.frozenItem(t, p.exportItemId);
+    return { parcel: p, applied: (await this.since(t, orderId, contentVersion)).applied };
   }
 
-  /** The changes that were applied after the content of the parcel had been frozen, with what the carrier did with each part of them. */
-  private async since(t: Tx, orderId: string, p: Extract<OrderParcel, { kind: 'PARCEL' }>): Promise<{ frozen: { contentVersion: number; itemHash: string }; rows: ChangeRequestRow[]; applied: AppliedChange[] }> {
-    const frozen = await this.gate.frozenItem(t, p.exportItemId);
-    const rows = await this.requests.appliedSince(t, orderId, frozen.contentVersion);
+  /** The changes that were applied after this content of the order had been frozen, with what the carrier did with each part of them. */
+  private async since(t: Tx, orderId: string, contentVersion: number): Promise<{ rows: ChangeRequestRow[]; applied: AppliedChange[] }> {
+    const rows = await this.requests.appliedSince(t, orderId, contentVersion);
     const portal = await this.requests.portalOf(t, rows.map((r) => r.id));
     const applied = rows.map((r): AppliedChange => ({
       id: r.id,
@@ -99,13 +110,12 @@ export class ChangeSituation {
       parcel: r,
       outcomes: Object.fromEntries((portal.get(r.id) ?? []).flatMap((x) => (x.outcome ? [[x.part, x.outcome]] : []))),
     }));
-    return { frozen, rows, applied };
+    return { rows, applied };
   }
 
   /** Whether the parcel allows these parts now, and whether it is known what it holds of them. */
   check(s: Situation, p: { parts: readonly Part[]; undoParts: readonly Part[]; noPickupStated: boolean }): void {
-    const r = parcelRefusal(s.parcel.state, p.parts, p.undoParts);
-    if (r) throw refusal(r);
+    assertAllowed(parcelRefusal(s.parcel.state, p.parts, p.undoParts));
     for (const part of [...p.parts, ...p.undoParts]) if (s.basis[part] === 'UNKNOWN') throw conflict('CHANGE_OUTCOME_MISSING', { part, changeRequestId: lastAbout(part, s.applied)!.id });
     if (takesGoodsOut(p.parts) && !s.parcel.tracked && !p.noPickupStated) throw conflict('PICKUP_STATEMENT_NEEDED');
   }

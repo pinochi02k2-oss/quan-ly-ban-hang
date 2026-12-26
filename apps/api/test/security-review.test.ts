@@ -36,6 +36,8 @@ const REFUSED: Readonly<Record<string, (text: string) => object>> = {
   'POST /order-change-requests/{id}/decision': (note) => ({ decision: 'REJECT', note }),
   'POST /order-change-requests/{id}/withdraw': (reason) => ({ reason }),
   'POST /order-change-requests/{id}/outcomes': (note) => ({ part: 'NOTES', outcome: 'UNKNOWN', note }),
+  'POST /orders/{id}/cancellation-requests': (reason) => ({ orderVersion: 1, reason }),
+  'POST /order-change-requests/{id}/cancellation-outcomes': (note) => ({ outcome: 'UNKNOWN', note }),
 };
 /**
  * The text stays in the column that is named, and the audit entry of the action does not repeat it. `expectNotInAuditLog` proves it:

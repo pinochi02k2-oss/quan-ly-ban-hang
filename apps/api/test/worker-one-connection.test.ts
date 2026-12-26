@@ -5,6 +5,7 @@ import type { OutboxHandlers } from '../src/modules/outbox/application/outbox-di
 import { InlineDispatcher, OutboxRelay } from '../src/modules/outbox/infrastructure/outbox-relay';
 import { Db } from '../src/shared/infrastructure/db/db';
 import { buildHandlers } from '../src/worker-handlers';
+import { CANCELLED_THERE } from './support/changes';
 import { within } from './support/connection-barrier';
 import { approvedScenario } from './support/flows';
 import { bearer, createHarness, login, type Harness } from './support/harness';
@@ -133,6 +134,23 @@ describe('WRK-28 every handler finishes on one database connection', () => {
       { kind: 'CHANGE_REQUEST_DECIDED', to: world.a.staff.id },
     ]);
 
+    // The other order is cancelled by request. When its money is back, the worker ends it and tells the person who asked.
+    const fine = async (answer: Promise<{ status: number; body: unknown }>) => {
+      const r = await answer;
+      expect(r.status, JSON.stringify(r.body)).toBeLessThan(300);
+      return r.body as { id: string; waitsFor: string | null };
+    };
+    const other = (await admin.query<{ id: string; version: number; payment: string; amount: string }>("SELECT o.id, o.version, p.id AS payment, p.amount::text FROM orders o JOIN shipments s ON s.order_id = o.id JOIN payment_transactions p ON p.order_id = o.id WHERE o.tenant_id = $1 AND s.id <> $2", [world.a.id, shipment[0]!.id])).rows[0]!;
+    const cancel = await fine(post(`/orders/${other.id}/cancellation-requests`, { orderVersion: other.version, reason: 'khách không mua nữa' }, staff));
+    await fine(post(`/order-change-requests/${cancel.id}/decision`, { decision: 'APPROVE' }, second));
+    expect(await fine(post(`/order-change-requests/${cancel.id}/cancellation-outcomes`, CANCELLED_THERE, staff))).toMatchObject({ waitsFor: 'REFUND' });
+    const finance = await addShopMember(admin, world.a.id, 'finance', ['finance_reviewer']);
+    const refund = (await fine(post(`/payments/${other.payment}/refunds`, { amount: other.amount, method: 'BANK_TRANSFER', occurredAt: new Date().toISOString(), reason: 'trả lại tiền cho khách' }))) as unknown as { transaction: { id: string } };
+    await fine(post(`/payments/${refund.transaction.id}/verify`, { evidenceRef: 'uy-nhiem-chi#1' }, (await login(h, finance, world.a.slug)).accessToken));
+    await drain();
+    expect((await admin.query('SELECT o.status AS order, r.status AS request FROM orders o JOIN order_change_requests r ON r.order_id = o.id WHERE o.id = $1', [other.id])).rows).toEqual([{ order: 'CANCELLED', request: 'APPLIED' }]);
+    expect((await admin.query("SELECT recipient_user_id AS to FROM notifications WHERE tenant_id = $1 AND kind = 'CHANGE_REQUEST_ENDED'", [world.a.id])).rows).toEqual([{ to: world.a.staff.id }]);
+
     // Topics the flow above does not produce. Ids that match nothing still run the use case's own transaction.
     const orderId = s.orders.paid;
     const nothing = { webhookEventId: randomUUID(), decisionId: randomUUID(), versionId: randomUUID() };
@@ -143,6 +161,7 @@ describe('WRK-28 every handler finishes on one database connection', () => {
       'payment.rejected': { orderId },
       'payment.refund_recorded': { orderId },
       'order.late_waybill_kept': { orderId },
+      'order.hold_resolved': { orderId },
       'webhook.received': nothing,
       'approval.rejected': nothing,
       'approval.invalidated': nothing,
@@ -156,7 +175,6 @@ describe('WRK-28 every handler finishes on one database connection', () => {
       'carrier.cod_mismatch',
       'carrier.exception_opened',
       'order.hold_opened',
-      'order.hold_resolved',
       'carrier.absence_declaration_incident',
       'shipping.dispatch_completed',
       'message.sent',

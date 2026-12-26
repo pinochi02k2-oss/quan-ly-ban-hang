@@ -11,6 +11,7 @@ import { TokenIssuer } from '../../src/modules/identity/application/ports';
 import { GrantMemberRole, RevokeMemberRole } from '../../src/modules/identity/application/use-cases/dedicated-roles';
 import { ConsolidateLivestream } from '../../src/modules/live/application/consolidation';
 import { ProcessWebhookEvent } from '../../src/modules/live/application/use-cases';
+import { FinishCancellation, RecordCancellationOutcome, RequestCancellation } from '../../src/modules/order-changes/application/cancellation-use-cases';
 import { DecideOrderChange, RecordChangeOutcome, RequestOrderChange, WithdrawOrderChange, type AskInput } from '../../src/modules/order-changes/application/use-cases';
 import type { Outcome } from '../../src/modules/order-changes/domain/change';
 import { OrderService } from '../../src/modules/orders/application/order-service';
@@ -18,11 +19,13 @@ import { OrderRepository } from '../../src/modules/orders/application/ports';
 import { UpdateOrder, UpdateOrderItem } from '../../src/modules/orders/application/use-cases';
 import { orderRef } from '../../src/modules/payments/application/order-financials';
 import { ImportBankStatement } from '../../src/modules/payments/application/reconciliation';
-import { RecordPayment, VerifyPayment } from '../../src/modules/payments/application/use-cases';
+import { RecordPayment, RecordRefund, VerifyPayment } from '../../src/modules/payments/application/use-cases';
 import { DecidePolicy, ProposePolicy } from '../../src/modules/policies/application/policies';
 import type { PolicyKey } from '../../src/modules/policies/domain/policies';
 import { ConnectShippingAccount } from '../../src/modules/shipping/application/accounts';
+import { OpenOrderHold } from '../../src/modules/shipping/application/order-hold';
 import { SubmitApprovedItem } from '../../src/modules/shipping/application/submit-approved-item';
+import { CreateShipment, IngestTrackingEvents } from '../../src/modules/shipping/application/tracking';
 import { addMember, provisionTenant } from '../../src/modules/tenancy/infrastructure/provisioning';
 import { TransactionRunner } from '../../src/shared/application/transaction';
 import type { AuthContext } from '../../src/shared/domain/auth-context';
@@ -272,6 +275,42 @@ export function bench(label: string, lanes = 6) {
     return { change, undo: (await (await ask(x, { undo: ['NOTES'] }))()).id };
   });
 
+  const makeShipment = async (x: Shop) => {
+    const { id } = await one<{ id: string }>("SELECT id FROM carrier_batch_results WHERE order_id = $1 AND status = 'SUCCEEDED'", [x.orders.deposit]);
+    return () => h.app.get(CreateShipment).execute(actor(x), id);
+  };
+  /** The order `deposit` is at the carrier, and LSC follows its parcel. */
+  const shipped = once(async (x) => {
+    await atCarrier(x);
+    return (await (await makeShipment(x))())!.id;
+  });
+  const askCancel = async (x: Shop) => {
+    const orderVersion = await versionOf(x.orders.deposit);
+    return () => h.app.get(RequestCancellation).execute(x.staff, x.orders.deposit, { orderVersion, reason: 'khách không mua nữa' });
+  };
+  const cancelAsked = once(async (x) => (await (await askCancel(x))()).id);
+  /** Its cancellation is approved. */
+  const cancelling = once(async (x) => {
+    const id = await cancelAsked(x);
+    await (await approve(x, id))();
+    return id;
+  });
+  const cancelledOnPortal = (x: Shop, id: string) =>
+    h.app.get(RecordCancellationOutcome).execute(x.staff, id, { said: { outcome: 'SUCCEEDED', parcelEnd: 'CANCELLED' }, note: null, evidence: { contentType: 'application/pdf', base64: Buffer.from('%PDF-1.4').toString('base64') } });
+  const recordRefund = async (x: Shop) => {
+    const paid = await one<{ id: string; amount: string }>("SELECT id, amount::text FROM payment_transactions WHERE order_id = $1 AND type = 'PAYMENT' AND status = 'VERIFIED'", [x.orders.deposit]);
+    return h.app.get(RecordRefund).execute(x.staff, paid.id, { type: 'REFUND', amount: Money.parse(paid.amount), method: 'BANK_TRANSFER', provider: 'MANUAL', providerRef: null, occurredAt: new Date(), reason: 'trả lại tiền cho khách', evidenceRef: null });
+  };
+  const onPortal = once(async (x) => cancelledOnPortal(x, await cancelling(x)));
+  /** The deposit has gone back, which is possible only when nothing of the order can reach the buyer any more. */
+  const refunded = once(async (x) => verify(x, (await recordRefund(x)).transaction.id));
+  const finish = async (x: Shop) => {
+    await refunded(x);
+    return async () => {
+      if (!(await h.app.get(FinishCancellation).after(x.tenantId, x.orders.deposit))) throw refusal('NOT_ENDED');
+    };
+  };
+
   /** The flows. Each makes what its call needs, and gives the call. */
   const flows = {
     decide: async (x: Shop): Promise<Call> => {
@@ -402,6 +441,67 @@ export function bench(label: string, lanes = 6) {
       await (await flows.policy(x))();
       return flows.policy(x, false);
     },
+    /** LSC makes the shipment of a parcel, a moment after the answer of the carrier. */
+    makeShipment: async (x: Shop): Promise<Call> => {
+      await atCarrier(x);
+      return makeShipment(x);
+    },
+    /** Staff ask to cancel an order that the carrier has. */
+    cancel: async (x: Shop, there: There = shipped): Promise<Call> => {
+      await there(x);
+      return askCancel(x);
+    },
+    cancelEarly: (x: Shop): Promise<Call> => flows.cancel(x, atCarrier),
+    /** A second person approves it. */
+    approveCancel: async (x: Shop, there: There = shipped): Promise<Call> => {
+      await there(x);
+      return approve(x, await cancelAsked(x));
+    },
+    approveCancelAfterFailure: (x: Shop): Promise<Call> => flows.approveCancel(x, failed),
+    /** Staff have cancelled the parcel on the portal. */
+    cancelledOnPortal: async (x: Shop): Promise<Call> => {
+      await shipped(x);
+      const id = await cancelling(x);
+      return () => cancelledOnPortal(x, id);
+    },
+    /** The carrier reports two states at once, the second one after the pickup. */
+    pickup: async (x: Shop): Promise<Call> => {
+      const shipmentId = await shipped(x);
+      const events = ['sim.pickup_pending', 'sim.picked_up'].map((rawStatus, i) => ({ carrierEventId: `${rawStatus}-${shipmentId}`, rawStatus, occurredAt: new Date(Date.now() - 3_600_000 + i * 60_000) }));
+      return () => h.app.get(IngestTrackingEvents).execute(actor(x), shipmentId, 'POLL', events);
+    },
+    /** Staff write down that the deposit goes back to the buyer. */
+    refund: async (x: Shop): Promise<Call> => {
+      await shipped(x);
+      return () => recordRefund(x);
+    },
+    /** Somebody else confirms it. */
+    verifyRefund: async (x: Shop, there: There = shipped): Promise<Call> => {
+      await there(x);
+      const { transaction } = await recordRefund(x);
+      return () => verify(x, transaction.id);
+    },
+    verifyRefundAfterFailure: (x: Shop): Promise<Call> => flows.verifyRefund(x, failed),
+    verifyRefundAfterPortal: (x: Shop): Promise<Call> =>
+      flows.verifyRefund(x, async (s) => {
+        await shipped(s);
+        await onPortal(s);
+      }),
+    /** The deposit is gone, so the event of the refund ends the cancellation with its order: after the parcel was cancelled ... */
+    finish: async (x: Shop): Promise<Call> => {
+      await shipped(x);
+      await onPortal(x);
+      return finish(x);
+    },
+    /** ... or after a sending that had failed, whose row it closes. */
+    finishAfterFailure: async (x: Shop): Promise<Call> => {
+      await failed(x);
+      await cancelling(x);
+      return finish(x);
+    },
+    /** Somebody reports a late waybill of the order, which puts a hold on it. */
+    hold: async (x: Shop): Promise<Call> => () =>
+      h.app.get(OpenOrderHold).execute(x.staff, { orderId: x.orders.deposit, source: 'PERSON_REPORT', reason: 'hãng báo có vận đơn muộn', evidence: {}, reported: { carrierCode: 'GHN', waybill: 'GHN-MUON-1' } }),
   };
 
   /** What the calls ended with (the reason of a refusal depends on when the call looked) and all that they can leave behind, without ids and times. */
@@ -421,8 +521,13 @@ export function bench(label: string, lanes = 6) {
       items: 'SELECT order_id, outcome FROM approval_items WHERE tenant_id = $1',
       policies: 'SELECT key, version, status FROM automation_policies WHERE tenant_id = $1',
       sent: 'SELECT order_id, status, cod_sent FROM carrier_batch_results WHERE tenant_id = $1',
-      changes: "SELECT status, parts, undo_parts, order_version, parcel_state = 'SENDING_FAILED' AS after_failure, applied_content_version, cod_after, carrier_portal_outcome, decided_by IS NOT NULL AS decided FROM order_change_requests WHERE tenant_id = $1",
-      outcomes: 'SELECT q.order_version, e.seq, e.part, e.outcome, e.carrier_result_id = q.carrier_result_id AS same_parcel FROM order_change_request_events e JOIN order_change_requests q ON q.id = e.request_id WHERE e.tenant_id = $1',
+      changes: "SELECT kind, status, parts, undo_parts, order_version, parcel_state = 'SENDING_FAILED' AS after_failure, applied_content_version, cod_after, carrier_portal_outcome, decided_by IS NOT NULL AS decided FROM order_change_requests WHERE tenant_id = $1",
+      outcomes: `SELECT q.order_version, e.seq, e.part, e.outcome, e.reason_code, e.parcel_end, e.recorded_by IS NOT NULL AS by_person, e.evidence_storage_key IS NOT NULL AS with_file, s.normalized_status, e.carrier_result_id = q.carrier_result_id AS same_parcel
+                   FROM order_change_request_events e JOIN order_change_requests q ON q.id = e.request_id LEFT JOIN shipment_events s ON s.id = e.shipment_event_id WHERE e.tenant_id = $1`,
+      parcels: 'SELECT order_id, status, end_unconfirmed_since IS NOT NULL AS unconfirmed, last_event_at IS NOT NULL AS reported FROM shipments WHERE tenant_id = $1',
+      reports: 'SELECT source, normalized_status, outcome FROM shipment_events WHERE tenant_id = $1',
+      alarms: "SELECT kind, detail - 'occurredAt' AS detail FROM shipment_exceptions WHERE tenant_id = $1",
+      holds: 'SELECT order_id, state, case_no FROM order_holds WHERE tenant_id = $1',
       events: 'SELECT topic, count(*) FROM outbox_events WHERE tenant_id = $1 GROUP BY topic',
       audit: 'SELECT action, count(*) FROM audit_logs WHERE tenant_id = $1 GROUP BY action',
       chain: 'SELECT ok, reason FROM audit_verify_chain($1)',

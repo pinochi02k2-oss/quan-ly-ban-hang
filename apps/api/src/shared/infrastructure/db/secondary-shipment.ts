@@ -10,3 +10,8 @@
 export function notSecondaryShipment(alias: string): string {
   return `NOT EXISTS (SELECT 1 FROM late_waybill_adoptions lwa WHERE lwa.tenant_id = ${alias}.tenant_id AND lwa.order_id = ${alias}.order_id AND ${alias}.adoption_id IS DISTINCT FROM lwa.id)`;
 }
+
+/** The SQL condition "the parcel of this order that counts has neither come back nor been cancelled". `orderId` is an expression written in code, never input. */
+export function parcelAtCarrier(orderId: string): string {
+  return `EXISTS (SELECT 1 FROM shipments s WHERE s.order_id = ${orderId} AND ${notSecondaryShipment('s')} AND s.status NOT IN ('CANCELLED', 'RETURNED'))`;
+}

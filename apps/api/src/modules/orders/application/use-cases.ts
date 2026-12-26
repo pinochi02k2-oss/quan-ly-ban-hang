@@ -9,6 +9,7 @@ import { Outbox } from '../../outbox/application/outbox.port';
 import { holdCustomer } from '../../customers/application/hold-customer';
 import { CustomerRepository } from '../../customers/application/ports';
 import { confirmerRefusal, type ConfirmerRefusal } from '../domain/manual-confirmation';
+import { OrderCancellation } from './cancel';
 import { OrderService, versionConflict, type NewItemInput, type OrderSummaryView, type OrderView } from './order-service';
 import { OrderRepository, type OrderSource, type OrderStatus } from './ports';
 
@@ -277,10 +278,8 @@ export class ConfirmOrder {
 export class CancelOrder {
   constructor(
     private readonly tx: TransactionRunner,
-    private readonly orders: OrderRepository,
     private readonly service: OrderService,
-    private readonly audit: AuditLog,
-    private readonly outbox: Outbox,
+    private readonly cancellation: OrderCancellation,
   ) {}
 
   /** Cancels and returns every reserved unit to stock. Refused while the order holds money (FR-ORD-4). */
@@ -289,15 +288,10 @@ export class CancelOrder {
     return this.tx.inTenant(auth, async (t) => {
       const o = await this.service.lockForChange(t, id, expectedVersion);
       if (!o) throw notFound();
-      const items = await this.orders.itemsFor(t, [id]);
-      // FR-ORD-4: money received (or waiting for verification) must be refunded or rejected first.
-      const money = this.service.summarize(o, items, await this.orders.ledgerFor(t, [id]), await this.service.financialPolicy(t));
-      if (money.netVerifiedPaid.isPositive() || money.pendingAmount.isPositive() || money.paymentStatus === 'REFUND_PENDING') {
-        throw conflict('ORDER_HAS_PAYMENTS', { netVerifiedPaid: money.netVerifiedPaid.toString(), pendingAmount: money.pendingAmount.toString() });
-      }
-      for (const item of items.filter((i) => i.status === 'ACTIVE')) await this.service.release(t, item);
-      if (!(await this.orders.updateOrder(t, id, expectedVersion, { status: 'CANCELLED', cancelReason: reason }))) throw versionConflict();
-      return finish(t, auth, { audit: this.audit, outbox: this.outbox, service: this.service }, id, 'order.cancelled', 'order.cancelled', { reason, releasedItems: items.filter((i) => i.status === 'ACTIVE').length });
+      await this.cancellation.execute(t, auth, o, reason, { reason });
+      const view = await this.service.view(t, auth, id);
+      if (!view) throw notFound();
+      return view;
     });
   }
 }

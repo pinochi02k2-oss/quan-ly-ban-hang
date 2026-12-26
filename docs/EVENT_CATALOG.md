@@ -51,7 +51,7 @@ Earlier designs that wrote the three event names as audit actions are **supersed
 | `auth.step_up.quota_exceeded` | action (as proposed) | a step-up quota (attempts per challenge, failures per actor and tenant, or new challenges per binding) was exceeded. Only the first refusal in each rolling 15-minute window is audited; the window start is tracked by the column `quota_refusal_audited_at` (Round 26, option B). Since 11.B.3 it is emitted for the challenge quota only (the other limits refuse without an audit event) | same documents. **Emitted since 11.B.3**; `data`: action, policyVersion, issuedInWindow, limit |
 The three `auth.step_up.*` names match the audit rule of section 2 and equal no name in section 7. **Since 11.B.3 (2026-12-10) they are emitted** by the step-up infrastructure, as audit actions, with the `data` keys above, and are also listed in section 5.3; the rows stay here for their history. No protected action exists yet, so in production they appear only when a member holding a dedicated carrier permission requests a challenge.
 
-### 5.3 Inventory of actions found in the code (120)
+### 5.3 Inventory of actions found in the code (130)
 Sources: the AST scan of `audit.record` (88 distinct literal names, including four conditionals of two literals; `shipping.import_row_refused` added by 11.B.1, `membership.role_granted`, `membership.role_revoked` by 11.B.2, the three `auth.step_up.*` names by 11.B.3 and `carrier.import_refused` by 11.B.5 on 2026-12-10) plus 9 names that reach `audit.record` through helper functions of the orders and payments modules (found by the regular-expression search). The names of later steps are added by hand. On 2026-12-25 the table was compared with every name of this form in the code, also those that go through a helper or are written in SQL: thirteen were missing, one of them new (`order.confirm_refused`), and are in it now. Producer = files under `apps/api/src` that contain the literal. Schema: none found beyond `data jsonb`.
 | Action | Producer files | Schema | Status |
 |---|---|---|---|
@@ -113,12 +113,14 @@ Sources: the AST scan of `audit.record` (88 distinct literal names, including fo
 | `ops.assignment_created` | modules/operations/application/use-cases.ts | none found | INVENTORY |
 | `ops.dashboard_read` | modules/operations/application/use-cases.ts | none found | INVENTORY |
 | `ops.request` | modules/identity/application/use-cases/authenticate-request.ts | none found | INVENTORY |
-| `order.cancelled` | modules/orders/application/use-cases.ts | none found | INVENTORY |
+| `order.cancelled` | modules/orders/application/cancel.ts | none found; `data`: releasedItems (the number of lines whose stock went back), and reason when a person cancelled the order directly, or changeRequestId when an approved request ended it (step E2 of 11.E; actor none when the worker did it) | INVENTORY |
 | `order.change_applied` | modules/orders/application/apply-change.ts | none found; `data`: changeRequestId, parts, undoParts, goods (item, quantity from and to), money (shipping fee, order discount, line discounts, each from and to), finalCod from and to; no address and no notes: `parts` says that they changed (ADR-016 §3.3 point 6, step E1 of 11.E) | INVENTORY |
 | `order.change_approved`, `order.change_rejected` | modules/order-changes/application/use-cases.ts | none found; `data`: changeRequestId, kind; the note stays on the request | INVENTORY |
 | `order.change_decision_refused` | modules/order-changes/application/use-cases.ts | none found; `data`: changeRequestId, decision, reason (the code of the refusal; a 404 and a wrong body are not written), actorKind; written in its own transaction (ADR-016 W-4) | INVENTORY |
-| `order.change_outcome_recorded` | modules/order-changes/application/use-cases.ts | none found; `data`: changeRequestId, part, outcome, reason (a code), codOnPortal (11.E-B10) | INVENTORY |
-| `order.change_requested` | modules/order-changes/application/use-cases.ts | none found; `data`: changeRequestId, kind, parts, undoParts, orderVersion, parcelState, parcelTracked, noPickupStated; the typed reason stays on the request | INVENTORY |
+| `order.change_ended` | modules/order-changes/application/desk.ts | none found; `data`: changeRequestId, kind, status (`APPLIED`: the order is cancelled; `FAILED`), reason (a code, for `FAILED`); only for a cancellation: a change ends with `order.change_applied`. Actor none when the worker ended it, as after a report of the carrier (step E2 of 11.E) | INVENTORY |
+| `order.change_evidence_read` | modules/order-changes/application/cancellation-use-cases.ts | none found; `data`: changeRequestId, outcomeId, evidenceSha256; every read of a file behind an outcome | INVENTORY |
+| `order.change_outcome_recorded` | modules/order-changes/application/desk.ts | none found; `data`: changeRequestId, part, outcome, reason (a code), codOnPortal (11.E-B10); for a cancellation no part, but parcelEnd, evidenceSha256, and shipmentEventId when the carrier itself reported it (then the actor only wrote it down: none for the worker, or the person whose approval or `/finish` came first) | INVENTORY |
+| `order.change_requested` | modules/order-changes/application/desk.ts | none found; `data`: changeRequestId, kind, parts, undoParts, orderVersion, parcelState, parcelTracked, noPickupStated; the typed reason stays on the request | INVENTORY |
 | `order.change_withdrawn` | modules/order-changes/application/use-cases.ts | none found; `data`: changeRequestId, kind | INVENTORY |
 | `order.confirmed` | modules/orders/application/use-cases.ts (by hand)<br>modules/exports/application/approvals.ts (one for each draft that a decision approves) | none found; `data`: empty by hand, decisionId and source `approval` by a decision (ADR-016 §3.1, step 4 of 11.D) | INVENTORY |
 | `order.confirm_refused` | modules/orders/application/use-cases.ts | none found; `data`: reason (`CONFIRMER_ROLE_MISSING` / `CONFIRMER_NOT_ELIGIBLE` / `OPERATOR_NOT_ALLOWED`), actorKind; somebody who may not do it tried to confirm an order by hand; written in its own transaction (ADR-016 W-4, step 5 of 11.D) | INVENTORY |
@@ -156,6 +158,7 @@ Sources: the AST scan of `audit.record` (88 distinct literal names, including fo
 | `service_authorization.revoked` | modules/operations/application/use-cases.ts | none found; since 11.B.5 `data`: reason, scopes | INVENTORY |
 | `shipment.created` | modules/shipping/application/tracking.ts<br>modules/shipping/application/adopt-late-waybill.ts | none found; the kept shipment adds `origin` LATE_WAYBILL_ADOPTION and `adoptionId` (K-1) | INVENTORY |
 | `carrier.absence_declaration_incident` | modules/shipping/application/adopt-late-waybill.ts | none found; `data`: sourceResultId, carrierCode, absenceVerifiedAt, adoptionId, evidenceGrade; an adoption contradicted a verified absence (E-1 … E-5), an incident against the adapter's E-4 declaration (ADR-016 K-5, Q11) | INVENTORY |
+| `shipment.end_confirmed` | modules/shipping/application/tracking.ts | none found; `data`: status, occurredAt, source; the carrier reported the end that a person had recorded (11.E-B4) | INVENTORY |
 | `shipment.exception_resolved` | modules/shipping/application/tracking.ts | none found | INVENTORY |
 | `shipment.followup_handed_to_staff` | modules/shipping/application/followup.ts | none found; `data`: shipmentId, reason (`NO_CHANNEL` / `LEVELS_EXHAUSTED`), level, actor `system:followup` | INVENTORY |
 | `shipment.followup_resolved` | modules/shipping/application/followup.ts | none found | INVENTORY |
@@ -163,7 +166,7 @@ Sources: the AST scan of `audit.record` (88 distinct literal names, including fo
 | `shipment.followup_started` | modules/shipping/application/followup.ts | none found | INVENTORY |
 | `shipment.followup_stopped` | modules/shipping/application/followup.ts | none found | INVENTORY |
 | `shipment.post_submission_change` | modules/shipping/application/tracking.ts | none found | INVENTORY |
-| `shipment.status_changed` | modules/shipping/application/tracking.ts | none found | INVENTORY |
+| `shipment.status_changed` | modules/shipping/application/tracking.ts<br>modules/shipping/application/parcel-end.ts (source `MANUAL`: a person recorded the end, 11.E-B4, B6) | none found; `data`: from, to, occurredAt, source | INVENTORY |
 | `shipping.account_connected` | modules/shipping/application/accounts.ts | none found | INVENTORY |
 | `shipping.account_disabled` | modules/shipping/application/accounts.ts | none found | INVENTORY |
 | `shipping.cod_remittance_imported` | modules/shipping/application/remittance.ts | none found | INVENTORY |
@@ -173,7 +176,7 @@ Sources: the AST scan of `audit.record` (88 distinct literal names, including fo
 | `shipping.import_row_refused` | modules/shipping/application/result-import.ts | none found; `data`: versionId, reason (`ORDER_ALREADY_SUBMITTED`), lineNo, approvalItemId, liveResultId, liveSource, liveStatus (ADR-016 PC-2, 11.B.1) | INVENTORY |
 | `shipping.results_imported` | modules/shipping/application/result-import.ts | none found; since 11.B.1 `data` also has `orderAlreadySubmitted` (count) | INVENTORY |
 | `shipping.retry_started` | modules/shipping/application/dispatch.ts | none found | INVENTORY |
-| `shipping.retry_closed_stale` | modules/shipping/application/submit-approved-item.ts | none found; `data`: approvalItemId, orderId, reason, basis; a failed attempt that cannot be at the carrier is closed, because its version or its approval no longer counts (ADR-016 O-08), or because a change of its order was approved (`reason` = `CHANGE_REQUEST_APPROVED`, 11.E-B3) | INVENTORY |
+| `shipping.retry_closed_stale` | modules/shipping/application/submit-approved-item.ts | none found; `data`: approvalItemId, orderId, reason, basis; a failed attempt that cannot be at the carrier is closed, because its version or its approval no longer counts (ADR-016 O-08), or because a change of its order was approved or its order was cancelled by request (`reason` = `CHANGE_REQUEST_APPROVED`, 11.E-B3) | INVENTORY |
 | `shipping.simulator_faults_queued` | modules/shipping/application/accounts.ts | none found | INVENTORY |
 | `shipping.submission_refused` | modules/shipping/application/submit-approved-item.ts | none found; for `reason` = `ORDER_ALREADY_SUBMITTED` (11.B.1) `data` also has orderId and detectedBy (`PRECHECK` with liveResultId, liveStatus, liveSource; or `UNIQUE_INDEX`, written in a fresh transaction, R-16); for `CHANGE_REQUEST_OPEN` (11.E-B8) orderId and changeRequestId | INVENTORY |
 | `shipping.submission_requested` | modules/shipping/application/submit-approved-item.ts | none found | INVENTORY |
@@ -182,7 +185,7 @@ Sources: the AST scan of `audit.record` (88 distinct literal names, including fo
 | `tenant.provisioned` | the function `platform_provision_tenant` (SQL, 0054) | none found; `data`: slug, owner_user_id, principal, reasonCode | INVENTORY |
 | `tenant.bootstrapped` | cli/bootstrap/bootstrap-tenant-core.ts (SQL) | none found; `data`: via, principal, ownerUserId; the first shop of an environment | INVENTORY |
 
-## 6. Event/Message Catalog (outbox topics) (35)
+## 6. Event/Message Catalog (outbox topics) (38)
 Sources: the AST scan of `outbox.enqueue` (24 distinct literal names) plus 6 names that reach it through the helpers of the orders and payments modules. The names of later steps are added by hand; on 2026-12-25 the table was compared with the handlers, and the three that were missing are in it now. Consumer = a handler of that name in `apps/api/src/worker-handlers.ts` (split from `worker.ts` in 11.H.1; the table still says "worker.ts handler"). **No schema registry exists**; the payload is an object built at the call site. The trace id of an event is a column (`outbox_events.trace_id`, 0058) and an optional field of the queued job, never part of the payload (ADR-022 WO-2); the same holds for the replay number (`outbox_events.replay_count`, 0059). A new handler topic also needs a line in `modules/worker-operations/application/topic-permissions.ts`, or its dead events cannot be replayed; a test compares the two. In audit `data` the key `_trace` is reserved for the audit writer.
 | Topic | Producer files | Consumer | Schema | Status |
 |---|---|---|---|---|
@@ -204,23 +207,24 @@ Sources: the AST scan of `outbox.enqueue` (24 distinct literal names) plus 6 nam
 | `livestream.ended` | modules/live/application/use-cases.ts | worker.ts handler | none found | INVENTORY |
 | `membership.roles_changed` | modules/identity/application/use-cases/members.ts | worker.ts handler | none found | INVENTORY |
 | `message.sent` | modules/messaging/application/messaging.ts | worker.ts handler | none found | INVENTORY |
-| `order.cancelled` | modules/orders/application/use-cases.ts | worker.ts handler | none found | INVENTORY |
+| `order.cancelled` | modules/orders/application/cancel.ts | worker.ts handler | `{ orderId, version }` | INVENTORY |
 | `order.change_decided` | modules/order-changes/application/use-cases.ts | worker.ts handler: tells the person who asked | `{ orderId, changeRequestId, kind }` | INVENTORY |
-| `order.change_requested` | modules/order-changes/application/use-cases.ts | worker.ts handler: tells everybody who can decide now, except the person who asked; if that is nobody, the owners | `{ orderId, changeRequestId, kind }` | INVENTORY |
+| `order.change_ended` | modules/order-changes/application/desk.ts | worker.ts handler: tells the person who asked; sent only when somebody else, the carrier or the worker brought an approved cancellation to its end | `{ orderId, changeRequestId, kind }` | INVENTORY |
+| `order.change_requested` | modules/order-changes/application/desk.ts | worker.ts handler: tells everybody who can decide now, except the person who asked; if that is nobody, the owners | `{ orderId, changeRequestId, kind }` | INVENTORY |
 | `order.changed` | modules/live/application/comment-processor.ts<br>modules/live/application/consolidation.ts<br>modules/orders/application/use-cases.ts<br>modules/orders/application/apply-change.ts (an approved change of a sent order)<br>modules/privacy/application/privacy.ts (an erasure, for each order whose ship-to it replaced) | worker.ts handler | none found | INVENTORY |
 | `order.confirmed` | modules/orders/application/use-cases.ts (by hand)<br>modules/exports/application/approvals.ts (one for each draft that a decision approves) | worker.ts handler: a check of the versions after a confirmation by hand, nothing after one by a decision (ADR-016 11.D-A5) | `{ orderId, version }`, from a decision also `{ decisionId, source: 'approval' }` | INVENTORY |
 | `order.created` | modules/orders/application/use-cases.ts | worker.ts handler | none found | INVENTORY |
 | `order.hold_opened` | modules/shipping/application/order-hold.ts | worker.ts handler (does nothing) | `{ orderId, holdId, caseNo }` | INVENTORY |
-| `order.hold_resolved` | modules/shipping/application/hold-resolution.ts<br>modules/shipping/application/adopt-late-waybill.ts | worker.ts handler (does nothing) | `{ orderId, holdId, caseNo, decision }` | INVENTORY |
-| `order.late_waybill_kept` | modules/shipping/application/adopt-late-waybill.ts | worker.ts handler: the post-submission COD check of the order (N-2, ADR-016 K-6) | `{ orderId, adoptionId, shipmentId, codChangeAcknowledged }` | INVENTORY |
+| `order.hold_resolved` | modules/shipping/application/hold-resolution.ts<br>modules/shipping/application/adopt-late-waybill.ts | worker.ts handler: ends an approved cancellation of the order that waited for it (step E2 of 11.E) | `{ orderId, holdId, caseNo, decision }` | INVENTORY |
+| `order.late_waybill_kept` | modules/shipping/application/adopt-late-waybill.ts | worker.ts handler: the post-submission COD check of the order (N-2, ADR-016 K-6). It is sent together with `order.hold_resolved`, which looks at the cancellation of the order | `{ orderId, adoptionId, shipmentId, codChangeAcknowledged }` | INVENTORY |
 | `carrier.absence_declaration_incident` | modules/shipping/application/adopt-late-waybill.ts | worker.ts handler (no-op until the web screens) | `{ orderId, sourceResultId, carrierCode, absenceVerifiedAt, adoptionId, evidenceGrade }` (ADR-016 K-5, Q11) | INVENTORY |
 | `payment.recorded` | modules/payments/application/reconciliation.ts<br>modules/payments/application/use-cases.ts | worker.ts handler | none found | INVENTORY |
 | `payment.refund_recorded` | modules/payments/application/use-cases.ts | worker.ts handler | none found | INVENTORY |
-| `payment.rejected` | modules/payments/application/reconciliation.ts<br>modules/payments/application/use-cases.ts | worker.ts handler | none found | INVENTORY |
-| `payment.verified` | modules/payments/application/reconciliation.ts<br>modules/payments/application/use-cases.ts | worker.ts handler | none found | INVENTORY |
+| `payment.rejected` | modules/payments/application/reconciliation.ts<br>modules/payments/application/use-cases.ts | worker.ts handler: a check of the versions, then as after `order.hold_resolved` | none found | INVENTORY |
+| `payment.verified` | modules/payments/application/reconciliation.ts<br>modules/payments/application/use-cases.ts | worker.ts handler: the same | none found | INVENTORY |
 | `policy.activated` | modules/policies/application/policies.ts | worker.ts handler | none found | INVENTORY |
-| `shipment.exception_opened` | modules/shipping/application/tracking.ts | worker.ts handler | none found | INVENTORY |
-| `shipment.status_changed` | modules/shipping/application/tracking.ts | worker.ts handler | none found | INVENTORY |
+| `shipment.exception_opened` | modules/shipping/application/tracking.ts | worker.ts handler (does nothing) | `{ shipmentId, kind }`, kind `SECONDARY_SHIPMENT_MOVED`, `MOVED_AFTER_CANCELLATION` or `POST_SUBMISSION_FINANCIAL_CHANGE` | INVENTORY |
+| `shipment.status_changed` | modules/shipping/application/tracking.ts<br>modules/shipping/application/parcel-end.ts | worker.ts handler: follow-ups stop at an end, the outcome counts for the risk of the buyer, then as after `order.hold_resolved`; from `CANCELLED` also the post-submission COD check (11.E-B4) | `{ shipmentId, orderId, from, to }`; events from before step E2 of 11.E have only `shipmentId` and `to` | INVENTORY |
 | `shipping.dispatch_completed` | modules/shipping/application/dispatch.ts | worker.ts handler | none found | INVENTORY |
 | `webhook.received` | modules/integrations/application/use-cases.ts | worker.ts handler | none found | INVENTORY |
 
@@ -242,6 +246,7 @@ They are **domain events**, not action identifiers (founder, round 11). They rec
 | `shipping.external_cancellation_reported` | staff report that a cancellation of waybill W was requested at the carrier | `STAFF_ATTESTED` | the report is recorded |
 | `shipping.external_cancellation_reference_recorded` | a ticket or reference issued by the carrier for the request is recorded | `CARRIER_REFERENCE_ONLY` | the reference is recorded (also the level used when freshness or contract cannot be proven, see 7.2) |
 | `shipping.external_cancellation_confirmed` | the carrier's final result is a cancellation, **verified** | `CARRIER_VERIFIED` only | **only after a verified final cancelled result**; never because staff asked for or reported a cancellation. Refused in production until a real adapter is built, tested and reviewed |
+**Nothing sends them today** (read 2026-12-26). They belong to the second waybill of an order after a late success (options document, L3); the permission for it was never built, and keeping a late waybill sends none (ADR-016 K-4 point 4). The cancellation of a sent order by request (step E2 of 11.E) is another flow with a rule of its own, ADR-016 §3.3 step 3a: a person records it with a file, and the parcel keeps a mark until the carrier itself reports the end. It sends none of them either; its names are `order.change_outcome_recorded`, `shipment.status_changed` with the source `MANUAL`, and `shipment.end_confirmed`.
 **Not in the payload of any of them:** a TOTP code, a secret, free text taken as proof, personal data of the recipient (an outbox payload may not carry personal data). The keys of the payload and its JSON Schema are **not written yet**; they follow the structure of section 8.
 
 ### 7.2 Rule for `CARRIER_VERIFIED` (founder, round 11, Y3)

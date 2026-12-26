@@ -1,62 +1,24 @@
 import { Injectable } from '@nestjs/common';
 import type { AuthContext } from '../../../shared/domain/auth-context';
-import { containsContactData } from '../../../shared/domain/contact-data';
-import { Money } from '../../../shared/domain/money';
-import { AppError, conflict, forbidden, invalid, notFound } from '../../../shared/application/errors';
+import type { Money } from '../../../shared/domain/money';
+import { AppError, conflict, forbidden, invalid } from '../../../shared/application/errors';
 import { PiiCipher } from '../../../shared/application/pii';
 import { TransactionRunner, type Tx } from '../../../shared/application/transaction';
-import { AuditLog } from '../../audit/application/audit-log.port';
 import { holdCustomer } from '../../customers/application/hold-customer';
 import { CustomerRepository } from '../../customers/application/ports';
 import { CurrentRoles } from '../../identity/application/current-roles';
 import { ApplyOrderChange } from '../../orders/application/apply-change';
-import { OrderService, versionConflict } from '../../orders/application/order-service';
-import { OrderRepository, type OrderRow } from '../../orders/application/ports';
-import { Outbox } from '../../outbox/application/outbox.port';
+import { OrderService } from '../../orders/application/order-service';
+import type { OrderRow } from '../../orders/application/ports';
 import { SubmitApprovedItem } from '../../shipping/application/submit-approved-item';
+import { cancelRefusal } from '../domain/cancellation';
 import { APPROVER_PERMISSION, approverRefusal, changedParts, lastAbout, needsCod, propose, sameParcel, takesGoodsOut, type FailureReason, type Outcome, type Part, type Wish } from '../domain/change';
 import { readBefore, readChange, storeContent } from './content';
-import { ChangeRequestRepository, type ChangeRequestRow } from './ports';
-import { ChangeSituation, refusal } from './situation';
-import { ReadChangeRequests, toOrderChange, type ChangeRequestSummary } from './views';
-
-const assertNoContactData = (text: string | null | undefined): void => {
-  if (text && containsContactData(text)) throw invalid('CONTACT_DATA_IN_NOTE');
-};
-
-/** What every write needs: the request under the lock of its order, and the entry in the audit log about that order. */
-@Injectable()
-export class ChangeRequestDesk {
-  constructor(
-    readonly requests: ChangeRequestRepository,
-    readonly orders: OrderRepository,
-    readonly views: ReadChangeRequests,
-    private readonly audit: AuditLog,
-    private readonly outbox: Outbox,
-  ) {}
-
-  /** The order first, then the request: everybody who writes one takes these two locks in this order. */
-  async open(t: Tx, id: string): Promise<{ o: OrderRow; r: ChangeRequestRow }> {
-    const known = await this.requests.get(t, id);
-    if (!known) throw notFound();
-    const o = await this.orders.getOrder(t, known.orderId, true);
-    const r = await this.requests.get(t, id, true);
-    if (!o || !r) throw notFound();
-    return { o, r };
-  }
-
-  record(t: Tx, auth: AuthContext, orderId: string, action: string, data: Record<string, unknown>): Promise<void> {
-    return this.audit.record(t, { tenantId: auth.tenantId, actorUserId: auth.userId, action: `order.${action}`, entityType: 'order', entityId: orderId, data });
-  }
-
-  async announce(t: Tx, auth: AuthContext, topic: 'order.change_requested' | 'order.change_decided', r: Pick<ChangeRequestRow, 'id' | 'orderId' | 'kind'>): Promise<void> {
-    await this.outbox.enqueue(t, auth.tenantId, topic, { orderId: r.orderId, changeRequestId: r.id, kind: r.kind });
-  }
-}
-
-const assertUndecided = (r: ChangeRequestRow): void => {
-  if (r.status !== 'REQUESTED') throw conflict('CHANGE_REQUEST_NOT_OPEN', { status: r.status });
-};
+import { ChangeRequestDesk, assertNoContactData, assertUndecided } from './desk';
+import type { ChangeRequestRow } from './ports';
+import { SettleCancellation } from './settle-cancellation';
+import { ChangeSituation, assertAllowed, refusal } from './situation';
+import { toOrderChange, type ChangeRequestSummary } from './views';
 
 export interface AskInput extends Omit<Wish, 'address'> {
   /** The order that the person saw. In the body, because the key of an idempotent call does not cover a header (IDEM-10). */
@@ -85,14 +47,10 @@ export class RequestOrderChange {
   async execute(auth: AuthContext, orderId: string, p: AskInput): Promise<ChangeRequestSummary> {
     assertNoContactData(p.reason);
     return this.tx.inTenant(auth, async (t) => {
-      const o = await this.desk.orders.getOrder(t, orderId, true);
-      if (!o) throw notFound();
-      this.service.assertMutable(o);
-      if (o.version !== p.orderVersion) throw versionConflict();
+      const o = await this.desk.orderToAsk(t, orderId, p.orderVersion);
       await holdCustomer(this.customers, t, o.customerId);
       const s = await this.situation.read(t, auth, o);
-      const other = await this.desk.requests.openOf(t, orderId);
-      if (other) throw conflict('CHANGE_REQUEST_OPEN', { changeRequestId: other.id });
+      await this.desk.assertNoneOpen(t, orderId);
 
       const { addressId, noPickupOnPortal, ...rest } = p;
       const wish: Wish = { ...rest, ...(addressId ? { address: await this.service.addressOf(t, auth, o.customerId, addressId) } : {}) };
@@ -103,31 +61,14 @@ export class RequestOrderChange {
       if (!proposed.ok) throw refusal(proposed);
       await this.apply.codWith(t, o, s.items, proposed.proposal);
 
-      const { parcel } = s;
-      const id = await this.desk.requests.insert(t, {
-        tenantId: auth.tenantId,
-        orderId,
-        orderVersion: o.version,
-        exportItemId: parcel.exportItemId,
-        itemHash: parcel.itemHash,
-        resultId: parcel.resultId,
-        adoptionId: parcel.adoptionId,
-        carrierCode: parcel.carrierCode,
-        waybill: parcel.waybill,
-        codSent: parcel.codSent,
-        parcelState: parcel.state,
-        parcelTracked: parcel.tracked,
+      return this.desk.enter(t, auth, o, s.parcel, {
+        kind: 'CHANGE',
         noPickupStated,
         parts: proposed.parts,
         undoParts: proposed.undoParts,
-        ...storeContent(this.pii, auth.tenantId, { held: s.held, basis: s.basis, exact: s.exact, proposal: proposed.proposal, lines: s.now.lines }),
+        content: storeContent(this.pii, auth.tenantId, { held: s.held, basis: s.basis, exact: s.exact, proposal: proposed.proposal, lines: s.now.lines }),
         reason: p.reason,
-        requestedBy: auth.userId,
       });
-      const kind = 'CHANGE';
-      await this.desk.record(t, auth, orderId, 'change_requested', { changeRequestId: id, kind, parts: proposed.parts, undoParts: proposed.undoParts, orderVersion: o.version, parcelState: parcel.state, parcelTracked: parcel.tracked, noPickupStated });
-      await this.desk.announce(t, auth, 'order.change_requested', { id, orderId, kind });
-      return this.desk.views.byId(t, id);
     });
   }
 }
@@ -138,9 +79,9 @@ export interface DecideInput {
 }
 
 /**
- * Decides about a request (ADR-016 §3.3 point 6, §3.6, 11.E-B3 and B8). An approval looks at everything again as it is now and puts the
- * change into the order in the same transaction; no carrier is called. A refusal leaves the request open and is written down in a
- * transaction of its own (W-4).
+ * Decides about a request (ADR-016 §3.3, §3.6, 11.E-B3 and B8). An approval looks at everything again as it is now. In the same
+ * transaction it puts a change into the order, or takes a cancellation as far as it goes; no carrier is called. A refusal leaves the
+ * request open and is written down in a transaction of its own (W-4).
  */
 @Injectable()
 export class DecideOrderChange {
@@ -149,9 +90,9 @@ export class DecideOrderChange {
     private readonly desk: ChangeRequestDesk,
     private readonly situation: ChangeSituation,
     private readonly roles: CurrentRoles,
-    private readonly service: OrderService,
     private readonly apply: ApplyOrderChange,
     private readonly submissions: SubmitApprovedItem,
+    private readonly settle: SettleCancellation,
     private readonly pii: PiiCipher,
   ) {}
 
@@ -174,27 +115,37 @@ export class DecideOrderChange {
     if (refused) throw forbidden(refused);
     assertUndecided(r);
 
-    if (p.decision === 'APPROVE') await this.checkAgain(t, auth, o, r);
+    if (p.decision === 'APPROVE') {
+      this.desk.assertSeen(o, r.orderVersion);
+      await (r.kind === 'CHANGE' ? this.checkChange(t, auth, o, r) : this.checkCancellation(t, r));
+    }
     await this.desk.requests.decide(t, id, { status: p.decision === 'APPROVE' ? 'APPROVED' : 'REJECTED', by: auth.userId, note: p.note });
     await this.desk.record(t, auth, o.id, p.decision === 'APPROVE' ? 'change_approved' : 'change_rejected', { changeRequestId: id, kind: r.kind });
-    if (p.decision === 'APPROVE') {
-      // 11.E-B3: the failed row ends here, so the order is free again; its next version has the change and needs its own approval.
-      if (r.parcelState === 'SENDING_FAILED' && !(await this.submissions.closeForChange(t, auth, r.resultId!))) throw conflict('CARRIER_OUTCOME_UNKNOWN');
-      const { contentVersion, finalCod } = await this.apply.execute(t, auth, o, toOrderChange(readChange(this.pii, auth.tenantId, r)), r);
-      await this.desk.requests.markApplied(t, id, { contentVersion, codAfter: finalCod.toString() });
-    }
+    if (p.decision === 'APPROVE') await (r.kind === 'CHANGE' ? this.change(t, auth, o, r) : this.settle.execute(t, auth, o, r));
     await this.desk.announce(t, auth, 'order.change_decided', r);
     return this.desk.views.byId(t, id);
   }
 
   /** The person who asked saw an order and a parcel. Both have to be the same still, and the parcel has to allow the change now. */
-  private async checkAgain(t: Tx, auth: AuthContext, o: OrderRow, r: ChangeRequestRow): Promise<void> {
-    this.service.assertMutable(o);
-    if (o.version !== r.orderVersion) throw versionConflict();
+  private async checkChange(t: Tx, auth: AuthContext, o: OrderRow, r: ChangeRequestRow): Promise<void> {
     const s = await this.situation.read(t, auth, o);
     const { basis } = readBefore(this.pii, auth.tenantId, r);
     if (!sameParcel(s.parcel, r) || [...r.parts, ...r.undoParts].some((part) => s.basis[part] !== basis[part])) throw conflict('CHANGE_REQUEST_OUTDATED');
     this.situation.check(s, r);
+  }
+
+  private async change(t: Tx, auth: AuthContext, o: OrderRow, r: ChangeRequestRow): Promise<void> {
+    // 11.E-B3: the failed row ends here, so the order is free again; its next version has the change and needs its own approval.
+    if (r.parcelState === 'SENDING_FAILED' && !(await this.submissions.closeForChange(t, auth, r.resultId!))) throw conflict('CARRIER_OUTCOME_UNKNOWN');
+    const { contentVersion, finalCod } = await this.apply.execute(t, auth, o, toOrderChange(readChange(this.pii, auth.tenantId, r)), r);
+    await this.desk.requests.markApplied(t, r.id, { contentVersion, codAfter: finalCod.toString() });
+  }
+
+  /** The same for a cancellation. A parcel that has come back only since was picked up in between, which nobody knew who asked. */
+  private async checkCancellation(t: Tx, r: ChangeRequestRow): Promise<void> {
+    const parcel = await this.situation.parcel(t, r.orderId);
+    if (!sameParcel(parcel, r) || (parcel.state === 'RETURNED' && r.parcelState !== 'RETURNED')) throw conflict('CHANGE_REQUEST_OUTDATED');
+    assertAllowed(cancelRefusal(parcel.state));
   }
 
   private writeRefusal(auth: AuthContext, id: string, decision: DecideInput['decision'], reason: string): Promise<void> {
@@ -250,6 +201,7 @@ export class RecordChangeOutcome {
     assertNoContactData(p.note);
     return this.tx.inTenant(auth, async (t) => {
       const { o, r } = await this.desk.open(t, id);
+      if (r.kind !== 'CHANGE') throw conflict('NOT_A_CHANGE');
       if (r.status !== 'APPLIED') throw conflict('CHANGE_NOT_APPLIED', { status: r.status });
       if (!r.parts.includes(p.part)) throw conflict('PART_NOT_CHANGED', { part: p.part });
       const seen = await this.situation.onPortal(t, o.id);
@@ -258,10 +210,8 @@ export class RecordChangeOutcome {
       if (last.id !== id) throw conflict('CHANGED_AGAIN', { changeRequestId: last.id });
       if (p.outcome === 'SUCCEEDED' && needsCod(p.part)) await this.checkCod(t, o, r, p.codOnPortal);
 
-      const codOnPortal = p.codOnPortal?.toString() ?? null;
-      const { resultId, adoptionId } = seen.parcel;
-      await this.desk.requests.addOutcome(t, { tenantId: auth.tenantId, requestId: id, orderId: o.id, resultId, adoptionId, part: p.part, outcome: p.outcome, reason: p.reason, codOnPortal, note: p.note, recordedBy: auth.userId });
-      await this.desk.record(t, auth, o.id, 'change_outcome_recorded', { changeRequestId: id, part: p.part, outcome: p.outcome, reason: p.reason, codOnPortal });
+      const { part, outcome, reason, note } = p;
+      await this.desk.writeOutcome(t, auth, r, seen.parcel, { part, outcome, reason, codOnPortal: p.codOnPortal?.toString() ?? null, note, source: { recordedBy: auth.userId } });
       return this.desk.views.byId(t, id);
     });
   }

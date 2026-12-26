@@ -1,7 +1,8 @@
 import { randomUUID } from 'node:crypto';
 import type pg from 'pg';
 import { expect } from 'vitest';
-import { CreateShipment } from '../../src/modules/shipping/application/tracking';
+import { CreateShipment, IngestTrackingEvents } from '../../src/modules/shipping/application/tracking';
+import { buildHandlers } from '../../src/worker-handlers';
 import { insertCarrierRow } from './carrier-rows';
 import { addressOnEveryOrder, approvedScenario } from './flows';
 import { bearer, login, type Harness } from './harness';
@@ -11,6 +12,12 @@ import { addShopMember, type TestUser } from './world';
 export type Member = TestUser & { token: string };
 export const APPROVER = 'order_change_approver';
 export const NOTES = 'Gọi trước khi giao, cổng màu xanh';
+
+const FILE = { contentType: 'application/pdf', base64: Buffer.from('%PDF-1.7 trang của hãng').toString('base64') };
+/** What somebody writes down about a parcel that they cancelled on the portal of the carrier, one that came back, or one that they could not cancel. */
+export const CANCELLED_THERE = { outcome: 'SUCCEEDED', parcelEnd: 'CANCELLED', noPickupOnPortal: true, evidence: FILE };
+export const CAME_BACK = { outcome: 'SUCCEEDED', parcelEnd: 'RETURNED', evidence: FILE };
+export const failed = (reason: string) => ({ outcome: 'FAILED', reason, ...(reason === 'AFTER_PICKUP' ? { evidence: FILE } : {}) });
 
 /** What the tests read of an answer about a change request. */
 export interface ChangeAnswer {
@@ -24,6 +31,7 @@ export interface ChangeAnswer {
   parcel: Record<string, unknown>;
   codAfter: string | null;
   portal: { part: string; outcome: string | null; toDo: boolean }[];
+  waitsFor: string | null;
 }
 /** What a buyer had paid before the order was sent: nothing, 200,000 or 500,000. */
 export type Buyer = 'unpaid' | 'deposit' | 'paid';
@@ -114,7 +122,7 @@ export async function openChangeShop(h: Harness, admin: pg.Pool, label: string) 
     if (state !== 'NO_SHIPMENT' && state !== 'CREATED') await setParcel(o.id, state);
     return { ...o, result: r.resultId };
   };
-  /** From now on a kept late waybill is the parcel that counts. How it gets there: late-waybill-keep.test.ts. */
+  /** From now on a kept late waybill is the parcel that counts, here without its shipment. How it gets there: late-waybill-keep.test.ts. */
   const keepLate = async (o: Approved & { result: string }) => {
     const id = randomUUID();
     await directly(
@@ -126,6 +134,15 @@ export async function openChangeShop(h: Harness, admin: pg.Pool, label: string) 
     );
     return id;
   };
+  /** The shipment of a kept late waybill. */
+  const lateParcel = async (adoptionId: string) =>
+    (
+      await admin.query<{ id: string }>(
+        `INSERT INTO shipments (tenant_id, origin, adoption_id, version_id, export_item_id, order_id, shipping_account_id, carrier_code, waybill, cod_amount, is_simulated)
+         SELECT tenant_id, 'LATE_WAYBILL_ADOPTION', id, version_id, export_item_id, order_id, shipping_account_id, carrier_code, waybill, cod_accepted, is_simulated FROM late_waybill_adoptions WHERE id = $1 RETURNING id`,
+        [adoptionId],
+      )
+    ).rows[0]!.id;
 
   const post = async (path: string, token: string, body: object, key: string = randomUUID()) => {
     const r = await h.http().post(path).set(bearer(token)).set('Idempotency-Key', key).send(body);
@@ -156,6 +173,76 @@ export async function openChangeShop(h: Harness, admin: pg.Pool, label: string) 
     expect(r.status, JSON.stringify(r.body)).toBe(200);
   };
 
+  const askCancel = async (orderId: string, token = x.staff, key?: string) => post(`/orders/${orderId}/cancellation-requests`, token, { orderVersion: await versionOf(orderId), reason: 'khách không mua nữa' }, key);
+  /** A request to cancel the order, and with `cancelling` one that a second person has approved. */
+  const cancelAsked = async (orderId: string): Promise<string> => {
+    const r = await askCancel(orderId);
+    expect(r.status, JSON.stringify(r.body)).toBe(201);
+    return r.body.id;
+  };
+  const cancelling = async (orderId: string): Promise<string> => {
+    const id = await cancelAsked(orderId);
+    const r = await decide(id);
+    expect(r.status, JSON.stringify(r.body)).toBe(200);
+    return id;
+  };
+  /** What came of a cancellation at the carrier. */
+  const portal = (id: string, body: object, token = x.staff, key?: string) => post(`/order-change-requests/${id}/cancellation-outcomes`, token, body, key);
+  const parcelOf = async (orderId: string) =>
+    (
+      await admin.query<{ id: string; waybill: string; status: string; last: Date | null; marked: Date | null }>(
+        'SELECT id, waybill, status, last_event_at AS last, end_unconfirmed_since AS marked FROM shipments WHERE order_id = $1 ORDER BY created_at',
+        [orderId],
+      )
+    ).rows[0]!;
+  /** The carrier reports these states of the parcel, in this order and a minute apart; the last one at `last`. */
+  const carrierSays = async (shipmentId: string, states: string[], last = new Date()) =>
+    h.app.get(IngestTrackingEvents).execute(
+      x.actor,
+      shipmentId,
+      'POLL',
+      states.map((s, i) => ({ carrierEventId: randomUUID(), rawStatus: `sim.${s}`, occurredAt: new Date(last.getTime() - (states.length - 1 - i) * 60_000) })),
+    );
+  const handled = new Set<string>();
+  /** The worker takes every event about the order that it has not taken yet, and what follows from them. Gives their topics. */
+  const work = async (orderId: string): Promise<string[]> => {
+    const topics: string[] = [];
+    for (;;) {
+      const events = (
+        await admin.query<{ id: string; topic: string; payload: Record<string, unknown> }>("SELECT id, topic, payload FROM outbox_events WHERE tenant_id = $1 AND payload->>'orderId' = $2 ORDER BY created_at, id", [x.a.id, orderId])
+      ).rows.filter((e) => !handled.has(e.id));
+      if (events.length === 0) return topics;
+      for (const e of events) {
+        handled.add(e.id);
+        topics.push(e.topic);
+        await buildHandlers(h.app)[e.topic]!({ ...e, tenantId: x.a.id, attempts: 0 });
+      }
+    }
+  };
+  let finance: Promise<Member> | undefined;
+  /** What a buyer had paid goes back: the owner writes it down (`refund`), and somebody of the finances confirms it (`refunded`). */
+  const refund = async (orderId: string, type: 'REFUND' | 'REVERSAL' = 'REFUND') => {
+    const paid = (await admin.query<{ id: string; amount: string }>("SELECT id, amount::text FROM payment_transactions WHERE order_id = $1 AND type = 'PAYMENT' AND status = 'VERIFIED'", [orderId])).rows[0]!;
+    const r = await h
+      .http()
+      .post(`/payments/${paid.id}/refunds`)
+      .set(bearer(x.owner))
+      .set('Idempotency-Key', randomUUID())
+      .send({ type, amount: paid.amount, method: 'BANK_TRANSFER', occurredAt: new Date().toISOString(), reason: 'trả lại tiền cho khách' });
+    return { status: r.status, body: r.body as { code?: string; meta?: Record<string, unknown>; transaction: { id: string } } };
+  };
+  const settle = async (paymentId: string, what: 'verify' | 'reject') => {
+    const { token } = await (finance ??= join('finance', ['finance_reviewer']));
+    const r = await h.http().post(`/payments/${paymentId}/${what}`).set(bearer(token)).send(what === 'verify' ? { evidenceRef: 'uy-nhiem-chi#1' } : { reason: 'chưa chuyển' });
+    return { status: r.status, body: r.body as { code?: string; meta?: Record<string, unknown> } };
+  };
+  const refunded = async (orderId: string, type?: 'REFUND' | 'REVERSAL') => {
+    const r = await refund(orderId, type);
+    expect(r.status, JSON.stringify(r.body)).toBe(201);
+    const v = await settle(r.body.transaction.id, 'verify');
+    expect(v.status, JSON.stringify(v.body)).toBe(200);
+  };
+
   return {
     ...x,
     join,
@@ -165,8 +252,10 @@ export async function openChangeShop(h: Harness, admin: pg.Pool, label: string) 
     approved,
     withRow,
     sent,
+    directly,
     setParcel,
     keepLate,
+    lateParcel,
     post,
     get,
     ask,
@@ -175,6 +264,17 @@ export async function openChangeShop(h: Harness, admin: pg.Pool, label: string) 
     applied,
     record,
     recorded,
+    askCancel,
+    cancelAsked,
+    cancelling,
+    portal,
+    finish: (id: string, token = x.staff) => post(`/order-change-requests/${id}/finish`, token, {}),
+    parcelOf,
+    carrierSays,
+    work,
+    refund,
+    settle,
+    refunded,
     withdraw: (id: string, token = x.staff) => post(`/order-change-requests/${id}/withdraw`, token, { reason: 'khách thôi không đổi nữa' }),
     versionOf,
     /** The lines of an order by product. */

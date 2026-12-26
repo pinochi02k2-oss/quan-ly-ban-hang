@@ -156,7 +156,7 @@ Already-succeeded carrier results stay valid. Only items not yet submitted are a
   | `DELIVERED` | no | no | yes |
   | `RETURNING`, `RETURNED`, `CANCELLED` | no | no | no |
 
-- **Never more goods:** they become a new order. The last product of an order cannot be taken out either; that is a cancellation (step E2).
+- **Never more goods:** they become a new order. The last product of an order cannot be taken out either; that is a cancellation (§8e).
 - **A parcel that LSC does not track** (from a File B) always looks as if it was not picked up. For less of a product the person states that the portal shows no pickup, and the approver sees it.
 - **Deciding** needs the dedicated role `order_change_approver`, held by an owner or a manager, and another person than the one who asked. Nobody has the role until the shop owner gives it to somebody. So a shop with one person can ask and take back, but never decides.
 - **An approval changes the order at once,** in the same transaction, to exactly the values that were asked for. It looks at everything again as it is now: hold, result, state and identity of the parcel, version of the order, stock for an undo. If something no longer fits, the decision is refused and the request stays open. `version` and `content_version` go up by one, goods that go out return to the stock, and the COD is calculated anew. The frozen item, its approval, the carrier row and the shipment stay as they were (one exception: the next point). If a carrier has a parcel and the COD moved, `POST_SUBMISSION_FINANCIAL_CHANGE` opens.
@@ -164,14 +164,49 @@ Already-succeeded carrier results stay valid. Only items not yet submitted are a
 - **What came of it** is recorded for each part that was changed: carried out, not carried out (with one of four reasons) or not known yet. Goods and money count as carried out only with the COD that the portal shows (FINANCIAL_AND_COD_RULES §5). A later outcome corrects an earlier one. Before the outcome of a part is known, nobody can change this part again.
 - **What has to be on the portal is the whole part as the order has it now,** not only the steps of the last request. If the carrier refused one change of the goods and a second one was approved, the parcel still holds everything that the first one took out. The request shows it: `before` is what the parcel holds.
 - **A part that was not carried out** stays on the list of what is to be done until it is changed again or undone, or until the parcel came back or was cancelled. An undo is asked for and approved like a change. It takes the part back to what the parcel holds, at the price and the discounts of then, so it leaves nothing to do on the portal and takes no outcome. It is refused as a whole when the stock is short.
-- **Nothing is sent while a request is open** (`CHANGE_REQUEST_OPEN`): not by the API, not with a File B, not by an import of results. The database refuses such a carrier row as well.
+- **Nothing is sent while a request is open** (`CHANGE_REQUEST_OPEN`), of whichever kind: not by the API, not with a File B, not by an import of results. The database refuses such a carrier row as well.
 - **Who hears about it:** AUTOMATION_WORKFLOWS §8.
 
 **Not built yet, and limits**
 - **The lock (step E3).** Until then an order that a carrier has can still be changed or cancelled directly, as before. If that happens while a request is open, the approval is refused (`VERSION_CONFLICT`, `ORDER_CANCELLED`); if it happened before, `before` can differ from the parcel, and the request says so (`exact: false`).
-- **Cancelling such an order by request** comes with step E2.
 - **After a late waybill was kept,** the order can hold something else than that parcel. LSC compares only the COD then (ADR-016 K-6), and a request starts from the order as it is. If changes were applied since the content of that parcel, nobody knows yet whether it has them: their outcome on this parcel has to be recorded first (`CHANGE_OUTCOME_MISSING`).
 - **A line that waits for stock** in an order that was sent cannot be changed by a request.
 
+## 8e. Built in Phase 12, step E2 of 11.E: cancelling an order that a carrier has (ADR-016 §3.3, §3.10)
+**In short.** The buyer does not want the goods any more, but the carrier has the order. Somebody asks, a second person approves, somebody cancels the parcel on the portal of the carrier and writes down what came of it, with a file. Then the money goes back. Only then the order is cancelled and its goods return to the stock. LSC never calls the carrier for this. The screens come with step E4.
+
+It is a request as in §8d: the same roles, one open request for each order, the same taking back, and nothing is sent meanwhile. What is different:
+
+- **When it can be asked for and approved:** before the pickup (`CREATED`, `PICKUP_PENDING`); after a sending that failed for certain; and when the parcel is `CANCELLED` or `RETURNED` already, whoever recorded that. From the pickup on it is `CANCEL_NOT_POSSIBLE_AFTER_PICKUP`. In the seconds between the answer of the carrier and the parcel in LSC it is `SHIPMENT_NOT_READY`.
+- **No refund from the moment somebody asks,** until the parcel that counts is out of the way (FINANCIAL_AND_COD_RULES §3, L-8). This is the point of the whole flow: the buyer must not have the money and get the goods as well. A second parcel of the order: see the limits.
+- **What came of it** is recorded after the approval:
+
+  | Outcome | File | What happens |
+  |---|---|---|
+  | `SUCCEEDED`, `parcelEnd: CANCELLED`, and the person states that the portal shows no pickup | needed | the parcel becomes `CANCELLED` |
+  | `SUCCEEDED`, `parcelEnd: RETURNED`, only for a parcel that LSC does not track | needed | the parcel becomes `RETURNED` |
+  | `FAILED` with `AFTER_PICKUP` | needed | the request ends as `FAILED`; order, parcel and carrier row stay |
+  | `FAILED` with `REFUSED`, `NOT_SUPPORTED` or `NOT_CARRIED_OUT` | possible | the same |
+  | `FAILED` with `MONEY_KEPT`, once the parcel has ended | possible | the same: the shop keeps the money, so the order cannot be cancelled |
+  | `UNKNOWN` | possible | nothing; the request stays on the list until another outcome comes |
+
+- **What the carrier itself reports goes first,** once the request is approved. If it reports the cancellation (`CANCELLED`), LSC records the outcome by itself, without a file. If it reports a state from the pickup on, the request ends by itself as `FAILED`, `AFTER_PICKUP`. In both cases the outcome names the report. Once the carrier has ever reported a pickup, nobody can record a success any more.
+  - Before the decision a report changes nothing at the request. After a pickup it can no longer be approved: somebody turns it down or takes it back. Until then no refund is possible, unless the parcel has come back.
+- **The carrier row stays `SUCCEEDED`,** the frozen item and its approval stay too, and the order stays carrier-locked. After a failed sending the row becomes `FAILED_FINAL` together with the cancellation of the order, not before.
+- **The end.** The order is cancelled when the request is approved, nothing of the order is at the carrier, no hold is open, no other parcel of the order is moving, and the shop holds no money of it. LSC looks at this after every step that can matter: the decision, an outcome, a verified or rejected payment, a move of a parcel, a decided hold. Somebody can also start it by hand (`/finish`). `waitsFor` says what is still missing. An unpaid order whose sending had failed is cancelled with the approval.
+- **The parcel after a cancellation that a person recorded.** The carrier has not said it yet. The parcel gets a mark, and LSC goes on asking about it for 14 days, or until the carrier confirms.
+  - If the carrier reports a state from the pickup on, whatever time the report carries, the parcel takes that state, and the exception `MOVED_AFTER_CANCELLATION` opens. An approved request that is still open ends as `FAILED`. An order that is cancelled already stays cancelled: people have to get the parcel back. LSC does not ask the carrier to deliver such a parcel, and what becomes of it is not held against the buyer (AUTOMATION_WORKFLOWS §5 and §6).
+  - Once the carrier has confirmed, the cancellation is final.
+- **A late waybill in the middle of it.** An open hold stops the end, not the recording. If the late waybill is kept, that parcel counts from then on, and the request waits for its outcome.
+- **When the shop pays the kept money back later,** a new request ends the order. Nothing has to happen at the carrier then.
+- **An erased buyer** is no reason to refuse a cancellation: it holds no personal data.
+
+**Limits**
+- **The lock (step E3).** Until then such an order can still be cancelled directly when the shop holds no money of it, without anybody asking about the parcel, and edited as before. If somebody cancels it directly during a request, an approved one still ends once nothing of the order is at the carrier. One that nobody has decided about can only be turned down or taken back.
+- **A report that skips the pickup.** If the carrier reports `DELIVERED` for a parcel that LSC knows as `CREATED`, the parcel does not move and the exception `INVALID_TRANSITION` opens, as always. The request does not end by itself then. Nobody can record a success any more, so a person records `AFTER_PICKUP`.
+- **A second parcel** (only after a late waybill). The refund rule looks at the parcel that counts and at no other, by the words of the ADR. When that one is cancelled, the money can go back also while a hold is open or while the other parcel is moving. Only the end of the order waits then. Whether the rule should last longer is a question to the founder.
+- **A parcel without tracking** (from a File B): LSC never sees its pickup or its end. Everything rests on what people record, with the file. Nobody watches such a parcel after its cancellation.
+- **After the 14 days** LSC does not ask any more. Somebody can still refresh the parcel by hand (`POST /shipments/:id/refresh`), and a report that comes in is taken in then too.
+
 ## 9. Tests
-APR-01 no approval → 0 carrier calls · APR-02 invalid approval (wrong permission, SoD, ineligible item) → 0 calls · APR-03 stale approval → 0 calls · APR-04 tenant A cannot approve tenant B's batch (404) · APR-05 retrying a successful submission → no new waybill · APR-06 partial failure → only failed items retried · APR-07 every decision and invalidation is in the audit log, and the chain verifies · APR-08 an operator without `batches.approve` scope is refused · APR-09 an edit during review → STALE → v2 generated · APR-10 concurrent approve + payment verify → exactly one of {approval rejected as stale, approval invalidated}; never approved with a stale COD · CNF-01 … CNF-30 ([TEST_STRATEGY](TEST_STRATEGY.md) §2.6): the confirmation by an approval, also at the same moment as changes, payments, imports and submissions · CHG-01 to 05, 07, 08 and 15 to 25 (same place): changing an order that a carrier has.
+APR-01 no approval → 0 carrier calls · APR-02 invalid approval (wrong permission, SoD, ineligible item) → 0 calls · APR-03 stale approval → 0 calls · APR-04 tenant A cannot approve tenant B's batch (404) · APR-05 retrying a successful submission → no new waybill · APR-06 partial failure → only failed items retried · APR-07 every decision and invalidation is in the audit log, and the chain verifies · APR-08 an operator without `batches.approve` scope is refused · APR-09 an edit during review → STALE → v2 generated · APR-10 concurrent approve + payment verify → exactly one of {approval rejected as stale, approval invalidated}; never approved with a stale COD · CNF-01 … CNF-30 ([TEST_STRATEGY](TEST_STRATEGY.md) §2.6): the confirmation by an approval, also at the same moment as changes, payments, imports and submissions · CHG-01 to 12 and 14 to 33 (same place): changing or cancelling an order that a carrier has.

@@ -3,6 +3,7 @@ import { ApiTags } from '@nestjs/swagger';
 import { z } from 'zod';
 import type { AuthContext } from '../../../../shared/domain/auth-context';
 import { Auth, RequirePermission, TenantResource } from '../../../../shared/interface/decorators';
+import { evidenceBody } from '../../../../shared/interface/evidence';
 import { Idempotent } from '../../../../shared/interface/idempotency.interceptor';
 import { ApiProblems, ApiZodBody } from '../../../../shared/interface/openapi';
 import { parseInput } from '../../../../shared/interface/validation';
@@ -22,8 +23,7 @@ const resolveBody = z
     waybill: z.string().trim().min(1).max(60).optional(),
     codAccepted: z.string().regex(/^(0|[1-9]\d{0,18})$/).optional(),
     reason: z.string().trim().min(1).max(500),
-    /** The evidence (founder decision 11.B.9 Q5, 2 MB): PNG, JPEG or PDF, base64. */
-    evidence: z.object({ contentType: z.enum(['image/png', 'image/jpeg', 'application/pdf']), base64: z.string().min(4).max(2_800_000).regex(/^[A-Za-z0-9+/]+={0,2}$/).refine((s) => s.length % 4 === 0, 'base64 length') }).strict(),
+    evidence: evidenceBody,
   })
   .strict();
 

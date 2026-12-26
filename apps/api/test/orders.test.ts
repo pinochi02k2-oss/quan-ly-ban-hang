@@ -3,6 +3,7 @@ import type pg from 'pg';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { letConfirm } from './support/flows';
 import { adminPool, bearer, createHarness, login, type Harness } from './support/harness';
+import { recordTransactions } from './support/statements';
 import { createWorld, type World } from './support/world';
 
 interface OrderBody {
@@ -153,6 +154,17 @@ describe('orders and stock reservation (FR-ORD-1..4, FR-PRD-2)', () => {
     expect(afterCancel.body.code).toBe('ORDER_CANCELLED');
     const open = await admin.query("SELECT 1 FROM stock_reservations sr JOIN order_items oi ON oi.id = sr.order_item_id WHERE oi.order_id = $1 AND sr.status = 'RESERVED'", [o.id]);
     expect(open.rowCount).toBe(0);
+  });
+
+  it('STK-04 a cancellation gives the products back in the order of their ids, whatever the order of the lines: two flows with the same products cannot wait for each other', async () => {
+    const [first, last] = [await variant(5), await variant(5)].sort();
+    const o = (await createOrder({ items: [{ variantId: last, quantity: 1 }] })).body as OrderBody;
+    expect((await h.http().post(`/orders/${o.id}/items`).set(bearer(owner)).set('If-Match', '"1"').send({ variantId: first, quantity: 1 })).status).toBe(201);
+    const recorded = recordTransactions();
+    const cancelled = await h.http().post(`/orders/${o.id}/cancel`).set(bearer(owner)).set('If-Match', '"2"').send({ reason: 'Khách đổi ý' });
+    recorded.stop();
+    expect(cancelled.status, JSON.stringify(cancelled.body)).toBe(200);
+    expect(recorded.committed.flat().filter((s) => s.text.startsWith('UPDATE product_variants SET sellable_qty')).map((s) => s.params[0])).toEqual([first, last]);
   });
 
   it('ORD-04 the delivery address is a frozen, encrypted snapshot of the default address', async () => {

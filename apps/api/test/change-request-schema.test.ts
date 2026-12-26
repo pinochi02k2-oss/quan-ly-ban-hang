@@ -1,6 +1,7 @@
 import { randomUUID } from 'node:crypto';
 import type pg from 'pg';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { SHIPMENT_STATUSES as PARCEL_STATES } from '../src/modules/shipping/domain/tracking';
 import { insertCarrierRow } from './support/carrier-rows';
 import { approvedScenario } from './support/flows';
 import { adminPool, createHarness, type Harness } from './support/harness';
@@ -16,8 +17,9 @@ const LATER = [
 ].sort();
 
 /**
- * Step E1 of 11.E: what the database itself holds about a change request, past every use case (migration 0065; ADR-016 §3.3 point 6 and
- * §3.10, 11.E-B1, B8, B10, B11). Each test is one transaction that is taken back.
+ * Steps E1 and E2 of 11.E: what the database itself holds about a change request, a cancellation and the parcel behind it, past every use
+ * case (migrations 0065 and 0066; ADR-016 §3.3 point 6 and §3.10, 11.E-B1, B4, B6, B8, B10 to B13). Each test is one transaction that is
+ * taken back.
  */
 describe('change requests: the rules of the database', { timeout: 60_000 }, () => {
   let admin: pg.Pool;
@@ -109,6 +111,39 @@ describe('change requests: the rules of the database', { timeout: 60_000 }, () =
     }
     async record(request: string, more: Row = {}): Promise<string> {
       return String((await this.run(...this.insertion('order_change_request_events', { ...result(request), ...more })))[0]!.id);
+    }
+    /** The shipment of an order. `tracked`: LSC asks the carrier about it. */
+    async parcel(of = sent, tracked = true): Promise<string> {
+      const r = await this.run(
+        `INSERT INTO shipments (tenant_id, result_id, version_id, export_item_id, order_id, shipping_account_id, carrier_code, waybill, cod_amount, is_simulated)
+         SELECT tenant_id, id, version_id, export_item_id, order_id, CASE WHEN $2 THEN shipping_account_id END, carrier_code, 'GHN-' || left(id::text, 8), cod_sent, is_simulated FROM carrier_batch_results WHERE id = $1 RETURNING id`,
+        [of.result, tracked],
+      );
+      return String(r[0]!.id);
+    }
+    /** A second shipment of the order that was sent, as after a late waybill that was kept. Its origin does not matter here. */
+    async secondParcel(): Promise<string> {
+      await this.run('SET LOCAL session_replication_role = replica');
+      const r = await this.run(
+        `INSERT INTO shipments (tenant_id, result_id, version_id, export_item_id, order_id, shipping_account_id, carrier_code, waybill, cod_amount, is_simulated)
+         SELECT tenant_id, gen_random_uuid(), version_id, export_item_id, order_id, shipping_account_id, carrier_code, 'GHN-2', cod_sent, is_simulated FROM carrier_batch_results WHERE id = $1 RETURNING id`,
+        [sent.result],
+      );
+      await this.run('SET LOCAL session_replication_role = origin');
+      return String(r[0]!.id);
+    }
+    /** One more event of a shipment. */
+    async event(shipment: string, status: string, more: Row = {}): Promise<string> {
+      const row = { tenant_id: x.a.id, shipment_id: shipment, source: 'POLL', carrier_event_id: randomUUID(), carrier_status_raw: status, normalized_status: status, occurred_at: new Date(), outcome: 'APPLIED', ...more };
+      return String((await this.run(...this.insertion('shipment_events', row)))[0]!.id);
+    }
+    async file(): Promise<string> {
+      const key = `t/${x.a.id}/change-requests/${randomUUID()}.pdf`;
+      await this.run("INSERT INTO stored_files (tenant_id, storage_key, content, sha256, byte_size) VALUES ($1, $2, '%PDF', repeat('a', 64), 4)", [x.a.id, key]);
+      return key;
+    }
+    cancelOrder(order = sent.order) {
+      return this.run("UPDATE orders SET status = 'CANCELLED', cancelled_at = now(), version = version + 1 WHERE id = $1", [order]);
     }
   }
   const PATH: Record<Status, Status[]> = { REQUESTED: [], APPROVED: ['APPROVED'], REJECTED: ['REJECTED'], WITHDRAWN: ['WITHDRAWN'], APPLIED: ['APPROVED', 'APPLIED'], FAILED: ['APPROVED', 'FAILED'] };
@@ -261,7 +296,12 @@ describe('change requests: the rules of the database', { timeout: 60_000 }, () =
     await scratch(async (t) => {
       const id = await t.ask(CANCELLATION);
       await t.go(id, 'APPROVED');
-      expect(await t.refused(...t.updating(id, { status: 'APPLIED', applied_at: new Date(), cod_after: '0', applied_content_version: 2 }))).toBe('23514 order_change_requests_applied');
+      const applied = await t.step('APPLIED', 'CANCEL_AFTER_SUBMISSION');
+      expect(await t.refused(...t.updating(id, applied))).toBe('23000 CHG: a cancellation is applied when its order is cancelled');
+      await t.cancelOrder(failed.order);
+      expect(await t.refused(...t.updating(id, applied))).toBe('23000 CHG: a cancellation is applied when its order is cancelled');
+      await t.cancelOrder();
+      expect(await t.refused(...t.updating(id, { ...applied, cod_after: '0', applied_content_version: 2 }))).toBe('23514 order_change_requests_applied');
       await t.go(id, 'APPLIED');
     });
   });
@@ -302,16 +342,17 @@ describe('change requests: the rules of the database', { timeout: 60_000 }, () =
     });
   });
 
-  it('B-11 a buyer who was erased gets no request', async () => {
+  it('B-11 a buyer who was erased gets no change. Their order can still be cancelled: a cancellation holds no personal data (B-12)', async () => {
     await scratch(async (t) => {
       await t.run('UPDATE customers SET erased_at = now() WHERE id = (SELECT customer_id FROM orders WHERE id = $1)', [sent.order]);
       await t.by(x.a.staff);
       expect(await t.refused(...t.insertion('order_change_requests', change()))).toBe('23000 order_change_requests: the customer has been erased');
+      await t.ask(CANCELLATION);
     });
   });
 
   it('B-10 an outcome of a change is about one of its parts, once it is applied; the money that goes with it is on the portal too', async () => {
-    const rule = '23000 CHG: an outcome of a change is about one part that it changed, after it was applied';
+    const rule = '23000 CHG: an outcome of a change is about one part that it changed, after it was applied, and a person records it';
     await scratch(async (t) => {
       const id = await t.ask();
       const refused = async (more: Row = {}) => {
@@ -324,6 +365,8 @@ describe('change requests: the rules of the database', { timeout: 60_000 }, () =
       await t.go(id, 'APPLIED');
       const notDone = { outcome: 'FAILED', cod_on_portal: null };
       for (const more of [{ part: null }, { part: 'ADDRESS' }, { part: 'NOTES' }, { ...notDone, reason_code: 'MONEY_KEPT' }]) expect(await refused(more), JSON.stringify(more)).toBe(rule);
+      expect(await refused({ recorded_by: null, shipment_event_id: await t.event(await t.parcel(), 'PICKED_UP') })).toBe(rule);
+      expect(await refused({ parcel_end: 'CANCELLED' })).toBe('23514 order_change_request_events_parcel_end');
       expect(await refused({ recorded_by: x.a.admin.id })).toBe('23000 CHG: an outcome is recorded by the acting user');
       for (const more of [{ cod_on_portal: null }, { ...notDone }, { ...notDone, outcome: 'UNKNOWN', reason_code: 'REFUSED' }, { reason_code: 'REFUSED' }, { ...notDone, reason_code: 'REFUSED', cod_on_portal: '1' }, { recorded_by: null }, { carrier_result_id: null }, { evidence_sha256: 'a'.repeat(64) }])
         expect(await refused(more), JSON.stringify(more)).toMatch(/^23514 order_change_request_events_check/);
@@ -359,23 +402,129 @@ describe('change requests: the rules of the database', { timeout: 60_000 }, () =
     });
   });
 
-  it('B-10 an outcome of a cancellation is about the whole parcel, between its approval and its end', async () => {
-    const rule = '23000 CHG: an outcome of a cancellation is about the whole parcel, between its approval and its end';
+  /** Outcomes of an approved cancellation. */
+  const cancellation = async (t: Scratch) => {
+    const id = await t.ask(CANCELLATION);
+    await t.go(id, 'APPROVED');
+    await t.by(x.a.staff);
     const whole = { part: null, cod_on_portal: null };
-    await scratch(async (t) => {
-      const id = await t.ask(CANCELLATION);
-      const refused = async (more: Row = {}) => {
+    const file = { evidence_storage_key: await t.file(), evidence_sha256: 'a'.repeat(64) };
+    return {
+      id,
+      whole,
+      /** What a person records about the end of the parcel. */
+      ended: { ...whole, ...file, parcel_end: 'CANCELLED' },
+      file,
+      refused: async (more: Row = {}) => {
         await t.by(x.a.staff);
         return t.refused(...t.insertion('order_change_request_events', { ...result(id), ...whole, ...more }));
-      };
-      expect(await refused()).toBe(rule);
-      await t.go(id, 'APPROVED');
+      },
+    };
+  };
+
+  it('B-10 an outcome of a cancellation is about the whole parcel, between its approval and its end', async () => {
+    const rule = '23000 CHG: an outcome of a cancellation is about the whole parcel, between its approval and its end';
+    await scratch(async (t) => {
+      const id = await t.ask(CANCELLATION);
+      expect(await t.refused(...t.insertion('order_change_request_events', { ...result(id), part: null, cod_on_portal: null, parcel_end: 'CANCELLED' }))).toBe(rule);
+    });
+    await scratch(async (t) => {
+      const { id, whole, ended, refused } = await cancellation(t);
       expect(await refused({ part: 'GOODS', cod_on_portal: '1' })).toBe(rule);
-      await t.by(x.a.staff);
-      await t.record(id, { ...whole, outcome: 'FAILED', reason_code: 'MONEY_KEPT' });
-      await t.record(id, { ...whole, seq: 2 });
+      await t.record(id, { ...ended, outcome: 'FAILED', reason_code: 'MONEY_KEPT', parcel_end: null });
+      await t.record(id, { ...ended, seq: 2 });
+      await t.record(id, { ...whole, seq: 3, outcome: 'UNKNOWN' });
+      await t.cancelOrder();
       await t.go(id, 'APPLIED');
-      expect(await refused({ seq: 3 })).toBe(rule);
+      expect(await refused({ ...ended, seq: 4 })).toBe(rule);
+    });
+  });
+
+  it('B-10 a cancellation that was carried out says how the parcel ended; what a person says about an end or a pickup stands on a file', async () => {
+    await scratch(async (t) => {
+      const { id, whole, ended, file, refused } = await cancellation(t);
+      const [end, evidence] = ['23514 order_change_request_events_parcel_end', '23514 order_change_request_events_evidence'];
+      const failed = { outcome: 'FAILED', reason_code: 'REFUSED' };
+      expect(await refused({ ...ended, parcel_end: null })).toBe(end);
+      expect(await refused({ ...ended, ...failed })).toBe(end);
+      expect(await refused({ ...ended, parcel_end: 'DELIVERED' })).toBe('23514 order_change_request_events_parcel_end_check');
+      expect(await refused({ parcel_end: 'CANCELLED' })).toBe(evidence);
+      expect(await refused({ parcel_end: 'RETURNED' })).toBe(evidence);
+      expect(await refused({ ...failed, reason_code: 'AFTER_PICKUP' })).toBe(evidence);
+      let seq = 1;
+      for (const more of [{ outcome: 'UNKNOWN' }, ...['REFUSED', 'NOT_SUPPORTED', 'NOT_CARRIED_OUT', 'MONEY_KEPT'].map((reason_code) => ({ ...failed, reason_code })), { ...failed, ...file, reason_code: 'AFTER_PICKUP' }, { ...ended }, { ...ended, parcel_end: 'RETURNED' }])
+        await t.record(id, { ...whole, ...more, seq: seq++ });
+    });
+  });
+
+  it('B-13 an outcome that the carrier reported names its own event about this parcel, in which it says so', async () => {
+    const rule = '23000 CHG: an outcome names an event in which the carrier reported it for this parcel';
+    await scratch(async (t) => {
+      const { id, whole, refused } = await cancellation(t);
+      const parcel = await t.parcel();
+      const other = await t.parcel(failed);
+      const by = (event: string, more: Row = {}) => ({ ...whole, recorded_by: null, shipment_event_id: event, parcel_end: 'CANCELLED', ...more });
+      const pickedUp = { outcome: 'FAILED', reason_code: 'AFTER_PICKUP', parcel_end: null };
+
+      for (const wrong of [other, await t.secondParcel()]) expect(await refused(by(await t.event(wrong, 'CANCELLED')))).toBe(rule);
+      expect(await refused(by(await t.event(parcel, 'CANCELLED', { source: 'MANUAL' })))).toBe(rule);
+      for (const outcome of ['OUT_OF_ORDER', 'INVALID_TRANSITION']) expect(await refused(by(await t.event(parcel, 'CANCELLED', { outcome }))), outcome).toBe(rule);
+      const cancelled = await t.event(parcel, 'CANCELLED');
+      expect(await refused(by(cancelled, { parcel_end: 'RETURNED' }))).toBe(rule);
+      expect(await refused(by(cancelled, pickedUp))).toBe(rule);
+      expect(await refused(by(cancelled, { recorded_by: x.a.staff.id }))).toMatch(/^23514 order_change_request_events_check/);
+      for (const more of [{ outcome: 'UNKNOWN' }, ...['REFUSED', 'NOT_SUPPORTED', 'NOT_CARRIED_OUT', 'MONEY_KEPT'].map((reason_code) => ({ outcome: 'FAILED', reason_code }))])
+        for (const event of [cancelled, await t.event(parcel, 'PICKED_UP')]) expect(await refused(by(event, { parcel_end: null, ...more })), JSON.stringify(more)).toBe(rule);
+      expect(await refused(by(await t.event(parcel, 'UNKNOWN', { normalized_status: null, outcome: 'UNKNOWN_STATUS' }), pickedUp))).toBe(rule);
+      let seq = 1;
+      for (const status of PARCEL_STATES) {
+        const event = await t.event(parcel, status);
+        if (['CREATED', 'PICKUP_PENDING', 'CANCELLED'].includes(status)) expect(await refused(by(event, pickedUp)), status).toBe(rule);
+        else await t.record(id, { ...by(event, pickedUp), seq: seq++ });
+        if (!['CANCELLED', 'RETURNED'].includes(status)) expect(await refused(by(event)), status).toBe(rule);
+      }
+      await t.record(id, { ...by(cancelled), seq: seq++ });
+      await t.record(id, { ...by(await t.event(parcel, 'CANCELLED', { source: 'WEBHOOK', outcome: 'NO_CHANGE' })), seq: seq++ });
+      await t.record(id, { ...by(await t.event(parcel, 'RETURNED'), { parcel_end: 'RETURNED' }), seq: seq++ });
+    });
+  });
+
+  it('B-4 only a parcel whose end the carrier has not confirmed leaves CANCELLED, for a state from the pickup on; B-6 only one without tracking comes back by hand', async () => {
+    const mark = '23000 shipments: an unconfirmed end is marked together with the end, once';
+    const set = (id: string, status: string, unconfirmed: string | null): [string, unknown[]] => ['UPDATE shipments SET status = $2, end_unconfirmed_since = $3 WHERE id = $1', [id, status, unconfirmed]];
+    const now = '2026-12-26T10:00:00Z';
+    for (const [tracked, by] of [[true, undefined], [true, now], [false, now]] as const)
+      await scratch(async (t) => {
+        const id = await t.parcel(sent, tracked);
+        await t.run(...set(id, 'CANCELLED', by ?? null));
+        const left: string[] = [];
+        for (const status of PARCEL_STATES.filter((s) => s !== 'CANCELLED')) {
+          const r = await t.refused(...set(id, status, null));
+          if (r === 'not refused') {
+            left.push(status);
+            await t.run('ROLLBACK TO s');
+          } else expect(r).toBe(`23000 shipments: transition CANCELLED -> ${status} is not allowed`);
+        }
+        expect(left).toEqual(by ? ['PICKED_UP', 'IN_TRANSIT', 'AT_DELIVERY_HUB', 'OUT_FOR_DELIVERY', 'DELIVERED', 'DELIVERY_FAILED', 'RETURNING', 'RETURNED'] : []);
+        expect(await t.refused(...set(id, 'CANCELLED', '2026-12-26T11:00:00Z'))).toBe(mark);
+        if (!by) return;
+        for (const status of ['PICKED_UP', 'RETURNED']) expect(await t.refused(...set(id, status, by)), status).toBe(mark);
+        await t.run(...set(id, 'CANCELLED', null));
+        expect(await t.refused(...set(id, 'PICKED_UP', null))).toBe('23000 shipments: transition CANCELLED -> PICKED_UP is not allowed');
+      });
+    await scratch(async (t) => {
+      const [tracked, untracked] = [await t.parcel(), await t.parcel(failed, false)];
+      for (const id of [tracked, untracked]) {
+        expect(await t.refused(...set(id, 'CREATED', now))).toBe(mark);
+        expect(await t.refused(...set(id, 'PICKED_UP', now))).toBe('23514 shipments_end_unconfirmed');
+        expect(await t.refused(...set(id, 'RETURNED', null))).toBe('23000 shipments: transition CREATED -> RETURNED is not allowed');
+      }
+      expect(await t.refused(...set(tracked, 'RETURNED', now))).toBe('23514 shipments_end_unconfirmed');
+      await t.run(...set(untracked, 'RETURNED', now));
+      for (const status of ['PICKED_UP', 'CANCELLED']) expect(await t.refused(...set(untracked, status, null)), status).toBe(`23000 shipments: transition RETURNED -> ${status} is not allowed`);
+      await t.run(...set(tracked, 'PICKUP_PENDING', null));
+      expect(await t.refused(...set(tracked, 'RETURNED', now))).toBe('23000 shipments: transition PICKUP_PENDING -> RETURNED is not allowed');
+      await t.run(...set(tracked, 'CANCELLED', now));
     });
   });
 

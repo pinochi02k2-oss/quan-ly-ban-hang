@@ -57,11 +57,12 @@ const outcomeBody = z
   .strict()
   .refine((o) => (o.reason !== null) === (o.outcome === 'FAILED'), { message: 'a failure has a reason, and nothing else has', path: ['reason'] })
   .refine((o) => o.codOnPortal === null || (o.outcome === 'SUCCEEDED' && needsCod(o.part)), { message: 'only for goods or money that the carrier changed', path: ['codOnPortal'] });
-const listQuery = z.object({ list: z.enum(['to_decide', 'on_portal']), cursor: cursorParam.optional(), limit: z.coerce.number().int().min(1).max(100).default(50) }).strict();
+const listQuery = z.object({ list: z.enum(['to_decide', 'on_portal', 'to_finish']), cursor: cursorParam.optional(), limit: z.coerce.number().int().min(1).max(100).default(50) }).strict();
 
 /**
  * Requests to change an order that a carrier has (ADR-016 §3.3 point 6 and §3.10). No carrier is called: a person changes the parcel on
- * the portal of the carrier and writes down here what came of it. Every write and every list answers without personal data.
+ * the portal of the carrier and writes down here what came of it. Every write and every list answers without personal data. The lists, one
+ * request, the decision and the withdrawal are for cancellations as well (`OrderCancellationsController`).
  */
 @ApiTags('order-changes')
 @ApiProblems(400, 401, 403, 404, 409)
@@ -108,7 +109,10 @@ export class OrderChangesController {
     return { items: await this.reads.ofOrder(auth, id) };
   }
 
-  /** `list=to_decide`: waiting for a decision. `list=on_portal`: applied, with something left to do on the portal of the carrier. The oldest first. */
+  /**
+   * `list=to_decide`: waiting for a decision. `list=on_portal`: approved, with something left to do on the portal of the carrier.
+   * `list=to_finish`: approved cancellations with nothing left there; `waitsFor` says what is missing. The oldest first.
+   */
   @Get('order-change-requests')
   @ApiProblems(400, 401, 403)
   @TenantCollection()
@@ -128,10 +132,10 @@ export class OrderChangesController {
   }
 
   /**
-   * Approves a request, which changes the order at once, or turns it down (a note says why). Only with the role `order_change_approver`,
-   * as an owner or a manager, and never about one's own request: 403 APPROVER_ROLE_MISSING, APPROVER_NOT_ELIGIBLE, OPERATOR_NOT_ALLOWED,
-   * SEPARATION_OF_DUTIES. An approval meets the same refusals as asking, by the state of now, and CHANGE_REQUEST_OUTDATED; the request
-   * then stays open.
+   * Approves a request or turns it down (a note says why). An approved change is in the order at once; an approved cancellation ends the
+   * order once nothing is at the carrier and no money is held. Only with the role `order_change_approver`, as an owner or a manager, and
+   * never about one's own request: 403 APPROVER_ROLE_MISSING, APPROVER_NOT_ELIGIBLE, OPERATOR_NOT_ALLOWED, SEPARATION_OF_DUTIES. An
+   * approval meets the same refusals as asking, by the state of now, and CHANGE_REQUEST_OUTDATED; the request then stays open.
    */
   @Post('order-change-requests/:id/decision')
   @HttpCode(200)
@@ -155,7 +159,7 @@ export class OrderChangesController {
   }
 
   /**
-   * What the carrier did with one part of an applied change. 409 CHANGE_NOT_APPLIED, PART_NOT_CHANGED, NOTHING_ON_PORTAL, CHANGED_AGAIN (a
+   * What the carrier did with one part of an applied change. 409 NOT_A_CHANGE, CHANGE_NOT_APPLIED, PART_NOT_CHANGED, NOTHING_ON_PORTAL, CHANGED_AGAIN (a
    * later request has the part), COD_ON_PORTAL_DIFFERS (the portal has to show the COD of the change, or the one of now).
    */
   @Post('order-change-requests/:id/outcomes')
