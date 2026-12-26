@@ -2,6 +2,7 @@ import { randomBytes } from 'node:crypto';
 import pg from 'pg';
 import { afterAll, beforeAll, describe, expect, inject, it } from 'vitest';
 import { addMember, createUser, provisionTenant } from '../src/modules/tenancy/infrastructure/provisioning';
+import { dropDatabase } from './support/drop-database';
 import { migrateWithRunLock } from './support/migrate-with-lock';
 
 const NAME_0065 = '0065_order_change_requests.sql';
@@ -73,7 +74,7 @@ describe('migration 0065: the role order_change_approver in shops that exist alr
   }, 180_000);
   afterAll(async () => {
     await db?.end();
-    await onShared(`DROP DATABASE IF EXISTS ${name} WITH (FORCE)`);
+    await dropDatabase(name);
   });
 
   it('a shop that has a role of its own with this code stops the migration, which changes nothing', async () => {

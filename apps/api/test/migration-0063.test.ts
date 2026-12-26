@@ -19,6 +19,7 @@ import { OrderRepository, type OrderRow } from '../src/modules/orders/applicatio
 import { CarrierAdapters, type ShippingAccountRow } from '../src/modules/shipping/application/ports';
 import { SubmitApprovedItem } from '../src/modules/shipping/application/submit-approved-item';
 import type { SimulatedCarrier } from '../src/modules/shipping/infrastructure/simulated-carrier';
+import { dropDatabase } from './support/drop-database';
 import { approveAll, approvedScenario, pendingScenario } from './support/flows';
 import { bearer, createHarness, login, type Harness } from './support/harness';
 import { migrateWithRunLock } from './support/migrate-with-lock';
@@ -165,7 +166,7 @@ describe('migration 0063 on shops at work (CV-04, CV-09, CV-10)', { timeout: 120
     console.info(`migration 0063 timings (ms): ${JSON.stringify(timings)}`);
     await stop();
     await db?.end();
-    await onShared(`DROP DATABASE IF EXISTS ${database} WITH (FORCE)`);
+    await dropDatabase(database);
   });
 
   it('CV-10 a migration that fails in its last statements leaves the schema, the rights and the history as they were', async () => {

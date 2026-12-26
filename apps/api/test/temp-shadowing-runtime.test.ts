@@ -48,6 +48,7 @@ import pg from 'pg';
 import { afterAll, beforeAll, describe, expect, inject, it } from 'vitest';
 import { loadAdminUnits } from '@lsc/db';
 import { planRepositoryMigrations } from '../../../packages/db/src/plan';
+import { dropDatabase } from './support/drop-database';
 import { migrateWithRunLock } from './support/migrate-with-lock';
 import { createWorld, type World } from './support/world';
 
@@ -892,7 +893,7 @@ describe('temporary-table shadowing of database functions (migration 0040)', () 
     try {
       await admin?.end();
     } finally {
-      await onDatabase(inject('adminUrl'), (c) => c.query(`DROP DATABASE IF EXISTS ${name} WITH (FORCE)`));
+      await dropDatabase(name);
     }
   });
 

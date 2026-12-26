@@ -29,6 +29,7 @@ import { SubmitApprovedItem } from '../src/modules/shipping/application/submit-a
 import { createUser, provisionTenant } from '../src/modules/tenancy/infrastructure/provisioning';
 import type { SimulatedCarrier } from '../src/modules/shipping/infrastructure/simulated-carrier';
 import { NodePiiCipher } from '../src/shared/infrastructure/security/pii-cipher';
+import { dropDatabase } from './support/drop-database';
 import { shippedScenario } from './support/flows';
 import { bearer, createHarness, login, testConfig, type Harness } from './support/harness';
 import { migrateWithRunLock } from './support/migrate-with-lock';
@@ -116,8 +117,7 @@ describe('ONE-06 restore drill: a populated copy at 0040 takes 0041 … the last
 
   afterAll(async () => {
     console.info(`ONE-06 timings (ms): ${JSON.stringify(timings)}`);
-    await onShared(`DROP DATABASE IF EXISTS ${copy} WITH (FORCE)`);
-    await onShared(`DROP DATABASE IF EXISTS ${source} WITH (FORCE)`);
+    for (const db of [copy, source]) await dropDatabase(db);
   });
 
   it('the copy holds the same rows as the source, and the source is at 0040 with legacy rows in every status', async () => {

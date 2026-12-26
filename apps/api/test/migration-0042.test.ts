@@ -9,6 +9,7 @@ import pg from 'pg';
 import { afterAll, beforeAll, describe, expect, inject, it } from 'vitest';
 import { POLICY_KEYS } from '../src/modules/policies/domain/policies';
 import { addMember, createUser, provisionTenant } from '../src/modules/tenancy/infrastructure/provisioning';
+import { dropDatabase } from './support/drop-database';
 import { migrateWithRunLock } from './support/migrate-with-lock';
 
 const NAME_0042 = '0042_dedicated_carrier_roles.sql';
@@ -54,7 +55,7 @@ describe('migration 0042: the dedicated carrier roles reach existing tenants and
   }, 180_000);
   afterAll(async () => {
     await db?.end();
-    await onShared(`DROP DATABASE IF EXISTS ${name} WITH (FORCE)`);
+    await dropDatabase(name);
   });
 
   const tenant = async (roles: string[][]) => {

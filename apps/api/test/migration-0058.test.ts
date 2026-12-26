@@ -2,6 +2,7 @@ import { randomBytes } from 'node:crypto';
 import pg from 'pg';
 import { afterAll, beforeAll, describe, expect, inject, it } from 'vitest';
 import { createUser, provisionTenant } from '../src/modules/tenancy/infrastructure/provisioning';
+import { dropDatabase } from './support/drop-database';
 import { migrateWithRunLock } from './support/migrate-with-lock';
 
 /**
@@ -56,7 +57,7 @@ describe('migration 0058: code from before it still works', () => {
   afterAll(async () => {
     await worker?.end();
     await admin?.end();
-    await onShared(`DROP DATABASE IF EXISTS ${name} WITH (FORCE)`);
+    await dropDatabase(name);
   });
 
   const enqueue = async () => {

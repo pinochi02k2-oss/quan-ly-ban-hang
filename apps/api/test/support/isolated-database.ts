@@ -2,6 +2,7 @@ import { randomBytes } from 'node:crypto';
 import pg from 'pg';
 import { inject } from 'vitest';
 import { loadAdminUnits } from '@lsc/db';
+import { dropDatabase } from './drop-database';
 import { migrateWithRunLock } from './migrate-with-lock';
 
 export interface IsolatedDatabase {
@@ -37,7 +38,7 @@ export async function createIsolatedDatabase(label: string): Promise<IsolatedDat
   };
   const adminUrl = withDatabase(inject('adminUrl'));
   const appUrl = withDatabase(inject('appUrl'));
-  const drop = () => onSharedDatabase(`DROP DATABASE IF EXISTS ${name} WITH (FORCE)`);
+  const drop = () => dropDatabase(name);
 
   await onSharedDatabase(`CREATE DATABASE ${name}`);
   try {
