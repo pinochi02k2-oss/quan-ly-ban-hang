@@ -27,7 +27,7 @@ interface  ──►  application  ──►  domain
   - opens `Db.withTenant()`;
   - checks the policy;
   - calls repositories;
-  - appends audit + outbox in the same transaction.
+  - records audit + outbox in the same transaction (the audit entries are written just before the commit, ADR-023).
 - **Infrastructure:** Drizzle repositories (ADR-011), adapters and simulators (ADR-010), the S3 client, the Excel writer and queue producers.
 - **Interface:** controllers (one use case each), Zod DTOs, guards (Auth → Tenant → Permission → RateLimit) and job handlers.
 

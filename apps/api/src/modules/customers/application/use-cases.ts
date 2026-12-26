@@ -385,7 +385,8 @@ export class RecordConsent {
     p: { purpose: ConsentPurpose; channel: ConsentChannel; action: 'GRANTED' | 'WITHDRAWN'; noticeVersion: string; evidenceRef: string | null },
   ): Promise<ConsentState> {
     return this.tx.inTenant(auth, async (t) => {
-      await holdCustomer(this.repo, t, customerId);
+      // Alone: a message that is being sent is stored first, and one that comes later sees this consent (LOR-06).
+      await holdCustomer(this.repo, t, customerId, { alone: true });
       const id = await this.repo.addConsent(t, { ...p, tenantId: auth.tenantId, customerId, recordedBy: auth.userId });
       await this.audit.record(t, {
         tenantId: auth.tenantId,

@@ -44,7 +44,7 @@ export class SnapshotBuilder {
    * The items of these orders, in the same order. The worker rebuilds a whole livestream for every order and payment
    * event while it holds the batch, so the number of statements does not depend on the number of orders (EXP-14).
    */
-  private async freeze(tx: Tx, auth: TenantRef, orders: OrderRow[], forVersionId: string | null): Promise<FrozenItem[]> {
+  async freeze(tx: Tx, auth: TenantRef, orders: OrderRow[], forVersionId: string | null): Promise<FrozenItem[]> {
     const ids = orders.map((o) => o.id);
     const policy = await this.service.financialPolicy(tx);
     const itemsOf = Map.groupBy(await this.orders.itemsFor(tx, ids), (i) => i.orderId);
@@ -71,7 +71,7 @@ export class SnapshotBuilder {
       };
       return {
         orderId: o.id,
-        orderVersion: o.version,
+        orderVersion: o.contentVersion,
         row: {
           orderRef: orderRef(o.id),
           customerName: shipTo?.recipientName ?? '',
@@ -94,6 +94,7 @@ export class SnapshotBuilder {
           addressResult: address.result,
           money,
           hasWaitlistedItems: items.some((i) => i.status === 'WAITLISTED'),
+          hasActiveItems: active.length > 0,
           carrierLocked: carrierLocked.has(o.id),
         }),
       };

@@ -1,9 +1,11 @@
 import { describe, expect, it } from 'vitest';
-import { DEDICATED_ROLE_CODES, DEDICATED_ROLE_ERROR_TEXT, dedicatedErrorText, heldDedicated, isDedicatedRole } from './dedicated-roles';
+import { DEDICATED_ROLE_CODES, DEDICATED_ROLE_ERROR_TEXT, DEDICATED_ROLE_HINT, dedicatedErrorText, heldDedicated, isDedicatedRole } from './dedicated-roles';
 
 describe('dedicated roles on the members screen (11.B)', () => {
-  it('ROLE-W1 the three codes of the API are the three the screen offers; an ordinary role is not one of them', () => {
-    expect([...DEDICATED_ROLE_CODES].sort()).toEqual(['carrier_file_submitter', 'carrier_outcome_resolver', 'carrier_reconciliation_resolver']);
+  it('ROLE-W1 the four codes of the API are the four the screen offers, each with what it is for; an ordinary role is not one of them', () => {
+    expect([...DEDICATED_ROLE_CODES].sort()).toEqual(['carrier_file_submitter', 'carrier_outcome_resolver', 'carrier_reconciliation_resolver', 'order_change_approver', 'order_confirmer']);
+    expect(Object.keys(DEDICATED_ROLE_HINT)).toEqual(DEDICATED_ROLE_CODES);
+    for (const [code, hint] of Object.entries(DEDICATED_ROLE_HINT)) expect(hint, code).toMatch(/^Được .+ Cấp cho .+\.$/);
     expect(isDedicatedRole('carrier_file_submitter')).toBe(true);
     expect(isDedicatedRole('shop_manager')).toBe(false);
     expect(isDedicatedRole('toString')).toBe(false); // not found through the prototype

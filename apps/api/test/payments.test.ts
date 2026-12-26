@@ -1,9 +1,11 @@
 import { randomUUID } from 'node:crypto';
 import type pg from 'pg';
 import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from 'vitest';
+import { z } from 'zod';
 import { PaymentRepository } from '../src/modules/payments/application/ports';
 import { Idempotency } from '../src/shared/application/idempotency';
-import { pgClient } from '../src/shared/infrastructure/db/db';
+import { Db } from '../src/shared/infrastructure/db/db';
+import { queryOne } from '../src/shared/infrastructure/db/sql';
 import { adminPool, bearer, createHarness, login, type Harness } from './support/harness';
 import { createWorld, type World } from './support/world';
 
@@ -262,8 +264,17 @@ describe('payment ledger (L-1..L-7, COD-01..08 through the API)', () => {
     else {
       const payments = h.app.get(PaymentRepository);
       const insert = payments.insert.bind(payments);
+      const pool = h.app.get(Db).pool;
+      const clients = new Map<number, pg.PoolClient & { processID: number }>();
+      const onAcquire = (c: pg.PoolClient) => {
+        const client = c as pg.PoolClient & { processID: number };
+        clients.set(client.processID, client);
+      };
+      pool.on('acquire', onAcquire);
       vi.spyOn(payments, 'insert').mockImplementationOnce(async (t, p) => {
-        const client = pgClient(t) as pg.PoolClient & { processID: number };
+        pool.off('acquire', onAcquire);
+        // The connection itself, which Db also uses for the COMMIT.
+        const client = clients.get((await queryOne(t, z.object({ pid: z.number() }), 'SELECT pg_backend_pid() AS pid'))!.pid)!;
         const query = client.query.bind(client) as (...args: unknown[]) => Promise<unknown>;
         // The server does the COMMIT, and the connection dies before its reply arrives. The client is not used again.
         Object.assign(client, {

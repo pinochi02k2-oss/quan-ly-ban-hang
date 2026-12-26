@@ -1,6 +1,7 @@
 import { Injectable } from '@nestjs/common';
 import { z } from 'zod';
 import type { Tx } from '../../../shared/application/transaction';
+import { carrierLockedSql } from '../../../shared/infrastructure/db/carrier-locked';
 import { execute, queryMany, queryOne } from '../../../shared/infrastructure/db/sql';
 import { ExportRepository, LIVE_STATUSES, type BatchRow, type BatchSummary, type ExportFileRow, type StoredItem, type VersionEventRow, type VersionRow, type VersionStatus } from '../application/ports';
 import type { CarrierTemplate, ExportContext } from '../domain/workbooks';
@@ -193,6 +194,10 @@ export class PgExportRepository extends ExportRepository {
     return queryMany(tx, itemRow, `${ITEM_SELECT} WHERE version_id = $1 ORDER BY position`, [versionId]);
   }
 
+  getItem(tx: Tx, id: string): Promise<StoredItem | undefined> {
+    return queryOne(tx, itemRow, `${ITEM_SELECT} WHERE id = $1`, [id]);
+  }
+
   async setSubmissionChannel(tx: Tx, versionId: string, channel: 'API' | 'FILE_B'): Promise<void> {
     await execute(tx, 'UPDATE order_export_versions SET submission_channel = $2 WHERE id = $1 AND submission_channel IS NULL', [versionId, channel]);
   }
@@ -201,11 +206,7 @@ export class PgExportRepository extends ExportRepository {
     return (await queryOne(tx, z.object({ ok: z.boolean() }), 'SELECT EXISTS (SELECT 1 FROM carrier_batch_results WHERE version_id = $1 AND source = $2) AS ok', [versionId, source]))?.ok ?? false;
   }
 
-  async lockFreshnessInputs(tx: Tx, orderIds: readonly string[]): Promise<void> {
-    // ACTIVE and PROPOSED: an activation updates both (the proposal and the row it supersedes), so it waits for the
-    // start, also the first activation of a key that has no active row yet. A proposal created and activated entirely
-    // after this lock is not covered (recorded residual, Task Record 11.B.6b).
-    await execute(tx, "SELECT 1 FROM automation_policies WHERE status IN ('ACTIVE', 'PROPOSED') AND key IN ('shipping_fee', 'payment_rules') ORDER BY id FOR SHARE");
+  async lockOrders(tx: Tx, orderIds: readonly string[]): Promise<void> {
     await execute(tx, 'SELECT 1 FROM orders WHERE id = ANY($1::uuid[]) ORDER BY id FOR UPDATE', [[...orderIds]]);
   }
 
@@ -262,8 +263,7 @@ export class PgExportRepository extends ExportRepository {
     const rows = await queryMany(
       tx,
       z.object({ id: z.string() }),
-      `SELECT order_id AS id FROM carrier_batch_results WHERE order_id = ANY($1::uuid[]) AND status <> 'FAILED_FINAL' AND ($2::uuid IS NULL OR version_id <> $2)
-       UNION SELECT order_id FROM late_waybill_adoptions WHERE order_id = ANY($1::uuid[])`,
+      carrierLockedSql('$1::uuid[]', '($2::uuid IS NULL OR version_id <> $2)'),
       [orderIds, exceptVersionId],
     );
     return new Set(rows.map((r) => r.id));

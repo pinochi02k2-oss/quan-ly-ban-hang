@@ -9,7 +9,10 @@ import { CreateBatchForRun } from '../src/modules/exports/application/versions';
 import { ConsolidateLivestream } from '../src/modules/live/application/consolidation';
 import { AuditLog } from '../src/modules/audit/application/audit-log.port';
 import { IdentityRepository, MembersRepository, StepUpRepository } from '../src/modules/identity/application/ports';
+import { ExportRepository } from '../src/modules/exports/application/ports';
 import { SubmissionGate } from '../src/modules/exports/application/submission-gate';
+import { PolicyReader, PolicyRepository } from '../src/modules/policies/application/policies';
+import { POLICY_DEFAULTS, type PolicyKey } from '../src/modules/policies/domain/policies';
 import { FileBStartRepository } from '../src/modules/shipping/application/file-b-start-ports';
 import { CarrierAdapters, CarrierResultRepository, type ShippingAccountRow } from '../src/modules/shipping/application/ports';
 import { SubmitApprovedItem } from '../src/modules/shipping/application/submit-approved-item';
@@ -20,8 +23,10 @@ import type { Tx } from '../src/shared/application/transaction';
 import { queryOne } from '../src/shared/infrastructure/db/sql';
 import { totp } from '../src/shared/infrastructure/security/totp';
 import { FROM_REQUEST } from './support/audit-trace';
-import { approvedScenario } from './support/flows';
+import { insertRequestWithoutParcel } from './support/change-request-rows';
+import { approvedScenario, shippingFeeOnEveryOrder } from './support/flows';
 import { adminPool, bearer, createHarness, login, type Harness } from './support/harness';
+import { holdNext } from './support/locks';
 import { createWorld, type TestUser, type World } from './support/world';
 
 /**
@@ -207,6 +212,15 @@ describe('StartFileBSubmission (11.B.6b)', () => {
     expect(await placeholders(s.versionId)).toEqual([]);
   });
 
+  it('B-8 (11.E) an open request about an order refuses the whole start (CHANGE_REQUEST_OPEN, not a database error); nothing is written', async () => {
+    const s = await scenario();
+    await insertRequestWithoutParcel(admin, { exportItemId: s.paid.exportItemId, requestedBy: world.a.staff.id });
+    const r = await go(starter, starterToken, s.versionId);
+    expect([r.status, r.body.code, r.body.meta]).toEqual([409, 'CHANGE_REQUEST_OPEN', { orderId: s.orders.paid }]);
+    expect(await version(s.versionId)).toEqual({ status: 'PARTIALLY_APPROVED', submission_channel: null });
+    expect(await placeholders(s.versionId)).toEqual([]);
+  });
+
   it('ONE-21 / Q5 an order with a live carrier row refuses the whole start (ORDER_ALREADY_SUBMITTED); nothing is written', async () => {
     const s = await scenario();
     await admin.query(
@@ -316,8 +330,7 @@ describe('StartFileBSubmission (11.B.6b)', () => {
 
   it('NR-5 / OD-6 a change of an order since the version was generated refuses the start STALE_VERSION', async () => {
     const s = await scenario();
-    await admin.query("UPDATE orders SET notes = coalesce(notes, '') || ' đổi' WHERE id = $1", [s.orders.paid]);
-    await admin.query("UPDATE order_items SET quantity = quantity + 1 WHERE order_id = $1", [s.orders.paid]);
+    await admin.query("UPDATE orders SET notes = coalesce(notes, '') || ' đổi', version = version + 1 WHERE id = $1", [s.orders.paid]);
     const r = await go(starter, starterToken, s.versionId);
     expect([r.status, r.body.code]).toEqual([409, 'STALE_VERSION']);
     await unchanged(s.versionId);
@@ -438,7 +451,7 @@ describe('StartFileBSubmission (11.B.6b)', () => {
     expect(await version(s.versionId)).toEqual({ status: 'SUBMITTING', submission_channel: 'FILE_B' });
   });
 
-  it('STP-08 the acquisition order of a File B start: challenge row, users row (TOTP step), role lock (shared), batch and version, SoD, orders, carrier rows, audit last; no audit record before the step-up', async () => {
+  it('STP-08 the acquisition order of a File B start: challenge row, users row (TOTP step), role lock (shared), batch and version, SoD, policy heads, orders, carrier rows, audit last; no audit record before the step-up', async () => {
     const s = await scenario();
     const seen: string[] = [];
     const restores: (() => void)[] = [];
@@ -457,8 +470,10 @@ describe('StartFileBSubmission (11.B.6b)', () => {
     spy(h.app.get(StepUpRepository), 'lockActor', 'users');
     spy(h.app.get(IdentityRepository), 'consumeTotpStep', 'totp-step');
     spy(h.app.get(FileBStartRepository), 'lockRolesShared', 'role-lock');
-    spy(h.app.get(SubmissionGate), 'lockFileBTarget', 'batch-version-orders');
+    spy(h.app.get(SubmissionGate), 'lockFileBTarget', 'batch-version');
     spy(h.app.get(FileBStartRepository), 'starterRefusal', 'sod');
+    spy(h.app.get(PolicyReader), 'lock', 'policy-heads');
+    spy(h.app.get(ExportRepository), 'lockOrders', 'orders');
     spy(h.app.get(FileBStartRepository), 'liveRowsOfOrders', 'live-rows');
     spy(h.app.get(CarrierResultRepository), 'insertPlaceholder', 'carrier-rows');
     spy(h.app.get(AuditLog), 'record', 'audit');
@@ -469,7 +484,7 @@ describe('StartFileBSubmission (11.B.6b)', () => {
       for (const r of restores) r();
     }
     const first = (name: string) => seen.indexOf(name);
-    const order = ['challenge', 'users', 'totp-step', 'role-lock', 'batch-version-orders', 'sod', 'live-rows', 'carrier-rows', 'audit'];
+    const order = ['challenge', 'users', 'totp-step', 'role-lock', 'batch-version', 'sod', 'policy-heads', 'orders', 'live-rows', 'carrier-rows', 'audit'];
     for (const name of order) expect(first(name), `${name} was reached`).toBeGreaterThanOrEqual(0);
     // Each layer is reached for the first time after the one before it; the audit record comes after the step-up and the carrier rows.
     expect(order.map(first)).toEqual([...order.map(first)].sort((a, b) => a - b));
@@ -512,5 +527,71 @@ describe('StartFileBSubmission (11.B.6b)', () => {
     } finally {
       held.restore();
     }
+  });
+
+  // ------------------------------------------------------------------------------------ the policy heads (11.D step 1)
+
+  const propose = async (key: PolicyKey, value: object) => {
+    const r = await h.http().post(`/policies/${key}/versions`).set(bearer(owner)).send({ value, reason: 'Theo quyết định của chủ shop' });
+    expect(r.status, JSON.stringify(r.body)).toBe(201);
+    return (r.body as { id: string }).id;
+  };
+  const decidePolicy = (id: string, decision: 'approve' | 'reject') => h.http().post(`/policy-versions/${id}/${decision}`).set(bearer(owner)).then((r) => r); // sent now
+
+  it('CNF-27 / OD-6 a policy that is proposed and approved while a File B starts waits for the start, also when the key was never approved before (the gap of 11.B.6b)', async () => {
+    const s = await scenario();
+    const held = holdNext(h.app.get(SubmissionGate), 'checkFileBFresh');
+    const starting = go(starter, starterToken, s.versionId);
+    let approving!: ReturnType<typeof decidePolicy>;
+    try {
+      const pid = await held.pid;
+      approving = decidePolicy(await propose('payment_rules', POLICY_DEFAULTS.payment_rules), 'approve');
+      await waitBlockedBy(pid);
+    } finally {
+      held.release();
+    }
+    expect([(await starting).status, (await approving).status]).toEqual([201, 200]);
+  });
+
+  it('CNF-27 / OD-6 a start that comes during the approval of a policy waits for it, sees the new COD and is refused: STALE_VERSION, nothing written', async () => {
+    const s = await approvedScenario(h, admin, { tenantId: world.a.id, owner, staff, socialAccountId: socialId, beforeEnd: shippingFeeOnEveryOrder(h, admin, owner) });
+    const next = await propose('shipping_fee', { collectFromRecipient: true, appliesTo: 'UNPAID_AND_PARTIAL' });
+    const held = holdNext(h.app.get(PolicyRepository), 'activate');
+    const approving = decidePolicy(next, 'approve');
+    let starting!: ReturnType<typeof go>;
+    try {
+      const pid = await held.pid;
+      starting = go(starter, starterToken, s.versionId);
+      await waitBlockedBy(pid);
+    } finally {
+      held.release();
+    }
+    const [approved, started] = [await approving, await starting];
+    expect([approved.status, started.status, started.body.code]).toEqual([200, 409, 'STALE_VERSION']);
+    await unchanged(s.versionId);
+  });
+
+  it('LOR-07 (its second half, 11.D-A7) the approval of a policy and a start, forced against each other, both finish: the start no longer locks the policy versions', async () => {
+    const value = POLICY_DEFAULTS.shipping_fee;
+    const active = await propose('shipping_fee', value);
+    expect((await decidePolicy(active, 'approve')).status).toBe(200);
+    // The start used to lock the active version and the proposal by id, the approval first the proposal: with the ids in this order they ended in a deadlock.
+    let next = await propose('shipping_fee', value);
+    while (next < active) {
+      expect((await decidePolicy(next, 'reject')).status).toBe(200);
+      next = await propose('shipping_fee', value);
+    }
+    const s = await scenario();
+    const held = holdNext(h.app.get(PolicyRepository), 'get', (args) => args[2] === true); // the proposal is locked, the active version not yet
+    const approving = decidePolicy(next, 'approve');
+    let starting!: ReturnType<typeof go>;
+    try {
+      const pid = await held.pid;
+      starting = go(starter, starterToken, s.versionId);
+      await waitBlockedBy(pid);
+    } finally {
+      held.release();
+    }
+    expect([(await approving).status, (await starting).status]).toEqual([200, 201]);
   });
 });

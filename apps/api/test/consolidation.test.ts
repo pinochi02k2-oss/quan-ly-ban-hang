@@ -4,6 +4,7 @@ import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
 import { ConsolidateLivestream } from '../src/modules/live/application/consolidation';
 import { RefreshOrderSummaries } from '../src/modules/orders/application/use-cases';
 import { orderRef } from '../src/modules/payments/domain/vietqr';
+import { letConfirm } from './support/flows';
 import { adminPool, bearer, createHarness, login, type Harness } from './support/harness';
 import { lockProbe } from './support/locks';
 import { createWorld, type World } from './support/world';
@@ -13,12 +14,15 @@ describe('post-livestream consolidation (7.1, EXCEL §2, AUTOMATION_WORKFLOWS §
   let h: Harness;
   let world: World;
   let owner: string;
+  let confirmer: string;
   let accountId: string;
 
   beforeAll(async () => {
     world = await createWorld(admin, 'cons');
     h = await createHarness();
     owner = (await login(h, world.a.owner, world.a.slug)).accessToken;
+    confirmer = (await login(h, world.a.staff, world.a.slug)).accessToken;
+    await letConfirm(h, owner, world.a.staff.membershipId);
     accountId = ((await h.http().post('/social-accounts').set(bearer(owner)).send({ platform: 'MANUAL', externalId: `m-${randomUUID().slice(0, 8)}`, displayName: 'Bán tay' })).body as { id: string }).id;
   });
   afterAll(async () => {
@@ -97,7 +101,7 @@ describe('post-livestream consolidation (7.1, EXCEL §2, AUTOMATION_WORKFLOWS §
     const order = (await h.http().get(`/orders/${orderId}`).set(bearer(owner))).body as { customerId: string; version: number };
     const address = (await h.http().post(`/customers/${order.customerId}/addresses`).set(bearer(owner)).send({ recipientName: 'A', phone: '0912345678', provinceCode: '01', wardCode: '00004', line: '1 Phố Huế' })).body as { id: string };
     const patched = (await h.http().patch(`/orders/${orderId}`).set(bearer(owner)).set('If-Match', `"${order.version}"`).send({ addressId: address.id })).body as { version: number };
-    expect((await h.http().post(`/orders/${orderId}/confirm`).set(bearer(owner)).set('If-Match', `"${patched.version}"`)).status).toBe(200);
+    expect((await h.http().post(`/orders/${orderId}/confirm`).set(bearer(confirmer)).set('If-Match', `"${patched.version}"`)).status).toBe(200);
     await end(live);
     const run = await consolidate(live);
     expect(run.stats).toMatchObject({ reallocation: { promoted: 0, demoted: 0 } });
@@ -158,7 +162,7 @@ describe('post-livestream consolidation (7.1, EXCEL §2, AUTOMATION_WORKFLOWS §
     expect(await consolidate(nobody)).toMatchObject({ status: 'COMPLETED', stats: { orders: 0, addresses: { VALID: 0, NEEDS_REVIEW: 0, INVALID: 0 } } });
   });
 
-  /** ADR-016 X-2: the livestream, then its orders by ascending id, before any order, stock or audit entry is written. */
+  /** ADR-016 X-2: the livestream, then its orders by ascending id, before any order or stock is written. No audit lock: see also LOR-01. */
   describe('locks the orders first', { timeout: 60_000 }, () => {
     const { holding, waitsFor, auditLocks, isFree } = lockProbe(admin);
 
@@ -189,12 +193,12 @@ describe('post-livestream consolidation (7.1, EXCEL §2, AUTOMATION_WORKFLOWS §
     };
     type Order = Awaited<ReturnType<typeof orderOf>>;
     /** An action of staff on an order, through the API. */
-    const staff = (method: 'post' | 'patch', url: string, version: number, body: object) => h.http()[method](url).set(bearer(owner)).set('If-Match', `"${version}"`).send(body).then((r) => r);
+    const staff = (method: 'post' | 'patch', url: string, version: number, body: object, token = owner) => h.http()[method](url).set(bearer(token)).set('If-Match', `"${version}"`).send(body).then((r) => r);
     const addLine = (o: Order, variantId: string) => staff('post', `/orders/${o.id}/items`, o.version, { variantId, quantity: 1 });
     const statuses = (p: Promise<{ status: number }>[]) => Promise.all(p.map(async (r) => (await r).status));
 
     it.each([
-      { what: 'confirms the order that has the unit', buyer: 'late', act: (o: Order) => staff('post', `/orders/${o.id}/confirm`, o.version, {}), lines: ['WAITLISTED', 'ACTIVE'] },
+      { what: 'confirms the order that has the unit', buyer: 'late', act: (o: Order) => staff('post', `/orders/${o.id}/confirm`, o.version, {}, confirmer), lines: ['WAITLISTED', 'ACTIVE'] },
       { what: 'cancels the order that waits for the unit', buyer: 'early', act: (o: Order) => staff('post', `/orders/${o.id}/cancel`, o.version, { reason: 'Khách đổi ý' }), lines: ['WAITLISTED', 'ACTIVE'] },
       { what: 'removes the line that waits for the unit', buyer: 'early', act: (o: Order) => staff('post', `/order-items/${o.itemId}/remove`, o.version, {}), lines: ['REMOVED', 'ACTIVE'] },
     ])('CON-06 staff $what while consolidation waits for that order: consolidation goes by the order as it is then', async ({ buyer, act, lines }) => {
@@ -234,7 +238,7 @@ describe('post-livestream consolidation (7.1, EXCEL §2, AUTOMATION_WORKFLOWS §
       expect(await consolidating).toMatchObject({ status: 'COMPLETED', stats: { orders: 3 } });
     });
 
-    it('CON-08 comment processing locks the orders its buyers already have by ascending id, before it takes stock or writes an audit entry', async () => {
+    it('CON-08 comment processing locks the orders its buyers already have by ascending id, before it takes stock', async () => {
       const { live, variant } = await setup(9);
       const { low, middle, high } = await threeOrders(live);
       let importing!: ReturnType<typeof batch>;

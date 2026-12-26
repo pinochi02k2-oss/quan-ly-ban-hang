@@ -4,11 +4,14 @@ import { containsContactData } from '../../../shared/domain/contact-data';
 import { conflict, forbidden, invalid, notFound } from '../../../shared/application/errors';
 import { TransactionRunner } from '../../../shared/application/transaction';
 import { AuditLog } from '../../audit/application/audit-log.port';
+import { OrderRepository } from '../../orders/application/ports';
 import { Outbox } from '../../outbox/application/outbox.port';
-import { PolicyReader } from '../../policies/application/policies';
-import { financialSnapshot, planDecision, sodCheck, type DecisionItem, type DecisionRequest } from '../domain/approval';
+import { MONEY_POLICIES, PolicyReader } from '../../policies/application/policies';
+import { financialSnapshot, planDecision, sodCheck, type DecisionRequest } from '../domain/approval';
+import { sameAsFrozen } from '../domain/snapshot';
 import { ApprovalRepository, type ApprovalDecisionRow, type ApprovalItemRow, type ApprovalRequestRow } from './approval-ports';
 import { ExportRepository } from './ports';
+import { SnapshotBuilder } from './snapshot-builder';
 import { VersionService, type Actor } from './versions';
 
 /**
@@ -65,6 +68,7 @@ export interface DecisionResult {
  * with the batch and the version locked in the same order as invalidation, so an approval and a
  * change underneath serialize: either the approval sees the change (STALE_VERSION) or the change sees
  * the approval (invalidation). V-9 (idempotency) is the Idempotency-Key interceptor on the route.
+ * The orders it approves are confirmed in the same transaction (ADR-016 §3.1, D1.5): locked, compared once more, DRAFT → CONFIRMED.
  */
 @Injectable()
 export class DecideApproval {
@@ -73,6 +77,8 @@ export class DecideApproval {
     private readonly repo: ExportRepository,
     private readonly approvals: ApprovalRepository,
     private readonly versions: VersionService,
+    private readonly builder: SnapshotBuilder,
+    private readonly orders: OrderRepository,
     private readonly policies: PolicyReader,
     private readonly audit: AuditLog,
     private readonly outbox: Outbox,
@@ -90,6 +96,9 @@ export class DecideApproval {
       if (!batch || !v) throw notFound();
       // V-2: the route requires batches.approve; checked again here (operators carry assignment ∩ authorization).
       if (!auth.permissions.has('batches.approve')) throw forbidden();
+      // R-09: the policies this decision reads stay in force until its commit. Locked after the version and before the first of them is read
+      // (ADR-016 §3.1, 11.D-A5).
+      await this.policies.lock(t, ['approval', ...MONEY_POLICIES]);
       // V-3: SoD-2.
       const sod = sodCheck({ approverUserId: auth.userId, generatedBy: v.generatedBy, waiverActive: (await this.policies.get(t, 'approval')).value.sodWaiver });
       if (!sod.ok) throw forbidden('SOD_VIOLATION');
@@ -99,18 +108,7 @@ export class DecideApproval {
       if (input.contentHashSeen !== v.contentHash) throw conflict('STALE_VERSION', { reason: 'CONTENT_HASH_SEEN_MISMATCH' });
       if ((await this.versions.liveHash(t, { tenantId: auth.tenantId, userId: auth.userId }, batch.livestreamId, v.id)) !== v.contentHash) throw conflict('STALE_VERSION', { reason: 'LIVE_DATA_CHANGED' });
       // V-6 / V-7.
-      const items: DecisionItem[] = (await this.repo.itemsOf(t, v.id)).map((i) => ({
-        id: i.id,
-        orderId: i.orderId,
-        orderRef: i.orderRef,
-        finalCod: i.finalCod,
-        netVerifiedPaid: i.netVerifiedPaid,
-        paymentStatus: i.paymentStatus,
-        calcVersion: i.calcVersion,
-        blocksSubmission: i.blocksSubmission,
-        exceptionCodes: i.exceptionCodes,
-      }));
-      const plan = planDecision(items, input);
+      const plan = planDecision(await this.repo.itemsOf(t, v.id), input);
       if (!plan.ok) {
         if (plan.code === 'UNKNOWN_ITEM' || plan.code === 'DUPLICATE_ITEM') throw invalid(plan.code, { itemIds: plan.itemIds });
         if (plan.code === 'ITEM_NOT_ELIGIBLE') throw conflict(plan.code, { items: plan.items });
@@ -121,6 +119,13 @@ export class DecideApproval {
       if (!files.some((f) => f.kind === 'SHOP_SUMMARY') || !files.some((f) => f.kind === 'CARRIER_IMPORT')) throw conflict('FILES_MISSING');
       const request = await this.approvals.requestForVersion(t, v.id, true);
       if (!request || request.status !== 'OPEN') throw conflict('VERSION_NOT_CURRENT', { status: v.status, request: request?.status ?? null });
+      // R-07: from here no order that is approved can change before the commit. V-5 read them without a lock, so each is compared once more.
+      // A carrier row can still come, from an import of portal results, which does not lock the order: the submission looks for it again.
+      const approved = plan.outcomes.filter((o) => o.outcome === 'APPROVED');
+      const orders = await this.orders.lockForDecision(t, approved.map((o) => o.item.orderId));
+      const live = new Map((await this.builder.freeze(t, auth, orders, v.id)).map((i) => [i.orderId, i]));
+      const changed = approved.find((o) => !sameAsFrozen(live.get(o.item.orderId), o.item));
+      if (changed) throw conflict('STALE_VERSION', { reason: 'ORDER_CHANGED', orderId: changed.item.orderId });
 
       const decisionId = await this.approvals.insertDecision(t, {
         tenantId: auth.tenantId,
@@ -152,7 +157,9 @@ export class DecideApproval {
       await this.repo.setStatus(t, v.id, plan.status);
       await this.repo.addEvent(t, { tenantId: auth.tenantId, versionId: v.id, fromStatus: 'PENDING_APPROVAL', toStatus: plan.status, reason: `decision ${input.decision}`, actorUserId: auth.userId });
       await this.approvals.closeRequest(t, request.id, 'DECIDED', null);
-      const approved = plan.outcomes.filter((o) => o.outcome === 'APPROVED');
+      // D1.5. An order that somebody has confirmed by hand before stays as it is.
+      const drafts = orders.filter((o) => o.status === 'DRAFT');
+      if ((await this.orders.confirmDrafts(t, drafts.map((o) => o.id))) !== drafts.length) throw new Error('an order that the decision has locked is no draft any more');
       await this.audit.record(t, {
         tenantId: auth.tenantId,
         actorUserId: auth.userId,
@@ -184,6 +191,11 @@ export class DecideApproval {
       // Phase 8 queues carrier submission for approved items only.
       if (approved.length > 0) await this.outbox.enqueue(t, auth.tenantId, 'approval.granted', { decisionId, versionId: v.id, approvedItemIds: approved.map((o) => o.item.id) });
       else await this.outbox.enqueue(t, auth.tenantId, 'approval.rejected', { decisionId, versionId: v.id });
+      for (const o of drafts) {
+        const by = { decisionId, source: 'approval' };
+        await this.audit.record(t, { tenantId: auth.tenantId, actorUserId: auth.userId, action: 'order.confirmed', entityType: 'order', entityId: o.id, data: by });
+        await this.outbox.enqueue(t, auth.tenantId, 'order.confirmed', { orderId: o.id, version: o.version + 1, ...by });
+      }
       const decision = await this.approvals.decisionForVersion(t, v.id);
       if (!decision) throw notFound();
       return { decision, items: await this.approvals.itemsOf(t, decisionId) };

@@ -42,6 +42,12 @@ Required fields (directive §8.2):
 - **L-5 (AI):** AI output, customer chat messages and uploaded screenshots may **attach evidence** or **propose** a match. They can never set VERIFIED, MATCHED or MANUALLY_CONFIRMED.
 - **L-6 (merging and splitting orders):** money moves between orders only as a TRANSFER_OUT on the source plus a TRANSFER_IN on the target, created in one transaction with a shared `transfer_group_id`. Changing a transaction's `order_id` is never allowed.
 - **L-7 (refunds):** a refund is a new REFUND row, linked to its original payment (`refunds.original_transaction_id`), with its own lifecycle. A refund can never exceed that payment's counted amount minus earlier refunds.
+- **L-8 (no refund before the parcel is out of the way; step E2 of 11.E, ADR-016 §3.3, U-1, U-4, U-5, 11.E-B3 and B15):** while a request to cancel an order that a carrier has is open, a refund or a reversal of that order is neither recorded nor verified, whatever its reason: `409 REFUND_BLOCKED_BY_CANCELLATION`. Otherwise the buyer could have the money and the goods.
+  - It begins with the request, also before anybody has decided about it. It ends when the parcel that counts is `CANCELLED` or came back, or when the request fails, is turned down or taken back.
+  - It looks at no other parcel (ADR-016 §3.3: "not later"). Once the parcel that counts is `CANCELLED` or came back, the money can go back also with an open hold or while another parcel of the order is moving; only the end of the order waits then (ORDER_APPROVAL_WORKFLOW §8e, limits).
+  - After a sending that failed for certain there is no parcel. The rule ends with the approval then, unless a hold is open.
+  - Rejecting a refund stays possible. A refund that was recorded before the request can be verified again when the rule has ended.
+  - Recording, verifying and asking all lock the order first, so none of them can pass the other.
 
 **Implementation notes (6.6, 2026-11-27):**
 - L-1 is enforced by a database trigger: the recorded facts cannot change, and status may only move PENDING → VERIFIED/REJECTED/FAILED, VERIFIED → DISPUTED, DISPUTED → VERIFIED/REJECTED.
@@ -50,7 +56,7 @@ Required fields (directive §8.2):
 - A statement import announces every payment it creates with `payment.recorded`, and an item rejection announces the payment it rejects with `payment.rejected`, as the payment routes do. The worker then re-checks the order's export version (COD-12; REC-07, REC-08; since 2026-12-22).
 - MATCHED is set only by statement reconciliation (6.8). Manual verification always gives MANUALLY_CONFIRMED and requires `evidence_ref`.
 - L-6 transfers are not built yet; they come with order merge/split. The columns and CHECKs (`transfer_group_id`) are already in place.
-- Cancelling an order that holds counted or pending money is refused with `ORDER_HAS_PAYMENTS` (FR-ORD-4).
+- Cancelling an order that holds counted or pending money is refused with `ORDER_HAS_PAYMENTS` (FR-ORD-4). An approved request to cancel (step E2 of 11.E) waits for the refund instead (`waitsFor: REFUND`) and cancels the order as soon as the refund is verified. If the shop keeps the money, a person ends the request with `MONEY_KEPT`, and the order stays.
 
 ## 4. Payment status derivation
 Payment status is **derived only**. It is stored in `order_payment_summaries` as a projection and is never user-editable. Evaluate top to bottom; the first match wins:
@@ -93,6 +99,12 @@ final_cod                = outstanding_merch + shipping_fee_to_collect + other_c
 - `applies_to`: UNPAID_ONLY · UNPAID_AND_PARTIAL
 
 The rule "fully paid ⇒ COD 0" cannot be changed by configuration.
+
+**The COD of a parcel that is on its way** (`carrier_batch_results.cod_sent`) is what the carrier collects. It does not follow the order:
+- A payment that is verified after the sending, or an approved change of the order (step E1 of 11.E, ORDER_APPROVAL_WORKFLOW §8d), moves `final_cod` in LSC only. The exception `POST_SUBMISSION_FINANCIAL_CHANGE` opens, and somebody changes the COD on the portal of the carrier. LSC never calls the carrier for it.
+- When that is done for goods or money, the person writes down the COD that the portal shows. It has to be the COD that the change led to (`cod_after`), or the `final_cod` of that moment if a payment has moved it since; otherwise `409 COD_ON_PORTAL_DIFFERS`. Like every COD it comes from the calculator; the person only confirms it.
+- `cod_sent` and `shipments.cod_amount` keep the first value. The number on the portal is kept with the outcome (`order_change_request_events.cod_on_portal`), so the COD statement of the carrier shows a difference for this parcel. Comparing it with the number on the portal is not built.
+- **A cancelled order** keeps its lines, so its `final_cod` is not 0. Nobody compares it while its parcel is `CANCELLED` or `RETURNED`. If the parcel moves although somebody had recorded its cancellation (11.E-B4), the COD is compared again: `POST_SUBMISSION_FINANCIAL_CHANGE` opens when it differs, for example because the deposit has gone back. `MOVED_AFTER_CANCELLATION` opens in any case.
 
 ## 6. Duplicate and conflict detection
 - **D-1:** the same `(provider, provider_transaction_ref)` is rejected at insert (L-2).

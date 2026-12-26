@@ -3,6 +3,7 @@ import { z } from 'zod';
 import { Money } from '../../../shared/domain/money';
 import { conflict } from '../../../shared/application/errors';
 import type { Tx } from '../../../shared/application/transaction';
+import { carrierLockedSql } from '../../../shared/infrastructure/db/carrier-locked';
 import { execute, queryMany, queryOne } from '../../../shared/infrastructure/db/sql';
 import type { FinancialSummary, LedgerTransaction } from '../../payments/application/order-financials';
 import { OrderRepository, type ItemRow, type ItemStatus, type NewItemRow, type NewOrderRow, type OrderRow, type OrderSource, type OrderStatus, type ShipAddressSnapshot } from '../application/ports';
@@ -24,6 +25,7 @@ const orderRow = z
     cancelReason: z.string().nullable(),
     cancelledAt: z.date().nullable(),
     version: z.number().int(),
+    contentVersion: z.number().int(),
     createdAt: z.date(),
     updatedAt: z.date(),
   })
@@ -62,7 +64,7 @@ const ledgerRow = z
 const ORDER_SELECT = `SELECT id, customer_id AS "customerId", livestream_id AS "livestreamId", source, source_ref AS "sourceRef", status,
   ship_address_id AS "shipAddressId", ship_address_enc AS "shipAddressEnc", shipping_fee::text AS "shippingFee",
   order_discount::text AS "orderDiscount", notes, exception_codes AS "exceptionCodes", cancel_reason AS "cancelReason",
-  cancelled_at AS "cancelledAt", version, created_at AS "createdAt", updated_at AS "updatedAt" FROM orders`;
+  cancelled_at AS "cancelledAt", version, content_version AS "contentVersion", created_at AS "createdAt", updated_at AS "updatedAt" FROM orders`;
 const ITEM_SELECT = `SELECT id, order_id AS "orderId", variant_id AS "variantId", sku, product_name AS "productName", quantity,
   unit_price::text AS "unitPrice", line_discount::text AS "lineDiscount", source_comment_id AS "sourceCommentId", status FROM order_items`;
 
@@ -115,6 +117,33 @@ export class PgOrderRepository extends OrderRepository {
   async getOrders(tx: Tx, ids: readonly string[], lock = false): Promise<OrderRow[]> {
     if (ids.length === 0) return [];
     return queryMany(tx, orderRow, `${ORDER_SELECT} WHERE id = ANY($1::uuid[]) ORDER BY id${lock ? ' FOR UPDATE' : ''}`, [ids]);
+  }
+
+  async lockForDecision(tx: Tx, ids: readonly string[]): Promise<OrderRow[]> {
+    if (ids.length === 0) return [];
+    return queryMany(tx, orderRow, `${ORDER_SELECT} WHERE id = ANY($1::uuid[]) AND status <> 'CANCELLED' ORDER BY id FOR NO KEY UPDATE`, [ids]);
+  }
+
+  async confirmDrafts(tx: Tx, ids: readonly string[]): Promise<number> {
+    if (ids.length === 0) return 0;
+    return execute(tx, "UPDATE orders SET status = 'CONFIRMED', version = version + 1, updated_at = now() WHERE id = ANY($1::uuid[]) AND status = 'DRAFT'", [ids]);
+  }
+
+  async mayHaveParcel(tx: Tx, id: string): Promise<boolean> {
+    const r = await queryOne(
+      tx,
+      z.object({ may: z.boolean() }),
+      `SELECT EXISTS (${carrierLockedSql('ARRAY[$1::uuid]')})
+           OR EXISTS (SELECT 1 FROM order_holds WHERE order_id = $1 AND state = 'OPEN')
+           OR EXISTS (SELECT 1 FROM orders o
+                        JOIN order_export_batches b ON b.tenant_id = o.tenant_id AND b.livestream_id = o.livestream_id
+                        JOIN order_export_versions v ON v.tenant_id = b.tenant_id AND v.batch_id = b.id AND v.status = 'SUBMITTING'
+                        JOIN approval_decisions d ON d.tenant_id = v.tenant_id AND d.export_version_id = v.id
+                        JOIN approval_items a ON a.tenant_id = d.tenant_id AND a.decision_id = d.id AND a.order_id = o.id AND a.outcome = 'APPROVED'
+                       WHERE o.id = $1 AND NOT EXISTS (SELECT 1 FROM carrier_batch_results r WHERE r.tenant_id = a.tenant_id AND r.approval_item_id = a.id)) AS may`,
+      [id],
+    );
+    return r?.may ?? false;
   }
 
   async openOrderIds(tx: Tx): Promise<string[]> {

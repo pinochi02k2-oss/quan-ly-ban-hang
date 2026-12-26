@@ -2,6 +2,7 @@ import { randomUUID } from 'node:crypto';
 import type pg from 'pg';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { CheckPostSubmissionChange, CheckPostSubmissionChangeForTenant } from '../src/modules/shipping/application/tracking';
+import { insertCarrierRow, LIVE_ROWS } from './support/carrier-rows';
 import { approvedScenario } from './support/flows';
 import { adminPool, bearer, createHarness, login, type Harness } from './support/harness';
 import { createWorld, type World } from './support/world';
@@ -9,7 +10,8 @@ import { createWorld, type World } from './support/world';
 /**
  * Phase 11 step 11.B.11 (ADR-016 O-07, founder criteria for O-07; plan approved 2026-12-12): CheckPostSubmissionChange
  * looks at every live carrier row of the order, with or without a shipment. ONE-25, CNF-20 (the check after a policy
- * activation). Rows are written directly (the submission paths that produce each status are tested elsewhere).
+ * activation). Rows are written directly (the submission paths that produce each status are tested elsewhere). The same check after a
+ * real activation, through the worker: confirm-worker.test.ts.
  */
 describe('post-submission change on carrier result rows (11.B.11: ONE-25, CNF-20)', () => {
   let admin: pg.Pool;
@@ -38,48 +40,18 @@ describe('post-submission change on carrier result rows (11.B.11: ONE-25, CNF-20
   const scenario = () => approvedScenario(h, admin, { tenantId: world.a.id, owner, staff, socialAccountId: socialId });
   type Scenario = Awaited<ReturnType<typeof scenario>>;
 
-  /** One live carrier row for the deposit order (COD 300000) in the given state, written directly. */
-  const insertRow = async (s: Scenario, status: string, extra: { codAccepted?: string; waybill?: string; channel?: 'FILE_B'; uncertain?: boolean } = {}) => {
-    const c = await admin.connect();
-    try {
-      await c.query('BEGIN');
-      await c.query("SELECT set_config('app.user_id', $1, true)", [world.a.staff.id]);
-      if (extra.channel) await c.query("UPDATE order_export_versions SET submission_channel = 'FILE_B' WHERE id = $1", [s.versionId]);
-      const id = (
-        await c.query(
-          `INSERT INTO carrier_batch_results (tenant_id, approval_item_id, decision_id, version_id, export_item_id, order_id, carrier_code, client_order_code, status, cod_sent, cod_accepted, waybill, source, is_simulated, created_by, uncertain_at, shipping_account_id)
-           SELECT ai.tenant_id, ai.id, ai.decision_id, ai.version_id, ai.export_item_id, ai.order_id, 'GHN', $2, $3, e.final_cod, $4::numeric, $5, $6, true, $7, $8, $9::uuid
-             FROM approval_items ai JOIN order_export_items e ON e.id = ai.export_item_id WHERE ai.id = $1 RETURNING id`,
-          [s.deposit.id, `LSC-PS-${randomUUID().slice(0, 8)}`, status, extra.codAccepted ?? null, extra.waybill ?? null, extra.channel ? 'MANUAL_IMPORT' : 'API', world.a.staff.id, extra.uncertain ? new Date() : null, extra.channel ? null : accountId],
-        )
-      ).rows[0].id as string;
-      await c.query('COMMIT');
-      return id;
-    } catch (e) {
-      await c.query('ROLLBACK');
-      throw e;
-    } finally {
-      c.release();
-    }
-  };
+  /** One carrier row for the deposit order (COD 300000) in the given state. */
+  const insertRow = (s: Scenario, status: string, held?: (typeof LIVE_ROWS)[number]['held']) =>
+    insertCarrierRow(admin, { versionId: s.versionId, approvalItemId: s.deposit.id, staffId: world.a.staff.id, accountId }, status, held);
   const exceptionsOf = async (orderId: string) =>
     (await admin.query<{ result_id: string; kind: string; status: string; detail: Record<string, string | null> }>('SELECT result_id, kind, status, detail FROM carrier_result_exceptions WHERE order_id = $1 ORDER BY created_at', [orderId])).rows;
   const auditOf = async (resultId: string) => (await admin.query("SELECT data FROM audit_logs WHERE tenant_id = $1 AND action = 'carrier.post_submission_change' AND entity_id = $2::text", [world.a.id, resultId])).rows;
   const events = async (resultId: string) => (await admin.query("SELECT count(*)::int AS n FROM outbox_events WHERE tenant_id = $1 AND topic = 'carrier.exception_opened' AND payload->>'resultId' = $2", [world.a.id, resultId])).rows[0].n as number;
 
-  const CASES: { status: string; extra?: Parameters<typeof insertRow>[2] }[] = [
-    { status: 'REQUESTING' },
-    { status: 'SUCCEEDED', extra: { codAccepted: '300000', waybill: `GHN${randomUUID().slice(0, 8)}` } },
-    { status: 'FAILED_RETRYABLE' },
-    { status: 'UNKNOWN_NEEDS_RECONCILIATION', extra: { uncertain: true } },
-    { status: 'MANUAL_RECONCILIATION', extra: { uncertain: true } },
-    { status: 'MANUAL_SUBMITTING', extra: { channel: 'FILE_B', uncertain: true } },
-  ];
-
-  for (const c of CASES) {
+  for (const c of LIVE_ROWS) {
     it(`ONE-25 a ${c.status} row${c.status === 'SUCCEEDED' ? ' without a shipment' : ''} gets one exception when the COD changes after the order reached the carrier; a repeat opens no second one`, async () => {
       const s = await scenario();
-      const id = await insertRow(s, c.status, c.extra);
+      const id = await insertRow(s, c.status, c.held);
       // Unchanged COD: nothing.
       expect(await h.app.get(CheckPostSubmissionChange).execute(actor(), s.orders.deposit)).toEqual({ opened: 0 });
       expect(await exceptionsOf(s.orders.deposit)).toEqual([]);
@@ -88,7 +60,7 @@ describe('post-submission change on carrier result rows (11.B.11: ONE-25, CNF-20
       expect(await h.app.get(CheckPostSubmissionChange).execute(actor(), s.orders.deposit)).toEqual({ opened: 1 });
       expect(await h.app.get(CheckPostSubmissionChange).execute(actor(), s.orders.deposit)).toEqual({ opened: 0 });
       expect(await exceptionsOf(s.orders.deposit)).toEqual([
-        { result_id: id, kind: 'POST_SUBMISSION_FINANCIAL_CHANGE', status: 'OPEN', detail: { carrierCodSent: '300000', carrierCodAccepted: c.extra?.codAccepted ?? null, liveFinalCod: '200000', resultStatus: c.status } },
+        { result_id: id, kind: 'POST_SUBMISSION_FINANCIAL_CHANGE', status: 'OPEN', detail: { carrierCodSent: '300000', carrierCodAccepted: c.held?.codAccepted ?? null, liveFinalCod: '200000', resultStatus: c.status } },
       ]);
       expect(await auditOf(id)).toHaveLength(1);
       expect(await events(id)).toBe(1);

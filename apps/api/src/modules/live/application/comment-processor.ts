@@ -7,6 +7,7 @@ import { CatalogRepository } from '../../catalog/application/ports';
 import { CustomerRepository, type IdentityPlatform } from '../../customers/application/ports';
 import type { SocialPlatform } from '../../integrations/application/ports';
 import { OrderService } from '../../orders/application/order-service';
+import type { OrderRow } from '../../orders/application/ports';
 import { Outbox } from '../../outbox/application/outbox.port';
 import { PARSER_VERSION, parseComment, type LineupEntry, type ParseResult } from '../domain/comment-parser';
 import { LiveRepository, type CommentRow, type LivestreamRow, type NewComment } from './ports';
@@ -71,26 +72,41 @@ export class CommentProcessor {
     return out;
   }
 
+  /**
+   * How every flow begins that may add orders to a livestream: it locks the livestream, then the payment policies (ADR-023 §2, in the
+   * order of ADR-016 §3.4), and only then touches a customer, an order or the stock.
+   */
+  async lockLive(tx: Tx, livestreamId: string): Promise<LivestreamRow | undefined> {
+    const live = await this.live.getLivestream(tx, livestreamId, true);
+    if (live) await this.orders.lockPaymentPolicies(tx);
+    return live;
+  }
+
   async resolveCustomer(tx: Tx, actor: Actor, c: CommentRow): Promise<string> {
     if (c.customerId) return c.customerId;
     const platform = IDENTITY_PLATFORM[c.platform];
     const [known] = await this.holdBuyers(tx, [c]);
     if (known) return known;
-    const id = await this.customers.createCustomer(tx, { tenantId: actor.tenantId, displayName: c.authorName, phone: null, note: null, createdBy: actor.userId });
-    await this.customers.linkIdentity(tx, { tenantId: actor.tenantId, customerId: id, platform, platformUserId: c.authorPlatformId, displayName: c.authorName });
+    const id = await this.customers.createFromPlatform(tx, { tenantId: actor.tenantId, displayName: c.authorName, platform, platformUserId: c.authorPlatformId, createdBy: actor.userId });
+    if (!id) {
+      // Another flow has just stored this buyer, perhaps for another livestream: it is the same person.
+      const [theirs] = await this.holdBuyers(tx, [c]);
+      if (!theirs) throw new Error('the platform account of the buyer is taken, but no customer has it');
+      return theirs;
+    }
     await this.audit.record(tx, { tenantId: actor.tenantId, actorUserId: actor.userId, action: 'customer.created', entityType: 'customer', entityId: id, data: { source: 'live_comment', commentId: c.id, identities: [platform] } });
     return id;
   }
 
   /**
    * The customers who wrote these comments, as far as they exist, held so that an erasure waits. A flow with several comments
-   * holds them all at once, before it writes an order or an audit entry (STEP_ERASURE_RACE_PLAN §2.2).
+   * holds them all at once, before it writes an order (STEP_ERASURE_RACE_PLAN §2.2).
    */
   holdBuyers(tx: Tx, comments: readonly Pick<CommentRow, 'platform' | 'authorPlatformId'>[]): Promise<string[]> {
     return this.customers.holdByIdentities(tx, comments.map((c) => ({ platform: IDENTITY_PLATFORM[c.platform], platformUserId: c.authorPlatformId })));
   }
 
-  /** Puts one order line for a comment into the customer's live draft order. */
+  /** Puts one order line for a comment into the customer's order of the livestream. A refusal has written nothing. */
   async orderLine(tx: Tx, actor: Actor, live: LivestreamRow, c: CommentRow, line: { variantId: string; quantity: number }, via: 'parser' | 'review' | 'ai' | 'ai-review', extra: Record<string, unknown> = {}): Promise<{ ok: true; itemStatus: string } | { ok: false; reason: string }> {
     // Checked before anything is written, so a refusal never leaves an empty draft or an aborted transaction.
     const variant = await this.catalog.getVariant(tx, line.variantId);
@@ -98,8 +114,10 @@ export class CommentProcessor {
     if (!variant || variant.status !== 'active' || product?.status !== 'active') return { ok: false, reason: 'VARIANT_NOT_SELLABLE' };
     const customerId = await this.resolveCustomer(tx, actor, c);
     const order = await this.orders.ensureLiveDraft(tx, actor, customerId, live.id);
-    if (order.status !== 'DRAFT') return { ok: false, reason: 'ORDER_NOT_DRAFT' };
-    const item = await this.orders.addItem(tx, actor, order.id, { variantId: line.variantId, quantity: line.quantity, lineDiscount: Money.zero(), sourceCommentId: c.id });
+    if (!(await this.takesLine(tx, order, via === 'review' || via === 'ai-review'))) return { ok: false, reason: 'ORDER_NOT_DRAFT' };
+    // Only drafts get stock back by themselves: in a confirmed order a line that waits for stock would take the approval away and stay.
+    const item = await this.orders.addItem(tx, actor, order.id, { variantId: line.variantId, quantity: line.quantity, lineDiscount: Money.zero(), sourceCommentId: c.id }, order.status === 'DRAFT');
+    if (!item) return { ok: false, reason: 'INSUFFICIENT_STOCK' };
     await this.orders.bumpVersion(tx, order);
     await this.orders.refresh(tx, actor, order.id);
     await this.live.setParse(tx, c.id, { status: 'ORDERED', result: { parser: PARSER_VERSION, via, ...line, ...extra }, customerId, orderItemId: item.id });
@@ -116,11 +134,20 @@ export class CommentProcessor {
   }
 
   /**
+   * Whether a line from a comment may go into this locked order. A line that a person has looked at also goes into a confirmed one, as staff
+   * can add one by hand, unless there is or may be a parcel (RVW-02). The export version then goes STALE and waits for a new approval.
+   */
+  private async takesLine(tx: Tx, order: OrderRow, seenByPerson: boolean): Promise<boolean> {
+    if (order.status !== 'CONFIRMED') return order.status === 'DRAFT';
+    return seenByPerson && !(await this.orders.mayHaveParcel(tx, order.id));
+  }
+
+  /**
    * Processes every PENDING comment of a livestream, oldest platform time first. Serialized per livestream. The orders its buyers
    * already have are locked first (X-2); consolidation, which goes on to every order of the livestream, has them all locked.
    */
   async processPending(tx: Tx, actor: Actor, livestreamId: string, lockAllOrders = false): Promise<{ ordered: number; review: number; noIntent: number }> {
-    const live = await this.live.getLivestream(tx, livestreamId, true);
+    const live = await this.lockLive(tx, livestreamId);
     if (!live) throw new Error(`livestream ${livestreamId} not found`);
     const stats = { ordered: 0, review: 0, noIntent: 0 };
     const pending = await this.live.pendingComments(tx, livestreamId);

@@ -2,6 +2,7 @@ import { randomBytes } from 'node:crypto';
 import type pg from 'pg';
 import type { TenantEntityKind } from '../../src/shared/interface/decorators';
 import { addMember, createUser, provisionTenant } from '../../src/modules/tenancy/infrastructure/provisioning';
+import { insertChangeRequest } from './change-request-rows';
 
 export interface TestUser {
   id: string;
@@ -33,6 +34,12 @@ async function makeUser(admin: pg.Pool, name: string, sfx: string): Promise<Omit
   const password = `Pw-${randomBytes(9).toString('base64url')}`;
   const id = await createUser(admin, { email, displayName: `${name} ${sfx}`, password });
   return { id, email, password };
+}
+
+/** One more member of a shop, who has these roles from the start. */
+export async function addShopMember(admin: pg.Pool, tenantId: string, name: string, roleCodes: string[]): Promise<TestUser> {
+  const u = await makeUser(admin, name, randomBytes(3).toString('hex'));
+  return { ...u, membershipId: await addMember(admin, { tenantId, userId: u.id, roleCodes }) };
 }
 
 async function makeTenant(admin: pg.Pool, prefix: string, sfx: string, schemaBefore0054 = false): Promise<TestTenant> {
@@ -77,15 +84,15 @@ export async function createWorld(admin: pg.Pool, label: string, opts: { schemaB
       [b.id, bCustomer],
     )
   ).rows[0]!.id;
-  const bOrder = (
-    await admin.query<{ id: string }>("INSERT INTO orders (tenant_id, customer_id, source, notes) VALUES ($1, $2, 'MANUAL', 'B secret order') RETURNING id", [b.id, bCustomer])
-  ).rows[0]!.id;
-  const bOrderItem = (
-    await admin.query<{ id: string }>(
-      "INSERT INTO order_items (tenant_id, order_id, variant_id, sku, product_name, quantity, unit_price, status) VALUES ($1, $2, $3, 'B-SKU', 'B secret product', 1, 99000, 'WAITLISTED') RETURNING id",
-      [b.id, bOrder, bVariant],
+  // One statement, so one transaction: a line is stored together with its order, or the order needs a higher version (0063).
+  const { order: bOrder, item: bOrderItem } = (
+    await admin.query<{ order: string; item: string }>(
+      `WITH o AS (INSERT INTO orders (tenant_id, customer_id, source, notes) VALUES ($1, $2, 'MANUAL', 'B secret order') RETURNING id)
+       INSERT INTO order_items (tenant_id, order_id, variant_id, sku, product_name, quantity, unit_price, status)
+         SELECT $1, o.id, $3, 'B-SKU', 'B secret product', 1, 99000, 'WAITLISTED' FROM o RETURNING order_id AS "order", id AS item`,
+      [b.id, bCustomer, bVariant],
     )
-  ).rows[0]!.id;
+  ).rows[0]!;
   const bPayment = (
     await admin.query<{ id: string }>(
       "INSERT INTO payment_transactions (tenant_id, order_id, customer_id, amount, method, type, purpose, occurred_at, recorded_by) VALUES ($1, $2, $3, 50000, 'CASH', 'PAYMENT', 'DEPOSIT', now(), $4) RETURNING id",
@@ -227,11 +234,14 @@ export async function createWorld(admin: pg.Pool, label: string, opts: { schemaB
   await admin.query("INSERT INTO customer_risk_events (tenant_id, customer_id, kind, source_type, source_ref, reason, occurred_at, recorded_by) VALUES ($1, $2, 'UNREACHABLE_CONFIRMATION', 'MANUAL', 'manual:b', 'B secret risk', now(), $3)", [b.id, bCustomer, b.owner.id]);
   const bFollowUp = (await admin.query<{ id: string }>('INSERT INTO shipment_followups (tenant_id, shipment_id) VALUES ($1, $2) RETURNING id', [b.id, bShipment])).rows[0]!.id;
   await admin.query("INSERT INTO followup_attempts (tenant_id, followup_id, level, kind, channel, message, is_simulated) VALUES ($1, $2, 1, 'MESSAGE', 'carrier:GHN', 'B secret followup', true)", [b.id, bFollowUp]);
+  // A migration test builds the world on an older schema, which has no change requests yet (0065).
+  const { has0065 } = (await admin.query<{ has0065: boolean }>("SELECT to_regclass('public.order_change_requests') IS NOT NULL AS has0065")).rows[0]!;
+  const bChangeRequests = has0065 ? [await insertChangeRequest(admin, { resultId: bResult, requestedBy: b.staff.id, reason: 'B secret change' })] : [];
   const bUsers = [b.owner, b.staff, b.admin];
   return {
     a,
     b,
-    bEntities: { membership: bUsers.map((u) => u.membershipId), role: bRoles, service_authorization: [bAuthorization], product: [bProduct], variant: [bVariant], customer: [bCustomer], address: [bAddress], order: [bOrder], order_item: [bOrderItem], payment: [bPayment], social_account: [bSocial], livestream: [bLive], review_item: [bReview], reconciliation_run: [bRun], reconciliation_item: [bRecItem], policy_version: [bPolicy], export_batch: [bBatch], export_version: [bVersion], export_file: [bFile], notification: [bNotification], shipping_account: [bShipping], shipment: [bShipment], shipment_exception: [bShipmentException], cod_remittance: [bRemittance], ai_review: [bAiReview], message: [bMessage], shipment_followup: [bFollowUp], carrier_result: [bResult] },
-    bIdentifiers: [b.id, b.slug, ...bUsers.flatMap((u) => [u.id, u.email, u.membershipId]), ...bRoles, bAuthorization, bProduct, bVariant, 'B secret product', bCustomer, bAddress, 'B secret customer', bOrder, bOrderItem, 'B secret order', bPayment, bSocial, 'B secret page', bLive, 'B secret live', bReview, 'B secret comment', 'B secret author', bRun, bRecItem, 'B secret transfer', 'b-secret.csv', bPolicy, 'B secret policy', bBatch, bVersion, bFile, 'B secret file', bNotification, 'B secret notice', bShipping, 'B secret shipping', bShipment, 'SIMGHNB000000001', bShipmentException, 'B secret status', bRemittance, 'b-secret-remit.csv', bAiReview, 'B secret proposal', bTemplate, bMessage, 'B secret template', 'B secret risk', bFollowUp, 'B secret followup'],
+    bEntities: { membership: bUsers.map((u) => u.membershipId), role: bRoles, service_authorization: [bAuthorization], product: [bProduct], variant: [bVariant], customer: [bCustomer], address: [bAddress], order: [bOrder], order_item: [bOrderItem], payment: [bPayment], social_account: [bSocial], livestream: [bLive], review_item: [bReview], reconciliation_run: [bRun], reconciliation_item: [bRecItem], policy_version: [bPolicy], export_batch: [bBatch], export_version: [bVersion], export_file: [bFile], notification: [bNotification], shipping_account: [bShipping], shipment: [bShipment], shipment_exception: [bShipmentException], cod_remittance: [bRemittance], ai_review: [bAiReview], message: [bMessage], shipment_followup: [bFollowUp], carrier_result: [bResult], order_change_request: bChangeRequests },
+    bIdentifiers: [b.id, b.slug, ...bUsers.flatMap((u) => [u.id, u.email, u.membershipId]), ...bRoles, bAuthorization, bProduct, bVariant, 'B secret product', bCustomer, bAddress, 'B secret customer', bOrder, bOrderItem, 'B secret order', bPayment, bSocial, 'B secret page', bLive, 'B secret live', bReview, 'B secret comment', 'B secret author', bRun, bRecItem, 'B secret transfer', 'b-secret.csv', bPolicy, 'B secret policy', bBatch, bVersion, bFile, 'B secret file', bNotification, 'B secret notice', bShipping, 'B secret shipping', bShipment, 'SIMGHNB000000001', bShipmentException, 'B secret status', bRemittance, 'b-secret-remit.csv', bAiReview, 'B secret proposal', bTemplate, bMessage, 'B secret template', 'B secret risk', bFollowUp, 'B secret followup', ...bChangeRequests, 'B secret change'],
   };
 }

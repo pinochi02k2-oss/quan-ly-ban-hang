@@ -4,6 +4,7 @@ This file is the history of [ADR-016](../ADR-016-order-confirmation-post-submiss
 
 - Part 1 lists what was replaced, by what, and why.
 - Parts 3 to 15 record the rounds held after consolidation.
+- Part 16 records the changes of 2026-12-24 for 11.D and 11.E.
 - Part 2 is the full text of ADR-016 as it stood on 2026-11-29 before consolidation: every round, every superseded passage, the original design review and all evidence. Only the relative link prefix was changed so that links still resolve from this folder.
 
 ## Part 1 — Replaced content and the reason
@@ -512,6 +513,161 @@ The decisions did not change. Replaced text of ADR-016, as it was:
 > ### Open after NR-1 … NR-6 and MT-1 (no founder decision)
 
 > - **Not part of this choice:** direct writes to `carrier_result_import_rows`, and the concurrency of the late completion path (OD-7) with grant and revoke.
+
+## Part 16 — Changes for 11.D and 11.E (2026-12-24)
+The other amendments of December 2026 stand in ADR-016 beside the clauses that they change. This one replaced design text in place, so the old text is kept here.
+
+### Question put and the founder's answer (as given)
+The question was worded by the drafter: "Anh đồng ý cả chín đề xuất cho bước 11.D và 11.E?" The message with it listed the nine points:
+
+> *Bước 11.D: duyệt bảng thì đơn tự được xác nhận*
+> 1. Sửa mười chỗ trong bản thiết kế ADR-016, vì cách cũ chạy thử bị kẹt.
+> 2. Dùng kiểu khoá dữ liệu nhẹ hơn khi hỏi lại mã 6 số.
+> 3. Ghi nhật ký sau cùng trong mỗi thao tác, để hai thao tác cùng lúc không chặn nhau.
+> 4. Đơn không có sản phẩm nào thì không duyệt được nữa.
+> 5. Chốt danh sách 30 điểm để thử ngắt giữa chừng.
+>
+> *Bước 11.E: đổi hoặc huỷ đơn đã gửi hãng phải có người thứ hai duyệt*
+>
+> 6. Sửa mười lăm chỗ trong ADR-016.
+> 7. Yêu cầu đổi đơn không thêm hàng được; khách muốn thêm thì tạo đơn mới.
+> 8. Đơn còn yêu cầu chưa xong thì chưa xoá được dữ liệu khách. Với huỷ đơn là đến khi hoàn tiền xong.
+> 9. Khi chính hãng báo hàng đã hoàn về hoặc đã huỷ, một người vẫn tự huỷ được đơn trong LSC.
+
+It also said what they cost: a shop with one person cannot confirm an order by hand, and nobody there can decide a request about a sent order, except in the case of point 9; and by point 9, whoever cancels a parcel on the carrier's portal can end the order without a second person.
+
+The founder's answer:
+> Đồng ý cả chín
+
+### Replaced content
+F-1 to F-5 are the faults named in the [proof of 11.D](../../phase-12/STEP_11D_PROOF.md), §2.1.
+
+| # | Replaced | Replaced by | Reason |
+|---|---|---|---|
+| H-51 | R-02: a trigger on the lines marks the order and updates it | The line notes its transaction, the order counts when `version` goes up; no trigger writes to `orders` (11.D-A1) | The second update of a row checks its foreign keys again and deadlocks with consolidation (F-1); every new order with lines was refused (F-2) |
+| H-52 | O-02: a deferred check on the order, with `version_tx` | A deferred check on the changed lines (11.D-A2) | It passed when it could not read the order (F-4) |
+| H-53 | R-01: no other statement changes `orders` | The key rotation is a path of its own, with `orders_reseal_address` (11.D-A3) | The rotation was refused (F-3) |
+| H-54 | R-02 point 6 and R-06: an older build "fails closed" | What each build compares, and that the two never run side by side (11.D-A4) | A snapshot of the older build can stay valid. What is sent is still exactly what was approved |
+| H-55 | D1.5: the decision is written first, then the policies and the orders are locked, the orders with `FOR UPDATE` | Policy heads, approval request and orders are locked before the decision is written, the orders with `FOR NO KEY UPDATE` (11.D-A5) | What was read before the lock was not protected; `FOR UPDATE` deadlocks with the import of carrier results (F-5) |
+| H-56 | D1.6: `order.confirmed` of an approval starts a recheck | No recheck (11.D-A5) | 2,250 approved orders would mean 2,250 rechecks of the livestream |
+| H-57 | R-09, R-10 and N-1: the policy versions are locked; position, modes and bound open | The head rows are locked; all three points are closed (11.D-A6, 11.D-A7) | The proof |
+| H-58 | §3.4: the step-up locks the person with `FOR UPDATE` | `FOR NO KEY UPDATE` (11.D-A10) | With the old lock, one person who does two things at the same moment can cause a deadlock: approving a batch and a step-up, or approving a policy and starting a File B (91 of 287 forced runs, none with the new lock) |
+| H-59 | D2.4 and D2.6 without the cases of 11.E | 11.E-B1, B5, B7, B10 to B12 and B14 | The text had no answer for them |
+| H-60 | "Returns are outside Phase 11", without an exception | One exception for a parcel without tracking (11.E-B6) | The carrier never reports the end of such a parcel |
+
+### Replaced text of ADR-016, as it was: 11.D
+
+> The lock modes of OD-6 stay open for design.
+
+> - N-1 is unchanged; the lock order stays undecided.
+
+> - NR-5: OD-6 decides that a policy-only COD change counts and names the refusal; the lock modes stay open.
+> - NR-6 is unchanged.
+
+> - Later bumps diverge only by status changes.
+
+> 5. **Confirmation inside `DecideApproval`, atomic.**
+>    - In the decision transaction, after the batch and version locks and after the decision and `approval_items` are written, the policy versions read by the decision are locked (Founder Decision R-09, mechanism O-06), then each APPROVED order is locked (`SELECT … FOR UPDATE`, by ascending `order_id`, Founder Decision R-05) and checked:
+>      - `content_version` must equal the frozen `order_version`;
+>      - the order rebuilt from live data under the lock (`buildOrder`) must have the frozen `itemHash`, so content and money are both unchanged (Founder Decision R-07);
+>      - the status must be DRAFT or CONFIRMED.
+>    - The order is then updated through `updateOrder` with its current aggregate `version`: `status = 'CONFIRMED'`, `version + 1`, `content_version` unchanged.
+>    - Already-CONFIRMED orders are left as they are. That makes the step idempotent; it is the manual-confirmation case, OPEN-2.
+>    - Any failed check refuses the whole decision as `STALE_VERSION`; the transaction rolls back, so there is no decision, no item outcome and no confirmation.
+>    - This is stronger than today: a concurrent edit that commits after V-5 can no longer slip under an approval. The conditional update waits on the row lock and then sees the new `content_version`.
+>    - The lock order is batch → version → orders (hypothesis, not proven: NR-6). No existing path takes an order lock and then a batch or version lock (survey of `MarkStaleVersions`, `ApprovalLifecycle`, `SubmitApprovedItem`, payment and order use cases). Among orders the lock order is ascending `order_id`, as in consolidation (R-05). Concurrency tests must prove the absence of deadlock (CNF-10, CNF-14, CNF-17).
+> 6. **Event.** The approval path emits `order.confirmed` with `{ orderId, version, decisionId, source: 'approval' }`. The recheck it triggers finds `content_hash` unchanged and leaves the version alone (`MarkStaleVersions` is idempotent). One audit record `order.confirmed` per order carries `decisionId`.
+
+> | `CommentProcessor.orderLine` (`comment-processor.ts:92–93`) | new line | yes, `ensureLiveDraft` | +1 | +1 |
+
+> No other `UPDATE orders`, `UPDATE order_items` or `INSERT INTO order_items` exists in `apps/` or `packages/` (search of the whole repository), and no trigger on `orders` or `order_items` exists today (migrations 0001–0038). Address validation writes only `address_validation_logs`.
+
+> #### `content_version` owned by the database (R-02)
+> 1. **Columns.**
+>    - `orders.content_version int NOT NULL` (backfilled from `version`).
+>    - `orders.content_tx xid8`: the transaction that last bumped it; NULL after the backfill.
+> 2. **The application never writes either column.**
+>    - `lsc_app` loses `UPDATE` on both: the table-wide `GRANT UPDATE ON orders` (`0014_orders.sql:101`) becomes a column list without them.
+>    - The `orders` trigger also overwrites any value a statement supplies. So no build, old or new, can set them.
+> 3. **Trigger on `orders`** (`BEFORE UPDATE`, row level):
+>    - `changed` is true when one of the T-6 content columns differs, or when the `order_items` trigger marked this order in this transaction (point 4).
+>    - If `changed` and `OLD.content_tx` is not the current transaction: `content_version = OLD + 1` and `content_tx = pg_current_xact_id()`.
+>    - In every other case both columns keep their old values.
+>    - When a content column of `orders` changes, it also refuses the statement unless `NEW.version > OLD.version`. Today's `updateOrder` always bumps `version`, so the old build passes this check. The erasure statement must bump `version` (R-03).
+> 4. **Trigger on `order_items`** (`AFTER INSERT OR UPDATE`, row level; `lsc_app` has no `DELETE`, `0014_orders.sql:101`):
+>    - **When it fires:** only when a content column changes: `variant_id`, `sku`, `product_name`, `quantity`, `unit_price`, `line_discount`, `status`. It refuses a change of `order_id`.
+>    - **What it does:** it marks the order (a transaction-local setting) and runs `UPDATE orders SET updated_at = updated_at WHERE tenant_id = … AND id = … AND content_tx IS DISTINCT FROM pg_current_xact_id()`.
+>    - **Effect:** the first line change of the transaction bumps the order once; later ones find `content_tx` already current and update nothing.
+> 5. **No double count.**
+>    - Only the `orders` trigger computes the increment, and `content_tx` limits it to one per order per transaction, whatever mix of order and line changes the transaction makes.
+>    - `bumpVersion` keeps bumping `version` only.
+>    - Expected result: `content_version` grows by exactly 1 for every transaction that changed content (CV-11).
+> 6. **Old build after an application rollback.** Its writes go through the same triggers, so content cannot change without `content_version` moving. Its snapshots freeze `version`, which differs from `content_version`, so they fail closed (R-06; CV-12).
+> 7. **Locks and deadlocks.**
+>    - The `order_items` trigger needs the order row in `FOR NO KEY UPDATE` mode. Every item writer of today already holds `FOR UPDATE` on the order (R-04), so it takes no new lock.
+>    - The foreign-key `KEY SHARE` taken by an item insert does not conflict with `NO KEY UPDATE`. That is different from the `KEY SHARE` then `FOR UPDATE` pattern that deadlocked in LOAD-01.
+>    - A writer that did not lock the order first would take the order lock after its item row lock. That is safe for one order, but not across several (O-04).
+
+> - **What the `orders` trigger records.** Besides `content_tx` (R-02), the trigger sets `version_tx = pg_current_xact_id()` whenever `NEW.version > OLD.version`. `version_tx` is a new column the application cannot write.
+> - **The check.** A deferred constraint trigger (`CREATE CONSTRAINT TRIGGER … AFTER UPDATE ON orders DEFERRABLE INITIALLY DEFERRED`) fires for rows whose `content_tx` is the current transaction. At commit it re-reads the row and raises unless `version_tx = content_tx`.
+> - **Result:** every transaction that changed order content, lines included, must also have bumped `version`, or it cannot commit.
+
+> 2. Nobody holds it. The writer acquires it, so the order is locked before the item row is written and before the R-02 trigger updates the order.
+
+> The R-02 `order_items` trigger alone (`UPDATE orders`) would also wait in case 3. With this trigger placed before it, the R-02 trigger always finds the lock already held.
+
+> - Rule: a transaction that locks several orders locks them by ascending `order_id`, after the livestream, batch and version locks it needs, in that order.
+
+> - A previous API build on the new schema keeps working and fails closed (CV-09).
+
+> - `DecideApproval` locks the approved orders (R-05) and the policy rows (R-09).
+
+> - `DecideApproval` and the submission transaction lock the policy versions they read. Activation then waits for them, and they wait for an activation in progress.
+
+> **Head row (N-1; design incomplete, unproven):**
+
+> - NR-6: the orders written in D1.5 and in the R-10 list are hypotheses, neither safe nor proven; the R-10 decision itself is unchanged.
+> - Open: the position of this lock relative to the batch, version, result-row and order locks and to audit writes; the lock modes; how the wait of an activation is bounded, including when readers keep arriving. The position written in D1.5 and the R-10 lock order are not settled until this is proven (CNF-29, CNF-30).
+
+> - **Lock order of the submission transaction** (amended 2026-12-11, 11.B.10; the earlier hypothesis put the carrier result row first):
+>   1. the order `FOR SHARE` (`SubmissionGate.lockOrderShared`, taken as soon as the approval facts name the order);
+>   2. the carrier result row (`forExportItem … FOR UPDATE`);
+>   3. `stillFresh`;
+>   4. the REQUESTING insert, then commit.
+>   - **Why the order comes first:** it is the rank of Round 27 (orders by id, then carrier rows by id), which the File B start and the resolution already follow. A submission that took the carrier row first and the order second would invert that order against them.
+
+> Lock modes and the position of these locks: a global rank order (challenge row, `users` row, tenant role lock shared or exclusive, `tenant_members`, batch row, policy head, orders by id, carrier rows by id, audit lock last) was set in `docs/phase-11/O22_STEP_UP_DESIGN.md` Round 27 BP by Claude under the founder's delegation; the proof stays due (OD-6; NR-6; STP-08).
+
+> The counts and the issuing of challenges are serialised by a `SELECT … FOR UPDATE` on the acting user's own `users` row.
+
+> - `orders.content_version`, `content_tx`, `version_tx`, the backfill and the triggers of §3.1;
+
+> - new 409 answers on order edits and on review resolution;
+
+> - **Operations:** a shipped order is fixed only through change requests, which must ship together with the lock. A MANUAL consolidation after submission no longer re-offers shipped orders.
+
+> ### Points opened by NR-1 … NR-6 and MT-1 (decided later, §2; the lock modes of OD-6 stay open)
+
+> | OD-6 | NR-5 | **Decided except the lock modes** (§2). |
+
+> OD-1, OD-2 and OD-4 … OD-6 are decided (§2), except the lock modes of OD-6; the proof asked by NR-6 stays due.
+
+> | O-06 | Decided with conditions (N-1); design incomplete, unproven |
+
+### Replaced text of ADR-016, as it was: 11.E
+
+> - The refusal is `409 ORDER_LOCKED_AFTER_SUBMISSION`.
+
+>      - `proposed`;
+>      - `status`: REQUESTED → APPROVED | REJECTED → APPLIED | FAILED;
+
+> - `carrier_portal_outcome` and `carrier_portal_recorded_by/at` (OPEN-6).
+
+> - **Unknown outcome.** A request is refused with `409 CARRIER_OUTCOME_UNKNOWN` while the order's live row is REQUESTING or UNKNOWN_NEEDS_RECONCILIATION.
+
+> - **Returns** are outside Phase 11.
+
+> - `order_change_requests`;
 
 ## Part 2 — Full record before consolidation
 

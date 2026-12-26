@@ -1,5 +1,6 @@
 import { Module } from '@nestjs/common';
 import { AuditModule } from '../audit/audit.module';
+import { OrderChangesModule } from '../order-changes/order-changes.module';
 import { OrdersModule } from '../orders/orders.module';
 import { OutboxModule } from '../outbox/outbox.module';
 import { PoliciesModule } from '../policies/policies.module';
@@ -21,9 +22,9 @@ import {
 } from './application/reconciliation';
 import { PaymentsController } from './interface/http/payments.controller';
 
-/** The payment ledger (FINANCIAL_AND_COD_RULES §3). Depends on orders; orders only read the ledger, never write it. */
+/** The payment ledger (FINANCIAL_AND_COD_RULES §3). Depends on orders and on the requests about them; both only read the ledger, never write it. */
 @Module({
-  imports: [AuditModule, OutboxModule, OrdersModule, PoliciesModule],
+  imports: [AuditModule, OutboxModule, OrdersModule, OrderChangesModule, PoliciesModule],
   controllers: [PaymentsController, ReconciliationController],
   providers: [
     { provide: PaymentRepository, useClass: PgPaymentRepository },

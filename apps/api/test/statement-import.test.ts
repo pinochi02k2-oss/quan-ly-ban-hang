@@ -128,8 +128,12 @@ describe('bank statement import, many lines at once (REC-10 to REC-13, REC-15 to
   const order = async (label: string, p: { id?: string; cancelled?: boolean } = {}): Promise<string> => {
     const id = p.id ?? randomUUID();
     const t = world.a.id;
-    await admin.query("INSERT INTO orders (tenant_id, id, customer_id, source, status, cancelled_at) VALUES ($1, $2, $3, 'MANUAL', $4, $5)", [t, id, customerId, p.cancelled ? 'CANCELLED' : 'DRAFT', p.cancelled ? new Date() : null]);
-    await admin.query("INSERT INTO order_items (tenant_id, order_id, variant_id, sku, product_name, quantity, unit_price) VALUES ($1, $2, $3, 'AO', 'Áo', 1, 800000)", [t, id, variantId]);
+    // One statement, so one transaction: a line is stored together with its order (0063).
+    await admin.query(
+      `WITH o AS (INSERT INTO orders (tenant_id, id, customer_id, source, status, cancelled_at) VALUES ($1, $2, $3, 'MANUAL', $4, $5) RETURNING id)
+       INSERT INTO order_items (tenant_id, order_id, variant_id, sku, product_name, quantity, unit_price) SELECT $1, o.id, $6, 'AO', 'Áo', 1, 800000 FROM o`,
+      [t, id, customerId, p.cancelled ? 'CANCELLED' : 'DRAFT', p.cancelled ? new Date() : null, variantId],
+    );
     names.set(id, label);
     return id;
   };

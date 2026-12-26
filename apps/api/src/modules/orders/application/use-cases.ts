@@ -2,12 +2,14 @@ import { Injectable } from '@nestjs/common';
 import type { Money } from '../../../shared/domain/money';
 import type { AuthContext } from '../../../shared/domain/auth-context';
 import { containsContactData } from '../../../shared/domain/contact-data';
-import { conflict, invalid, notFound } from '../../../shared/application/errors';
+import { conflict, forbidden, invalid, notFound } from '../../../shared/application/errors';
 import { TransactionRunner, type Tx } from '../../../shared/application/transaction';
 import { AuditLog } from '../../audit/application/audit-log.port';
 import { Outbox } from '../../outbox/application/outbox.port';
 import { holdCustomer } from '../../customers/application/hold-customer';
 import { CustomerRepository } from '../../customers/application/ports';
+import { confirmerRefusal, type ConfirmerRefusal } from '../domain/manual-confirmation';
+import { OrderCancellation } from './cancel';
 import { OrderService, versionConflict, type NewItemInput, type OrderSummaryView, type OrderView } from './order-service';
 import { OrderRepository, type OrderSource, type OrderStatus } from './ports';
 
@@ -65,10 +67,11 @@ export class CreateOrder {
       };
       if (existing) return replay(existing.id);
 
-      await holdCustomer(this.customers, t, p.customerId, () => invalid('UNKNOWN_CUSTOMER', { customerId: p.customerId }));
+      await this.service.lockPaymentPolicies(t);
+      await holdCustomer(this.customers, t, p.customerId, { missing: () => invalid('UNKNOWN_CUSTOMER', { customerId: p.customerId }) });
       const addressId = p.addressId === undefined ? await this.service.defaultAddressId(t, p.customerId) : p.addressId;
       const shipAddress = addressId ? await this.service.snapshotAddress(t, auth, p.customerId, addressId) : null;
-      const id = await this.orders.insertOrder(t, {
+      const id = await this.service.insertOrder(t, {
         tenantId: auth.tenantId,
         customerId: p.customerId,
         livestreamId: null,
@@ -194,8 +197,8 @@ export class UpdateOrderItem {
       const quantity = patch.quantity ?? item.quantity;
       const lineDiscount = patch.lineDiscount ?? item.lineDiscount;
       if (lineDiscount.compare(item.unitPrice.times(quantity)) > 0) throw invalid('LINE_DISCOUNT_TOO_LARGE', { itemId });
-      const status = quantity === item.quantity ? item.status : await this.service.changeQuantity(t, auth, item, quantity);
-      if (patch.lineDiscount) await this.orders.updateItem(t, itemId, { lineDiscount });
+      const status = quantity === item.quantity ? item.status : await this.service.changeQuantity(t, auth, item, quantity, patch.lineDiscount);
+      if (patch.lineDiscount && quantity === item.quantity) await this.orders.updateItem(t, itemId, { lineDiscount });
       await this.service.bumpVersion(t, o);
       return finish(t, auth, { audit: this.audit, outbox: this.outbox, service: this.service }, o.id, 'order.item_updated', 'order.changed', {
         itemId,
@@ -242,8 +245,14 @@ export class ConfirmOrder {
     private readonly outbox: Outbox,
   ) {}
 
-  /** DRAFT → CONFIRMED, only with an address, at least one item, and nothing waitlisted. */
-  execute(auth: AuthContext, id: string, expectedVersion: number): Promise<OrderView> {
+  /**
+   * DRAFT → CONFIRMED by hand, only with an address, at least one item, and nothing waitlisted. It gives no right to send the order: that
+   * takes an approval, which confirms it as well. Only the role `order_confirmer` allows it; that is decided here and not at the route,
+   * because such a refusal is audited (ADR-016 W-4).
+   */
+  async execute(auth: AuthContext, id: string, expectedVersion: number): Promise<OrderView> {
+    const refusal = confirmerRefusal(auth);
+    if (refusal) return this.refuse(auth, id, refusal);
     return this.tx.inTenant(auth, async (t) => {
       const o = await this.service.lockForChange(t, id, expectedVersion);
       if (!o) throw notFound();
@@ -254,16 +263,23 @@ export class ConfirmOrder {
       return finish(t, auth, { audit: this.audit, outbox: this.outbox, service: this.service }, id, 'order.confirmed', 'order.confirmed', {});
     });
   }
+
+  /** An order that is not of this shop is not found, whoever asks, and nothing is written about it. */
+  private async refuse(auth: AuthContext, id: string, reason: ConfirmerRefusal): Promise<never> {
+    await this.tx.inTenant(auth, async (t) => {
+      if (!(await this.orders.getOrder(t, id))) throw notFound();
+      await this.audit.record(t, { tenantId: auth.tenantId, actorUserId: auth.userId, action: 'order.confirm_refused', entityType: 'order', entityId: id, data: { reason, actorKind: auth.actor.kind } });
+    });
+    throw forbidden(reason);
+  }
 }
 
 @Injectable()
 export class CancelOrder {
   constructor(
     private readonly tx: TransactionRunner,
-    private readonly orders: OrderRepository,
     private readonly service: OrderService,
-    private readonly audit: AuditLog,
-    private readonly outbox: Outbox,
+    private readonly cancellation: OrderCancellation,
   ) {}
 
   /** Cancels and returns every reserved unit to stock. Refused while the order holds money (FR-ORD-4). */
@@ -272,15 +288,10 @@ export class CancelOrder {
     return this.tx.inTenant(auth, async (t) => {
       const o = await this.service.lockForChange(t, id, expectedVersion);
       if (!o) throw notFound();
-      const items = await this.orders.itemsFor(t, [id]);
-      // FR-ORD-4: money received (or waiting for verification) must be refunded or rejected first.
-      const money = this.service.summarize(o, items, await this.orders.ledgerFor(t, [id]), await this.service.financialPolicy(t));
-      if (money.netVerifiedPaid.isPositive() || money.pendingAmount.isPositive() || money.paymentStatus === 'REFUND_PENDING') {
-        throw conflict('ORDER_HAS_PAYMENTS', { netVerifiedPaid: money.netVerifiedPaid.toString(), pendingAmount: money.pendingAmount.toString() });
-      }
-      for (const item of items.filter((i) => i.status === 'ACTIVE')) await this.service.release(t, item);
-      if (!(await this.orders.updateOrder(t, id, expectedVersion, { status: 'CANCELLED', cancelReason: reason }))) throw versionConflict();
-      return finish(t, auth, { audit: this.audit, outbox: this.outbox, service: this.service }, id, 'order.cancelled', 'order.cancelled', { reason, releasedItems: items.filter((i) => i.status === 'ACTIVE').length });
+      await this.cancellation.execute(t, auth, o, reason, { reason });
+      const view = await this.service.view(t, auth, id);
+      if (!view) throw notFound();
+      return view;
     });
   }
 }

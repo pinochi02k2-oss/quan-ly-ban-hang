@@ -29,7 +29,7 @@ Code catalog (excerpt):
 - **Access:** `UNAUTHENTICATED`, `MFA_REQUIRED`, `MFA_ENROLLMENT_REQUIRED`, `FORBIDDEN`, `NOT_FOUND`.
 - **Request:** `VALIDATION_FAILED`, `IDEMPOTENCY_CONFLICT`, `VERSION_CONFLICT`, `RATE_LIMITED`; `CONTACT_DATA_IN_NOTE` (400): a reason or note that goes into the audit log holds a phone number, an e-mail address or a number of nine digits or more (`SECURITY_AND_PRIVACY.md` §3.5).
 - **Payments:** `DUPLICATE_PROVIDER_REF`, `SOD_VIOLATION`.
-- **Approval:** `STALE_VERSION`, `VERSION_NOT_CURRENT`, `ITEM_NOT_ELIGIBLE`, `FILES_MISSING`.
+- **Approval:** `STALE_VERSION` (`meta.reason`: `CONTENT_HASH_SEEN_MISMATCH`, `LIVE_DATA_CHANGED`, or `ORDER_CHANGED` with `orderId`: this order changed while the decision ran), `VERSION_NOT_CURRENT`, `ITEM_NOT_ELIGIBLE`, `FILES_MISSING`.
 - **Integrations:** `CARRIER_NOT_READY`, `INTEGRATION_UNAVAILABLE`.
 
 ## 4. Endpoint catalog
@@ -41,8 +41,8 @@ Code catalog (excerpt):
 | POST | /auth/login · /auth/login/mfa · /auth/refresh | public | ✅ |
 | POST | /auth/mfa/enroll · /auth/mfa/activate · /auth/logout | self | ✅ |
 | GET | /me | self | ✅ |
-| GET/PUT | /members, /members/:id, /members/:id/roles | members.* | ✅ (since 11.B.2 the PUT body needs `reason`; it refuses the dedicated carrier roles `DEDICATED_ROLE_NOT_SETTABLE` and keeps the member's dedicated rows) |
-| POST | /members/:id/dedicated-roles/grant, /members/:id/dedicated-roles/revoke | members.manage + caller holds shop_owner | ✅ 11.B.2: `{role, reason}`, one dedicated carrier role; idempotent (`changed`); 403 `GRANTOR_NOT_OWNER`, `SELF_GRANT_NOT_ALLOWED`, `OPERATOR_NOT_ALLOWED`; 409 `RECIPIENT_NOT_ELIGIBLE`, `ROLE_CONFLICT`, `MEMBER_NOT_ACTIVE`; 400 `NOT_A_DEDICATED_ROLE` |
+| GET/PUT | /members, /members/:id, /members/:id/roles | members.* | ✅ (since 11.B.2 the PUT body needs `reason`; it refuses the dedicated roles `DEDICATED_ROLE_NOT_SETTABLE` and keeps the member's dedicated rows) |
+| POST | /members/:id/dedicated-roles/grant, /members/:id/dedicated-roles/revoke | members.manage + caller holds shop_owner | ✅ 11.B.2: `{role, reason}`, one dedicated role: the three for the carrier, `order_confirmer` since step 5 of 11.D, and `order_change_approver` since step E1 of 11.E; idempotent (`changed`); 403 `GRANTOR_NOT_OWNER`, `SELF_GRANT_NOT_ALLOWED`, `OPERATOR_NOT_ALLOWED`; 409 `RECIPIENT_NOT_ELIGIBLE`, `ROLE_CONFLICT`, `MEMBER_NOT_ACTIVE`; 400 `NOT_A_DEDICATED_ROLE` |
 | POST | /step-up/challenges | the protected action's permission + TOTP enabled | ✅ 11.B.3: `{action, targetType, targetId}` → `{challengeId, action, targetType, targetId, expiresAt, reused}` (201); one challenge per binding while unexpired; 400 `UNKNOWN_STEP_UP_ACTION`, `STEP_UP_TARGET_TYPE`; 403; 409 `MFA_NOT_ENROLLED`; 429 `STEP_UP_QUOTA_EXCEEDED`. The second request is the protected action itself with `challengeId` and the code; a refusal there is `401 STEP_UP_REQUIRED`. No protected action exists yet (R-13) |
 | POST | /me/dedicated-roles/revoke | self (also with the restricted token of a member without TOTP) | ✅ 11.B.2: `{role, reason}`, gives up one's own dedicated role (O-33, O-35, O-38) |
 | GET | /roles, /roles/:id | members.read | ✅ |
@@ -70,7 +70,7 @@ Since 11.B.5 (O-42): `POST /service-authorizations` and `.../revoke` require `re
 | GET | /livestreams/:id/comments?status&limit | live.manage |
 | POST | /livestreams/:id/consolidate (MANUAL run; 409 LIVESTREAM_NOT_ENDED) · GET /livestreams/:id/consolidation-runs. The automatic run follows `livestream.ended` once | live.manage |
 | POST | /livestreams/:id/comments/import — `{comments:[…]}` or `{csv}` (header: comment_id, author_id, author_name, text, created_at); returns outcomes (new/duplicate/edited/edited_after_order) and ordered/review/noIntent counts. Comments take the social account's simulated flag; 409 SIMULATION_NOT_ALLOWED for a simulated account in a database labelled production | live.manage, IK |
-| GET | /review-queue?status · POST /review-queue/:id/resolve `{action: CREATE_ITEM, variantId, quantity}` or `{action: DISMISS}` (Idempotency-Key required). The variant must be one of the comment's `parseResult.candidateVariantIds`, or in the livestream's lineup when there are none: else 409 REVIEW_VARIANT_NOT_ALLOWED with `meta.allowed` `CANDIDATES` or `LINEUP`. Other refusals: 409 REVIEW_ALREADY_CLOSED, REVIEW_NOT_ORDERABLE, VARIANT_NOT_SELLABLE, ORDER_NOT_DRAFT. The answer holds ids and states only | orders.manage, IK |
+| GET | /review-queue?status · POST /review-queue/:id/resolve `{action: CREATE_ITEM, variantId, quantity}` or `{action: DISMISS}` (Idempotency-Key required). The variant must be one of the comment's `parseResult.candidateVariantIds`, or in the livestream's lineup when there are none: else 409 REVIEW_VARIANT_NOT_ALLOWED with `meta.allowed` `CANDIDATES` or `LINEUP`. Other refusals: 409 REVIEW_ALREADY_CLOSED, REVIEW_NOT_ORDERABLE, VARIANT_NOT_SELLABLE, ORDER_NOT_DRAFT (the buyer's order was cancelled, or it is confirmed and there is or may be a parcel), INSUFFICIENT_STOCK (only for a confirmed order; in a draft the line goes on the waiting list). After a refusal the item stays open. The answer holds ids and states only | orders.manage, IK |
 
 ### Addresses [P7, step 7.2]
 | Method | Path | P |
@@ -83,7 +83,7 @@ Since 11.B.5 (O-42): `POST /service-authorizations` and `.../revoke` require `re
 |---|---|---|
 | GET | /policies — effective value (default until approved), active version, history per key | tenant.settings_manage |
 | POST | /policies/:key/versions `{value, reason}` (400 POLICY_VALUE_INVALID — strict schema; 409 POLICY_PROPOSAL_OPEN) | tenant.settings_manage |
-| POST | /policy-versions/:id/approve · /reject — **shop owner only** (403 SHOP_OWNER_REQUIRED); approval emits `policy.activated` | tenant.settings_manage |
+| POST | /policy-versions/:id/approve · /reject — **shop owner only** (403 SHOP_OWNER_REQUIRED); approval emits `policy.activated`. `409 POLICY_BUSY` on /approve: decisions, submissions, File B starts or (payment policies) new orders and batches of comments kept using this policy for more than 3 s; nothing was changed, the same call can be made again | tenant.settings_manage |
 
 ### Integrations and webhooks [P6, step 6.3]
 | Method | Path | P |
@@ -103,11 +103,19 @@ Since 11.B.5 (O-42): `POST /service-authorizations` and `.../revoke` require `re
 | GET | /customers/:id/history | orders.read |
 | GET/POST | /orders (POST: IK; 201 created, 200 = existing order for the same source + sourceRef) · GET /orders/:id · PATCH /orders/:id (If-Match) | orders.read / orders.manage |
 | POST/PATCH | POST /orders/:id/items · PATCH /order-items/:id · POST /order-items/:id/remove — If-Match = the **order** version; 409 INSUFFICIENT_STOCK, COMMENT_ALREADY_ORDERED | orders.manage |
-| POST | /orders/:id/confirm (409 ORDER_NOT_CONFIRMABLE with reasons) · /orders/:id/cancel (releases stock) — If-Match | orders.manage |
+| POST | /orders/:id/confirm, by hand (409 ORDER_NOT_CONFIRMABLE with reasons; the approval of a version confirms its orders by itself) — If-Match | the dedicated role `order_confirmer` (`orders.confirm`) and `orders.manage`. The operation checks them, not the route: 403 `CONFIRMER_ROLE_MISSING`, `CONFIRMER_NOT_ELIGIBLE`, `OPERATOR_NOT_ALLOWED`, each audited |
+| POST | /orders/:id/cancel (releases stock) — If-Match | orders.manage |
+| POST | /orders/:id/change-requests (IK; 201): asks for a change of an order that a carrier has. Nothing changes yet. `{orderVersion, reason, address?, notes?, shippingFee?, orderDiscount?, lines?, undo?, noPickupOnPortal?}` | orders.manage, an operator too |
+| POST | /orders/:id/cancellation-requests (IK; 201) `{orderVersion, reason}`: asks for the cancellation of an order that a carrier has. Nothing changes yet, but no refund of the order is possible from now on | orders.manage, an operator too |
+| GET | /orders/:id/change-requests · /order-change-requests (`list=to_decide`, `on_portal` or `to_finish`, pages, the oldest first) · /order-change-requests/:id, the only one of the three with address, notes and typed texts. All three also hold the cancellations | orders.read |
+| POST | /order-change-requests/:id/decision (IK) `{decision, note}` with `APPROVE` (changes the order at once) or `REJECT` (needs a note) | the dedicated role `order_change_approver` (`orders.change_request.approve`), as an owner or a manager, and not the person who asked. The operation checks it, not the route: 403 `OPERATOR_NOT_ALLOWED`, `APPROVER_ROLE_MISSING`, `APPROVER_NOT_ELIGIBLE`, `SEPARATION_OF_DUTIES`, each audited |
+| POST | /order-change-requests/:id/withdraw `{reason}` before the decision · /order-change-requests/:id/outcomes `{part, outcome, reason?, codOnPortal?, note?}` after an approval: what the carrier did with one part on its portal | orders.manage, an operator too |
+| POST | /order-change-requests/:id/cancellation-outcomes (IK) `{outcome, parcelEnd?, noPickupOnPortal?, reason?, note?, evidence?}` after an approval: what came of the cancellation at the carrier · /order-change-requests/:id/finish: cancels the order now if nothing stands in the way | orders.manage, an operator too |
+| GET | /order-change-requests/:id/outcomes/:outcomeId/evidence: the file behind an outcome (every read audited) | orders.read |
 | GET | /orders/:id/financial-summary | payments.read — the calculator output with reason codes, counted and ignored transactions |
 | POST/GET | /orders/:id/payments (POST: IK; PENDING; 409 DUPLICATE_PROVIDER_REF) | payments.record / payments.read |
-| POST | /payments/:id/verify (evidenceRef required → VERIFIED + MANUALLY_CONFIRMED; 403 SEPARATION_OF_DUTIES) · /payments/:id/reject (403 SEPARATION_OF_DUTIES for the recorder, ADR-016 D3) | payments.verify |
-| POST | /payments/:id/refunds (IK; REFUND or REVERSAL; 409 PAYMENT_NOT_COUNTED, REFUND_EXCEEDS_PAYMENT) | payments.reverse |
+| POST | /payments/:id/verify (evidenceRef required → VERIFIED + MANUALLY_CONFIRMED; 403 SEPARATION_OF_DUTIES; 409 REFUND_BLOCKED_BY_CANCELLATION for a refund or a reversal) · /payments/:id/reject (403 SEPARATION_OF_DUTIES for the recorder, ADR-016 D3) | payments.verify |
+| POST | /payments/:id/refunds (IK; REFUND or REVERSAL; 409 PAYMENT_NOT_COUNTED, REFUND_EXCEEDS_PAYMENT, REFUND_BLOCKED_BY_CANCELLATION) | payments.reverse |
 
 ### Payments & reconciliation [P6]
 | Method | Path | P |
@@ -127,9 +135,34 @@ Since 11.B.5 (O-42): `POST /service-authorizations` and `.../revoke` require `re
 | POST | /export-batches/:id/regenerate | batches.generate, IK |
 | GET | /export-versions/:id · /export-versions/:id/items?filter | batches.read |
 | GET | /export-versions/:id/files/:fileId/download → 302 presigned | batches.read (audited) |
-| POST | /export-versions/:id/decisions body `{ decision, approvedItemIds[], rejected[{itemId, reason}], contentHashSeen }` | batches.approve, IK |
+| POST | /export-versions/:id/approval-decisions body `{ decision, contentHashSeen, approveItemIds?, rejectItems?: [{itemId, reason}], reason? }` | batches.approve, IK |
 | GET | /export-batches/:id/approval-history | batches.read |
 | POST | /carrier-results:import (manual tracking import) | shipments.dispatch, IK |
+
+Since step 3 of 11.D (`0063`): `orderVersion` in the items of `GET /export-versions/:id` says how often the content of the order had changed when the snapshot was made. It is not the `version` that `If-Match` takes; that one is only in the answer of the order.
+
+Since step 4 of 11.D: `POST /export-versions/:id/approval-decisions` also confirms the orders that it approves (`DRAFT` → `CONFIRMED`). That raises their `version`, so a change with an `ETag` from before the approval answers `412 VERSION_CONFLICT`: load the order again. An order without a product carries `NO_ITEMS` and cannot be approved.
+
+Since step 5 of 11.D (`0064`): `POST /orders/:id/confirm` needs the dedicated role `order_confirmer`, which a `shop_owner` gives to a member (`/members/:id/dedicated-roles/grant`). `orders.manage` alone answers `403 CONFIRMER_ROLE_MISSING`. With the role but without `orders.manage` at that moment the answer is `403 CONFIRMER_NOT_ELIGIBLE`, and an operator always gets `403 OPERATOR_NOT_ALLOWED`. An order that is not of the shop stays `404` for everybody.
+
+Since step E1 of 11.E (`0065`), change requests (the seven routes `…change-requests…` above; what they are for: ORDER_APPROVAL_WORKFLOW §8d):
+- **The version is in the body.** `orderVersion` is the `version` of the order that the person saw. A different one answers `412 VERSION_CONFLICT`. It is not in `If-Match`, because the key of an idempotent call does not cover a header.
+- **Asking is refused, in this order:** `404`; `409 ORDER_CANCELLED`; `412 VERSION_CONFLICT`; `409 CUSTOMER_ERASED`, `ORDER_NOT_LOCKED` (no carrier has the order: change it directly), `ORDER_HOLD_OPEN`, `CARRIER_OUTCOME_UNKNOWN`, `CHANGE_REQUEST_OPEN`; `400 ADDRESS_NOT_USABLE` (not an active address of this buyer); then what the parcel allows: `409 CHANGE_NOT_POSSIBLE` with `part` and `parcelState`, `CHANGE_OUTCOME_MISSING` with the earlier request, `PICKUP_STATEMENT_NEEDED`; then the content, with one of `409 ITEM_NOT_ACTIVE`, `CHANGE_CANNOT_ADD_GOODS`, `CHANGE_REMOVES_LAST_PRODUCT`, `LINE_DISCOUNT_TOO_LARGE`, `CHANGE_WITHOUT_EFFECT`, `UNDO_NOT_NEEDED`, `INSUFFICIENT_STOCK`, or `400 PART_CHANGED_AND_UNDONE`, `UNKNOWN_ITEM`, `FINANCIAL_INPUT_INVALID`. A reason with a phone number, an e-mail address or a long number is refused before all of this (`400 CONTACT_DATA_IN_NOTE`).
+- **An approval** looks at all of this again as it is now, except the address: the one that was asked for goes in, even if the buyer has changed or archived it since. It also answers `409 CHANGE_REQUEST_NOT_OPEN` with the `status`, or `CHANGE_REQUEST_OUTDATED` when another parcel counts or an earlier outcome was corrected. A refused decision leaves the request open and is audited; a `404` and a wrong body (a missing note, or one with a phone number, too) are not.
+- **An outcome is refused** with `409 CHANGE_NOT_APPLIED`, `PART_NOT_CHANGED`, `NOTHING_ON_PORTAL`, `CHANGED_AGAIN` (a later request has the part) or `COD_ON_PORTAL_DIFFERS` with `codAfter` and `codNow`, and `400 COD_ON_PORTAL_MISSING`. Goods and money count as `SUCCEEDED` only with the COD that the portal shows.
+- **What `GET /order-change-requests/:id` says:** `before` is what the parcel holds, `change` is what the approval changes in the order. After a part that the carrier refused these two differ by more than the steps in `change`: `before` still has what was refused. So whoever changes the parcel on the portal takes the whole part from the order, not only the steps. `exact: false` says that the order was also changed in another way since it was sent, so `before` can be wrong.
+- **An open request also stops a submission.** A repeated sending by the API that would otherwise go out ends as `REFUSED` with the reason `CHANGE_REQUEST_OPEN`. The start of a File B and the import of results answer `409 CHANGE_REQUEST_OPEN`, unless they have another reason to refuse before it. Looking up an unknown result goes on.
+- The answers of the writes and the lists hold no personal data and no typed text.
+
+Since step E2 of 11.E (`0066`), cancellations of an order that a carrier has. They are requests of the kind `CANCEL_AFTER_SUBMISSION`: the lists, the opening of one request, the decision and the taking back are the routes above. New are `/cancellation-requests`, `/cancellation-outcomes`, `/finish` and the file of an outcome:
+- **Asking is refused, in this order:** `400 CONTACT_DATA_IN_NOTE` for the reason; `404`; `409 ORDER_CANCELLED`; `412 VERSION_CONFLICT`; `409 ORDER_NOT_LOCKED` (no carrier has the order: cancel it directly), `ORDER_HOLD_OPEN`, `CARRIER_OUTCOME_UNKNOWN`, `CHANGE_REQUEST_OPEN`, `SHIPMENT_NOT_READY` (the parcel is not in LSC yet, some seconds after the sending: ask again), `CANCEL_NOT_POSSIBLE_AFTER_PICKUP` with `parcelState`. An erased buyer is no reason to refuse.
+- **An approval** looks at all of this again as it is now. `409 CHANGE_REQUEST_OUTDATED` when another parcel counts, or when the parcel has come back only since somebody asked. If nothing is at the carrier any more, no other parcel of the order is moving and the shop holds no money, the order is cancelled in the same moment, and the answer has the status `APPLIED`.
+- **`waitsFor`** in every answer says what has to happen next: `DECISION`, `PORTAL` (cancel the parcel there), `CARRIER` (nobody knows yet what came of it, or another parcel of the order is moving), `HOLD`, `REFUND`, or `null` when nothing is left. For a change it is `DECISION`, `PORTAL` or `null`.
+- **An outcome** is `SUCCEEDED` with `parcelEnd` `CANCELLED` (then `noPickupOnPortal: true` as well) or `RETURNED` (only for a parcel that LSC does not track), `FAILED` with a `reason`, or `UNKNOWN`. `SUCCEEDED` and `FAILED` with `AFTER_PICKUP` need `evidence: {contentType, base64}` (PNG, JPEG or PDF, at most 2 MB); every other outcome may have it. A body that breaks these rules is `400 VALIDATION_FAILED`; a file that is empty or too large `400 EVIDENCE_SIZE`; one that is no such file `400 EVIDENCE_TYPE_MISMATCH`.
+- **It is refused** with `409 NOT_A_CANCELLATION` (and `NOT_A_CHANGE` when `/outcomes` gets a cancellation), `CANCELLATION_NOT_APPROVED` with the `status`, `NOTHING_ON_PORTAL` (the parcel has ended already), `SHIPMENT_NOT_READY`, `PARCEL_IS_TRACKED` (its return is the carrier's to report), and for `MONEY_KEPT` `PARCEL_NOT_ENDED` or `NO_MONEY_HELD`. `CANCEL_NOT_POSSIBLE_AFTER_PICKUP` refuses `SUCCEEDED` when the carrier has ever reported a state from the pickup on, in whatever order: record `FAILED` with `AFTER_PICKUP` then. When the parcel has moved in LSC as well, only `NOT_CARRIED_OUT` can be recorded, because the request ends by itself a moment later.
+- **`/finish`** can be called at any time and as often as somebody likes. LSC does the same by itself after every step that a cancellation waits for. It answers with `waitsFor`, not with a refusal, when something is still missing.
+- **No refund while a cancellation is open:** `409 REFUND_BLOCKED_BY_CANCELLATION` with `changeRequestId`, for recording and for verifying a refund or a reversal. When it ends: FINANCIAL_AND_COD_RULES §3.
+- **In the detail of a cancellation** `before`, `change` and `exact` are `null`. `events` has one row for each outcome, with `parcelEnd` and `hasEvidence`; `recordedBy: null` means that the carrier itself reported it. The file is read with the id of its row.
 
 Since 11.B.4 (R-13 switch, off today): when R-13 is on, `POST /export-versions/:id/dispatch` and `.../dispatch/retry-failed` answer `409 VERSION_CHANNEL_FILE_B` for a FILE_B version or one holding portal-imported rows, and `POST /export-versions/:id/carrier-results/import` answers `409 VERSION_CHANNEL_API` for an API version. While it is off nothing changes.
 

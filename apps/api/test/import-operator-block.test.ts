@@ -6,10 +6,11 @@ import { OperationsRepository } from '../src/modules/operations/application/port
 import { ImportBlockRepository } from '../src/modules/shipping/application/result-import-ports';
 import { queryOne } from '../src/shared/infrastructure/db/sql';
 import type { Tx } from '../src/shared/application/transaction';
-import { addMember, createUser, provisionTenant } from '../src/modules/tenancy/infrastructure/provisioning';
+import { addMember } from '../src/modules/tenancy/infrastructure/provisioning';
 import { FROM_REQUEST } from './support/audit-trace';
 import { approvedScenario } from './support/flows';
 import { adminPool, bearer, createHarness, login, type Harness } from './support/harness';
+import { platformTenant, platformUser } from './support/operator';
 import { createWorld, type TestUser, type World } from './support/world';
 
 /**
@@ -18,26 +19,6 @@ import { createWorld, type TestUser, type World } from './support/world';
  * OPR-04, OPR-06 … OPR-18, TRN-05, TRN-07. OPR-05: there is no import interface or BFF route today (recorded, not
  * tested here). OPR-01 … OPR-03 concern the dedicated roles (11.B.2).
  */
-async function platformTenant(admin: pg.Pool): Promise<{ id: string; slug: string }> {
-  const existing = await admin.query<{ id: string; slug: string }>("SELECT id, slug FROM tenants WHERE kind = 'platform'");
-  if (existing.rows[0]) return existing.rows[0];
-  const ownerId = await createUser(admin, { email: `platform-owner.${randomBytes(3).toString('hex')}@example.test`, displayName: 'Platform owner', password: `Pw-${randomBytes(9).toString('base64url')}` });
-  const slug = `platform-${randomBytes(3).toString('hex')}`;
-  const id = await provisionTenant(admin, { slug, name: 'LSC Operations Center', ownerUserId: ownerId });
-  await admin.query('SELECT platform_mark_platform_tenant($1)', [id]);
-  return { id, slug };
-}
-
-async function platformUser(admin: pg.Pool, platformId: string, label: string, opsAdmin: boolean): Promise<TestUser> {
-  const sfx = randomBytes(3).toString('hex');
-  const email = `${label}.${sfx}@example.test`;
-  const password = `Pw-${randomBytes(9).toString('base64url')}`;
-  const id = await createUser(admin, { email, displayName: label, password });
-  const membershipId = await addMember(admin, { tenantId: platformId, userId: id, roleCodes: ['auditor'] });
-  await admin.query('SELECT platform_register_operator($1, $2)', [id, opsAdmin]);
-  return { id, email, password, membershipId };
-}
-
 describe('operator block of the File B result import (11.B.5: OPR-04, 06–18, TRN-05, TRN-07)', () => {
   let admin: pg.Pool;
   let h: Harness;
@@ -56,8 +37,8 @@ describe('operator block of the File B result import (11.B.5: OPR-04, 06–18, T
     admin = adminPool();
     world = await createWorld(admin, 'opr');
     platform = await platformTenant(admin);
-    operator = await platformUser(admin, platform.id, 'opr-operator', false);
-    opsAdmin = await platformUser(admin, platform.id, 'opr-admin', true);
+    operator = await platformUser(admin, platform.id, 'opr-operator', { operator: true, opsAdmin: false });
+    opsAdmin = await platformUser(admin, platform.id, 'opr-admin', { operator: true, opsAdmin: true });
     h = await createHarness();
     owner = (await login(h, world.a.owner, world.a.slug)).accessToken;
     staff = (await login(h, world.a.staff, world.a.slug)).accessToken;

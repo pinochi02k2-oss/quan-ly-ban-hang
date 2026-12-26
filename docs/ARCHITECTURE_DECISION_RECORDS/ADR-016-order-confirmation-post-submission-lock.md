@@ -11,7 +11,8 @@
 - A later round on 2026-11-29 decided N-1 … N-3 (O-06 and O-07 with conditions, part of the retry design). Recording them raised the readings NR-1 … NR-6.
 - A further round on 2026-11-29 decided NR-1 … NR-6 and MT-1 (§2). Parts of them still need design (OD-1 … OD-8, §6).
 - OD-7 was decided the same day (option A, §2).
-- A further round on 2026-11-29 decided the count of immediate retries and OD-1 … OD-6 and OD-8 (§2). The lock modes of OD-6 stay open for design.
+- A further round on 2026-11-29 decided the count of immediate retries and OD-1 … OD-6 and OD-8 (§2). The lock modes of OD-6 stayed open until 2026-12-24 (11.D-A7).
+- On 2026-12-24 the founder accepted ten changes for 11.D, after a proof with a prototype, and fifteen for 11.E (§3.10). They stand in the text in place, marked `11.D-A…` and `11.E-B…`. The replaced text is in Part 16 of the appendix.
 - Contents: 1 what you are asked to decide · 2 context and base decisions · 3 design by business area · 4 consequences and alternatives · 5 risks · 6 pending points · 7 conflicts decided and still open · 8 O-point traceability · 9 verification.
 
 ## 1. What the founder is asked to do before accepting
@@ -122,7 +123,9 @@ English rendering; the founder's wording is in the appendix.
 | U-4 | While the cancel request is pending or UNKNOWN, **every** refund of that order is refused, not only a refund marked as part of the cancellation (chosen option: "block every refund") |
 | U-5 | A refund already recorded before the cancel request, still unverified, cannot be verified until the request is over (chosen option: "block its verification") |
 
-*Current effect:* U-4 widens the U-1 wording "a refund belonging to the cancellation" to every refund of the order.
+*Current effect:* U-4 widens the U-1 wording "a refund belonging to the cancellation" to every refund of the order. Since 2026-12-24 (§3.10):
+- a `REVERSAL` counts as a refund (11.E-B15);
+- T-9 and U-1 … U-3 are completed for cases that they do not name: a request that is withdrawn (11.E-B1), a sending that failed for certain (11.E-B3), a parcel that moves after its recorded cancellation (11.E-B4), an end that the carrier itself reports (11.E-B5, 11.E-B13), a parcel without tracking (11.E-B6), and a shop that keeps the money (11.E-B12).
 
 ### Decisions on N-1 … N-3 (Founder Decisions, 2026-11-29)
 English rendering; the founder's wording is in the appendix. N-1 and N-2 are agreements **with conditions**; N-3 is **partial**.
@@ -137,7 +140,7 @@ English rendering; the founder's wording is in the appendix. N-1 and N-2 are agr
 - N-3 says the three immediate retries are **not** decided. That was so then. **RT-1** has since decided them, provisionally: at most three immediate **resends**, at 30 s, 2 min and 10 min. The count, intervals, schedule and threshold still need a proposal and tests before they are built.
 - N-3 schedule and round: OD-1 and OD-2 complete the lookup schedule; OD-5 says how a round ends.
 - N-2: OD-4 says how an exception is closed and reopened, and extends the comparison with the COD declared on the carrier portal.
-- N-1 is unchanged; the lock order stays undecided.
+- N-1 is unchanged. The lock order, the lock modes and the bound of the wait were chosen on 2026-12-24, after a proof with a prototype (§3.2, §3.4; 11.D-A5, 11.D-A6). They count as proven only when CNF-26 … CNF-30 pass.
 
 ### Decisions on NR-1 … NR-6 and MT-1 (Founder Decisions, 2026-11-29)
 English rendering; the founder's wording is in the appendix.
@@ -158,8 +161,8 @@ English rendering; the founder's wording is in the appendix.
 - NR-2: OD-1 and OD-2 decide the points it left open.
 - NR-3 says the verification to close an exception is still to be designed. **OD-4** has since decided closing, reopening and the use of the portal value. Nothing is built.
 - NR-4 says the mapping of states still needs design. **OD-5** has since decided it; the migration it needs is not written.
-- NR-5: OD-6 decides that a policy-only COD change counts and names the refusal; the lock modes stay open.
-- NR-6 is unchanged.
+- NR-5: OD-6 decides that a policy-only COD change counts and names the refusal. The mode for the policy heads was chosen on 2026-12-24 (`FOR SHARE`; 11.D-A6, 11.D-A7).
+- NR-6 is unchanged. The order of locks in §3.4 passed with a prototype on 2026-12-23, together with LO-2 of [ADR-023](ADR-023-audit-entries-last.md). It is confirmed only when the tests pass with the real code.
 - Immediate retries are not among the NR points: they are decided provisionally by RT-1.
 
 ### Decision on OD-7 (Founder Decision, 2026-11-29)
@@ -187,7 +190,7 @@ English rendering of the founder's choices between options worded by the drafter
 | OD-6 | A COD change caused only by a policy counts as changed data at the File B start; the refusal is `STALE_VERSION`. The lock modes are **not decided** (NR-6) |
 | OD-8 | Content: number of waiting rows, versions, oldest File B start, reason, expiry of the blocking authorization and how to lift the block; no customer data. Recipients: `shop_owner` and `shop_manager`, never an operator. Trigger: a refused import under O-40, or a grant while `MANUAL_SUBMITTING` rows exist; one open warning per shop. End: no `MANUAL_SUBMITTING` row left, or no effective authorization (then saying the import is possible) |
 
-*Current effect:* N-3 left the immediate retries open; RT-1 decides their count and intervals. N-2 compares the live COD with `cod_sent` and `cod_accepted`; OD-4 **extends** it with the portal declaration, which still is not carrier acceptance (NR-3). OD-5 needs a migration: today the database allows no PARTIALLY_SUBMITTED → SUBMITTED step.
+*Current effect:* N-3 left the immediate retries open; RT-1 decides their count and intervals. N-2 compares the live COD with `cod_sent` and `cod_accepted`; OD-4 **extends** it with the portal declaration, which still is not carrier acceptance (NR-3). OD-5 needs a migration: today the database allows no PARTIALLY_SUBMITTED → SUBMITTED step. For OD-6 the mode of the policy heads was chosen on 2026-12-24 (`FOR SHARE`; 11.D-A7).
 
 Not decided with these: whether a row stays FAILED_RETRYABLE after the third resend; how the outbox limit `MAX_TRIES` is kept from adding sends; which permission closes a COD exception.
 
@@ -222,21 +225,28 @@ All design text below is a **proposal, unproven**. D1.x, D2.x and D3.x numbers a
 3. **Backfill for compatibility.**
    - The migration adds `content_version int NOT NULL` and sets it to `version` for every existing row.
    - Every existing frozen item then still matches its order: no live version goes STALE because of the migration.
-   - Later bumps diverge only by status changes.
+   - Later the two differ by changes of status, and from the start for an order made from a comment: it begins with `version` 2 and `content_version` 1, because its first line raises `version` once more in the transaction that creates it (11.D-A1).
 4. **The database bumps `content_version`** (R-02); see below.
 
 #### Confirmation
-5. **Confirmation inside `DecideApproval`, atomic.**
-   - In the decision transaction, after the batch and version locks and after the decision and `approval_items` are written, the policy versions read by the decision are locked (Founder Decision R-09, mechanism O-06), then each APPROVED order is locked (`SELECT … FOR UPDATE`, by ascending `order_id`, Founder Decision R-05) and checked:
-     - `content_version` must equal the frozen `order_version`;
-     - the order rebuilt from live data under the lock (`buildOrder`) must have the frozen `itemHash`, so content and money are both unchanged (Founder Decision R-07);
-     - the status must be DRAFT or CONFIRMED.
-   - The order is then updated through `updateOrder` with its current aggregate `version`: `status = 'CONFIRMED'`, `version + 1`, `content_version` unchanged.
+5. **Confirmation inside `DecideApproval`, atomic** (order of the steps: 11.D-A5).
+   1. The batch and the version are locked and the permission is checked, as today.
+   2. The policy heads `approval`, `payment_rules` and `shipping_fee` are locked `FOR SHARE`, before the first policy is read (Founder Decision R-09, head row of N-1).
+   3. All checks of today run. Then the approval request is locked, as today.
+   4. The orders that are to be approved are locked with one statement, by ascending `order_id` (Founder Decision R-05), with `FOR NO KEY UPDATE`. That stops every edit, payment, consolidation, erasure and submission of these orders, but not a new row that only refers to one of them, such as a carrier result. Then each order is checked:
+      - `content_version` must equal the frozen `order_version`;
+      - the order rebuilt from live data under the lock (`buildOrder`) must have the frozen `itemHash`, so content and money are both unchanged (Founder Decision R-07);
+      - the status must be DRAFT or CONFIRMED.
+   5. The decision and its `approval_items` are written, and the request is closed.
+   6. The drafts among the approved orders are confirmed with one statement: `status = 'CONFIRMED'`, `version + 1`, `content_version` unchanged. If it changes fewer rows than expected, the transaction fails (a detail of STEP_11D_PLAN, step 4).
+   7. The audit entries and the events are written.
    - Already-CONFIRMED orders are left as they are. That makes the step idempotent; it is the manual-confirmation case, OPEN-2.
    - Any failed check refuses the whole decision as `STALE_VERSION`; the transaction rolls back, so there is no decision, no item outcome and no confirmation.
-   - This is stronger than today: a concurrent edit that commits after V-5 can no longer slip under an approval. The conditional update waits on the row lock and then sees the new `content_version`.
-   - The lock order is batch → version → orders (hypothesis, not proven: NR-6). No existing path takes an order lock and then a batch or version lock (survey of `MarkStaleVersions`, `ApprovalLifecycle`, `SubmitApprovedItem`, payment and order use cases). Among orders the lock order is ascending `order_id`, as in consolidation (R-05). Concurrency tests must prove the absence of deadlock (CNF-10, CNF-14, CNF-17).
-6. **Event.** The approval path emits `order.confirmed` with `{ orderId, version, decisionId, source: 'approval' }`. The recheck it triggers finds `content_hash` unchanged and leaves the version alone (`MarkStaleVersions` is idempotent). One audit record `order.confirmed` per order carries `decisionId`.
+   - This is stronger than today: a concurrent edit that commits after V-5 can no longer slip under an approval.
+   - An order without any product can no longer be approved (critical exception `NO_ITEMS`; Founder Decision of 2026-12-24, §3.10).
+   - The lock order is batch → version → policy heads → approval request → orders (the full order: §3.4, *Freshness*). The submission and the keeping of a late waybill lock an order before a version, but only a version that is already decided, never the one that waits for its decision. It passed with a prototype on 2026-12-23, together with LO-2 of ADR-023. Concurrency tests with the real code must still prove the absence of deadlock (NR-6; CNF-10, CNF-14, CNF-17).
+   - **Two rare cases stay** ([proof](../phase-12/STEP_11D_PROOF.md), §7), because a flow can lock one order late: the statement import, when a payment changes while the import waits for its locks; and comment processing, when an account is linked to a customer at that very moment, or when staff made the order by hand with the reference of a live order. After 11.D they can hit an approval too. PostgreSQL then ends one of the two with an error, and nothing is half stored. This was read in the code, not forced. Until LO-1 is built, a deadlock of today (a comment of a new buyer against a change by staff) can end an approval as well.
+6. **Event.** The approval path emits one `order.confirmed` per order that was a draft, with `{ orderId, version, decisionId, source: 'approval' }`. The worker does **not** recheck the batch for these events (11.D-A5): the decision has just compared every order under its lock, and 2,250 approved orders would otherwise mean 2,250 rechecks of the whole livestream. One audit record `order.confirmed` per order carries `decisionId`.
 7. **Repeated calls.**
    - The same Idempotency-Key replays the first answer (V-9).
    - A new key is refused with `VERSION_NOT_CURRENT`, because the request is DECIDED.
@@ -263,48 +273,58 @@ Confirmed by code inspection on 2026-11-29, not by tests. CV-07 keeps this table
 | `ConfirmOrder` (`use-cases.ts:251`) | status CONFIRMED | yes | +1 | 0 |
 | `CancelOrder` (`use-cases.ts:279`) | status CANCELLED, stock released | yes | +1 | +1 |
 | `CreateOrder` (`use-cases.ts:88`) | insert | — | starts at 1 | starts at 1 |
-| `CommentProcessor.orderLine` (`comment-processor.ts:92–93`) | new line | yes, `ensureLiveDraft` | +1 | +1 |
+| `CommentProcessor.orderLine` (`comment-processor.ts:92–93`) | new line | yes, `ensureLiveDraft` | +1 | +1; an order that the same transaction creates keeps 1 (11.D-A3) |
 | consolidation `reallocate` (`consolidation.ts:100–123`) | allocation | yes, sorted by id | +1 per order | +1 per order |
 | new: confirmation in `DecideApproval` (D1.5) | status CONFIRMED | yes | +1 | 0 |
 | new: applying a change request (D2.6) | locked fields | yes | +1 | +1 |
 | **DSR erasure** (`pg-privacy.repository.ts:162`) | `ship_address_enc`, `ship_phone_hmac` | **no** | **not bumped** | see §3.8 |
+| key rotation (`pg-sealed-columns.repository.ts`; added 2026-12-24, 11.D-A3) | `ship_address_enc`: the same address under another key | no; it writes only if the row still holds the text that was read | 0 | 0, only through `orders_reseal_address` (R-02, point 9) |
 | payments, reconciliation, address validation, summaries | other tables only | — | 0 | 0 |
 
-No other `UPDATE orders`, `UPDATE order_items` or `INSERT INTO order_items` exists in `apps/` or `packages/` (search of the whole repository), and no trigger on `orders` or `order_items` exists today (migrations 0001–0038). Address validation writes only `address_validation_logs`.
+Apart from these paths, the search of the whole repository found no `UPDATE orders`, `UPDATE order_items` or `INSERT INTO order_items` in `apps/` or `packages/`, and migrations 0001–0038 had no trigger on `orders` that changes a row of `orders` (`usage_meter_order`, 0036, only counts the usage), and none on `order_items`. The search of 2026-11-29 had missed the key rotation, because the name of the table is not written in its statement (corrected 2026-12-24, 11.D-A3). Address validation writes only `address_validation_logs`.
 
 #### `content_version` owned by the database (R-02)
+*Points 1 to 7 and 9 changed on 2026-12-24 (11.D-A1, 11.D-A3, 11.D-A4). The rule stayed; the first mechanism deadlocked, refused every new order that has lines, and stopped the key rotation. The SQL that was tested is in the appendix of the [proof](../phase-12/STEP_11D_PROOF.md).*
+
 1. **Columns.**
    - `orders.content_version int NOT NULL` (backfilled from `version`).
-   - `orders.content_tx xid8`: the transaction that last bumped it; NULL after the backfill.
-2. **The application never writes either column.**
-   - `lsc_app` loses `UPDATE` on both: the table-wide `GRANT UPDATE ON orders` (`0014_orders.sql:101`) becomes a column list without them.
-   - The `orders` trigger also overwrites any value a statement supplies. So no build, old or new, can set them.
-3. **Trigger on `orders`** (`BEFORE UPDATE`, row level):
-   - `changed` is true when one of the T-6 content columns differs, or when the `order_items` trigger marked this order in this transaction (point 4).
-   - If `changed` and `OLD.content_tx` is not the current transaction: `content_version = OLD + 1` and `content_tx = pg_current_xact_id()`.
-   - In every other case both columns keep their old values.
-   - When a content column of `orders` changes, it also refuses the statement unless `NEW.version > OLD.version`. Today's `updateOrder` always bumps `version`, so the old build passes this check. The erasure statement must bump `version` (R-03).
-4. **Trigger on `order_items`** (`AFTER INSERT OR UPDATE`, row level; `lsc_app` has no `DELETE`, `0014_orders.sql:101`):
-   - **When it fires:** only when a content column changes: `variant_id`, `sku`, `product_name`, `quantity`, `unit_price`, `line_discount`, `status`. It refuses a change of `order_id`.
-   - **What it does:** it marks the order (a transaction-local setting) and runs `UPDATE orders SET updated_at = updated_at WHERE tenant_id = … AND id = … AND content_tx IS DISTINCT FROM pg_current_xact_id()`.
-   - **Effect:** the first line change of the transaction bumps the order once; later ones find `content_tx` already current and update nothing.
+   - `orders.content_tx xid8`: the transaction that counted last; NULL after the backfill.
+   - `order_items.content_tx xid8`: the transaction that last changed the content of this line; NULL after the migration.
+2. **The application never writes any of them.**
+   - `lsc_app` loses `UPDATE` on all three: the table-wide grants (`0014_orders.sql:101`) become column lists without them.
+   - The triggers also overwrite any value a statement supplies. So no build, old or new, can set them.
+3. **Trigger on `orders`** (`BEFORE INSERT OR UPDATE`, row level):
+   - **A new order** starts with `content_version = version` and counts as changed by the transaction that creates it.
+   - **An update** counts when one of the T-6 content columns differs (being cancelled is one; opening a cancelled order again would be one too, but no path does that), or when `version` goes up and a line of this order was changed in this transaction. If `content_tx` is not yet the current transaction: `content_version = OLD + 1` and `content_tx = pg_current_xact_id()`. In every other case both columns keep their old values.
+   - It refuses a changed content column unless `NEW.version > OLD.version` (the one exception is the key rotation, point 9), and it refuses a `version` that goes down. Today's `updateOrder` always bumps `version`, so the old build passes this check. The erasure statement must bump `version` (R-03).
+   - **Consequence:** a line is written before `version` goes up, as every path does today. The other way round is refused at the commit (O-02).
+4. **Trigger on `order_items`** (`BEFORE INSERT OR UPDATE`, row level; `lsc_app` has no `DELETE`, `0014_orders.sql:101`):
+   - It locks the order first (O-04, below), and it refuses a change of `order_id`.
+   - When a content column changes (`variant_id`, `sku`, `product_name`, `quantity`, `unit_price`, `line_discount`, `status`), the line notes the current transaction in its `content_tx`.
+   - **It does not write to `orders`; no trigger does.** When a transaction updates a row for the second time, PostgreSQL checks all foreign keys of that row again and takes a share lock on the livestream, the customer and the address. Consolidation and comment processing hold the livestream and wait for the order: a deadlock.
 5. **No double count.**
    - Only the `orders` trigger computes the increment, and `content_tx` limits it to one per order per transaction, whatever mix of order and line changes the transaction makes.
-   - `bumpVersion` keeps bumping `version` only.
+   - `bumpVersion` keeps bumping `version` only; that is the update in which the changed lines are counted.
    - Expected result: `content_version` grows by exactly 1 for every transaction that changed content (CV-11).
-6. **Old build after an application rollback.** Its writes go through the same triggers, so content cannot change without `content_version` moving. Its snapshots freeze `version`, which differs from `content_version`, so they fail closed (R-06; CV-12).
+6. **Old build after an application rollback.** Its writes go through the same triggers, so content cannot change without `content_version` moving.
+   - It compares `version` with `version`, as today.
+   - When the new build reads a snapshot of the older one, it compares that number with `content_version`. For an order made from a comment after the migration the two differ from the start, and the snapshot is refused. For an order from before the migration they can be equal, and the snapshot stays valid.
+   - `itemHash` compares the content itself as well, so what is sent is always exactly what was approved (R-06; CV-09, CV-12).
 7. **Locks and deadlocks.**
-   - The `order_items` trigger needs the order row in `FOR NO KEY UPDATE` mode. Every item writer of today already holds `FOR UPDATE` on the order (R-04), so it takes no new lock.
-   - The foreign-key `KEY SHARE` taken by an item insert does not conflict with `NO KEY UPDATE`. That is different from the `KEY SHARE` then `FOR UPDATE` pattern that deadlocked in LOAD-01.
-   - A writer that did not lock the order first would take the order lock after its item row lock. That is safe for one order, but not across several (O-04).
+   - The `orders` trigger takes no lock. The `order_items` trigger takes the order lock of O-04, which every item writer of today already holds (R-04).
+   - The foreign-key `KEY SHARE` taken by an item insert is on an order that the transaction has locked itself.
 8. **Why one counter per transaction is enough.**
    - The snapshot compares the counter and `itemHash`. Several changes in one transaction cannot be told apart by a reader anyway, because nobody sees the intermediate state.
    - What must be ruled out is a snapshot frozen inside the same transaction as a later content change (O-03).
+9. **Key rotation.** It stores the same address sealed with a newer key (ADR-014). That is no change of content, so neither counter moves.
+   - The function `orders_reseal_address(order, text read, new text)` is the only way to change the sealed address without a new version. It writes only if the row still holds the text that was read and the new text carries another key number.
+   - This is a rule for the code, not a barrier: code that sets the marker of the function by itself gets past it. A test forbids that, and `itemHash` would still show another address. The database cannot open the sealed text: it trusts the application that the address is the same.
 
 #### Version bump for line changes, enforced at commit (O-02)
-- **What the `orders` trigger records.** Besides `content_tx` (R-02), the trigger sets `version_tx = pg_current_xact_id()` whenever `NEW.version > OLD.version`. `version_tx` is a new column the application cannot write.
-- **The check.** A deferred constraint trigger (`CREATE CONSTRAINT TRIGGER … AFTER UPDATE ON orders DEFERRABLE INITIALLY DEFERRED`) fires for rows whose `content_tx` is the current transaction. At commit it re-reads the row and raises unless `version_tx = content_tx`.
-- **Result:** every transaction that changed order content, lines included, must also have bumped `version`, or it cannot commit.
+- **The check** (changed 2026-12-24, 11.D-A2). A deferred constraint trigger on `order_items` (`AFTER INSERT OR UPDATE … DEFERRABLE INITIALLY DEFERRED`) fires for every line whose content changed. At the commit it compares transaction numbers: the `content_tx` of the order must be the one of the line. An order that cannot be read is refused too, for example because the setting of the shop was changed before the commit.
+- **Result:** a transaction that changed a line must also have bumped `version`, or it cannot commit. A changed content column of the order itself is refused at once by the `orders` trigger (R-02, point 3).
+- **A new order.** Its lines need no higher `version`: the order counts as changed when it is created.
+- **`version_tx` is not needed any more** and is dropped from the design.
 - **Why not bump `version` in the `order_items` trigger.** `bumpVersion` updates `… WHERE version = <the version read at lock time>` (`order-service.ts:126–127`, `pg-order.repository.ts` `updateOrder`). If the trigger had already bumped `version`, that update would match no row and every line change would end in a version conflict, for the old build as well. The deferred check accepts today's flow unchanged: the line write, then `bumpVersion`, then commit.
 - **Remaining risk.** A session that runs `SET CONSTRAINTS ALL IMMEDIATE` makes the check run early and fail. That fails closed.
 - Tests CV-17, CV-18.
@@ -313,29 +333,31 @@ No other `UPDATE orders`, `UPDATE order_items` or `INSERT INTO order_items` exis
 - **Mechanism.** A `BEFORE INSERT OR UPDATE` row trigger on `order_items` runs `SELECT 1 FROM orders WHERE tenant_id = NEW.tenant_id AND id = NEW.order_id FOR UPDATE NOWAIT`.
 - **Three cases:**
   1. The transaction already holds the order lock (every path of today, R-04). PostgreSQL grants a lock the transaction already holds without waiting, so nothing changes.
-  2. Nobody holds it. The writer acquires it, so the order is locked before the item row is written and before the R-02 trigger updates the order.
+  2. Nobody holds it. The writer acquires it, so the order is locked before the item row is written.
   3. Another transaction holds it. `NOWAIT` raises `55P03 lock_not_available` instead of waiting, and the write is refused. It is retryable and fails closed.
 - **Why this cannot deadlock.** A deadlock needs a cycle of transactions that each *wait*. With `NOWAIT` the order lock is never waited for from inside an item write. So no such wait can be part of a cycle: an item writer that holds item rows can never block on an order. That is the PostgreSQL rule for `NOWAIT`: "the statement reports an error, rather than waiting, if a selected row cannot be locked immediately".
-- **Why not a trigger that waits.** `FOR UPDATE` without `NOWAIT` would wait while holding the item row, which is exactly the inverted order. The R-02 `order_items` trigger alone (`UPDATE orders`) would also wait in case 3. With this trigger placed before it, the R-02 trigger always finds the lock already held.
+- **Why not a trigger that waits.** `FOR UPDATE` without `NOWAIT` would wait while holding the item row, which is exactly the inverted order. (Since 11.D-A1 no trigger updates the order, and this lock and the note of R-02 point 4 are one trigger.)
 - **Cost.** In case 3 the writer gets an error instead of waiting. A path that forgot `lockForChange` fails visibly under concurrency instead of deadlocking. Every correct path is unaffected.
 - **Not covered.** Writers of `product_variants` and `stock_reservations`. The order → variant order stays an application rule, checked by CNF-21.
 - **OPEN until proven** by CV-19, CNF-21 and CNF-22.
 
 #### Lock order between orders (R-05)
-- Rule: a transaction that locks several orders locks them by ascending `order_id`, after the livestream, batch and version locks it needs, in that order.
+- Rule: a transaction that locks several orders locks them by ascending `order_id`, after the livestream, batch, version, policy head and approval request locks it needs, in that order (11.D-A5).
 - Flows that lock several orders:
   - `reallocate` (`consolidation.ts:99–100`, already sorted);
   - the confirmation in `DecideApproval` (D1.5);
-  - the statement import (R-08).
+  - the statement import (R-08);
+  - the import of carrier results, which writes its rows by ascending `order_id` (added 2026-12-24, 11.D-A5; built in PR #150, EXP-19).
 - Comment processing (X-2): before it writes any order or stock, it locks the existing orders it is going to write, by ascending `order_id`, still under the livestream lock. Orders it creates in the same transaction are not visible to others and need no ordering. Consolidation processes pending comments and then reallocates across orders, so it locks all existing orders of the livestream at its start. Proof: CNF-24 (O-12).
 - Today's lock order is livestream → comments → order → variant → items and reservations; every path that writes lines locks the order first (code inspection, R-04).
 
 #### Migration and compatibility (R-06)
 - Order of the steps: add the column, backfill, `SET NOT NULL` and `CHECK (content_version >= 1)`, then create the triggers. Each migration file runs in one transaction and is forward-only.
-- A previous API build on the new schema keeps working and fails closed (CV-09).
+- **A previous API build on the new schema** works as it does today (CV-09; changed 2026-12-24, 11.D-A4), if two of its statements were changed one release earlier: the erasure raises `version` (R-03), and the key rotation writes through `orders_reseal_address`. Without that the database refuses both.
+- **It must not run beside the new build.** Its worker sees the higher `version` of a confirmed order and marks the approved batch as stale. So the API and the worker are stopped for this migration; a rolling deployment is not possible.
 
 #### Recheck under the lock (R-07)
-- `DecideApproval` locks the approved orders (R-05) and the policy rows (R-09).
+- `DecideApproval` locks the policy heads (R-09) and then the approved orders (R-05), both before the decision is written (D1.5; 11.D-A5, 11.D-A6).
 - It then rebuilds each approved order with `SnapshotBuilder.buildOrder`. It requires `itemHash` equal to the frozen one and `content_version` equal to the frozen `order_version`.
 - Any difference refuses the whole decision as `STALE_VERSION`; nothing is written. Orders the decision rejects are not locked. A change to them is caught by the existing recheck.
 
@@ -374,15 +396,18 @@ No other `UPDATE orders`, `UPDATE order_items` or `INSERT INTO order_items` exis
 - Writes to `payment_transactions` happen only in `RecordPayment`, `VerifyPayment`, `RejectPayment`, `RecordRefund`, `ImportStatement`, `ConfirmReconciliationItem` and `RejectReconciliationItem`. All except `ImportStatement` already lock the order first (R-07). A test enumerates these write paths (CNF-17).
 
 #### Policy lock and affected orders (R-09)
-- `DecideApproval` and the submission transaction lock the policy versions they read. Activation then waits for them, and they wait for an activation in progress.
+- `DecideApproval`, the submission transaction and the start of a File B lock the head rows of the policies they read, not the policy versions (11.D-A6, 11.D-A7). Activation then waits for them, and they wait for an activation in progress.
 - A lock on `WHERE status = 'ACTIVE'` is not enough (O-06). N-1 chooses a head row.
 - The orders a COD-changing activation affects are identified (open orders and carrier-locked orders). For every carrier-locked order whose live COD now differs from the COD sent, an exception is opened. Today's check covers only orders with a shipment (O-07).
 
-**Head row (N-1; design incomplete, unproven):**
+**Head row (N-1; design completed 2026-12-24, 11.D-A6; unproven until its tests pass):**
 - One row per (tenant, policy key), present also for a key never approved; existing and new tenants both need it.
 - Decision, submission and activation lock it; the readers then read the `ACTIVE` version in a new statement. A statement that locks the head row and reads the version in one go could read from the older snapshot.
-- NR-6: the orders written in D1.5 and in the R-10 list are hypotheses, neither safe nor proven; the R-10 decision itself is unchanged.
-- Open: the position of this lock relative to the batch, version, result-row and order locks and to audit writes; the lock modes; how the wait of an activation is bounded, including when readers keep arriving. The position written in D1.5 and the R-10 lock order are not settled until this is proven (CNF-29, CNF-30).
+- **Which heads.** The decision: `approval`, `payment_rules` and `shipping_fee`. The submission and the start of a File B: `payment_rules` and `shipping_fee`. With LO-1, every transaction that can create an order takes these two first ([ADR-023](ADR-023-audit-entries-last.md) §2).
+- **Position:** after the version, before the approval request and the orders (§3.4, *Freshness*).
+- **Modes:** `FOR SHARE` for the readers. Approving a policy locks the head of its key with `FOR NO KEY UPDATE` and reads the proposal after that.
+- **Bound of the wait of an activation:** 3 s for the whole locking statement (`statement_timeout`), then `409 POLICY_BUSY`. Nothing is changed and the call can be repeated. `lock_timeout` is not enough: PostgreSQL starts that clock again for every single wait, and a share lock passes a waiting stronger one. With readers that took turns, an activation with a `lock_timeout` of 3 s was still waiting after 120 s.
+- **NR-6:** this order passed with a prototype on 2026-12-23, together with LO-2 of ADR-023. It is confirmed when CNF-19, CNF-23 and CNF-26 … CNF-30 pass with the real code.
 
 **Post-submission check (N-2; design incomplete, unproven):**
 - Today, found by reading the code, not by a test: the `policy.activated` handler (`worker.ts`) refreshes open-order summaries and marks versions STALE but never calls `CheckPostSubmissionChange`, so a policy change opens no exception even for an order with a shipment. An exception is deduplicated by `COD:<live value>`, resolved ones included (`pg-shipment.repository.ts`, `tracking.ts`), so a value that comes back is ignored.
@@ -391,12 +416,14 @@ No other `UPDATE orders`, `UPDATE order_items` or `INSERT INTO order_items` exis
 - Payment review with an unchanged COD: record the event and assess the risk separately. Where it is recorded, who assesses it and whether delivery is held are open.
 
 #### Payment against submission (R-10)
-- **Lock order of the submission transaction** (amended 2026-12-11, 11.B.10; the earlier hypothesis put the carrier result row first):
-  1. the order `FOR SHARE` (`SubmissionGate.lockOrderShared`, taken as soon as the approval facts name the order);
-  2. the carrier result row (`forExportItem … FOR UPDATE`);
-  3. `stillFresh`;
-  4. the REQUESTING insert, then commit.
-  - **Why the order comes first:** it is the rank of Round 27 (orders by id, then carrier rows by id), which the File B start and the resolution already follow. A submission that took the carrier row first and the order second would invert that order against them.
+- **Lock order of the submission transaction** (amended 2026-12-11, 11.B.10; the earlier hypothesis put the carrier result row first; the policy heads added 2026-12-24, 11.D-A7):
+  1. the policy heads `payment_rules` and `shipping_fee` `FOR SHARE` (comes with 11.D);
+  2. the order `FOR SHARE` (`SubmissionGate.lockOrderShared`, taken as soon as the approval facts name the order);
+  3. the carrier result row (`forExportItem … FOR UPDATE`);
+  4. `stillFresh`;
+  5. the REQUESTING insert, then commit.
+  - **Why the order comes before the carrier row:** it is the rank of Round 27 (orders by id, then carrier rows by id), which the File B start and the resolution already follow. A submission that took the carrier row first and the order second would invert that order against them.
+  - **The start of a File B** locks the same two heads instead of the policy rows (11.D-A7).
   - **Implemented in 11.B.10.** Before it, the API submission took no order lock at all: a payment, an edit or an import could change the order between `stillFresh` and the REQUESTING insert.
   - **The statement import (11.B.10):** the auto-verifying path used to lock the payment first and reach the order only at the end (`saveSummary`). A line that may verify its payment now locks the order first, before `setMatch` points the item at the payment (that foreign key takes a share lock on the payment row). The other writers already locked the order first.
   - The import also locks the order before inserting a payment it creates for a line (the insert takes a key share on the order row).
@@ -418,7 +445,7 @@ No other `UPDATE orders`, `UPDATE order_items` or `INSERT INTO order_items` exis
 1. **Live submission and lock.**
    - A `carrier_batch_results` row is *live* unless its status is `FAILED_FINAL`. That covers REQUESTING, SUCCEEDED, FAILED_RETRYABLE, UNKNOWN_NEEDS_RECONCILIATION and MANUAL_RECONCILIATION, and MANUAL_SUBMITTING (added by the O-11 design), for both `source` values.
    - An order with a live row is *carrier-locked*.
-   - *Current effect:* since the amendment of 2026-12-21 (K-2, §3.6), an order with an adoption of a late waybill is carrier-locked too.
+   - *Current effect:* since the amendment of 2026-12-21 (K-2, §3.6), an order with an adoption of a late waybill is carrier-locked too. Since 2026-12-24 an order with an OPEN hold is as well, and no change request of it can be made or approved until the hold is decided (11.E-B2).
    - Per OPEN-11, only a certain failure with no waybill (`FAILED_FINAL`, `waybill IS NULL`) releases the lock. FAILED_RETRYABLE stays locked: the row is retried on the same client code and may still end in a waybill.
 2. **One live submission per order, in the database.**
    - Partial unique index: `UNIQUE (tenant_id, order_id) WHERE status <> 'FAILED_FINAL'` on `carrier_batch_results`.
@@ -435,7 +462,8 @@ No other `UPDATE orders`, `UPDATE order_items` or `INSERT INTO order_items` exis
      - `CommentProcessor.orderLine`;
      - consolidation `reallocate` (locked orders are skipped);
      - `ResolveReviewItem`.
-   - The refusal is `409 ORDER_LOCKED_AFTER_SUBMISSION`.
+   - The refusal is `409 ORDER_LOCKED_AFTER_SUBMISSION`. `ResolveReviewItem` answers `409 REVIEW_AFTER_SUBMISSION` instead, as point 7 says (11.E-B14).
+   - One exception: `CancelOrder` stays possible once the carrier itself has reported that the parcel came back or was cancelled, under the conditions of 11.E-B5 (no money held, no other parcel of the order moving, neither a hold nor a request open).
    - Per OPEN-4 the locked content is exactly the `content_version` content of D1.1, `notes` included.
 5. **Payments are not locked** (one exception while a cancellation is pending, U-1, below). Money may arrive or be refunded after shipping. `CheckPostSubmissionChange` is reused as it is, and is also run after `policy.activated` for carrier-locked orders.
 
@@ -446,19 +474,22 @@ No other `UPDATE orders`, `UPDATE order_items` or `INSERT INTO order_items` exis
      - `requested_by`, `reason`;
      - `before`: the locked fields, the frozen export item id, its `item_hash` and the carrier result's `cod_sent` and waybill;
      - `proposed`;
-     - `status`: REQUESTED → APPROVED | REJECTED → APPLIED | FAILED;
+     - name, phone, address line and notes in `before` and `proposed` are sealed like in the order (11.E-B11);
+     - `status`: REQUESTED → APPROVED | REJECTED | WITHDRAWN, and APPROVED → APPLIED | FAILED (withdrawing: 11.E-B1);
      - `decided_by`, `decided_at`, `decision_note`, `applied_at`;
-     - `carrier_portal_outcome` and `carrier_portal_recorded_by/at` (OPEN-6).
+     - `carrier_portal_outcome` and `carrier_portal_recorded_by/at` (OPEN-6): the latest outcome. Every recorded outcome is a row of its own in an append-only table (11.E-B10); the values are those of 11.E-B12.
      - It follows every tenant rule: `tenant_id`, `UNIQUE (tenant_id, id)`, composite FKs, RLS, grants, test classification. It has `CHECK (decided_by <> requested_by)` and at most one open request per order.
-   - **Who.** Requesting needs `orders.manage`. Deciding needs the new privileged `orders.change_request.approve` (OPEN-5): TOTP is required by the existing privileged-permission rule (`authenticate-request.ts:50`), and requester ≠ approver.
+   - **Who.** Requesting needs `orders.manage`. Deciding needs the new privileged `orders.change_request.approve` (OPEN-5): TOTP is required by the existing privileged-permission rule (`authenticate-request.ts:50`), and requester ≠ approver. Withdrawing a request and recording the outcome on the portal need `orders.manage` (11.E-B1, 11.E-B12).
    - **Applying.**
      - Applying happens in the approver's transaction, through the order service with an explicit, audited lock exemption.
      - It bumps `version` and `content_version`.
-     - It never rewrites `order_export_items`, `approval_items`, `carrier_batch_results` or `shipments`, so the comparison with what the carrier holds stays possible.
+     - It never rewrites `order_export_items`, `approval_items`, `carrier_batch_results` or `shipments`, so the comparison with what the carrier holds stays possible. One exception: after a sending that failed for certain, it closes the carrier row (11.E-B3).
      - `CheckPostSubmissionChange` opens `POST_SUBMISSION_FINANCIAL_CHANGE` when the COD moved.
      - The carrier is not called (OPEN-6). Staff update the carrier portal and record the outcome on the request.
      - A cancellation follows its own sequence below (T-9).
-   - **Unknown outcome.** A request is refused with `409 CARRIER_OUTCOME_UNKNOWN` while the order's live row is REQUESTING or UNKNOWN_NEEDS_RECONCILIATION.
+   - **Unknown outcome.** A request is refused with `409 CARRIER_OUTCOME_UNKNOWN` while the order's live row is REQUESTING, UNKNOWN_NEEDS_RECONCILIATION, MANUAL_RECONCILIATION or MANUAL_SUBMITTING (the last two: 11.E-B7).
+   - **Nothing is sent while a request is open** (`CHANGE_REQUEST_OPEN`), and a refused retry does not close its failed row meanwhile (11.E-B8).
+   - **What a change may contain** depends on the parcel. It never adds goods and never removes the last product; a part that the carrier did not carry out can be undone by another request (11.E-B9).
    - **No second waybill.** Neither a request nor a retry creates a carrier order: the index of D2.2 and the lookup rule of SHP-01 both hold.
 7. **Review items (OPEN-10).**
    - **Before submission:** resolving a review item that changes an order bumps `content_version` through `orderLine`. The `order.changed` recheck then produces a new snapshot and invalidates the previous decision (existing APR-09 path).
@@ -473,18 +504,21 @@ Staff cancel on the carrier portal (OPEN-6). LSC calls no adapter; `CarrierAdapt
 |---|---|
 | 1 | `CANCEL_AFTER_SUBMISSION` is requested and approved (requester ≠ approver) |
 | 2 | Staff cancel on the portal and record the outcome with evidence |
-| 3a | **Succeeded, before pickup:** only with evidence of the carrier's confirmation does the shipment become CANCELLED; the carrier result row stays SUCCEEDED; the order stays carrier-locked |
+| 3a | **Succeeded, before pickup:** only with evidence of the carrier's confirmation does the shipment become CANCELLED; the carrier result row stays SUCCEEDED; the order stays carrier-locked. The carrier's own report `CANCELLED` is such a confirmation and needs no file (11.E-B13) |
 | 3b | **Refused, failed or not supported:** the request ends as failed; nothing else changes |
 | 3c | **UNKNOWN:** not success; followed up until it becomes 3a, 3b or 3d |
-| 3d | **Confirmed only after pickup (U-3):** cancellation counts as not possible; the request ends as failed; result and evidence stored; shipment and order unchanged; no refund through this flow |
+| 3d | **Confirmed only after pickup (U-3):** cancellation counts as not possible; the request ends as failed; result and evidence stored; shipment and order unchanged; no refund through this flow. A parcel that moves after a person recorded its cancellation: 11.E-B4 |
 | 4 | After 3a, money held: the refund is recorded and verified |
 | 5 | After the refund is complete (or at once when no money is held), the order becomes CANCELLED and reserved stock is released |
 
-- **Refunds while pending or UNKNOWN (U-1):** LSC refuses to record any refund of the order, whatever its reason (U-4), from the moment the cancel request exists until it fails or the shipment is CANCELLED. This is an exception to D2.5 ("payments are not locked"). LSC records money; it cannot stop a transfer made outside it. A refund recorded before the request and not yet verified cannot be verified in the same window (U-5); rejecting it stays possible. The window ends when the shipment is CANCELLED or the request fails, not later: U-1 needs refunds to be verified before the order becomes CANCELLED.
+- **A sending that failed for certain** leaves nothing to do on the portal: 11.E-B3 replaces steps 2 to 3d.
+- **When the shop keeps the money,** the order cannot become CANCELLED. A person then ends the approved request with `MONEY_KEPT` (11.E-B12); the order stays as it is.
+- **Refunds while pending or UNKNOWN (U-1):** LSC refuses to record any refund of the order, whatever its reason (U-4; a `REVERSAL` counts as a refund, 11.E-B15), from the moment the cancel request exists until it fails or the shipment is CANCELLED. This is an exception to D2.5 ("payments are not locked"). LSC records money; it cannot stop a transfer made outside it. A refund recorded before the request and not yet verified cannot be verified in the same window (U-5); rejecting it stays possible. The window ends when the shipment is CANCELLED or the request fails, not later: U-1 needs refunds to be verified before the order becomes CANCELLED.
+  - *Current effect (2026-12-24):* the shipment here is the parcel that counts (§3.10). The window also ends when the request is rejected or withdrawn (11.E-B1), and when the parcel came back (11.E-B6). After a sending that failed for certain there is no parcel, so it ends with the approval of the request: by 11.E-B3 the order may only be cancelled after the refund. These ends are spelled out in STEP_11E_PLAN §5, E2 point 6. The refusal is `409 REFUND_BLOCKED_BY_CANCELLATION`.
 - Step 5 comes after step 4 because cancellation is refused while an order holds money (FR-ORD-4).
-- **Returns** are outside Phase 11.
+- **Returns** are outside Phase 11. One small exception: for a parcel without tracking, an approved cancel request can also record that the parcel came back (11.E-B6).
 - An automated cancel may be added later only for an adapter whose capability has been verified (C-1).
-- **Shipment states:** the database allows CANCELLED only from CREATED or PICKUP_PENDING (`0029_shipments.sql`, `shipment_transition_allowed`), which matches U-3. Design point: LSC's tracking can lag the carrier, so the evidence must be checked for a pickup, and a later pickup event on a CANCELLED shipment must raise an exception rather than be dropped.
+- **Shipment states:** the database allows CANCELLED only from CREATED or PICKUP_PENDING (`0029_shipments.sql`, `shipment_transition_allowed`), which matches U-3. Design point: LSC's tracking can lag the carrier, so the evidence must be checked for a pickup, and a later pickup event on a CANCELLED shipment must raise an exception rather than be dropped. *Current effect:* 11.E-B4 goes further. When a person recorded the cancellation, the parcel also takes the state that the carrier reports.
 
 #### Review item after submission (T-11)
 - A `CHANGE` request records the exception (requester, approver, reason, before, after, times, result). It does not modify the shipped order.
@@ -644,7 +678,7 @@ This is the target design (R-13). It is switched on only as O-30 allows (§3.7).
 - **Deciders:** no row of `approval_decisions` with this `export_batch_id` has `approved_by` equal to the actor (O-45). `approved_by` holds the decider for approvals and rejections alike. `approval_decisions_guard` refuses a decision whose batch is not its version's batch.
 - **Concurrency:** `DecideApproval` locks the batch row before the version; the start takes the same batch lock before reading the history.
 - **No waiver** applies, the approval SoD waiver included.
-- **Freshness (NR-5):** the start locks the policy head and the orders concerned, re-checks validity and freshness, and refuses if order data changed. The locks end at the commit of the start; none is held during the download or the portal work. A COD change caused only by a policy counts as changed data, and the refusal is `STALE_VERSION` (OD-6). Lock modes and the position of these locks: a global rank order (challenge row, `users` row, tenant role lock shared or exclusive, `tenant_members`, batch row, policy head, orders by id, carrier rows by id, audit lock last) was set in `docs/phase-11/O22_STEP_UP_DESIGN.md` Round 27 BP by Claude under the founder's delegation; the proof stays due (OD-6; NR-6; STP-08).
+- **Freshness (NR-5):** the start locks the policy head and the orders concerned, re-checks validity and freshness, and refuses if order data changed. The locks end at the commit of the start; none is held during the download or the portal work. A COD change caused only by a policy counts as changed data, and the refusal is `STALE_VERSION` (OD-6). The start takes the policy heads with `FOR SHARE` (11.D-A7). **The global rank order** for every flow: challenge row, `users` row, tenant role lock shared or exclusive, `tenant_members`, batch row, version, policy heads, approval request, orders by id, hold, carrier rows by id, audit lock last. It was set in `docs/phase-11/O22_STEP_UP_DESIGN.md` Round 27 BP by Claude under the founder's delegation, and completed on 2026-12-24 with the version, the approval request and the hold (11.D-A5). It passed with a prototype; the proof with the real code stays due (OD-6; NR-6; STP-08).
 - **Refusals:** `FILE_B_NOT_ELIGIBLE`, `ROLE_CONFLICT`, `STEP_UP_REQUIRED`, `SEPARATION_OF_DUTIES`, `NO_ELIGIBLE_SUBMITTER`; audited as `carrier.file_b_start_refused` in a separate transaction. A rolled-back action does not consume the TOTP step. No channel and no placeholder row is written.
 - **Database backstop:** the write that sets `FILE_B` and the placeholder rows is refused for the generator or any decider of the batch.
 - **History:** a trigger refusing `UPDATE` and `DELETE` on `approval_decisions`, `approval_items` and `approval_invalidations`; today only grants protect them.
@@ -661,7 +695,7 @@ This is the target design (R-13). It is switched on only as O-30 allows (§3.7).
   - **Policy (D8).** The limits and TTL are version-controlled code constants (R5), not a mutable table; a policy version identifier is recorded with each challenge.
   - A wrong code refuses the action with `401 STEP_UP_REQUIRED`. A consumed step refuses a replay. A rolled-back action also rolls back the step consumption and the challenge consumption, so the same code can be retried; **a failed verification is nevertheless recorded and counted although the request is refused (Round 19, decided by the founder; nothing built):**
   - **Commit path.** The code is checked **before** the protected mutation, in the same transaction. If it is wrong, the record of the failed verification and the `attempt_count` increment are written together with the audit event, the transaction **commits**, and only then is the request refused with `401 STEP_UP_REQUIRED`. The mutation has not run, so nothing is rolled back. The use case therefore **returns** a result (`refused`) from the transaction callback and throws outside it; it must not throw inside it on a wrong code. A second transaction opened after a rollback is rejected, because a process that dies between the two would lose the record. `TransactionRunner` needs no change for this (Round 20).
-  - **Serialisation per actor.** The counts and the issuing of challenges are serialised by a `SELECT … FOR UPDATE` on the acting user's own `users` row. Issuing a challenge (first request) has no challenge row yet and locks the `users` row only; verification (second request) locks the challenge row first, then the `users` row (D6). Advisory locks for this purpose are rejected, so that no new lock class enters the proof of STP-08.
+  - **Serialisation per actor.** The counts and the issuing of challenges are serialised by a `SELECT … FOR NO KEY UPDATE` on the acting user's own `users` row (until 2026-12-24: `FOR UPDATE`; 11.D-A10, LO-2 of [ADR-023](ADR-023-audit-entries-last.md)). One step-up of a person still runs at a time; a row that only refers to this person no longer waits. Issuing a challenge (first request) has no challenge row yet and locks the `users` row only; verification (second request) locks the challenge row first, then the `users` row (D6). Advisory locks for this purpose are rejected, so that no new lock class enters the proof of STP-08.
   - **`step_up_policy_id`** is the identifier of the step-up policy, a constant of the code policy (D8); it is not the tenant automation-policy table (`automation_policy`). The policy version is a separate field on each challenge.
   - **Protected actions (Round 25).** Exactly three, each a code constant (D8): `file_b_start` (start manual File B submission, O-18 and O-37), `carrier_outcome_resolve` (`ResolveCarrierOutcome`, permission `carrier.reconciliation.resolve`, O-18) and, from the amendment of 2026-12-07 (A-6), `shipment_hold_resolve` (the hold resolution, permission `shipments.reconciliation.resolve`). A new protected action needs its own constant and a change of this section.
   - **The check of the code does not use the login counter (Round 24).** The step-up check reuses the verification part of `TotpChecker` (opening the secret, `verifyTotp`, `consumeTotpStep`) **without** the counter `mfa:<userId>` of `TotpChecker.check` (5 wrong codes per 15 minutes, shared by login MFA and enrolment, outside the database and not atomic: peek and hit are two calls, read in Round 23). Failures of step-up are counted only in the table of failed verifications. How the code is split (a second method, a parameter or a separate class) is left to the implementation step.
@@ -1083,6 +1117,7 @@ On 2026-11-29 `lsc_dev` had no service authorization and no result import. No en
   - `RETENTION_REQUIRED`: what reconciliation and proof of transaction need.
   - `OPEN_ORDER` never keeps the customer profile as a whole.
 - **Record and answer:** the DSR record and the response list per kept field the reason, the purpose, the legal basis and the review condition, for example "when the order is delivered or cancelled" or "at the end of the retention period". The audit record carries the counts per reason code.
+- **An order with an open change request counts as open** (Founder Decision of 2026-12-24, §3.10). A cancellation stays open until the refund is done.
 - **Review:** when an open order closes, a follow-up erasure of its kept fields is due. It needs its own audited step and bumps `version` and `content_version` (R-03).
 - **Dependency:** the legal basis and the periods need counsel (T-10, O-26).
 
@@ -1111,21 +1146,91 @@ Founder Decision of 2026-12-22. The founder approved this text as recommended ("
   - The database trigger stays the guard. The repository translates only that trigger's refusal, recognised by its message as well as its code (`0011:17`); any other `42501` (row-level security, a missing grant) stays an internal error, so a permission fault is never reported as a simulator refusal.
 - **G-6. No migration, route, permission or web change.** Order, stock and money rules do not depend on the flag.
 
+### 3.10 Changes for 11.D and 11.E (Founder Decision, 2026-12-24)
+The founder answered "Đồng ý cả chín" to nine points: the five of [STEP_11D_PLAN.md](../phase-12/STEP_11D_PLAN.md) §1 and the four of [STEP_11E_PLAN.md](../phase-12/STEP_11E_PLAN.md) §1. Question and answer are in Part 16 of the appendix. Where this section and an earlier clause differ, **this section prevails**. What of it is built is said step by step in [PROJECT_STATUS](../../PROJECT_STATUS.md), and no mechanism counts as proven before its tests pass.
+
+**Names.** The two plans number their items A-1 … A-10 and B-1 … B-15. A-1 … A-7 already exist here (amendment of 2026-12-07, §3.6). So this ADR writes `11.D-A1` … `11.D-A10` and `11.E-B1` … `11.E-B15`, with the same numbers.
+
+| Point | Decision | Where |
+|---|---|---|
+| 1 | The ten text changes 11.D-A1 … 11.D-A10 | the table below |
+| 2, 3 | LO-2 and LO-1 of the lock proposal | [ADR-023](ADR-023-audit-entries-last.md) |
+| 4 | **An order without any product can no longer be approved.** A new critical exception `NO_ITEMS`, in the snapshot and in the fixed list of V-6. Confirming such an order by hand is refused already. A free gift order that has a product stays as it is | D1.5 |
+| 5 | The 30 points at which the test CNF-30 breaks a call off | STEP_11D_PLAN §4.2 |
+| 6 | The fifteen text changes 11.E-B1 … 11.E-B15 | the table below |
+| 7 | A change request cannot add goods. Goods that the buyer wants on top become a new order (T-11). Only a change that the carrier did not carry out can be undone | 11.E-B9 |
+| 8 | An order counts as open for an erasure while a request about it is open. A cancellation stays open until the refund is done | §3.8 |
+| 9 | An order can still be cancelled directly once the carrier itself has reported that the parcel came back or was cancelled. *Accepted with it:* whoever cancels a parcel on the portal can end the order without a second person, as soon as the carrier has reported it | 11.E-B5 |
+
+#### 11.D: content version and confirmation on approval
+A prototype was tried on a disposable PostgreSQL 16.16 on 2026-12-23 ([proof](../phase-12/STEP_11D_PROOF.md)). No Founder Decision above changes (R-02, R-03, R-05, R-07, R-09, R-10, O-02, O-04, N-1); the design below them does. The new text stands in place:
+
+| Item | Where | What changed |
+|---|---|---|
+| 11.D-A1 | §3.1, D1.3; R-02 points 1 to 5 and 7; O-04 | How the database counts: the rule for a new order, `order_items.content_tx`, counting when `version` goes up, a `version` that never goes down, and no trigger that writes to `orders` |
+| 11.D-A2 | §3.1, O-02; §4 | The check at the commit sits on the changed lines and compares transaction numbers. `version_tx` is dropped |
+| 11.D-A3 | §3.1, R-01 and R-02 point 9; T-6 | The key rotation is a write path of its own that changes neither counter |
+| 11.D-A4 | §3.1, R-02 point 6 and R-06 | What an older build does on the new schema, and that it never runs beside the new one |
+| 11.D-A5 | §3.1, D1.5, D1.6 and R-05; §3.4, *Freshness* | The order of steps and locks of the decision, one statement to confirm, no recheck for `order.confirmed` of an approval, and the full lock order |
+| 11.D-A6 | §3.2, R-09 and head row; §3.1, R-07 | What is locked is the head row. Its position, the lock modes, and the bound of the wait (3 s, then `409 POLICY_BUSY`) |
+| 11.D-A7 | §3.2, R-10; §3.4 | The submission and the start of a File B lock the policy heads |
+| 11.D-A8 | §6: T-3, T-5, O-01, O-03, O-12; §7: NR-6 | What the prototype has shown. The statuses in §8 stay until the tests of 11.D pass |
+| 11.D-A9 | §4, Operations | Clearing `content_tx` after a restore into another server |
+| 11.D-A10 | §3.4, *Serialisation per actor* | The weaker lock of the step-up (LO-2 of ADR-023) |
+
+#### 11.E: change requests, cancellation and the lock
+"The parcel that counts" is the kept late waybill if there is one (K-7), otherwise the only parcel of the order. B1 to B12 change or add a rule; B13 to B15 say how an existing rule is read.
+
+| Item | Where | Rule | Why |
+|---|---|---|---|
+| 11.E-B1 | D2.6, status | An undecided request can be **withdrawn** (`WITHDRAWN`) by anybody with `orders.manage`, with a reason, audited. An approved one cannot | Where nobody can decide, the request would stay open for ever, and U-1 would block every refund of the order for ever |
+| 11.E-B2 | D2.1 (K-2) | An order with an **open hold** (a waybill that came late) is locked too. Until the hold is decided, no request can be made or approved | A parcel may exist with the content as it was sent. Consequence: in a shop with one person nobody can decide a hold, so such an order stays frozen |
+| 11.E-B3 | D2.6; O-08 C-1; CHG-06 | The last sending **failed for certain** (`FAILED_RETRYABLE`), and the evidence rule C-2 of the amendment of 2026-12-17 says that nothing can be at the carrier: there is no step on the portal. An approved **change** closes the carrier row in the same transaction. An approved **cancellation** closes it together with the cancellation of the order, at once or after the refund. If the evidence is not enough, the request is refused | There is no parcel that somebody could change or cancel on the portal, and the cancellation table has no line for this case. The row stays live until the end, so the order stays locked while it waits for a refund |
+| 11.E-B4 | Cancellation, 3a and 3d; the states of a parcel | A parcel whose cancellation **a person recorded** can still move. When the carrier reports any state from the pickup on, whatever time the report carries, the parcel takes that state. An exception opens, the COD is compared again, and the request ends as `FAILED`, as in 3d, unless the order is cancelled already. A cancellation that the carrier itself reported or confirmed stays final | With an exception only, the parcel would stay `CANCELLED` in LSC while it is on its way: no COD check, no tracking, and the buyer could be erased. If settling the exception released the refund, one person could go around the second one |
+| 11.E-B5 | D2.4 (`CancelOrder`); LCK-05; CHG-06 | The order can be cancelled directly, under the rules of today (no money held), when the carrier itself has reported `RETURNED` or `CANCELLED` for the parcel that counts, no other parcel of the order is moving (K-4.5), and neither a hold nor a request is open. Its content stays locked | Nothing is at the carrier any more, and the proof comes from the carrier, not from the person |
+| 11.E-B6 | Cancellation; CHG-06 | A parcel **without tracking** (sent with a File B or by hand on the portal, so without a shipping account): in an approved cancel request a person can also record, with a file, that it **came back**. The parcel then becomes `RETURNED` and the order can end. This is a small exception to "returns are outside Phase 11" | The carrier never reports anything to LSC about such a parcel. Without this line its order could never be ended after a return |
+| 11.E-B7 | D2.6, unknown outcome; CHG-04 | `409 CARRIER_OUTCOME_UNKNOWN` also while the row waits for a person (`MANUAL_RECONCILIATION`) or for the result file of the portal (`MANUAL_SUBMITTING`) | Nobody knows yet whether there is a parcel |
+| 11.E-B8 | D2.6; O-08 C-1 | While a request is open, nothing of this order is sent (`CHANGE_REQUEST_OPEN`), and a refused retry does not close its failed row. Looking an unknown result up stays allowed | Otherwise "retry failed" sends the old content after somebody has asked for a change, or unlocks the order in the middle of a request |
+| 11.E-B9 | D2.6, `CHANGE` | What a change may contain depends on the parcel (next table). It never adds goods and never removes the last product; that is a cancellation. A part of a change that the carrier did not carry out can be **undone** by another request, which puts back what the parcel holds, at the old price and discount | A line cannot be taken out of a parcel that is on its way. Without an undo, a refused change would leave the order different from the parcel for ever |
+| 11.E-B10 | D2.6, table | Every recorded outcome is a row of its own in an append-only table, with the parcel it belongs to. For a change it is recorded for each part: address, notes, goods, money. The columns of the request hold the latest one | `UNKNOWN` is followed by another outcome. The first one and its file must stay. The portal can take the new address and refuse the new quantity |
+| 11.E-B11 | D2.6, table | Name, phone, address line and notes in a request are sealed like in the order, and are covered by erasure, data export and key rotation | D2.6 asks for `before` and `proposed` and did not say how personal data in them is kept |
+| 11.E-B12 | D2.6, outcome | The outcome is recorded with `orders.manage`. Values: `SUCCEEDED`; `FAILED` with one of `REFUSED`, `NOT_SUPPORTED`, `NOT_CARRIED_OUT`, `AFTER_PICKUP`, `MONEY_KEPT`; `UNKNOWN`. `MONEY_KEPT` ends an approved cancellation when the shop keeps the money; the order stays as it is | The earlier text names the outcomes, not who records them nor the values. Without `MONEY_KEPT` such a request would stay open for ever |
+| 11.E-B13 | Cancellation, 3a | The carrier's own report `CANCELLED` is a confirmation of the carrier. It needs no file | It is stronger than a picture of a screen |
+| 11.E-B14 | D2.4 against D2.7 | Resolving a review item answers `409 REVIEW_AFTER_SUBMISSION`, not `ORDER_LOCKED_AFTER_SUBMISSION` | The two points named different codes. RVW-03 has the first one |
+| 11.E-B15 | U-4 | A `REVERSAL` counts as a refund | It lowers the money received in the same way |
+
+**What a change may contain (11.E-B9).** What "the parcel holds" means part by part is in STEP_11E_PLAN §5, E1 point 3.
+
+| State of the parcel | Address, notes, money (shipping fee, discounts) | Less of a product | Undo a part that was not carried out |
+|---|---|---|---|
+| the last sending failed for certain (11.E-B3) | yes | yes | not needed |
+| not picked up (`CREATED`, `PICKUP_PENDING`, or no shipment yet) | yes | yes | yes |
+| on its way, including `DELIVERY_FAILED` | yes | no | yes |
+| `DELIVERED` | no | no | yes |
+| `RETURNING`, `RETURNED`, `CANCELLED` | no | no | no |
+
+- A part whose last change has no known outcome yet cannot be changed again (`CHANGE_OUTCOME_MISSING`).
+- An undo is refused as a whole when the stock is short (`INSUFFICIENT_STOCK`), so no line ends on the waiting list.
+- A parcel without tracking always looks "not picked up" to LSC. For less of a product, the person who asks has to state that the portal shows no pickup, and the approver sees that LSC does not track this parcel.
+
 ## 4. Consequences and alternatives
 - **Schema (planned, forward-only):**
-  - `orders.content_version`, `content_tx`, `version_tx`, the backfill and the triggers of §3.1;
+  - `orders.content_version`, `orders.content_tx`, `order_items.content_tx`, the backfill, the triggers and the function `orders_reseal_address` of §3.1 (11.D-A1 … 11.D-A3; `version_tx` is dropped, 11.D-A2);
+  - the policy head rows (N-1);
   - `order_export_items UNIQUE (tenant_id, id, order_id)`, the composite FK and the one-live-submission index on `carrier_batch_results`;
-  - `order_change_requests`;
+  - `order_change_requests`, and an append-only table of its recorded outcomes (11.E-B10);
   - the `payment_transactions_guard` extension;
   - permission rows for `orders.change_request.approve` (privileged) and the manual-confirm permission (T-1), each in a dedicated role with no members; no grant to existing roles (X-1).
 - **API:**
-  - new 409 answers on order edits and on review resolution;
+  - new 409 answers on order edits, on review resolution and on approving a policy (`POLICY_BUSY`, 11.D-A6);
   - a new 403 on payment and reconciliation rejection;
   - change-request routes;
   - the approval response lists the confirmed orders;
   - the OpenAPI document and the web API types change.
 - **Tests that change meaning:** ORD-05 still holds (manual confirm bumps `version`); CON-02 and APR-09 still hold.
-- **Operations:** a shipped order is fixed only through change requests, which must ship together with the lock. A MANUAL consolidation after submission no longer re-offers shipped orders.
+- **Operations:**
+  - A shipped order is fixed only through change requests, which must ship together with the lock. The one exception is the direct cancellation of 11.E-B5. A MANUAL consolidation after submission no longer re-offers shipped orders.
+  - **After a restore from a dump into another server,** `content_tx` is cleared in both tables with the triggers off (11.D-A9). Its transaction numbers mean nothing there, and one could come back; a change made in exactly that transaction would then not be counted. A physical backup is not affected. As today, a restore creates the triggers after the data. (The clearing was tested with SQL. A whole restore was not run.)
 - **Specs to update with the implementation:** ORDER_APPROVAL_WORKFLOW §3–§7, FINANCIAL_AND_COD_RULES, AUTOMATION_WORKFLOWS, DATABASE_DESIGN, SECURITY_AND_PRIVACY (OPEN-8 policy), TEST_STRATEGY §2.6, PROJECT_STATUS.
 - **Added by later rounds:** the `MANUAL_SUBMITTING` status, the version submission channel, `carrier_reconciliation_requests`, `carrier_result_resolutions`, `uncertain_at`/`absence_verified_at`, four system roles and their permissions (O-15, X-1), single-role grant and revoke, step-up TOTP, a reason on service-authorization grant and revoke, protection of the decision history.
 
@@ -1161,10 +1266,10 @@ Transition risks TR-1 … TR-7 are in §3.7.
 |---|---|
 | T-1 | The manual-confirm permission: name (e.g. `orders.confirm`), whether it is privileged, and which roles get it. Today manual confirm uses `orders.manage`, held by shop_owner, shop_admin, shop_manager, order_staff and customer_service |
 | T-2 | Confirm the reading of OPEN-3: content edits of a CONFIRMED but not yet submitted order stay allowed, with re-snapshot and re-approval; only the status change back needs a change request |
-| T-3 | Prove by a concurrency test that the batch → version → orders lock order cannot deadlock with order edits, payments, consolidation and `MarkStaleVersions` (CNF-10, CNF-14). A real risk was found with consolidation (R-05) |
+| T-3 | Prove by a concurrency test that the batch → version → orders lock order cannot deadlock with order edits, payments, consolidation and `MarkStaleVersions` (CNF-10, CNF-14). A real risk was found with consolidation (R-05). *Shown with a prototype on 2026-12-23, together with LO-2 (11.D-A8); the tests with the real code are due* |
 | T-4 | OPEN-9 "if identifiable": the current code always records the importer as `recorded_by`. Confirm that no other import or system path creates payments without a user |
-| T-5 | The `content_version` backfill runs inside the migration on populated databases: measure its duration on the restore-drill dataset (BKP-01 size; CV-10). `lsc_dev` has 4 orders, so it gives no useful figure |
-| T-6 | The exact `orders` columns that make up "content". Derived in R-01: `ship_address_id`, `ship_address_enc`, `ship_province_code`, `ship_ward_code`, `ship_phone_hmac`, `shipping_fee`, `order_discount`, `notes`, and `status` when it becomes CANCELLED. Not content: `status` DRAFT → CONFIRMED, `version`, `updated_at`, `exception_codes` (never written by code), `cancel_reason` and `cancelled_at` (they change together with CANCELLED). To be reviewed by the founder |
+| T-5 | The `content_version` backfill runs inside the migration on populated databases: measure its duration on the restore-drill dataset (BKP-01 size; CV-10). `lsc_dev` has 4 orders, so it gives no useful figure. *Measured with a prototype on 2026-12-23 (11.D-A8): 3.8 s for 201,500 orders* |
+| T-6 | The exact `orders` columns that make up "content". Derived in R-01: `ship_address_id`, `ship_address_enc`, `ship_province_code`, `ship_ward_code`, `ship_phone_hmac`, `shipping_fee`, `order_discount`, `notes`, and `status` when it becomes CANCELLED. Not content: `status` DRAFT → CONFIRMED, `version`, `updated_at`, `exception_codes` (never written by code), `cancel_reason` and `cancelled_at` (they change together with CANCELLED). To be reviewed by the founder. *Added 2026-12-24 (11.D-A3): the same address under another key is no change of content* |
 | T-7 | Settled for LSC data: `CHECK ((status = 'SUCCEEDED') = (waybill IS NOT NULL))` (`0027:38`) forbids a waybill on any other status, and FAILED_FINAL is terminal (trigger, `0027:60–62`). Still open at the carrier: R-12 |
 | T-8 | The adapter contract for non-retryable `FAILED`: a real adapter (8.7) must map any "may have been created" answer to UNKNOWN, never to a non-retryable FAILED |
 | T-9 | `CANCEL_AFTER_SUBMISSION`: when the order becomes CANCELLED (at approval, or when the portal cancellation is recorded), and what happens to the shipment row and the lock |
@@ -1174,20 +1279,20 @@ Transition risks TR-1 … TR-7 are in §3.7.
 ### Open O-points (no founder decision, except the conditional N-1 for O-06 and N-2 for O-07; rows keep their original wording)
 | O | Open point (original wording) | Needed |
 |---|---|---|
-| O-01 | The R-02 triggers are correct: `SECURITY DEFINER` on the `order_items` trigger function, so that `lsc_app` needs no `UPDATE` grant on the two new columns. The function owner bypasses RLS (no `FORCE`), so it must filter by `tenant_id` itself | CV-11 … CV-15; review of the function |
-| O-03 | No transaction freezes a snapshot and then changes content of the same order (the per-transaction counter would hide the second change). Today versions are generated in their own transactions (`CreateBatchForRun`, `MarkStaleVersions`, `RegenerateVersion`) | Code inspection; CV-16 |
-| O-06 | The PL1 lock. `active()` reads `WHERE key = $1 AND status = 'ACTIVE'` (`pg-policy.repository.ts:32`), and activation supersedes the old row and activates the new one (`:60–66`). A `FOR SHARE` on that query that waits for an activation re-checks the old row, finds it SUPERSEDED, and can return nothing. `PolicyReader.get` would then fall back to the defaults (`policies.ts:51`). Options: lock all rows of the key, or a per-key head row | Design; CNF-19, CNF-23 |
+| O-01 | The R-02 triggers are correct: `SECURITY DEFINER` on the `order_items` trigger function, so that `lsc_app` needs no `UPDATE` grant on the two new columns. The function owner bypasses RLS (no `FORCE`), so it must filter by `tenant_id` itself. *Current effect (11.D-A8): the counter needs no `SECURITY DEFINER`; only the trigger that gives a new shop its policy heads does* | CV-11 … CV-15; review of the function |
+| O-03 | No transaction freezes a snapshot and then changes content of the same order (the per-transaction counter would hide the second change). Today versions are generated in their own transactions (`CreateBatchForRun`, `MarkStaleVersions`, `RegenerateVersion`). *Shown with a prototype (11.D-A8): no transaction of the recorded test run does it* | Code inspection; CV-16 |
+| O-06 | The PL1 lock. `active()` reads `WHERE key = $1 AND status = 'ACTIVE'` (`pg-policy.repository.ts:32`), and activation supersedes the old row and activates the new one (`:60–66`). A `FOR SHARE` on that query that waits for an activation re-checks the old row, finds it SUPERSEDED, and can return nothing. `PolicyReader.get` would then fall back to the defaults (`policies.ts:51`). Options: lock all rows of the key, or a per-key head row. *Design completed 2026-12-24 (§3.2, head row; 11.D-A6)* | CNF-19, CNF-23 |
 | O-07 | `CheckPostSubmissionChange` looks only at shipments (`tracking.ts:186`). A SUCCEEDED row whose shipment is not created yet, and REQUESTING, UNKNOWN and FAILED_RETRYABLE rows, get no exception when a policy or a payment changes the COD. It must cover every live carrier row. It must also be decided whether policy-driven exceptions are opened in the activation transaction or through the outbox (at least once). **Implemented in 11.B.11 (founder plan 2026-12-12, Q1–Q4):** the check reads every live carrier row (migration 0051, table `carrier_result_exceptions`, one exception per row and cause; a row that has any shipment stays with the shipment check, so a SUCCEEDED row whose only shipment is CANCELLED or RETURNED is covered by neither: a stated gap, as the carrier no longer collects COD on it), runs from the order and payment events as before and, for a policy activation, from the `policy.activated` consumer (outbox, at least once); the periodic sweep, the check on a status change of a row and the closing route (ONE-60 … ONE-63) are later | Implemented for ONE-25; CNF-20 partly; N-2 rest later |
 | O-08 | FAILED_RETRYABLE whose retry is refused `STALE_ITEM` after a payment: the row stays live and the order stays locked. It needs the R-12 lookup, then MR2, as an explicit path | **Decided 2026-12-17** (amendment C-1 … C-4, §3.3): closed FAILED_FINAL when the evidence allows; ONE-13 |
 | O-09 | Whether a carrier lookup answer ABSENT proves absence (carrier eventual consistency). This extends T-8 to real adapters | Per carrier, at adapter time (8.7) |
-| O-12 | Comment processing locks several orders in comment order. It always runs under the livestream lock, and versions exist only after consolidation has processed every pending comment (`comment-processor.ts:117–120`). Late comments go to review. The proof that it never overlaps `DecideApproval` is still to be written; otherwise it must sort its locks too | Proof of the X-2 design: CNF-24 |
-| O-14 | Lock order with new D2 paths: a change-request or lock check that locks the order and then the carrier result `FOR UPDATE` would invert the R-10 order. Rule: such paths read carrier results without a lock | Review at implementation; CNF-10 |
+| O-12 | Comment processing locks several orders in comment order. It always runs under the livestream lock, and versions exist only after consolidation has processed every pending comment (`comment-processor.ts:117–120`). Late comments go to review. The proof that it never overlaps `DecideApproval` is still to be written; otherwise it must sort its locks too. *Current effect (11.D-A8): it can overlap. A comment that is edited after the end of the livestream is processed beside a decision; forced with a prototype, no deadlock* | Proof of the X-2 design: CNF-24 |
+| O-14 | Lock order with new D2 paths: a change-request or lock check that locks the order and then the carrier result `FOR UPDATE` would invert the R-10 order. Rule: such paths read carrier results without a lock. *Current effect:* since 11.B.10 the R-10 order itself is order, then carrier row (§3.2), so a path that has locked the order may lock its carrier row after it; 11.E-B3 needs that | Review at implementation; CNF-10 |
 | O-20 | Prerequisite of O-15: a single-role grant and revoke (`GrantMemberRole` and `RevokeMemberRole`) that keeps every other role and its history, and `SetMemberRoles` refusing the restricted roles. Not built | Design review; ROL-02 … ROL-05 |
 | O-22 | Prerequisite of O-18: server-side step-up TOTP in action use cases (the verification part of `TotpChecker` reused, without its login counter; Round 24). Not built | Design review; STP-01 … STP-05 |
 | O-26 | O-16 needs, per kept field, the legal basis and the review period. These require counsel (T-10). Until then the DSR record can name only the reason and the review condition, not a legal basis | Counsel (Phase 10 Part B) |
 | O-28 | Step-up as the first statement of the action transaction, so the `users` row lock taken by `consumeTotpStep` comes before every tenant lock **and the per-tenant audit lock comes after them** (Round 21). Prove no deadlock with login, refresh and enrolment of the same user | STP-08 |
 
-### Points opened by NR-1 … NR-6 and MT-1 (decided later, §2; the lock modes of OD-6 stay open)
+### Points opened by NR-1 … NR-6 and MT-1 (decided later, §2; the lock modes of OD-6: 11.D-A6 and 11.D-A7)
 | # | From | Open point |
 |---|---|---|
 | OD-1 | NR-2, Y-2, Z-1 | **Decided** (§2). Original point: The lookup after a new send fails and 24 hours have passed. Y-2 and Z-1 keep UNKNOWN on a first failed lookup and continue; NR-2 allows the threshold once one lookup of the send was made. The moment of the move is not decided |
@@ -1195,7 +1300,7 @@ Transition risks TR-1 … TR-7 are in §3.7.
 | OD-3 | Y-1, N-3 | **Decided** (§2). Original point: An ABSENT without sufficient evidence goes to MANUAL_RECONCILIATION at the first lookup, also inside a carrier's visibility delay. Recorded as a consequence; Y-1 is unchanged |
 | OD-4 | NR-3, N-2 | **Decided** (§2). Original point: Verification needed to close an exception; what counts as a problem reappearing; how a persisting difference is kept from reopening at every sweep; whether the portal COD takes part in the comparison (N-2 names `cod_sent` and `cod_accepted`) |
 | OD-5 | NR-4 | **Decided** (§2). Original point: Mapping of row results to the round, all rows UNKNOWN, late results. Today the database allows no PARTIALLY_SUBMITTED → SUBMITTED step, and the dispatch completion counts UNKNOWN in `notSubmitted` (code reading) |
-| OD-6 | NR-5 | **Decided except the lock modes** (§2). Original point: Whether a COD change caused only by a policy counts as changed data; lock modes; refusal code |
+| OD-6 | NR-5 | **Decided** (§2; the mode for the policy heads on 2026-12-24, 11.D-A7). Original point: Whether a COD change caused only by a policy counts as changed data; lock modes; refusal code |
 | OD-7 | MT-1, V-1 | **Decided** (§2, option A): completion path for placeholder rows. Mechanism unproven; ONE-73, ONE-74 |
 | OD-8 | MT-1 | **Decided** (§2). Original point: Content, recipients, trigger and end of the operational warning |
 
@@ -1413,7 +1518,7 @@ Every refund of the order is blocked while the cancellation is pending or UNKNOW
 A refund recorded before the cancel request is not verified while it is pending or UNKNOWN (§2, §3.3).
 
 ### NR-1 … NR-6: decided
-The readings raised by N-1 … N-3 are answered by the decisions of §2. OD-1, OD-2 and OD-4 … OD-6 are decided (§2), except the lock modes of OD-6; the proof asked by NR-6 stays due.
+The readings raised by N-1 … N-3 are answered by the decisions of §2. OD-1, OD-2 and OD-4 … OD-6 are decided (§2), the mode for the policy heads on 2026-12-24 (11.D-A7). The proof asked by NR-6 was given with a prototype on 2026-12-23, together with LO-2 (11.D-A8); it stays due with the real code.
 
 ### MT-1: decided
 The possible conflict between V-1 and O-40 is settled by MT-1. The further possible conflict with V-1, from the other import checks, is settled by OD-7 (option A).
@@ -1428,7 +1533,7 @@ Statuses: *Decided; mechanism unproven* has a Founder Decision; *Open* has none.
 | O-03 | Open: proof | No snapshot and later content change in one transaction | review decisions | §3.1 | CV-16 |
 | O-04 | Decided; mechanism unproven | Order → item lock order protected in the database | round 2 | §3.1 | CV-19, CNF-21 … CNF-22 |
 | O-05 | Decided; mechanism unproven | Partial DSR; kept data explained and audited | round 2 | §3.8 | LCK-14 … LCK-16 |
-| O-06 | Decided with conditions (N-1); design incomplete, unproven | Policy head row; no silent fallback | N-1, round 2 criteria | §3.2 | CNF-19, CNF-23, CNF-26 … CNF-30 |
+| O-06 | Decided with conditions (N-1); design completed 2026-12-24 (11.D-A6), unproven | Policy head row; no silent fallback | N-1, round 2 criteria | §3.2 | CNF-19, CNF-23, CNF-26 … CNF-30 |
 | O-07 | Decided with conditions (N-2); design incomplete, unproven | Check on result rows, outbox and sweep | N-2, round 2 criteria | §3.2 | CNF-20, ONE-25, ONE-60 … ONE-63 |
 | O-08 | Decided 2026-12-17 (amendment C-1 … C-4, §3.3) | Path for FAILED_RETRYABLE refused after a payment (Z-6 adds the retry gate) (W-1 narrows FAILED_RETRYABLE) | review decisions | §3.2 | ONE-13 |
 | O-09 | Open: proof per carrier | Whether a lookup ABSENT proves absence (Y-1 sets the evidence bar) (Z-1 makes E-1 … E-5 binding) | review decisions | §3.3 | ONE-51 |

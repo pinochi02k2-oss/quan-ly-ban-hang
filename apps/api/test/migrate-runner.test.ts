@@ -9,6 +9,7 @@ import { join } from 'node:path';
 import pg from 'pg';
 import { afterAll, describe, expect, inject, it } from 'vitest';
 import { HELD_MIGRATIONS } from '../../../packages/db/src/held';
+import { dropDatabase } from './support/drop-database';
 import { migrateWithRunLock } from './support/migrate-with-lock';
 
 const MIGRATIONS = join(__dirname, '../../../packages/db/migrations');
@@ -77,7 +78,7 @@ const createRoleNamedSchema = (adminUrl: string) =>
 
 describe('migration runner name resolution', () => {
   afterAll(async () => {
-    for (const name of created) await onDatabase(inject('adminUrl'), (c) => c.query(`DROP DATABASE IF EXISTS ${name} WITH (FORCE)`));
+    for (const name of created) await dropDatabase(name);
   });
 
   it('MIG-01 a schema named after the admin role receives nothing from a first migration', async () => {

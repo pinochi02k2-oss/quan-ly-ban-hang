@@ -2,9 +2,9 @@
 
 import { useRouter } from 'next/navigation';
 import { useRef, useState } from 'react';
-import { DEDICATED_ROLE_CODES, DEDICATED_ROLE_LABEL, dedicatedErrorText } from '../../../lib/dedicated-roles';
+import { DEDICATED_ROLE_CODES, DEDICATED_ROLE_HINT, DEDICATED_ROLE_LABEL, dedicatedErrorText } from '../../../lib/dedicated-roles';
 
-/** Grants or takes back one dedicated carrier role of a member. Every rule is the API's; a refusal is shown as the API gave it. */
+/** Grants or takes back one dedicated role of a member. Every rule is the API's; a refusal is shown as the API gave it. */
 export function DedicatedRolePanel({ membershipId, name, held }: { membershipId: string; name: string; held: string[] }) {
   const router = useRouter();
   const [role, setRole] = useState(DEDICATED_ROLE_CODES[0]!);
@@ -39,7 +39,7 @@ export function DedicatedRolePanel({ membershipId, name, held }: { membershipId:
       <summary>Vai trò chuyên biệt</summary>
       <div className="actions">
         <label htmlFor={`role-${membershipId}`}>Vai trò</label>
-        <select id={`role-${membershipId}`} value={role} onChange={(e) => setRole(e.target.value)} aria-label={`Vai trò chuyên biệt của ${name}`}>
+        <select id={`role-${membershipId}`} value={role} onChange={(e) => setRole(e.target.value)} aria-label={`Vai trò chuyên biệt của ${name}`} aria-describedby={`hint-${membershipId}`}>
           {DEDICATED_ROLE_CODES.map((c) => (
             <option key={c} value={c}>
               {DEDICATED_ROLE_LABEL[c]}
@@ -47,6 +47,9 @@ export function DedicatedRolePanel({ membershipId, name, held }: { membershipId:
             </option>
           ))}
         </select>
+        <p id={`hint-${membershipId}`} className="muted" data-testid="dedicated-hint">
+          {DEDICATED_ROLE_HINT[role]}
+        </p>
         <label htmlFor={`reason-${membershipId}`}>Lý do (ít nhất 3 ký tự)</label>
         <input id={`reason-${membershipId}`} aria-label={`Lý do đổi vai trò của ${name}`} value={reason} maxLength={500} onChange={(e) => setReason(e.target.value)} />
         <button type="button" disabled={busy || reason.trim().length < 3} aria-label={`Cấp vai trò cho ${name}`} onClick={() => send('grant')}>

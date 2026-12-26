@@ -15,6 +15,7 @@ import { randomBytes, randomUUID } from 'node:crypto';
 import pg from 'pg';
 import { afterAll, beforeAll, describe, expect, inject, it } from 'vitest';
 import { preflight0041 } from '@lsc/db';
+import { dropDatabase } from './support/drop-database';
 import { migrateWithRunLock } from './support/migrate-with-lock';
 
 const NAME_0041 = '0041_one_live_submission_per_order.sql';
@@ -49,7 +50,7 @@ describe('migration 0041: preflight (ONE-07) and the read-only check db:prefligh
   }, 180_000);
   afterAll(async () => {
     await db?.end();
-    await onShared(`DROP DATABASE IF EXISTS ${name} WITH (FORCE)`);
+    await dropDatabase(name);
   });
 
   /** Runs `work` as the superuser with triggers and foreign-key checks off, in one transaction. */

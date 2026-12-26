@@ -1,6 +1,7 @@
 import { Injectable } from '@nestjs/common';
 import { z } from 'zod';
 import type { Tx } from '../../../shared/application/transaction';
+import { parcelAtCarrier } from '../../../shared/infrastructure/db/secondary-shipment';
 import { execute, queryMany, queryOne } from '../../../shared/infrastructure/db/sql';
 import { NotificationRepository, type NotificationRow } from '../application/notifications';
 import { NOTIFICATION_KINDS, type Message, type VersionFacts } from '../domain/messages';
@@ -59,6 +60,44 @@ export class PgNotificationRepository extends NotificationRepository {
         WHERE d.id = $1`,
       [decisionId],
     );
+  }
+
+  changeRequestFacts(tx: Tx, id: string) {
+    return queryOne(
+      tx,
+      z.object({ orderId: z.string(), cancel: z.boolean(), status: z.string(), requestedBy: z.string(), onPortal: z.boolean() }),
+      `SELECT q.order_id AS "orderId", q.kind = 'CANCEL_AFTER_SUBMISSION' AS cancel, q.status, q.requested_by AS "requestedBy",
+              CASE q.kind WHEN 'CHANGE' THEN cardinality(q.parts) > 0 AND q.parcel_state <> 'SENDING_FAILED' ELSE ${parcelAtCarrier('q.order_id')} END AS "onPortal"
+         FROM order_change_requests q WHERE q.id = $1`,
+      [id],
+    );
+  }
+
+  changeApprovers(tx: Tx): Promise<string[]> {
+    return this.activeMembers(tx, "bool_or(r.code = 'order_change_approver') AND bool_or(r.code IN ('shop_owner', 'shop_manager')) AND u.totp_enabled");
+  }
+
+  owners(tx: Tx): Promise<string[]> {
+    return this.activeMembers(tx, "bool_or(r.code = 'shop_owner')");
+  }
+
+  async isActiveMember(tx: Tx, userId: string): Promise<boolean> {
+    return (await this.activeMembers(tx, 'true')).includes(userId);
+  }
+
+  /** The users of the active members whose roles meet this condition. */
+  private async activeMembers(tx: Tx, having: string): Promise<string[]> {
+    const rows = await queryMany(
+      tx,
+      z.object({ userId: z.string() }),
+      `SELECT m.user_id AS "userId"
+         FROM tenant_members m JOIN users u ON u.id = m.user_id
+         LEFT JOIN tenant_member_roles mr ON mr.tenant_id = m.tenant_id AND mr.membership_id = m.id
+         LEFT JOIN roles r ON r.tenant_id = mr.tenant_id AND r.id = mr.role_id
+        WHERE m.status = 'active' AND u.status = 'active'
+        GROUP BY m.user_id, u.totp_enabled HAVING ${having} ORDER BY 1`,
+    );
+    return rows.map((r) => r.userId);
   }
 
   async insert(tx: Tx, p: { tenantId: string; recipients: string[]; message: Message; entityType: string; entityId: string; sourceEventId: string }): Promise<number> {

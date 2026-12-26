@@ -107,7 +107,7 @@ export class MeController {
   }
 
   /**
-   * Gives up one of the caller's own dedicated carrier roles (ADR-016 O-33, O-35, O-38). Takes no member id, needs no
+   * Gives up one of the caller's own dedicated roles (ADR-016 O-33, O-35, O-38, Y-4). Takes no member id, needs no
    * permission and no step-up, and is the only business route a restricted token (TOTP not enrolled) may call.
    */
   @Post('dedicated-roles/revoke')

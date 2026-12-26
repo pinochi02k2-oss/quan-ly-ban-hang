@@ -100,8 +100,8 @@ describe('keeping a late waybill (K-1 … K-8, 0055)', () => {
     return { versionId, view: (await h.http().get(`/export-versions/${versionId}`).set(bearer(owner))).body as { contentHash: string; items: { orderId: string; exceptionCodes: string[]; ineligibleReasons: string[] }[] } };
   };
   /** approvedScenario (batch 1) and a second batch of the same livestream, approved before anything is sent: two versions of each order. */
-  const twoBatches = async () => {
-    const s = await approvedScenario(h, admin, { tenantId: world.a.id, owner, staff, socialAccountId: socialId });
+  const twoBatches = async (beforeEnd?: (live: string) => Promise<void>) => {
+    const s = await approvedScenario(h, admin, { tenantId: world.a.id, owner, staff, socialAccountId: socialId, beforeEnd });
     const { versionId, view } = await pendingBatch(s.live);
     const d = await h.http().post(`/export-versions/${versionId}/approval-decisions`).set(bearer(owner)).set('Idempotency-Key', randomUUID()).send({ decision: 'APPROVE_ALL', contentHashSeen: view.contentHash });
     expect(d.status, JSON.stringify(d.body)).toBe(201);
@@ -216,8 +216,8 @@ describe('keeping a late waybill (K-1 … K-8, 0055)', () => {
   };
 
   /** S2: R1 FAILED_FINAL (possibly accepted, then a verified absence) on the paid order of batch 1, W1 reported by the owner. */
-  const s2 = async () => {
-    const t = await twoBatches();
+  const s2 = async (beforeEnd?: (live: string) => Promise<void>) => {
+    const t = await twoBatches(beforeEnd);
     const r1 = await carrierRow(t.s.paid.id, 'UNCERTAIN');
     const w1 = W();
     await report(t.s.orders.paid, w1);
@@ -296,6 +296,28 @@ describe('keeping a late waybill (K-1 … K-8, 0055)', () => {
       expect(it.exceptionCodes).toContain('ALREADY_SUBMITTED');
       expect(it.ineligibleReasons).toContain('ALREADY_SUBMITTED');
     }
+  });
+
+  it('RVW-02 / K-2: a line from a review does not go into an order whose late waybill was kept: ORDER_NOT_DRAFT, and the item stays open', async () => {
+    const send = (path: string, body: object) => h.http().post(path).set(bearer(owner)).set('Idempotency-Key', randomUUID()).send(body).then((r) => r);
+    // A comment of the buyer that waits for a person: the livestream does not know the code Z9.
+    const { r1, w1, orderId } = await s2(async (live) => {
+      const author = (await admin.query<{ id: string }>("SELECT author_platform_id AS id FROM live_comments WHERE livestream_id = $1 AND author_platform_id LIKE 'paid-%'", [live])).rows[0]!.id;
+      const imported = await send(`/livestreams/${live}/comments/import`, { comments: [{ platformCommentId: randomUUID(), authorPlatformId: author, authorName: 'paid', text: 'chốt Z9' }] });
+      expect(imported.body).toMatchObject({ ordered: 0, review: 1 });
+    });
+    expect((await keep(orderId, r1.id, w1)).status).toBe(201);
+    const review = async () =>
+      (
+        await admin.query<{ id: string; status: string; variant: string }>(
+          `SELECT r.id, r.status, i.variant_id AS variant FROM order_items i JOIN live_comments ordered ON ordered.order_item_id = i.id
+             JOIN live_comments c ON c.livestream_id = ordered.livestream_id AND c.author_platform_id = ordered.author_platform_id JOIN review_queue_items r ON r.comment_id = c.id WHERE i.order_id = $1`,
+          [orderId],
+        )
+      ).rows[0]!;
+    const { id, variant } = await review();
+    const refused = await send(`/review-queue/${id}/resolve`, { action: 'CREATE_ITEM', variantId: variant, quantity: 1 });
+    expect([refused.status, refused.body.code, (await review()).status]).toEqual([409, 'ORDER_NOT_DRAFT', 'OPEN']);
   });
 
   it('LWK-05 K-4.1: KEEP is refused while another row is unsettled (UNKNOWN); the hold stays OPEN; the database refuses the same with the code check removed', async () => {

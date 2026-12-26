@@ -312,12 +312,22 @@ describe('customer data left by an erasure or a retention run', () => {
     // As written, in lower case, and folded: a name: id has neither accents nor capitals.
     const traces = [...new Set([p.name, p.words, p.line].flatMap((x) => [x, x.toLowerCase(), fold(x)]).concat(p.phone))];
 
-    const tables = (await admin.query<{ t: string }>("SELECT table_name AS t FROM information_schema.tables WHERE table_schema = 'public' AND table_type = 'BASE TABLE' ORDER BY 1")).rows.map((r) => r.t);
-    // Encrypted values and stored files (bytea) print as ciphertext or hex, so they are not covered.
+    // Encrypted values and stored files (bytea) are not covered: they print as ciphertext or hex. The files are left out, because every
+    // test of the run has its rows in these tables. For the same reason each row becomes a text only once (OFFSET 0).
+    const tables = (
+      await admin.query<{ t: string; columns: string }>(
+        `SELECT c.table_name AS t, string_agg(format('%I', c.column_name), ', ' ORDER BY c.ordinal_position) AS columns
+           FROM information_schema.columns c JOIN information_schema.tables t ON t.table_schema = c.table_schema AND t.table_name = c.table_name
+          WHERE c.table_schema = 'public' AND t.table_type = 'BASE TABLE' AND c.data_type <> 'bytea' GROUP BY 1 ORDER BY 1`,
+      )
+    ).rows;
     const sweep = async () => {
       const hits: string[] = [];
-      for (const t of tables) {
-        const r = await admin.query<{ n: number }>(`SELECT count(*)::int AS n FROM "${t}" AS x WHERE EXISTS (SELECT 1 FROM unnest($1::text[]) AS s WHERE strpos(x::text, s) > 0)`, [traces]);
+      for (const { t, columns } of tables) {
+        const r = await admin.query<{ n: number }>(
+          `SELECT count(*)::int AS n FROM (SELECT ROW(${columns})::text AS line FROM "${t}" OFFSET 0) AS x WHERE EXISTS (SELECT 1 FROM unnest($1::text[]) AS s WHERE strpos(x.line, s) > 0)`,
+          [traces],
+        );
         if (r.rows[0]!.n > 0) hits.push(t);
       }
       return hits;

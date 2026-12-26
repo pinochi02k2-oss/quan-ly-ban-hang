@@ -30,6 +30,8 @@ const EXCEPTION_LABEL: Readonly<Record<string, string>> = {
   POST_SUBMISSION_FINANCIAL_CHANGE: 'Tiền thay đổi sau khi đã gửi hãng',
   // ADR-016 K-7: a parcel that is not the kept late waybill moved; a person decides what to do with it.
   SECONDARY_SHIPMENT_MOVED: 'Kiện phụ (không phải vận đơn được giữ) đổi trạng thái',
+  // ADR-016 11.E-B4: somebody recorded that the parcel was cancelled, but the carrier has it.
+  MOVED_AFTER_CANCELLATION: 'Kiện đã ghi là huỷ nhưng hãng vẫn báo đang đi',
 };
 
 /** Shipments and the exceptions that need a person (FR-TRK-1/2). Read-only here; the API owns every rule. */

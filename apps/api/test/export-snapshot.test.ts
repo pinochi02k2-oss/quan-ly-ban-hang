@@ -86,13 +86,13 @@ describe('the frozen items of a livestream, rebuilt from live data (EXP-13, EXP-
 
   const inTenant = <T>(fn: (tx: Tx) => Promise<T>) => h.app.get(TransactionRunner).inTenant({ tenantId: world.a.id }, fn);
 
-  const livestream = async (title: string, specs: Spec[]): Promise<string> => {
+  const store = async (db: pg.PoolClient, title: string, specs: Spec[]): Promise<string> => {
     const t = world.a.id;
-    const live = (await admin.query<{ id: string }>('INSERT INTO livestreams (tenant_id, social_account_id, title) VALUES ($1, $2, $3) RETURNING id', [t, socialId, title])).rows[0]!.id;
+    const live = (await db.query<{ id: string }>('INSERT INTO livestreams (tenant_id, social_account_id, title) VALUES ($1, $2, $3) RETURNING id', [t, socialId, title])).rows[0]!.id;
     const at = (minutes: number) => new Date(Date.UTC(2026, 11, 1, 12, minutes));
     for (const s of specs) {
       const enc = s.shipTo ? await inTenant(() => Promise.resolve(h.app.get(PiiCipher).seal(t, 'order.ship_address', JSON.stringify(s.shipTo)))) : null;
-      await admin.query(
+      await db.query(
         `INSERT INTO orders (tenant_id, id, customer_id, livestream_id, source, status, version, ship_address_id, ship_address_enc, ship_province_code, ship_ward_code,
                              shipping_fee, order_discount, notes, cancel_reason, cancelled_at, created_at)
          VALUES ($1, $2, $3, $4, 'MANUAL', $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16)`,
@@ -122,7 +122,7 @@ describe('the frozen items of a livestream, rebuilt from live data (EXP-13, EXP-
       for (const s of specs) {
         const i = s.items?.[n];
         if (i) {
-          await admin.query(
+          await db.query(
             `INSERT INTO order_items (tenant_id, id, order_id, variant_id, sku, product_name, quantity, unit_price, line_discount, status, created_at)
              VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11)`,
             [t, `${String(i.id).padStart(8, '0')}-e131-4000-8000-000000000000`, orderId(s.id), variantId, i.sku, i.name, i.quantity, i.price, i.discount ?? '0', i.status ?? 'ACTIVE', at(s.at)],
@@ -133,8 +133,8 @@ describe('the frozen items of a livestream, rebuilt from live data (EXP-13, EXP-
           const verified = (p.status ?? 'VERIFIED') === 'VERIFIED';
           const type = p.type ?? 'PAYMENT';
           const original =
-            type === 'REFUND' ? (await admin.query<{ id: string }>("SELECT id FROM payment_transactions WHERE order_id = $1 AND type = 'PAYMENT'", [orderId(s.id)])).rows[0]!.id : null;
-          await admin.query(
+            type === 'REFUND' ? (await db.query<{ id: string }>("SELECT id FROM payment_transactions WHERE order_id = $1 AND type = 'PAYMENT'", [orderId(s.id)])).rows[0]!.id : null;
+          await db.query(
             `INSERT INTO payment_transactions (tenant_id, order_id, customer_id, amount, method, type, purpose, status, reconciliation_status, occurred_at, original_transaction_id,
                                                evidence_ref, recorded_by, verified_by, verified_at)
              VALUES ($1, $2, $3, $4, 'BANK_TRANSFER', $5, $6, $7, $8, $9, $10, 'sk#1', $11, $12, $13)`,
@@ -158,6 +158,22 @@ describe('the frozen items of a livestream, rebuilt from live data (EXP-13, EXP-
       }
     }
     return live;
+  };
+
+  /** One transaction: a line then needs no higher version of its order (0063), so every order keeps the version of its spec. */
+  const livestream = async (title: string, specs: Spec[]): Promise<string> => {
+    const db = await admin.connect();
+    try {
+      await db.query('BEGIN');
+      const live = await store(db, title, specs);
+      await db.query('COMMIT');
+      return live;
+    } catch (e) {
+      await db.query('ROLLBACK');
+      throw e;
+    } finally {
+      db.release();
+    }
   };
 
   beforeAll(async () => {
@@ -195,7 +211,7 @@ describe('the frozen items of a livestream, rebuilt from live data (EXP-13, EXP-
       [7, 'NEEDS_REVIEW', 'UNPAID', '150000', 'AO-DO-M', 'ADDRESS_NEEDS_REVIEW'], // a district code and a short line
       [8, 'VALID', 'UNPAID', '150000', 'AO-DO-M', 'STOCK_CONFLICT'], // one line is waitlisted
       [9, 'VALID', 'PAYMENT_REVIEW_REQUIRED', '450000', 'AO-DO-M', 'PAYMENT_REVIEW_REQUIRED'], // a pending payment; one line was removed
-      [10, 'VALID', 'FULLY_PAID', '0', '', 'ZERO_VALUE_ORDER'], // no line
+      [10, 'VALID', 'FULLY_PAID', '0', '', 'NO_ITEMS+ZERO_VALUE_ORDER'], // no line
       [12, 'VALID', 'PARTIALLY_REFUNDED', '50000', 'AO-DO-M', ''], // 11 is cancelled
       [13, 'INVALID', 'UNPAID', '150000', 'AO-DO-M', 'ADDRESS_INVALID'], // an address without its id counts as none
     ]);
@@ -244,7 +260,9 @@ describe('the frozen items of a livestream, rebuilt from live data (EXP-13, EXP-
     // A stored version is compared with this hash. A change of the frozen content, even a harmless one, makes every
     // current version STALE and drops its approval, so it must be a decision and never a side effect. New administrative
     // units, another default shipping or payment policy and a new calculator version change it too, here and for real versions.
-    expect(contentHash(items)).toBe('b595433dee560c58f3c5f502830a336e2c50fa69d2bf698a8b4389754a00c5a7');
+    // The first hash leaves out order 10, which has no line. 11.D step 4 has changed only that one, by NO_ITEMS (ADR-016 §3.1).
+    expect(contentHash(items.filter((i) => i.row.products.length > 0))).toBe('2bc160014279edf9984eb1e383b8fb0b3a73887a687b7d8f729db9b2b20b4cc6');
+    expect(contentHash(items)).toBe('59b6a42a6e4ba4fb96a58d62a7d6df3bb1ec06c22adfc83eed7515f32492c982');
   });
 
   it('EXP-14 a rebuild takes the same number of statements for one order and for many', async () => {

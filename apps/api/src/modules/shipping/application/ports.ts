@@ -151,12 +151,31 @@ export class OrderHoldOpenError extends Error {
   }
 }
 
+/** The database refused a carrier row because a request to change the order is open (migration 0065, 11.E-B8). */
+export class ChangeRequestOpenError extends Error {
+  constructor(readonly orderId: string) {
+    super('CHANGE_REQUEST_OPEN');
+    this.name = 'ChangeRequestOpenError';
+  }
+}
+
+/** A late waybill that was kept (ADR-016 K-1), as the parcel of its order. */
+export interface KeptWaybill {
+  id: string;
+  exportItemId: string;
+  carrierCode: string;
+  waybill: string;
+  codSent: string;
+}
+
 export abstract class CarrierResultRepository {
   abstract forExportItem(tx: Tx, exportItemId: string, lock?: boolean): Promise<CarrierResultRow | undefined>;
-  /** The order's live submission (not FAILED_FINAL, either source) of another export item, if any (ADR-016 D2.1). */
-  abstract liveForOrder(tx: Tx, orderId: string, exceptExportItemId: string): Promise<CarrierResultRow | undefined>;
+  /** The order's live submission (not FAILED_FINAL, either source), if any; there is at most one (0041). `exceptExportItemId`: only that of another export item (ADR-016 D2.1). */
+  abstract liveForOrder(tx: Tx, orderId: string, exceptExportItemId?: string): Promise<CarrierResultRow | undefined>;
   /** ADR-016 K-2 (0055): the order's adoption of a late waybill, if any. An adopted order is carrier-locked, whatever version is rebuilt. */
-  abstract adoptionOfOrder(tx: Tx, orderId: string): Promise<{ id: string } | undefined>;
+  abstract adoptionOfOrder(tx: Tx, orderId: string): Promise<KeptWaybill | undefined>;
+  /** 11.E-B8: the open request to change this order, if any. The caller holds the lock of the order, and so does whoever opens or ends one. */
+  abstract openChangeRequest(tx: Tx, orderId: string): Promise<{ id: string } | undefined>;
   /** Every carrier row of the order, locked FOR UPDATE in id order (Round 27: after the order and the hold). */
   abstract forOrderLocked(tx: Tx, orderId: string): Promise<CarrierResultRow[]>;
   abstract get(tx: Tx, id: string, lock?: boolean): Promise<CarrierResultRow | undefined>;

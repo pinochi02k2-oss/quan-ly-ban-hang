@@ -115,8 +115,8 @@ export class IssueStepUpChallenge {
 /**
  * Second request of a step-up, inside the transaction of the protected action (D1): the code is checked, the step
  * and the challenge are consumed and the action's mutation runs in one transaction, so no verified proof waits.
- * Lock order: the challenge row, then the user's row (D6), then whatever the action locks; the audit lock comes last
- * (STP-08), so nothing is audited before this runs.
+ * Lock order: the challenge row, then the user's row (D6), then whatever the action locks (STP-08). The audit lock comes
+ * last by itself: `Db` writes the entries just before the commit (ADR-023, LO-1).
  *
  * A wrong or already-used code is recorded (`step_up_failed_verifications`, `auth.step_up.verification_failed`) and
  * the transaction COMMITS; only then is the request refused `401 STEP_UP_REQUIRED` (Round 19). Every refusal answers

@@ -92,17 +92,16 @@ export abstract class ExportRepository {
   abstract getVersion(tx: Tx, id: string, lock?: boolean): Promise<VersionRow | undefined>;
   abstract versionsOf(tx: Tx, batchId: string): Promise<VersionRow[]>;
   abstract itemsOf(tx: Tx, versionId: string): Promise<StoredItem[]>;
+  abstract getItem(tx: Tx, id: string): Promise<StoredItem | undefined>;
   abstract setStatus(tx: Tx, versionId: string, status: VersionStatus): Promise<void>;
   /** R-13: sets the channel once (NULL → value); the 0044 trigger refuses a change or a mixed version. */
   abstract setSubmissionChannel(tx: Tx, versionId: string, channel: 'API' | 'FILE_B'): Promise<void>;
   abstract versionHasResultsOfSource(tx: Tx, versionId: string, source: 'API' | 'MANUAL_IMPORT'): Promise<boolean>;
   /**
-   * NR-5 (11.B.6b): the inputs of the order money, locked in the rank order of Round 27 for the File B start. First the
-   * active and proposed `shipping_fee` and `payment_rules` policy rows (FOR SHARE: an activation waits for the start, or
-   * the start waits for it and then sees the new policy), then the orders by id (FOR UPDATE; payment verification and
-   * ledger writes lock the order row first). Held until the commit only.
+   * NR-5 (11.B.6b): the orders of a File B start, by id, FOR UPDATE until its commit (payment verification and ledger
+   * writes lock the order row first). The policies come before them: `SubmissionGate.lockMoneyPolicies`.
    */
-  abstract lockFreshnessInputs(tx: Tx, orderIds: readonly string[]): Promise<void>;
+  abstract lockOrders(tx: Tx, orderIds: readonly string[]): Promise<void>;
   /**
    * R-10 S1 (11.B.10): the API submission holds its order FOR SHARE until the REQUESTING row is committed. Every order
    * writer (payment verification, order edit, statement import) takes FOR UPDATE, which conflicts with it, so none of

@@ -32,7 +32,7 @@ Side states: `STALE` (data changed) · `SUPERSEDED` (a newer version exists).
 | 4 | manager | Opens the batch: per order sees recipient, phone, address + validation, items, quantities, payment status, merchandise total, verified paid, COD, warnings | read-only snapshot view |
 | 5 | manager | **Edit** (address, recipient, notes) or **flag** an order | an edit changes the **order**, never the snapshot; the version becomes STALE; the system regenerates v2 automatically |
 | 6 | manager | Decision on the current version: approve all eligible · approve selected · reject selected (with reason) · reject the version | §4 checks |
-| 7 | backend | Validates the decision, writes `approval_decisions` + `approval_items`, audit + outbox `approval.granted` | §4 |
+| 7 | backend | Validates the decision, writes `approval_decisions` + `approval_items`, confirms the approved orders (§8c), audit + outbox `approval.granted` | §4 |
 | 8 | system | Carrier submission queued for **approved items only** | SHIPPING per INTEGRATION_SPECIFICATION §3 |
 
 ## 4. Backend validation of a decision (all must pass, in one DB transaction)
@@ -42,8 +42,8 @@ Side states: `STALE` (data changed) · `SUPERSEDED` (a newer version exists).
 | V-2 | Actor has `batches.approve` (or an operator assignment with that scope, active) | `FORBIDDEN` |
 | V-3 | SoD-2 satisfied or waived | `SOD_VIOLATION` |
 | V-4 | Version is the batch's current version and its state is PENDING_APPROVAL | `VERSION_NOT_CURRENT` |
-| V-5 | `content_hash_seen` (sent by the client) equals the version's stored hash, **and** a fresh recomputation from live data still equals it (nothing changed underneath) | `STALE_VERSION` |
-| V-6 | Every approved item: no critical error (`ALREADY_SUBMITTED` (11.B.1: the order has a live carrier submission elsewhere), `ADDRESS_INVALID`, `PAYMENT_REVIEW_REQUIRED`, `REFUND_PENDING`, `DEPOSIT_REQUIRED_MISSING` when blocking, `STOCK_CONFLICT`, `DUPLICATE_ORDER_SUSPECTED`) | `ITEM_NOT_ELIGIBLE` (lists the items) |
+| V-5 | `content_hash_seen` (sent by the client) equals the version's stored hash, **and** a fresh recomputation from live data still equals it (nothing changed underneath). When every other check has passed, the approved orders are locked and each is compared once more (§8c) | `STALE_VERSION` |
+| V-6 | Every approved item: no critical error (`ALREADY_SUBMITTED` (11.B.1: the order has a live carrier submission elsewhere), `ADDRESS_INVALID`, `PAYMENT_REVIEW_REQUIRED`, `REFUND_PENDING`, `DEPOSIT_REQUIRED_MISSING` when blocking, `STOCK_CONFLICT`, `NO_ITEMS` (no line, or every line waits for stock), `DUPLICATE_ORDER_SUSPECTED`) | `ITEM_NOT_ELIGIBLE` (lists the items) |
 | V-7 | Approved item IDs ⊆ version items | `UNKNOWN_ITEM` |
 | V-8 | File A and File B exist with checksums for this version | `FILES_MISSING` |
 | V-9 | Request idempotency key not already used with different content | `IDEMPOTENCY_CONFLICT` |
@@ -66,21 +66,24 @@ These events mark the affected version **STALE**. If it was approved, they also 
 - a policy change that alters `final_cod`;
 - order cancellation.
 
-Detection works two ways:
+What does not: confirming an order (since `0063`), a payment that leaves the summary as it is, a key rotation. The database itself counts the changes of an order that matter here (`content_version`, DB-21), so a change that is undone again still counts.
+
+Detection works three ways:
 1. domain events → an invalidation handler;
-2. defence in depth: re-hash at approval time (V-5) and again before each carrier call (§7).
+2. defence in depth: re-hash at approval time (V-5) and again before each carrier call (§7);
+3. on demand: `npm run exports:recheck` compares every version that is not sent yet, for the case that a new build compares versions in another way and no event comes (Phase 12, step 0 of 11.D; EXP-20). Nobody is the creator of the new version, so SoD-2 excludes nobody.
 
 Already-succeeded carrier results stay valid. Only items not yet submitted are affected. Items already shipped that later have a financial change raise a `POST_SUBMISSION_FINANCIAL_CHANGE` exception for staff (e.g. update the COD with the carrier, or refund).
 
 ## 7. Enforcement at carrier submission (four layers)
 1. **Job service:** loads the item, its decision and the version. It requires decision APPROVE*, the item APPROVED, the decision not invalidated, and the version not STALE.
-2. **Per-item recheck:** it recomputes the financial summary from live data. If the result ≠ the frozen `final_cod`, or the order version ≠ the frozen one, it aborts, marks the version STALE, and makes zero carrier calls.
+2. **Per-item recheck:** it recomputes the financial summary from live data. If the result ≠ the frozen `final_cod`, or the order's content version ≠ the frozen one, it aborts, marks the version STALE, and makes zero carrier calls.
 3. **Database:** inserting `carrier_batch_results` requires a valid `approval_item_id`. A trigger verifies APPROVED, not invalidated, version current, and `cod_sent = order_export_items.final_cod` (DB-4, DB-6).
 4. **Architecture test:** the carrier adapters' `createOrder` is importable only from `shipping/application/submit-approved-item.ts`.
 
 ### Built in 8.2
 - **Layer 1:** `SubmissionGate.load` (exports module) refuses an item that is not APPROVED, a non-approving or invalidated decision, a version that is not current, or a version that is not in APPROVED / PARTIALLY_APPROVED / SUBMITTING / PARTIALLY_SUBMITTED.
-- **Layer 2:** `SubmissionGate.stillFresh` rebuilds the order from live data and compares the order version, the final COD and the item hash with the frozen item. On a mismatch: zero calls, refusal `STALE_ITEM`, then `MarkStaleVersions` (the decision is invalidated).
+- **Layer 2:** `SubmissionGate.stillFresh` rebuilds the order from live data and compares the order's content version (0063), the final COD and the item hash with the frozen item. On a mismatch: zero calls, refusal `STALE_ITEM`, then `MarkStaleVersions` (the decision is invalidated). The policies `payment_rules` and `shipping_fee` (0062) and the order (11.B.10) are locked before that, until the submission is recorded, so neither the approval of a policy nor an edit of the order can change the COD in between.
 - **Layer 3:** a trigger on `carrier_batch_results` (insert, and every restart to REQUESTING) enforces DB-4 and DB-6. DB-5 is a partial unique index. The submission facts are immutable, and SUCCEEDED and FAILED_FINAL are final.
 - **Layer 4:** ESLint forbids calling `createOrder` anywhere except `shipping/application/submit-approved-item.ts`.
 - **Exception:** a lost answer (UNKNOWN, or REQUESTING after its lease) is looked up even if the approval was invalidated since, because the order may already exist at the carrier. Nothing new is ever created without layers 1–3.
@@ -108,7 +111,7 @@ Already-succeeded carrier results stay valid. Only items not yet submitted are a
 ## 8a. Built in 7.6
 - **Request:** `export.files_generated` → `OpenApprovalRequest` (current version only, once): GENERATED → PENDING_APPROVAL, audit `approval.requested`, outbox `approval.requested` (notifications in 7.8).
 - **Decision:** `POST /export-versions/{id}/approval-decisions` (Idempotency-Key, `batches.approve`), body `{decision, contentHashSeen, approveItemIds?, rejectItems?, reason?}`.
-  - The checks run in one transaction with the batch and the version locked in the same order as invalidation, in this order: V-1, V-2, V-3, V-4, V-5 (seen hash, then live re-hash), V-7/V-6, V-8. V-9 is the idempotency interceptor.
+  - The checks run in one transaction with the batch and the version locked in the same order as invalidation, in this order: V-1, V-2, V-3, V-4, V-5 (seen hash, then live re-hash), V-7/V-6, V-8, then V-5 again for each approved order under its lock (§8c). V-9 is the idempotency interceptor. Since 0062 the policies that a decision reads (`approval`, `payment_rules`, `shipping_fee`) are locked between V-2 and V-3, so none of them changes before the decision is stored (R-09).
   - APPROVE_ALL approves the eligible items and rejects the rest as `NOT_ELIGIBLE: …`. With APPROVE_SELECTED, unlisted items are REJECTED as `NOT_SELECTED`. Every item gets an outcome, and a decision with nothing approved is refused (`NOTHING_TO_APPROVE`).
   - Eligibility (V-6) is hard-coded in `exports/domain/approval.ts`: the critical exceptions of §4 or a calculator block. File B uses the same rule, so the approvable set and File B agree. ADDRESS_NEEDS_REVIEW is approvable (the manager has reviewed it).
   - Outcomes: APPROVED / PARTIALLY_APPROVED / REJECTED; the request becomes DECIDED; audit `approval.decided` + `approval.item_rejected` per rejected item; outbox `approval.granted` (approved items) or `approval.rejected`.
@@ -127,5 +130,83 @@ Already-succeeded carrier results stay valid. Only items not yet submitted are a
 - **Decision controls** (only with `batches.approve` while the request is OPEN): approve all eligible, approve selected (ineligible orders cannot be ticked), reject the version with a reason. The browser sends an Idempotency-Key per click through `/bff/approvals`; the API re-checks everything, and its refusal codes are shown in Vietnamese.
 - **Not yet:** version diff (vN vs vN-1) and the warning filters inside a batch. Notifications were added in 7.8 (AUTOMATION_WORKFLOWS §8).
 
+## 8c. Built in Phase 12, step 4 of 11.D: an approval confirms its orders (ADR-016 §3.1)
+- **What it does:** the approved orders that are drafts become CONFIRMED in the transaction of the decision. Rejected and unselected orders stay as they are. An order that somebody has confirmed by hand before is approved like the others, and nothing more is written about it.
+- **Compared under a lock:** when the checks of §4 have passed, the approved orders are locked by ascending id and computed again from live data. If one differs from what the version froze (content, COD, exceptions), the whole decision is refused: `409 STALE_VERSION`, `meta.reason` `ORDER_CHANGED`, `meta.orderId`. Nothing is stored and no order is confirmed. A change that comes after the lock waits until the decision is stored, and then ends the approval like any later change (§6). One thing does not wait: a file of carrier results for an earlier version that holds the same order. If it is stored while the decision ends, the decision stands, and the submission refuses the order (`ORDER_ALREADY_SUBMITTED`).
+- **Records:** one audit entry and one event `order.confirmed` for each order that was a draft, with `decisionId` and `source: "approval"`. The worker starts no check of the versions for these events, because the decision has just compared the orders.
+- **CONFIRMED is no right to send.** §7 still asks for an approved item of the current version.
+- **By hand** only a member with the dedicated role `order_confirmer` confirms an order, and only while that member can change orders (step 5 of 11.D, migration 0064; [SECURITY_AND_PRIVACY](SECURITY_AND_PRIVACY.md)). Nobody has the role until the shop owner gives it to somebody; the owner cannot take it themselves, and an operator never gets it. So a shop with one person confirms its orders only by approving a version. A confirmation by hand leaves the waiting version as it is.
+- **Never back to a draft:** not when the approval ends, not after a later rejection, not in a new version. Until the order is sent it can still be changed (new version, new approval) or cancelled.
+- **The `version` of a confirmed order goes up.** Whoever had the order open before the approval gets `412 VERSION_CONFLICT` and has to load it again.
+- **An order without a product** cannot be approved (`NO_ITEMS`). Without this rule it would be confirmed and never sent.
+- **A review item whose buyer has a confirmed order:** AUTOMATION_WORKFLOWS §1.
+
+## 8d. Built in Phase 12, step E1 of 11.E: changing an order that a carrier has (ADR-016 §3.3 point 6, §3.10)
+**In short.** A carrier has the parcel, and the buyer wants something else. Somebody asks for the change, a second person decides, somebody changes the parcel on the portal of the carrier and writes down what came of it. LSC never calls the carrier for this. The routes are in API_SPECIFICATION, the screens come with step E4.
+
+- **Which orders:** those that are *carrier-locked* (§7), also with a late waybill that was kept. An order that no carrier has is changed directly (`ORDER_NOT_LOCKED`). While an open hold or an unknown result stands in the way, nothing can be asked for.
+- **Asking** (`orders.manage`, an operator too): it names the version of the order that the person saw, a reason, and the parts. One request of an order can be open at a time. Until the decision, whoever may change orders can take it back.
+- **Four parts,** because a carrier can take over one and refuse another: the address, the notes, the goods (quantities, lines that go out) and the money (shipping fee and discounts). What each may be depends on the parcel:
+
+  | State of the parcel | Address, notes, money | Less of a product | Undo a part that the carrier did not carry out |
+  |---|---|---|---|
+  | the last sending failed for certain | yes | yes | not needed |
+  | not picked up: `CREATED`, `PICKUP_PENDING`, or no shipment yet | yes | yes | yes |
+  | on its way, `DELIVERY_FAILED` too | yes | no | yes |
+  | `DELIVERED` | no | no | yes |
+  | `RETURNING`, `RETURNED`, `CANCELLED` | no | no | no |
+
+- **Never more goods:** they become a new order. The last product of an order cannot be taken out either; that is a cancellation (§8e).
+- **A parcel that LSC does not track** (from a File B) always looks as if it was not picked up. For less of a product the person states that the portal shows no pickup, and the approver sees it.
+- **Deciding** needs the dedicated role `order_change_approver`, held by an owner or a manager, and another person than the one who asked. Nobody has the role until the shop owner gives it to somebody. So a shop with one person can ask and take back, but never decides.
+- **An approval changes the order at once,** in the same transaction, to exactly the values that were asked for. It looks at everything again as it is now: hold, result, state and identity of the parcel, version of the order, stock for an undo. If something no longer fits, the decision is refused and the request stays open. `version` and `content_version` go up by one, goods that go out return to the stock, and the COD is calculated anew. The frozen item, its approval, the carrier row and the shipment stay as they were (one exception: the next point). If a carrier has a parcel and the COD moved, `POST_SUBMISSION_FINANCIAL_CHANGE` opens.
+- **After a sending that failed for certain** the approval also ends the failed row (`FAILED_FINAL`, `STALE_AFTER_FAILURE`), so the order is free. The change gets into a version, and to the carrier, only with an approval of its own. If the version of now was sent already, no new one is made by itself: staff make one (§7).
+- **What came of it** is recorded for each part that was changed: carried out, not carried out (with one of four reasons) or not known yet. Goods and money count as carried out only with the COD that the portal shows (FINANCIAL_AND_COD_RULES §5). A later outcome corrects an earlier one. Before the outcome of a part is known, nobody can change this part again.
+- **What has to be on the portal is the whole part as the order has it now,** not only the steps of the last request. If the carrier refused one change of the goods and a second one was approved, the parcel still holds everything that the first one took out. The request shows it: `before` is what the parcel holds.
+- **A part that was not carried out** stays on the list of what is to be done until it is changed again or undone, or until the parcel came back or was cancelled. An undo is asked for and approved like a change. It takes the part back to what the parcel holds, at the price and the discounts of then, so it leaves nothing to do on the portal and takes no outcome. It is refused as a whole when the stock is short.
+- **Nothing is sent while a request is open** (`CHANGE_REQUEST_OPEN`), of whichever kind: not by the API, not with a File B, not by an import of results. The database refuses such a carrier row as well.
+- **Who hears about it:** AUTOMATION_WORKFLOWS §8.
+
+**Not built yet, and limits**
+- **The lock (step E3).** Until then an order that a carrier has can still be changed or cancelled directly, as before. If that happens while a request is open, the approval is refused (`VERSION_CONFLICT`, `ORDER_CANCELLED`); if it happened before, `before` can differ from the parcel, and the request says so (`exact: false`).
+- **After a late waybill was kept,** the order can hold something else than that parcel. LSC compares only the COD then (ADR-016 K-6), and a request starts from the order as it is. If changes were applied since the content of that parcel, nobody knows yet whether it has them: their outcome on this parcel has to be recorded first (`CHANGE_OUTCOME_MISSING`).
+- **A line that waits for stock** in an order that was sent cannot be changed by a request.
+
+## 8e. Built in Phase 12, step E2 of 11.E: cancelling an order that a carrier has (ADR-016 §3.3, §3.10)
+**In short.** The buyer does not want the goods any more, but the carrier has the order. Somebody asks, a second person approves, somebody cancels the parcel on the portal of the carrier and writes down what came of it, with a file. Then the money goes back. Only then the order is cancelled and its goods return to the stock. LSC never calls the carrier for this. The screens come with step E4.
+
+It is a request as in §8d: the same roles, one open request for each order, the same taking back, and nothing is sent meanwhile. What is different:
+
+- **When it can be asked for and approved:** before the pickup (`CREATED`, `PICKUP_PENDING`); after a sending that failed for certain; and when the parcel is `CANCELLED` or `RETURNED` already, whoever recorded that. From the pickup on it is `CANCEL_NOT_POSSIBLE_AFTER_PICKUP`. In the seconds between the answer of the carrier and the parcel in LSC it is `SHIPMENT_NOT_READY`.
+- **No refund from the moment somebody asks,** until the parcel that counts is out of the way (FINANCIAL_AND_COD_RULES §3, L-8). This is the point of the whole flow: the buyer must not have the money and get the goods as well. A second parcel of the order: see the limits.
+- **What came of it** is recorded after the approval:
+
+  | Outcome | File | What happens |
+  |---|---|---|
+  | `SUCCEEDED`, `parcelEnd: CANCELLED`, and the person states that the portal shows no pickup | needed | the parcel becomes `CANCELLED` |
+  | `SUCCEEDED`, `parcelEnd: RETURNED`, only for a parcel that LSC does not track | needed | the parcel becomes `RETURNED` |
+  | `FAILED` with `AFTER_PICKUP` | needed | the request ends as `FAILED`; order, parcel and carrier row stay |
+  | `FAILED` with `REFUSED`, `NOT_SUPPORTED` or `NOT_CARRIED_OUT` | possible | the same |
+  | `FAILED` with `MONEY_KEPT`, once the parcel has ended | possible | the same: the shop keeps the money, so the order cannot be cancelled |
+  | `UNKNOWN` | possible | nothing; the request stays on the list until another outcome comes |
+
+- **What the carrier itself reports goes first,** once the request is approved. If it reports the cancellation (`CANCELLED`), LSC records the outcome by itself, without a file. If it reports a state from the pickup on, the request ends by itself as `FAILED`, `AFTER_PICKUP`. In both cases the outcome names the report. Once the carrier has ever reported a pickup, nobody can record a success any more.
+  - Before the decision a report changes nothing at the request. After a pickup it can no longer be approved: somebody turns it down or takes it back. Until then no refund is possible, unless the parcel has come back.
+- **The carrier row stays `SUCCEEDED`,** the frozen item and its approval stay too, and the order stays carrier-locked. After a failed sending the row becomes `FAILED_FINAL` together with the cancellation of the order, not before.
+- **The end.** The order is cancelled when the request is approved, nothing of the order is at the carrier, no hold is open, no other parcel of the order is moving, and the shop holds no money of it. LSC looks at this after every step that can matter: the decision, an outcome, a verified or rejected payment, a move of a parcel, a decided hold. Somebody can also start it by hand (`/finish`). `waitsFor` says what is still missing. An unpaid order whose sending had failed is cancelled with the approval.
+- **The parcel after a cancellation that a person recorded.** The carrier has not said it yet. The parcel gets a mark, and LSC goes on asking about it for 14 days, or until the carrier confirms.
+  - If the carrier reports a state from the pickup on, whatever time the report carries, the parcel takes that state, and the exception `MOVED_AFTER_CANCELLATION` opens. An approved request that is still open ends as `FAILED`. An order that is cancelled already stays cancelled: people have to get the parcel back. LSC does not ask the carrier to deliver such a parcel, and what becomes of it is not held against the buyer (AUTOMATION_WORKFLOWS §5 and §6).
+  - Once the carrier has confirmed, the cancellation is final.
+- **A late waybill in the middle of it.** An open hold stops the end, not the recording. If the late waybill is kept, that parcel counts from then on, and the request waits for its outcome.
+- **When the shop pays the kept money back later,** a new request ends the order. Nothing has to happen at the carrier then.
+- **An erased buyer** is no reason to refuse a cancellation: it holds no personal data.
+
+**Limits**
+- **The lock (step E3).** Until then such an order can still be cancelled directly when the shop holds no money of it, without anybody asking about the parcel, and edited as before. If somebody cancels it directly during a request, an approved one still ends once nothing of the order is at the carrier. One that nobody has decided about can only be turned down or taken back.
+- **A report that skips the pickup.** If the carrier reports `DELIVERED` for a parcel that LSC knows as `CREATED`, the parcel does not move and the exception `INVALID_TRANSITION` opens, as always. The request does not end by itself then. Nobody can record a success any more, so a person records `AFTER_PICKUP`.
+- **A second parcel** (only after a late waybill). The refund rule looks at the parcel that counts and at no other, by the words of the ADR. When that one is cancelled, the money can go back also while a hold is open or while the other parcel is moving. Only the end of the order waits then. Whether the rule should last longer is a question to the founder.
+- **A parcel without tracking** (from a File B): LSC never sees its pickup or its end. Everything rests on what people record, with the file. Nobody watches such a parcel after its cancellation.
+- **After the 14 days** LSC does not ask any more. Somebody can still refresh the parcel by hand (`POST /shipments/:id/refresh`), and a report that comes in is taken in then too.
+
 ## 9. Tests
-APR-01 no approval → 0 carrier calls · APR-02 invalid approval (wrong permission, SoD, ineligible item) → 0 calls · APR-03 stale approval → 0 calls · APR-04 tenant A cannot approve tenant B's batch (404) · APR-05 retrying a successful submission → no new waybill · APR-06 partial failure → only failed items retried · APR-07 every decision and invalidation is in the audit log, and the chain verifies · APR-08 an operator without `batches.approve` scope is refused · APR-09 an edit during review → STALE → v2 generated · APR-10 concurrent approve + payment verify → exactly one of {approval rejected as stale, approval invalidated}; never approved with a stale COD.
+APR-01 no approval → 0 carrier calls · APR-02 invalid approval (wrong permission, SoD, ineligible item) → 0 calls · APR-03 stale approval → 0 calls · APR-04 tenant A cannot approve tenant B's batch (404) · APR-05 retrying a successful submission → no new waybill · APR-06 partial failure → only failed items retried · APR-07 every decision and invalidation is in the audit log, and the chain verifies · APR-08 an operator without `batches.approve` scope is refused · APR-09 an edit during review → STALE → v2 generated · APR-10 concurrent approve + payment verify → exactly one of {approval rejected as stale, approval invalidated}; never approved with a stale COD · CNF-01 … CNF-30 ([TEST_STRATEGY](TEST_STRATEGY.md) §2.6): the confirmation by an approval, also at the same moment as changes, payments, imports and submissions · CHG-01 to 12 and 14 to 33 (same place): changing or cancelling an order that a carrier has.

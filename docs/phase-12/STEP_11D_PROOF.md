@@ -1,6 +1,6 @@
 # Phase 12 — 11.D: proof of the content version and of the confirmation on approval
 
-**Status:** run on 2026-12-23 by the coordinating session (Phase 12 plan, Q5). **No code and no migration.** The prototype existed only in memory and in throwaway databases. §5 changes accepted text of ADR-016, so it **waits for the founder**. The code of 11.D comes after that, with a step plan of its own.
+**Status:** run on 2026-12-23 by the coordinating session (Phase 12 plan, Q5). **No code and no migration.** The prototype existed only in memory and in throwaway databases. §5 changes accepted text of ADR-016. **The founder accepted it on 2026-12-24**, and it is worked into the ADR (§3.10 there, as `11.D-A1` to `11.D-A10`). The code of 11.D follows [STEP_11D_PLAN.md](STEP_11D_PLAN.md).
 
 **Basis:** the code of PR #148 (`1a9b180`, migrations up to 0060). PostgreSQL 16.16, disposable, one Windows machine.
 
@@ -121,7 +121,7 @@ The rows CV-01 to CV-19 and CNF-01 to CNF-30 stay 📝. They are run with the re
 
 ---
 
-## 5. Changes to ADR-016 (for the founder)
+## 5. Changes to ADR-016 (accepted 2026-12-24)
 
 | # | Place | New text |
 |---|---|---|

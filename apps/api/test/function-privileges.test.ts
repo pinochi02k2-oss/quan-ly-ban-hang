@@ -22,6 +22,8 @@ const APP_EXECUTABLE = [
   'public.file_b_starter_refusal(uuid, uuid, uuid)',
   'public.ops_operator_shops()',
   'public.ops_shop_summaries()',
+  // The key rotation of a ship-to (0061), as the application itself: SECURITY INVOKER, under row security.
+  'public.orders_reseal_address(uuid, text, text)',
   'public.outbox_claim(integer, integer)',
   'public.outbox_complete(uuid)',
   'public.outbox_dead(uuid, text)',
@@ -69,6 +71,8 @@ const NOT_APP_EXECUTABLE = [
   'public.messages_guard()',
   'public.notifications_guard()',
   'public.order_approval_requests_guard()',
+  'public.order_change_request_events_guard()', // 0065
+  'public.order_change_requests_guard()', // 0065
   'public.order_export_versions_channel_guard()',
   'public.order_export_versions_file_b_guard()',
   'public.order_export_versions_guard()',
@@ -93,6 +97,10 @@ const NOT_APP_EXECUTABLE = [
   'public.tenant_data_keys_guard()',
   'public.tenant_member_roles_dedicated_guard()',
   'public.tenants_default_subscription()',
+  'public.tenants_policy_heads()', // 0062
+  'public.order_items_content()', // 0063
+  'public.order_items_counted()', // 0063
+  'public.orders_content_version()', // 0063
   'public.usage_meter_ai()',
   'public.usage_meter_message()',
   'public.usage_meter_order()',
@@ -128,9 +136,10 @@ const CATALOG = `
     FROM pg_proc p CROSS JOIN pg_roles r
    WHERE p.pronamespace = 'public'::regnamespace AND r.rolname = 'lsc_app'`;
 
-/** SECURITY DEFINER trigger functions of 0036: the columns each reads from NEW and its real trigger event. */
+/** SECURITY DEFINER trigger functions (0036, and 0062 where marked): the columns each reads from NEW and its real trigger event. */
 const DEFINER_TRIGGERS = [
   ['tenants_default_subscription', 'id uuid', 'AFTER INSERT'],
+  ['tenants_policy_heads', 'id uuid', 'AFTER INSERT'], // 0062
   ['usage_meter_order', 'tenant_id uuid, id uuid', 'AFTER INSERT'],
   ['usage_meter_message', 'tenant_id uuid, id uuid, status text', 'AFTER UPDATE OF status'],
   ['usage_meter_ai', 'tenant_id uuid, id uuid, outcome text', 'AFTER INSERT'],

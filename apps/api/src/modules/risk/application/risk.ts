@@ -29,7 +29,10 @@ export abstract class RiskRepository {
   abstract eventsSince(tx: Tx, customerId: string, from: Date): Promise<RiskEvent[]>;
   /** Confirmed orders of the customer created since `from` (the history the score rests on). */
   abstract ordersObserved(tx: Tx, customerId: string, from: Date): Promise<number>;
-  /** The shipment's order and customer, and the carrier event that moved it to `status` (latest applied). */
+  /**
+   * The shipment's order and customer, and the event that moved it to `status` (latest applied). Undefined when the parcel says nothing
+   * about the buyer: a secondary one, or one that moved although its cancellation was recorded.
+   */
   abstract shipmentOutcome(
     tx: Tx,
     shipmentId: string,

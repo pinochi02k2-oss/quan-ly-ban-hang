@@ -48,6 +48,7 @@ import pg from 'pg';
 import { afterAll, beforeAll, describe, expect, inject, it } from 'vitest';
 import { loadAdminUnits } from '@lsc/db';
 import { planRepositoryMigrations } from '../../../packages/db/src/plan';
+import { dropDatabase } from './support/drop-database';
 import { migrateWithRunLock } from './support/migrate-with-lock';
 import { createWorld, type World } from './support/world';
 
@@ -892,7 +893,7 @@ describe('temporary-table shadowing of database functions (migration 0040)', () 
     try {
       await admin?.end();
     } finally {
-      await onDatabase(inject('adminUrl'), (c) => c.query(`DROP DATABASE IF EXISTS ${name} WITH (FORCE)`));
+      await dropDatabase(name);
     }
   });
 
@@ -963,7 +964,7 @@ describe('temporary-table shadowing of database functions (migration 0040)', () 
   });
 
   it('SHD-02 0040 changes no trigger binding', () => {
-    // "After" is everything pending, so later migrations may add triggers (0042, 0043, 0045 and 0046 add three each, 0044 eight, 0047 and 0048 one each, 0050 six, 0052 six, 0055 eight, 0057 two, 0060 six). Every binding that
+    // "After" is everything pending, so later migrations may add triggers (0042, 0043, 0045 and 0046 add three each, 0044 eight, 0047 and 0048 one each, 0050 six, 0052 six, 0055 eight, 0057 two, 0060 six, 0062 one, 0063 three). Every binding that
     // existed before is unchanged, and the only new ones are those named here: a new one must be added on purpose.
     const key = (t: unknown) => JSON.stringify(t);
     const before = new Set(catalogs.before.triggers.map(key));
@@ -1002,6 +1003,12 @@ describe('temporary-table shadowing of database functions (migration 0040)', () 
       'live_comment_edits_redaction', // 0057
       'live_comments_redacted_final', // 0057
       'messages_customer_not_erased', // 0060
+      'order_change_request_events_append_only', // 0065
+      'order_change_request_events_guard', // 0065
+      'order_change_request_events_no_truncate', // 0065
+      'order_change_requests_guard', // 0065
+      'order_change_requests_no_delete', // 0065
+      'order_change_requests_no_truncate', // 0065
       'order_export_versions_channel_guard', // 0044
       'order_export_versions_file_b_guard', // 0046
       'order_hold_events_append_only', // 0052
@@ -1009,6 +1016,9 @@ describe('temporary-table shadowing of database functions (migration 0040)', () 
       'order_hold_events_no_truncate', // 0052
       'order_holds_guard', // 0052
       'order_holds_no_truncate', // 0052
+      'order_items_content', // 0063
+      'order_items_counted', // 0063
+      'orders_content_version', // 0063
       'orders_customer_not_erased', // 0060
       'role_permissions_dedicated_guard', // 0042
       'roles_dedicated_guard', // 0042
@@ -1020,6 +1030,7 @@ describe('temporary-table shadowing of database functions (migration 0040)', () 
       'step_up_failed_verifications_append_only', // 0043
       'step_up_failed_verifications_no_truncate', // 0043
       'tenant_member_roles_dedicated_guard', // 0042
+      'tenants_policy_heads', // 0062
     ]);
   });
 

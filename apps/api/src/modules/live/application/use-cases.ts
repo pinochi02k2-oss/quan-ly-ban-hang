@@ -178,7 +178,6 @@ export function parseCommentsCsv(csv: string): ImportedComment[] {
 export class ImportComments {
   constructor(
     private readonly tx: TransactionRunner,
-    private readonly live: LiveRepository,
     private readonly accounts: SocialAccountRepository,
     private readonly processor: CommentProcessor,
     private readonly clock: Clock,
@@ -186,7 +185,7 @@ export class ImportComments {
 
   execute(auth: AuthContext, livestreamId: string, comments: ImportedComment[]): Promise<{ outcomes: IntakeOutcome[]; ordered: number; review: number; noIntent: number }> {
     return this.tx.inTenant(auth, async (t) => {
-      const row = await this.live.getLivestream(t, livestreamId, true);
+      const row = await this.processor.lockLive(t, livestreamId);
       if (!row) throw notFound();
       if (row.status !== 'LIVE') throw conflict(row.status === 'SCHEDULED' ? 'LIVESTREAM_NOT_STARTED' : 'LIVESTREAM_ENDED');
       const account = await this.accounts.get(t, row.socialAccountId);
@@ -253,7 +252,7 @@ export class ProcessWebhookEvent {
       // Lock the livestream before inserting the comment (as the import path does). Inserting first takes a
       // KEY SHARE lock on the livestream through the foreign key; two webhooks doing that and then asking
       // FOR UPDATE deadlock each other (found by LOAD-01 with 4 concurrent consumers).
-      await this.live.getLivestream(t, row.id, true);
+      await this.processor.lockLive(t, row.id);
       const { redacted } = await this.processor.intake(
         t,
         actor,
@@ -352,7 +351,7 @@ export class ResolveReviewItem {
       const actor: Actor = { tenantId: auth.tenantId, userId: auth.userId };
       if (decision.action === 'CREATE_ITEM') {
         if (item.kind !== 'COMMENT_PARSE' || comment.parseStatus === 'ORDERED') throw conflict('REVIEW_NOT_ORDERABLE');
-        const live = await this.live.getLivestream(t, comment.livestreamId, true);
+        const live = await this.processor.lockLive(t, comment.livestreamId);
         if (!live) throw notFound();
         await this.assertAllowed(t, live.id, comment.parseResult, decision.variantId);
         const done = await this.processor.orderLine(t, actor, live, comment, { variantId: decision.variantId, quantity: decision.quantity }, 'review');

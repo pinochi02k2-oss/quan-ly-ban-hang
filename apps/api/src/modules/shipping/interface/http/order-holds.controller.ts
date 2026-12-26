@@ -1,9 +1,10 @@
-import { Body, Controller, Get, HttpCode, Param, ParseUUIDPipe, Post, Res, StreamableFile } from '@nestjs/common';
+import { Body, Controller, Get, HttpCode, Param, ParseUUIDPipe, Post, Res } from '@nestjs/common';
 import type { Response } from 'express';
 import { ApiTags } from '@nestjs/swagger';
 import { z } from 'zod';
 import type { AuthContext } from '../../../../shared/domain/auth-context';
 import { Auth, RequirePermission, TenantResource } from '../../../../shared/interface/decorators';
+import { evidenceBody, sendEvidence } from '../../../../shared/interface/evidence';
 import { Idempotent } from '../../../../shared/interface/idempotency.interceptor';
 import { ApiProblems, ApiZodBody } from '../../../../shared/interface/openapi';
 import { parseInput } from '../../../../shared/interface/validation';
@@ -28,8 +29,7 @@ const resolveBody = z
     code: z.string().regex(/^\d{6}$/),
     decision: z.enum(HOLD_DECISIONS),
     reason: z.string().trim().min(1).max(500),
-    /** The evidence (2 MB, as for the outcome resolution): PNG, JPEG or PDF, base64. */
-    evidence: z.object({ contentType: z.enum(['image/png', 'image/jpeg', 'application/pdf']), base64: z.string().min(4).max(2_800_000).regex(/^[A-Za-z0-9+/]+={0,2}$/).refine((s) => s.length % 4 === 0, 'base64 length') }).strict(),
+    evidence: evidenceBody,
   })
   .strict();
 
@@ -45,7 +45,7 @@ const keepBody = z
     carrierCode: z.enum(['GHN', 'GHTK']),
     waybill: z.string().trim().min(1).max(60),
     reason: z.string().trim().min(1).max(500),
-    evidence: z.object({ contentType: z.enum(['image/png', 'image/jpeg', 'application/pdf']), base64: z.string().min(4).max(2_800_000).regex(/^[A-Za-z0-9+/]+={0,2}$/).refine((s) => s.length % 4 === 0, 'base64 length') }).strict(),
+    evidence: evidenceBody,
     /** The COD the carrier shows it accepted, a decimal string of whole đồng; used only without a carrier lookup and marked unverified (K-6). */
     codAccepted: z.string().regex(/^\d{1,19}$/).optional(),
     /** Every other waybill of the order, attested cancelled at the carrier (K-4.4); an attestation, not a carrier-confirmed cancellation. */
@@ -144,10 +144,7 @@ export class OrderHoldsController {
   @Get('orders/:id/hold/events/:eventId/evidence')
   @TenantResource('order')
   async evidence(@Auth() auth: AuthContext, @Param('id', ParseUUIDPipe) id: string, @Param('eventId', ParseUUIDPipe) eventId: string, @Res({ passthrough: true }) res: Response) {
-    const f = await this.readEvidence.execute(auth, id, eventId);
-    res.setHeader('X-Content-SHA256', f.sha256);
-    res.setHeader('Cache-Control', 'no-store');
-    res.setHeader('X-Content-Type-Options', 'nosniff');
-    return new StreamableFile(f.bytes, { type: f.contentType, disposition: `attachment; filename="${f.filename}"`, length: f.bytes.length });
+    const { caseNo, file } = await this.readEvidence.execute(auth, id, eventId);
+    return sendEvidence(res, file, `hold-${caseNo}-${file.sha256.slice(0, 12)}`);
   }
 }

@@ -4,7 +4,7 @@ import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { MAX_TRIES, ProcessDispatchItem, RetryLaterError } from '../src/modules/shipping/application/dispatch';
 import type { ShippingAccountRow } from '../src/modules/shipping/application/ports';
 import { CheckPostSubmissionChange, CreateShipment } from '../src/modules/shipping/application/tracking';
-import { canTransition, classifyEvent } from '../src/modules/shipping/domain/tracking';
+import { canTransition, classifyEvent, SHIPMENT_STATUSES } from '../src/modules/shipping/domain/tracking';
 import { approvedScenario } from './support/flows';
 import { adminPool, bearer, createHarness, login, type Harness } from './support/harness';
 import { createWorld, type World } from './support/world';
@@ -28,6 +28,18 @@ describe('shipment state machine (pure, AUTOMATION_WORKFLOWS §4)', () => {
     expect(classifyEvent('OUT_FOR_DELIVERY', at(5), 'AT_DELIVERY_HUB', at(3))).toBe('OUT_OF_ORDER');
     expect(classifyEvent('DELIVERY_FAILED', at(5), 'OUT_FOR_DELIVERY', at(4))).toBe('OUT_OF_ORDER'); // allowed edge, but older
     expect(classifyEvent('DELIVERY_FAILED', at(5), 'OUT_FOR_DELIVERY', at(6))).toBe('APPLIED');
+  });
+  it('CHG-10 a cancellation that a person recorded gives way to every state from the pickup on, whatever the time of the report; one that the carrier reported is final', () => {
+    const [before, recorded, after] = [at(1), at(5), at(9)];
+    const outcomes = (when: Date, by: Date | null) => Object.fromEntries(SHIPMENT_STATUSES.map((s) => [s, classifyEvent('CANCELLED', by ? null : recorded, s, when, by)]));
+    const moves = Object.fromEntries(['PICKED_UP', 'IN_TRANSIT', 'AT_DELIVERY_HUB', 'OUT_FOR_DELIVERY', 'DELIVERED', 'DELIVERY_FAILED', 'RETURNING', 'RETURNED'].map((s) => [s, 'APPLIED']));
+    expect(outcomes(before, recorded)).toEqual({ CREATED: 'OUT_OF_ORDER', PICKUP_PENDING: 'OUT_OF_ORDER', CANCELLED: 'NO_CHANGE', ...moves });
+    expect(outcomes(after, recorded)).toEqual({ CREATED: 'INVALID_TRANSITION', PICKUP_PENDING: 'INVALID_TRANSITION', CANCELLED: 'NO_CHANGE', ...moves });
+    const stays = (outcome: string) => ({ ...Object.fromEntries(SHIPMENT_STATUSES.map((s) => [s, outcome])), CANCELLED: 'NO_CHANGE' });
+    expect(outcomes(before, null)).toEqual(stays('OUT_OF_ORDER'));
+    expect(outcomes(after, null)).toEqual(stays('INVALID_TRANSITION'));
+    expect(classifyEvent('CANCELLED', null, null, after, recorded)).toBe('UNKNOWN_STATUS');
+    expect(classifyEvent('RETURNED', null, 'IN_TRANSIT', after, recorded)).toBe('INVALID_TRANSITION');
   });
 });
 
