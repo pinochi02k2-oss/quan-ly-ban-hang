@@ -314,23 +314,27 @@ describe('policy heads (11.D step 1: CNF-15, 19, 23, 26 to 29)', { timeout: 60_0
     const before = await x.written();
     let stop = false;
     let arrived = 0;
-    // Two readers take turns, so that at every moment one of them holds the head. Each single wait is short: only a limit on the whole statement ends this.
-    const reader = async (firstAfterMs: number) => {
-      const c = await admin.connect();
+    // Two readers take turns, and each one takes the head before the other one lets it go, so on a slow machine too there is no moment without
+    // a reader. Each single wait is short: only a limit on the whole statement ends this.
+    const takeTurns = async () => {
+      const [a, b] = await Promise.all([admin.connect(), admin.connect()]);
       try {
-        await c.query('SELECT pg_sleep($1)', [firstAfterMs / 1000]);
-        while (!stop) {
-          await c.query('BEGIN');
-          await c.query("SELECT 1 FROM policy_heads WHERE tenant_id = $1 AND key = 'shipping_fee' FOR SHARE", [x.a.id]);
+        for (let turn = 0; !stop; turn++) {
+          const [now, before] = turn % 2 === 0 ? [a, b] : [b, a];
+          await now.query('BEGIN');
+          await now.query("SELECT 1 FROM policy_heads WHERE tenant_id = $1 AND key = 'shipping_fee' FOR SHARE", [x.a.id]);
           arrived++;
-          await c.query('SELECT pg_sleep(0.3)');
-          await c.query('COMMIT');
+          await before.query('ROLLBACK');
+          await now.query('SELECT pg_sleep(0.15)');
         }
       } finally {
-        c.release();
+        for (const c of [a, b]) {
+          await c.query('ROLLBACK');
+          c.release();
+        }
       }
     };
-    const readers = Promise.all([reader(0), reader(150)]);
+    const readers = takeTurns();
     try {
       await expect.poll(() => arrived, { interval: 10 }).toBeGreaterThanOrEqual(2);
       const [from, first] = [performance.now(), arrived];
