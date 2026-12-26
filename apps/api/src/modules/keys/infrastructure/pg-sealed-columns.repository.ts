@@ -10,6 +10,8 @@ const COLUMNS: (SealedColumn & { table: string; column: string })[] = [
   { name: 'customer_addresses.phone_enc', field: 'address.phone', table: 'customer_addresses', column: 'phone_enc' },
   { name: 'customer_addresses.line_enc', field: 'address.line', table: 'customer_addresses', column: 'line_enc' },
   { name: 'orders.ship_address_enc', field: 'order.ship_address', table: 'orders', column: 'ship_address_enc' },
+  { name: 'order_change_requests.before_enc', field: 'order_change.content', table: 'order_change_requests', column: 'before_enc' },
+  { name: 'order_change_requests.proposed_enc', field: 'order_change.content', table: 'order_change_requests', column: 'proposed_enc' },
   { name: 'shipping_accounts.pickup_enc', field: 'shipping.pickup', table: 'shipping_accounts', column: 'pickup_enc' },
 ];
 const byName = (name: string) => {

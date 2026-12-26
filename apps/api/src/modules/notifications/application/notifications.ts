@@ -2,7 +2,7 @@ import { Injectable } from '@nestjs/common';
 import type { AuthContext } from '../../../shared/domain/auth-context';
 import { notFound } from '../../../shared/application/errors';
 import { TransactionRunner, type Tx } from '../../../shared/application/transaction';
-import { approvalDecided, approvalInvalidated, approvalRequired, followUpHandedToStaff, type Message, type NotificationKind, type VersionFacts } from '../domain/messages';
+import { approvalDecided, approvalInvalidated, approvalRequired, changeDecided, changeRequested, followUpHandedToStaff, type Message, type NotificationKind, type PermissionMessage, type VersionFacts } from '../domain/messages';
 
 export interface NotificationRow {
   id: string;
@@ -21,6 +21,11 @@ export abstract class NotificationRepository {
   abstract membersWith(tx: Tx, permission: string): Promise<string[]>;
   abstract versionFacts(tx: Tx, versionId: string): Promise<VersionFacts | undefined>;
   abstract decisionFacts(tx: Tx, decisionId: string): Promise<{ versionId: string; resultingStatus: string; approvedCount: number; rejectedCount: number; approvedBy: string; cause: string | null } | undefined>;
+  abstract changeRequestFacts(tx: Tx, id: string): Promise<{ orderId: string; status: string; requestedBy: string; onPortal: boolean } | undefined>;
+  /** Who can decide about a change of a sent order now (ADR-016 §3.6): the role for it, owner or manager, and a second factor. Active members only. */
+  abstract changeApprovers(tx: Tx): Promise<string[]>;
+  abstract owners(tx: Tx): Promise<string[]>;
+  abstract isActiveMember(tx: Tx, userId: string): Promise<boolean>;
   /** Idempotent per (source event, recipient). Returns how many rows were new. */
   abstract insert(tx: Tx, p: { tenantId: string; recipients: string[]; message: Message; entityType: string; entityId: string; sourceEventId: string }): Promise<number>;
   abstract list(tx: Tx, userId: string, p: { unreadOnly: boolean; limit: number }): Promise<NotificationRow[]>;
@@ -50,7 +55,7 @@ export class NotifyApprovalEvent {
     return this.tx.inTenant({ tenantId }, async (t) => {
       const version = await this.repo.versionFacts(t, event.payload.versionId);
       if (!version) return { created: 0 };
-      let message: Message;
+      let message: PermissionMessage;
       let exclude: string | null = null;
       let entity: { type: string; id: string };
       if (event.topic === 'approval.requested') {
@@ -87,6 +92,52 @@ export class NotifyFollowUpHandedToStaff {
       const recipients = await this.repo.membersWith(t, message.recipientsWith);
       if (recipients.length === 0) return { created: 0 };
       return { created: await this.repo.insert(t, { tenantId, recipients, message, entityType: 'shipment_followup', entityId: event.payload.followupId, sourceEventId: event.id }) };
+    });
+  }
+}
+
+export interface ChangeRequestEvent {
+  id: string;
+  changeRequestId: string;
+}
+
+/**
+ * `order.change_requested` consumer (step E1 of 11.E): whoever can decide about the request now, except the person who asked. When that
+ * is nobody, the owners hear it. Idempotent per event and recipient.
+ */
+@Injectable()
+export class NotifyChangeRequested {
+  constructor(
+    private readonly tx: TransactionRunner,
+    private readonly repo: NotificationRepository,
+  ) {}
+
+  execute(tenantId: string, event: ChangeRequestEvent): Promise<{ created: number }> {
+    return this.tx.inTenant({ tenantId }, async (t) => {
+      const r = await this.repo.changeRequestFacts(t, event.changeRequestId);
+      if (r?.status !== 'REQUESTED') return { created: 0 }; // decided or taken back meanwhile
+      const approvers = (await this.repo.changeApprovers(t)).filter((u) => u !== r.requestedBy);
+      const recipients = approvers.length > 0 ? approvers : await this.repo.owners(t);
+      const message = changeRequested({ orderId: r.orderId, canDecide: approvers.length > 0 });
+      return { created: await this.repo.insert(t, { tenantId, recipients, message, entityType: 'order_change_request', entityId: event.changeRequestId, sourceEventId: event.id }) };
+    });
+  }
+}
+
+/** `order.change_decided` consumer: the person who asked, while they are a member of the shop. Idempotent per event. */
+@Injectable()
+export class NotifyChangeDecided {
+  constructor(
+    private readonly tx: TransactionRunner,
+    private readonly repo: NotificationRepository,
+  ) {}
+
+  execute(tenantId: string, event: ChangeRequestEvent): Promise<{ created: number }> {
+    return this.tx.inTenant({ tenantId }, async (t) => {
+      const r = await this.repo.changeRequestFacts(t, event.changeRequestId);
+      if (!r || !(await this.repo.isActiveMember(t, r.requestedBy))) return { created: 0 };
+      const message = changeDecided({ orderId: r.orderId, approved: r.status !== 'REJECTED', onPortal: r.onPortal });
+      return { created: await this.repo.insert(t, { tenantId, recipients: [r.requestedBy], message, entityType: 'order_change_request', entityId: event.changeRequestId, sourceEventId: event.id }) };
     });
   }
 }

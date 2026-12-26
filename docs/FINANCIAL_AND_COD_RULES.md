@@ -94,6 +94,11 @@ final_cod                = outstanding_merch + shipping_fee_to_collect + other_c
 
 The rule "fully paid ⇒ COD 0" cannot be changed by configuration.
 
+**The COD of a parcel that is on its way** (`carrier_batch_results.cod_sent`) is what the carrier collects. It does not follow the order:
+- A payment that is verified after the sending, or an approved change of the order (step E1 of 11.E, ORDER_APPROVAL_WORKFLOW §8d), moves `final_cod` in LSC only. The exception `POST_SUBMISSION_FINANCIAL_CHANGE` opens, and somebody changes the COD on the portal of the carrier. LSC never calls the carrier for it.
+- When that is done for goods or money, the person writes down the COD that the portal shows. It has to be the COD that the change led to (`cod_after`), or the `final_cod` of that moment if a payment has moved it since; otherwise `409 COD_ON_PORTAL_DIFFERS`. Like every COD it comes from the calculator; the person only confirms it.
+- `cod_sent` and `shipments.cod_amount` keep the first value. The number on the portal is kept with the outcome (`order_change_request_events.cod_on_portal`), so the COD statement of the carrier shows a difference for this parcel. Comparing it with the number on the portal is not built.
+
 ## 6. Duplicate and conflict detection
 - **D-1:** the same `(provider, provider_transaction_ref)` is rejected at insert (L-2).
 - **D-2:** two transactions on the same order with the same amount, same method and `occurred_at` within 10 minutes, at least one without a provider ref → `SUSPECTED_DUPLICATE` → review (rule 2). A finance reviewer resolves it by REJECTED or a confirmed distinct record.

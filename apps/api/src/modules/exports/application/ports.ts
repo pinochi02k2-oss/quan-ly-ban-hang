@@ -92,6 +92,7 @@ export abstract class ExportRepository {
   abstract getVersion(tx: Tx, id: string, lock?: boolean): Promise<VersionRow | undefined>;
   abstract versionsOf(tx: Tx, batchId: string): Promise<VersionRow[]>;
   abstract itemsOf(tx: Tx, versionId: string): Promise<StoredItem[]>;
+  abstract getItem(tx: Tx, id: string): Promise<StoredItem | undefined>;
   abstract setStatus(tx: Tx, versionId: string, status: VersionStatus): Promise<void>;
   /** R-13: sets the channel once (NULL → value); the 0044 trigger refuses a change or a mixed version. */
   abstract setSubmissionChannel(tx: Tx, versionId: string, channel: 'API' | 'FILE_B'): Promise<void>;

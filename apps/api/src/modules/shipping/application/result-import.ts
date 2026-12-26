@@ -9,7 +9,7 @@ import { SubmissionGate } from '../../exports/application/submission-gate';
 import { Outbox } from '../../outbox/application/outbox.port';
 import { clientOrderCode } from '../domain/carrier';
 import { parseResultCsv, ResultFileError } from '../domain/result-import';
-import { CarrierResultRepository, OrderAlreadySubmittedError, OrderHoldOpenError } from './ports';
+import { CarrierResultRepository, ChangeRequestOpenError, OrderAlreadySubmittedError, OrderHoldOpenError } from './ports';
 import { ImportBlockRepository, ResultImportRepository, type ImportOutcome, type ResultImportRow, type ResultImportView } from './result-import-ports';
 
 /** A version may receive portal results while it is approved, or partially submitted (some items went through the API). */
@@ -205,6 +205,7 @@ export class ImportCarrierResults {
       if (e instanceof OrderAlreadySubmittedError) throw conflict('ORDER_ALREADY_SUBMITTED', { orderId: e.orderId });
       // The hold of an order is OPEN (12c, HD-3): the whole import rolled back; resolve the hold, then import again.
       if (e instanceof OrderHoldOpenError) throw conflict('ORDER_HOLD_OPEN', { orderId: e.orderId });
+      if (e instanceof ChangeRequestOpenError) throw conflict('CHANGE_REQUEST_OPEN', { orderId: e.orderId }); // 11.E-B8, likewise
       throw e;
     });
     if ('refused' in out) return this.refuse(auth, versionId, out.refused, out.assignmentId);

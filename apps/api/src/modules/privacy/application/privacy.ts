@@ -5,6 +5,7 @@ import { invalid, notFound } from '../../../shared/application/errors';
 import { PiiCipher } from '../../../shared/application/pii';
 import { TransactionRunner, type Tx } from '../../../shared/application/transaction';
 import { AuditLog } from '../../audit/application/audit-log.port';
+import { readBefore, readChange, type StoredContent } from '../../order-changes/application/content';
 import { Outbox } from '../../outbox/application/outbox.port';
 import { PolicyReader } from '../../policies/application/policies';
 
@@ -33,6 +34,8 @@ export interface CustomerExportRows {
     finalCod: string | null;
     paymentStatus: string | null;
     items: { sku: string; quantity: number; unitPrice: string; status: string }[];
+    /** The changes that were asked for once a carrier had the order. */
+    changeRequests: ({ kind: string; status: string; requestedAt: Date } & StoredContent)[];
   }[];
   payments: { orderId: string; amount: string; method: string; status: string; occurredAt: Date }[];
   /**
@@ -64,7 +67,7 @@ export abstract class PrivacyRepository {
   abstract exportRows(tx: Tx, customerId: string): Promise<CustomerExportRows | undefined>;
   /** Locks the customer: waits for every transaction that is storing something for them, and keeps the next ones waiting. */
   abstract lockCustomer(tx: Tx, customerId: string): Promise<{ erased: boolean } | undefined>;
-  /** Orders not cancelled whose shipment has not reached a final status (or that never shipped). */
+  /** Orders not cancelled whose shipment has not reached a final status (or that never shipped), and orders with an open change request. */
   abstract openOrders(tx: Tx, customerId: string): Promise<number>;
   /** Locks every row an erasure changes without waiting: throws the conflict CUSTOMER_BUSY when somebody else holds one. */
   abstract lockForErasure(tx: Tx, customerId: string): Promise<ErasureRows>;
@@ -199,6 +202,12 @@ export class ExportCustomerData {
           finalCod: o.finalCod,
           paymentStatus: o.paymentStatus,
           items: o.items,
+          changeRequests: o.changeRequests.map((q) => {
+            // The notes stay out, as they do for the order itself, and so does the reason: staff wrote them.
+            const { notes: _held, ...before } = readBefore(this.pii, auth.tenantId, q).content;
+            const { notes: _asked, ...change } = readChange(this.pii, auth.tenantId, q);
+            return { kind: q.kind, status: q.status, requestedAt: q.requestedAt, parts: [...q.parts, ...q.undoParts], before, change };
+          }),
         })),
         payments: r.payments,
         comments: r.comments,
@@ -210,6 +219,7 @@ export class ExportCustomerData {
         addresses: r.addresses.length,
         consents: r.consents.length,
         orders: r.orders.length,
+        changeRequests: r.orders.reduce((n, o) => n + o.changeRequests.length, 0),
         payments: r.payments.length,
         comments: r.comments.length,
         commentEdits: r.comments.reduce((n, c) => n + c.edits.length, 0),
@@ -232,7 +242,7 @@ export class ExportCustomerData {
 
 /**
  * DSR erase: pseudonymises one customer (SECURITY_AND_PRIVACY §5). Refused while an order is still open — a
- * parcel on its way needs its address; staff finish or cancel it first. Personal data is replaced by markers
+ * parcel on its way and an undecided change request need its address; staff finish or cancel them first. Personal data is replaced by markers
  * once and for all; orders, payments, approvals, consent records and the audit log stay with their ids.
  *
  * Locks (STEP_ERASURE_RACE_PLAN §2.1): the customer comes first and is the one row this waits for. Whoever was storing

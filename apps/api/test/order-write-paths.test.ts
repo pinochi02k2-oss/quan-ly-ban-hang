@@ -19,7 +19,7 @@ import { isOutcomeUnknown, TransactionRunner, type Tx } from '../src/shared/appl
 import { approveAll, letConfirm, pendingScenario } from './support/flows';
 import { adminPool, bearer, createHarness, login, type Harness } from './support/harness';
 import { recordTransactions, type Statement } from './support/statements';
-import { createWorld, type World } from './support/world';
+import { addShopMember, createWorld, type World } from './support/world';
 
 /**
  * What every path that writes an order does to its two counters (ADR-016 §3.1, R-01): `version` goes up with every change,
@@ -292,6 +292,43 @@ describe('the write paths of an order (11.D steps 3 and 4: CV-01 to 03, 06 to 08
     expect(created()).toBe(sent);
   });
 
+  it('CV-07 / CNF-11 a change of an order that a carrier has counts once with its approval, whatever it holds, and so does the undo; asking and writing down what the carrier did count for none', async () => {
+    const account = (await ok(
+      post('/shipping-accounts', { carrierCode: 'GHN', displayName: 'GHN mô phỏng 2', simulated: true, pickup: { name: 'Kho', phone: '0901234567', addressLine: '12 Lê Lợi, kho 2', provinceCode: '01', wardCode: '00004' } }),
+    )) as unknown as ShippingAccountRow;
+    const approver = await addShopMember(admin, world.a.id, 'approver', ['shop_manager']);
+    await ok(post(`/members/${approver.membershipId}/dedicated-roles/grant`, { role: 'order_change_approver', reason: 'phụ trách duyệt thay đổi' }));
+    const second = (await login(h, approver, world.a.slug)).accessToken;
+    const { variantId } = await product();
+    const lineOf = async (orderId: string, extra: boolean) => (await admin.query<{ id: string }>('SELECT id FROM order_items WHERE order_id = $1 AND (variant_id = $2) = $3', [orderId, variantId, extra])).rows[0]!.id;
+    const beforeEnd = async (live: string) => {
+      for (const { id } of (await admin.query<{ id: string }>('SELECT id FROM orders WHERE livestream_id = $1', [live])).rows) {
+        await act(id, 'patch', `/order-items/${await lineOf(id, false)}`, { quantity: 2 });
+        await act(id, 'post', `/orders/${id}/items`, { variantId, quantity: 1 });
+      }
+    };
+    const { orders, versionId } = await pendingScenario(h, admin, { ...shop(), beforeEnd });
+    const id = orders.deposit;
+    const item = ((await ok(approveAll(h, owner, versionId).then((r) => r))).items as { id: string; orderId: string }[]).find((i) => i.orderId === id)!;
+    expect(await h.app.get(SubmitApprovedItem).execute({ tenantId: world.a.id, userId: null }, { approvalItemId: item.id, shippingAccountId: account.id })).toMatchObject({ outcome: 'SUCCEEDED' });
+
+    const customer = (await admin.query<{ id: string }>('SELECT customer_id AS id FROM orders WHERE id = $1', [id])).rows[0]!.id;
+    const addressId = await idOf(post(`/customers/${customer}/addresses`, { recipientName: 'Chị Hoa', phone: '0912345678', provinceCode: '01', wardCode: '00004', line: '12 Lý Thường Kiệt' }));
+    let request!: string;
+    const ask = async (body: object) => (request = await idOf(post(`/orders/${id}/change-requests`, { orderVersion: (await counters(id)).version, reason: 'khách nhắn xin đổi', ...body }, staff)));
+    const approve = () => ok(post(`/order-change-requests/${request}/decision`, { decision: 'APPROVE' }, second));
+    const lines = async () => [{ itemId: await lineOf(id, false), quantity: 1, lineDiscount: '5000' }, { itemId: await lineOf(id, true), remove: true }];
+    const steps: [string, number, () => Promise<unknown>][] = [
+      ['a request about everything', 0, async () => ask({ address: { addressId }, notes: 'Giao buổi sáng', shippingFee: '30000', orderDiscount: '10000', lines: await lines() })],
+      ['its approval', 1, approve],
+      ['the carrier did not change the goods', 0, () => ok(post(`/order-change-requests/${request}/outcomes`, { part: 'GOODS', outcome: 'FAILED', reason: 'REFUSED' }, staff))],
+      ['a request to put them back', 0, () => ask({ undo: ['GOODS'] })],
+      ['its approval', 1, approve],
+      ['a request that is taken back', 0, async () => (await ask({ lines: [{ itemId: await lineOf(id, true), remove: true }] }), ok(post(`/order-change-requests/${request}/withdraw`, { reason: 'khách thôi không đổi nữa' }, staff)))],
+    ];
+    for (const [what, n, run] of steps) expect([what, await moved(id, run)]).toEqual([what, { content: n, version: n }]);
+  });
+
   describe('the list of the write paths is complete', () => {
     it('CV-07 the statements that write an order or a line, and the places that call them, are the ones tested above', () => {
       // A new entry here needs its row in the table of ADR-016 §3.1 (R-01) and a step in a test above.
@@ -308,7 +345,8 @@ describe('the write paths of an order (11.D steps 3 and 4: CV-01 to 03, 06 to 08
         'modules/exports/application/approvals.ts': 1, // an approval: confirmDrafts
         'modules/live/application/comment-processor.ts': 3, // a comment, a review, an AI proposal: ensureLiveDraft, addItem, bumpVersion
         'modules/live/application/consolidation.ts': 2, // the stock shared again: setAllocation, bumpVersion
-        'modules/orders/application/order-service.ts': 8, // the shared parts: insertOrder 2, addItem 1, updateItem 4 (quantity 2, allocation 2), updateOrder 1 (bumpVersion)
+        'modules/orders/application/apply-change.ts': 3, // an approved change of an order that a carrier has: updateItem 2 (a line taken out, its discount), updateOrder 1
+        'modules/orders/application/order-service.ts': 9, // the shared parts: insertOrder 2, addItem 1, updateItem 5 (quantity 2, allocation 2, a line put back 1), updateOrder 1 (bumpVersion)
         'modules/orders/application/use-cases.ts': 11, // staff: create 2, update 1, add a line 2, change a line 2, remove a line 2, confirm 1, cancel 1
       });
     });
@@ -326,9 +364,12 @@ describe('the write paths of an order (11.D steps 3 and 4: CV-01 to 03, 06 to 08
         'modules/orders/infrastructure/pg-order.repository.ts': 3, // a reservation: made, changed, released
       });
       expect(matching(/\.(takeStock|returnStock|createReservation|setReservationQuantity|releaseReservation)\(/g)).toEqual({
-        'modules/orders/application/order-service.ts': 11, // the shared parts: addItem 2, changeQuantity 5, setAllocation 2, release 2
+        'modules/orders/application/order-service.ts': 13, // the shared parts: addItem 2, changeQuantity 5, setAllocation 2, restoreLine 2, release 2
       });
-      expect(matching(/\bservice\.(changeQuantity|release)\(/g)).toEqual({ 'modules/orders/application/use-cases.ts': 3 }); // staff: change a line, remove a line, cancel
+      expect(matching(/\bservice\.(changeQuantity|release|restoreLine)\(/g)).toEqual({
+        'modules/orders/application/apply-change.ts': 3, // an approved change: less of a line, no line, a line put back
+        'modules/orders/application/use-cases.ts': 3, // staff: change a line, remove a line, cancel
+      });
       expect(matching(/\.orderLine\(/g)).toEqual({
         'modules/live/application/apply-ai-review.ts': 1, // a proposal of the AI that a person has accepted
         'modules/live/application/comment-processor.ts': 2, // a comment that the rules read, or the AI
@@ -377,6 +418,7 @@ describe('the write paths of an order (11.D steps 3 and 4: CV-01 to 03, 06 to 08
         'customer.created, order.item_added', // the first comment of a buyer
         'live.consolidated, order.stock_reallocated',
         'order.cancelled',
+        'order.change_applied, order.change_approved', // a second person approves a change of an order that a carrier has
         'order.created',
         'order.item_added', // staff, or a comment of a buyer who has an order
         'order.item_added, review.resolved',

@@ -15,6 +15,7 @@ import { PoliciesModule } from './modules/policies/policies.module';
 import { ExportsModule } from './modules/exports/exports.module';
 import { NotificationsModule } from './modules/notifications/notifications.module';
 import { ShippingModule } from './modules/shipping/shipping.module';
+import { OrderChangesModule } from './modules/order-changes/order-changes.module';
 import { AiModule } from './modules/ai/ai.module';
 import { MessagingModule } from './modules/messaging/messaging.module';
 import { RiskModule } from './modules/risk/risk.module';
@@ -123,7 +124,7 @@ export class AppModule {
   static register(config: AppConfig, overrides: AppOverrides = {}): DynamicModule {
     return {
       module: AppModule,
-      imports: [SharedModule.register(config, overrides), PlatformModule, AuditModule, OutboxModule, OperationsModule, IdentityModule, CatalogModule, CustomersModule, OrdersModule, PaymentsModule, IntegrationsModule, LiveModule, PoliciesModule, ExportsModule, NotificationsModule, ShippingModule, AiModule, MessagingModule, RiskModule, AnalyticsModule, BillingModule, PrivacyModule, KeysModule, WorkerOperationsModule],
+      imports: [SharedModule.register(config, overrides), PlatformModule, AuditModule, OutboxModule, OperationsModule, IdentityModule, CatalogModule, CustomersModule, OrdersModule, PaymentsModule, IntegrationsModule, LiveModule, PoliciesModule, ExportsModule, NotificationsModule, ShippingModule, OrderChangesModule, AiModule, MessagingModule, RiskModule, AnalyticsModule, BillingModule, PrivacyModule, KeysModule, WorkerOperationsModule],
     };
   }
 }

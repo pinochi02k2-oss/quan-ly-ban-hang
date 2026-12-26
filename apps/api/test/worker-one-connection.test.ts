@@ -10,7 +10,7 @@ import { approvedScenario } from './support/flows';
 import { bearer, createHarness, login, type Harness } from './support/harness';
 import { createIsolatedDatabase, type IsolatedDatabase } from './support/isolated-database';
 import { captureJobLogs } from './support/worker-logs';
-import { createWorld, type World } from './support/world';
+import { addShopMember, createWorld, type World } from './support/world';
 
 /**
  * WRK-28 (11.H.1, D-6): the worker's real handler table on a pool of ONE connection. A handler that opened a transaction
@@ -63,7 +63,7 @@ describe('WRK-28 every handler finishes on one database connection', () => {
   it('a shop from livestream to follow-up, the scheduled topics and every other topic', async () => {
     const owner = (await login(h, world.a.owner, world.a.slug)).accessToken;
     const staff = (await login(h, world.a.staff, world.a.slug)).accessToken;
-    const post = (path: string, body: object = {}) => h.http().post(path).set(bearer(owner)).set('Idempotency-Key', randomUUID()).send(body);
+    const post = (path: string, body: object = {}, token = owner) => h.http().post(path).set(bearer(token)).set('Idempotency-Key', randomUUID()).send(body);
     const social = (await post('/social-accounts', { platform: 'MANUAL', externalId: `m-${randomUUID().slice(0, 8)}`, displayName: 'Bán tay' })).body as { id: string };
     const account = (
       await post('/shipping-accounts', {
@@ -117,6 +117,21 @@ describe('WRK-28 every handler finishes on one database connection', () => {
     for (const topic of ['followup.tick', 'privacy.retention', 'audit.anchor']) await enqueue(topic);
     await drain();
     expect((await admin.query('SELECT status, level FROM shipment_followups WHERE shipment_id = $1', [shipment[0]!.id])).rows).toEqual([{ status: 'ACTIVE', level: 1 }]);
+
+    // A change of the order that is on its way: whoever may decide is told about it, and then the person who asked.
+    const approver = await addShopMember(admin, world.a.id, 'approver', ['shop_manager']);
+    expect((await post(`/members/${approver.membershipId}/dedicated-roles/grant`, { role: 'order_change_approver', reason: 'phụ trách duyệt thay đổi' })).status).toBe(200);
+    const second = (await login(h, approver, world.a.slug)).accessToken;
+    const sent = (await admin.query<{ id: string; version: number }>('SELECT o.id, o.version FROM orders o JOIN shipments s ON s.order_id = o.id WHERE s.id = $1', [shipment[0]!.id])).rows[0]!;
+    const asked = await post(`/orders/${sent.id}/change-requests`, { orderVersion: sent.version, reason: 'khách nhắn xin đổi', notes: 'Giao buổi tối' }, staff);
+    expect(asked.status, JSON.stringify(asked.body)).toBe(201);
+    await drain();
+    expect((await post(`/order-change-requests/${(asked.body as { id: string }).id}/decision`, { decision: 'APPROVE' }, second)).status).toBe(200);
+    await drain();
+    expect((await admin.query("SELECT kind, recipient_user_id AS to FROM notifications WHERE tenant_id = $1 AND kind LIKE 'CHANGE\\_%' ORDER BY kind", [world.a.id])).rows).toEqual([
+      { kind: 'CHANGE_REQUESTED', to: approver.id },
+      { kind: 'CHANGE_REQUEST_DECIDED', to: world.a.staff.id },
+    ]);
 
     // Topics the flow above does not produce. Ids that match nothing still run the use case's own transaction.
     const orderId = s.orders.paid;

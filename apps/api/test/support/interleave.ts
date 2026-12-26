@@ -8,8 +8,11 @@ import { DecideApproval, OpenApprovalRequest } from '../../src/modules/exports/a
 import { GenerateExportFiles } from '../../src/modules/exports/application/files';
 import { CreateBatchForRun, MarkStaleVersions } from '../../src/modules/exports/application/versions';
 import { TokenIssuer } from '../../src/modules/identity/application/ports';
+import { GrantMemberRole, RevokeMemberRole } from '../../src/modules/identity/application/use-cases/dedicated-roles';
 import { ConsolidateLivestream } from '../../src/modules/live/application/consolidation';
 import { ProcessWebhookEvent } from '../../src/modules/live/application/use-cases';
+import { DecideOrderChange, RecordChangeOutcome, RequestOrderChange, WithdrawOrderChange, type AskInput } from '../../src/modules/order-changes/application/use-cases';
+import type { Outcome } from '../../src/modules/order-changes/domain/change';
 import { OrderService } from '../../src/modules/orders/application/order-service';
 import { OrderRepository } from '../../src/modules/orders/application/ports';
 import { UpdateOrder, UpdateOrderItem } from '../../src/modules/orders/application/use-cases';
@@ -91,6 +94,16 @@ const outcome = (p: Promise<unknown>): Promise<string> =>
   );
 
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
+
+/** What two flows of a shop share: the first one that needs it makes it. */
+const once = <T>(make: (x: Shop) => Promise<T>) => {
+  const made = new WeakMap<Shop, Promise<T>>();
+  return (x: Shop): Promise<T> => {
+    const it = made.get(x) ?? make(x);
+    made.set(x, it);
+    return it;
+  };
+};
 
 /** Every order in which the entries of `list` can come, and in how many pairs it differs from the given one. */
 const orders = (list: readonly number[]): { order: number[]; swapped: number }[] =>
@@ -217,6 +230,48 @@ export function bench(label: string, lanes = 6) {
     return { versionId: v.id, approvalItemId, accountId: account.id, call };
   };
 
+  /** The order `deposit` with two pieces is at the carrier. */
+  const atCarrier = once(async (x) => {
+    await (await flows.line(x))();
+    await (await sending(x)).call();
+  });
+  /** Its first sending has failed for certain, and a hold was put on it and taken back. */
+  const failed = once(async (x) => {
+    await (await flows.line(x))();
+    const s = await sending(x);
+    await insertResolvedHold(db, { tenantId: x.tenantId, orderId: x.orders.deposit, userId: x.owner.userId });
+    await insertCarrierRow(db, { versionId: s.versionId, approvalItemId: s.approvalItemId, staffId: x.staff.userId, accountId: s.accountId }, 'FAILED_RETRYABLE');
+    return s;
+  });
+  type There = (x: Shop) => Promise<unknown>;
+  const ROLE = 'order_change_approver';
+  /** A manager to whom the owner gave the role that decides about changes of such an order. */
+  const approver = once(async (x): Promise<AuthContext> => {
+    const { id } = world.a.admin;
+    const who = { ...x.owner, userId: id, membershipId: await addMember(db, { tenantId: x.tenantId, userId: id, roleCodes: ['shop_manager'] }) };
+    await h.app.get(GrantMemberRole).execute(x.owner, who.membershipId, ROLE, 'phụ trách duyệt thay đổi');
+    return who;
+  });
+  const ask = async (x: Shop, wish: Partial<AskInput>) => {
+    const p = { orderVersion: await versionOf(x.orders.deposit), reason: 'khách nhắn xin đổi', lines: [], undo: [], noPickupOnPortal: false, ...wish };
+    return () => h.app.get(RequestOrderChange).execute(x.staff, x.orders.deposit, p);
+  };
+  const less = async (x: Shop) => ({ notes: 'giao buổi tối', orderDiscount: Money.parse('3000'), lines: [{ itemId: (await lineOf(x.orders.deposit)).id, quantity: 1, lineDiscount: Money.parse('2000') }] });
+  /** A request for one piece less, two discounts and other notes. */
+  const requested = once(async (x) => (await (await ask(x, await less(x)))()).id);
+  const approve = async (x: Shop, id: string) => {
+    const who = await approver(x);
+    return () => h.app.get(DecideOrderChange).execute(who, id, { decision: 'APPROVE', note: null });
+  };
+  const outcomeOfNotes = (x: Shop, id: string, o: Outcome) => h.app.get(RecordChangeOutcome).execute(x.staff, id, { part: 'NOTES', outcome: o, reason: o === 'FAILED' ? 'REFUSED' : null, codOnPortal: null, note: null });
+  /** The carrier did not change the notes, so staff ask to put them back. */
+  const undoing = once(async (x) => {
+    const change = await requested(x);
+    await (await approve(x, change))();
+    await outcomeOfNotes(x, change, 'FAILED');
+    return { change, undo: (await (await ask(x, { undo: ['NOTES'] }))()).id };
+  });
+
   /** The flows. Each makes what its call needs, and gives the call. */
   const flows = {
     decide: async (x: Shop): Promise<Call> => {
@@ -292,11 +347,50 @@ export function bench(label: string, lanes = 6) {
     /** One order of a batch that has been approved goes to the carrier. */
     submit: async (x: Shop): Promise<Call> => (await sending(x)).call,
     /** The same, when the first try has failed, and a hold was put on the order and taken back. */
-    resubmit: async (x: Shop): Promise<Call> => {
-      const s = await sending(x);
-      await insertResolvedHold(db, { tenantId: x.tenantId, orderId: x.orders.deposit, userId: x.owner.userId });
-      await insertCarrierRow(db, { versionId: s.versionId, approvalItemId: s.approvalItemId, staffId: x.staff.userId, accountId: s.accountId }, 'FAILED_RETRYABLE');
-      return s.call;
+    resubmit: async (x: Shop): Promise<Call> => (await failed(x)).call,
+    /** Staff ask for a change of an order that the carrier has. */
+    ask: async (x: Shop, there: There = atCarrier): Promise<Call> => {
+      await there(x);
+      return ask(x, await less(x));
+    },
+    askAfterFailure: (x: Shop): Promise<Call> => flows.ask(x, failed),
+    /** A second person approves it: one piece goes back to the stock, and the COD falls. */
+    approveChange: async (x: Shop, there: There = atCarrier): Promise<Call> => {
+      await there(x);
+      return approve(x, await requested(x));
+    },
+    approveAfterFailure: (x: Shop): Promise<Call> => flows.approveChange(x, failed),
+    takeBack: async (x: Shop): Promise<Call> => {
+      await atCarrier(x);
+      const id = await requested(x);
+      return () => h.app.get(WithdrawOrderChange).execute(x.staff, id, 'khách thôi không đổi nữa');
+    },
+    /** The same second person approves that a part goes back, which the carrier did not change. */
+    approveUndo: async (x: Shop): Promise<Call> => {
+      await atCarrier(x);
+      return approve(x, (await undoing(x)).undo);
+    },
+    /** Staff find out that the carrier did change it. */
+    correctOutcome: async (x: Shop): Promise<Call> => {
+      await atCarrier(x);
+      const { change } = await undoing(x);
+      return () => outcomeOfNotes(x, change, 'SUCCEEDED');
+    },
+    /** The owner takes the role away from the person who decides. */
+    takeRole: async (x: Shop): Promise<Call> => {
+      const { membershipId } = await approver(x);
+      return () => h.app.get(RevokeMemberRole).execute(x.owner, membershipId, ROLE, 'không còn phụ trách');
+    },
+    /** "Retry failed" on a version that is not the current one any more: it closes the failed rows, so that their orders are free. */
+    closeFailed: async (x: Shop): Promise<Call> => {
+      const { versionId } = await failed(x);
+      return () => h.app.get(SubmitApprovedItem).closeFailedOf(actor(x), versionId, 'VERSION_NOT_CURRENT');
+    },
+    /** Another order of the batch was changed after its version, so the batch gets a new one. */
+    regenerate: async (x: Shop): Promise<Call> => {
+      await failed(x);
+      await h.app.get(UpdateOrder).execute(x.owner, x.orders.third, await versionOf(x.orders.third), { notes: 'giao buổi sáng' });
+      return () => h.app.get(MarkStaleVersions).execute(actor(x), { all: true }, 'test');
     },
     /** From now on the buyers pay the shipping fee at the door: another COD for two of the orders. */
     policy: async (x: Shop, collectFromRecipient = true): Promise<Call> => {
@@ -313,8 +407,8 @@ export function bench(label: string, lanes = 6) {
   /** What the calls ended with (the reason of a refusal depends on when the call looked) and all that they can leave behind, without ids and times. */
   const endOf = async (x: Shop, results: string[]): Promise<Record<string, unknown>> => {
     const tables = {
-      orders: 'SELECT id, status, version, content_version, notes FROM orders WHERE tenant_id = $1',
-      lines: 'SELECT order_id, quantity, status FROM order_items WHERE tenant_id = $1',
+      orders: 'SELECT id, status, version, content_version, notes, shipping_fee, order_discount FROM orders WHERE tenant_id = $1',
+      lines: 'SELECT order_id, quantity, status, line_discount FROM order_items WHERE tenant_id = $1',
       stock: 'SELECT sellable_qty FROM product_variants WHERE tenant_id = $1',
       reservations: 'SELECT quantity, status FROM stock_reservations WHERE tenant_id = $1',
       sums: 'SELECT order_id, final_cod, net_verified_paid, payment_status FROM order_payment_summaries WHERE tenant_id = $1',
@@ -327,6 +421,8 @@ export function bench(label: string, lanes = 6) {
       items: 'SELECT order_id, outcome FROM approval_items WHERE tenant_id = $1',
       policies: 'SELECT key, version, status FROM automation_policies WHERE tenant_id = $1',
       sent: 'SELECT order_id, status, cod_sent FROM carrier_batch_results WHERE tenant_id = $1',
+      changes: "SELECT status, parts, undo_parts, order_version, parcel_state = 'SENDING_FAILED' AS after_failure, applied_content_version, cod_after, carrier_portal_outcome, decided_by IS NOT NULL AS decided FROM order_change_requests WHERE tenant_id = $1",
+      outcomes: 'SELECT q.order_version, e.seq, e.part, e.outcome, e.carrier_result_id = q.carrier_result_id AS same_parcel FROM order_change_request_events e JOIN order_change_requests q ON q.id = e.request_id WHERE e.tenant_id = $1',
       events: 'SELECT topic, count(*) FROM outbox_events WHERE tenant_id = $1 GROUP BY topic',
       audit: 'SELECT action, count(*) FROM audit_logs WHERE tenant_id = $1 GROUP BY action',
       chain: 'SELECT ok, reason FROM audit_verify_chain($1)',

@@ -60,6 +60,10 @@ export class PgMembersRepository extends MembersRepository {
     await execute(tx, "SELECT pg_advisory_xact_lock(hashtextextended('roles:' || $1, 0))", [tenantId]);
   }
 
+  async holdRoles(tx: Tx, tenantId: string): Promise<void> {
+    await execute(tx, "SELECT pg_advisory_xact_lock_shared(hashtextextended('roles:' || $1, 0))", [tenantId]);
+  }
+
   async lockMembership(tx: Tx, membershipId: string): Promise<boolean> {
     return (await execute(tx, 'SELECT id FROM tenant_members WHERE id = $1 FOR UPDATE', [membershipId])) === 1;
   }

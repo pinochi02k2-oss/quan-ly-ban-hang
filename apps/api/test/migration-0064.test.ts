@@ -92,9 +92,9 @@ describe('migration 0064: the role order_confirmer in shops that exist already (
     expect(before.length).toBeGreaterThanOrEqual(11);
     const permissions = async () => (await db.query<{ code: string }>('SELECT code FROM permissions ORDER BY code')).rows.map((r) => r.code);
     const known = await permissions();
-    expect(await migrateWithRunLock(url, { stopBeforeHeld: false })).toEqual([NAME_0064]);
+    expect((await migrateWithRunLock(url, { stopBeforeHeld: false }))[0]).toBe(NAME_0064);
     expect(await effective()).toEqual(before);
-    expect(await permissions()).toEqual([...known, 'orders.confirm'].sort());
+    expect(await permissions()).toEqual([...known, 'orders.confirm', 'orders.change_request.approve'].sort()); // the second one comes from 0065
     const inEachShop = { name: 'Xác nhận đơn bằng tay / Manual order confirmer', system: true, permissions: ['orders.confirm'], members: 0 };
     expect(await roleOf(shops.map((s) => s.id))).toEqual(shops.map((s) => ({ shop: s.id, ...inEachShop })));
     expect((await db.query('SELECT 1 FROM tenants t WHERE NOT EXISTS (SELECT 1 FROM roles r WHERE r.tenant_id = t.id AND r.code = $1)', [ROLE])).rowCount).toBe(0);

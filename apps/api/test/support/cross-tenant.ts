@@ -14,10 +14,10 @@ export interface RouteInfo {
 }
 
 /**
- * The probe calls every route as a fully privileged tenant A user, but no ordinary role holds `batches.submit_file_b` (O-24)
- * or `orders.confirm` (X-1): only the dedicated roles `carrier_file_submitter` and `order_confirmer` do. This fixture gives
- * tenant A's owner a base role and those two, granted (as 0042 requires) by another owner of the shop: tenant A's admin, made
- * an owner here. Call it before the owner logs in.
+ * The probe calls every route as a fully privileged tenant A user, but no ordinary role holds `batches.submit_file_b` (O-24),
+ * `orders.confirm` or `orders.change_request.approve` (X-1): only the dedicated roles `carrier_file_submitter`, `order_confirmer`
+ * and `order_change_approver` do. This fixture gives tenant A's owner a base role and those three, granted (as 0042 requires) by
+ * another owner of the shop: tenant A's admin, made an owner here. Call it before the owner logs in.
  */
 export async function grantProbeDedicatedRoles(admin: pg.Pool, world: World): Promise<void> {
   const c = await admin.connect();
@@ -29,7 +29,7 @@ export async function grantProbeDedicatedRoles(admin: pg.Pool, world: World): Pr
       c.query('INSERT INTO tenant_member_roles (tenant_id, membership_id, role_id, granted_by) VALUES ($1, $2, $3, $4) ON CONFLICT DO NOTHING', [world.a.id, membershipId, roleId, grantedBy]);
     await add(world.a.admin.membershipId, await role('shop_owner'), null);
     await add(world.a.owner.membershipId, await role('shop_manager'), null);
-    for (const code of ['carrier_file_submitter', 'order_confirmer']) await add(world.a.owner.membershipId, await role(code), world.a.admin.id);
+    for (const code of ['carrier_file_submitter', 'order_confirmer', 'order_change_approver']) await add(world.a.owner.membershipId, await role(code), world.a.admin.id);
     await c.query('COMMIT');
   } catch (e) {
     await c.query('ROLLBACK');

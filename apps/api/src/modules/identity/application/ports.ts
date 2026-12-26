@@ -91,6 +91,8 @@ export abstract class MembersRepository {
   abstract getRole(tx: Tx, roleId: string): Promise<RoleView | undefined>;
   /** Serialises role changes within the tenant (protects the last-owner invariant). */
   abstract lockRoleChanges(tx: Tx, tenantId: string): Promise<void>;
+  /** The same lock, shared: no role of the tenant changes until the transaction ends. */
+  abstract holdRoles(tx: Tx, tenantId: string): Promise<void>;
   abstract lockMembership(tx: Tx, membershipId: string): Promise<boolean>;
   abstract findRolesByCodes(tx: Tx, codes: string[]): Promise<{ id: string; code: string }[]>;
   abstract roleCodesOf(tx: Tx, membershipId: string): Promise<string[]>;

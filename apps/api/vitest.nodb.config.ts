@@ -12,6 +12,7 @@ export default defineConfig({
   test: {
     include: [
       'test/bootstrap-tenant-args.test.ts',
+      'test/change-request-rules-unit.test.ts',
       'test/ci-hygiene.test.ts',
       'test/disposable-identity.test.ts',
       'test/disposable-policy.test.ts',

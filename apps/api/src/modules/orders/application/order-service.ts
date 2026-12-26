@@ -127,25 +127,26 @@ export class OrderService {
     if (!(await this.orders.updateOrder(tx, o.id, o.version, {}))) throw versionConflict();
   }
 
-  async snapshotAddress(tx: Tx, auth: TenantRef, customerId: string, addressId: string): Promise<ShipAddressSnapshot> {
+  /** One of the buyer's addresses that is in use, opened (personal data). */
+  async addressOf(tx: Tx, auth: TenantRef, customerId: string, addressId: string): Promise<ShipTo> {
     const a = await this.customers.getAddress(tx, addressId);
     if (!a || a.customerId !== customerId || a.status !== 'active') throw invalid('ADDRESS_NOT_USABLE', { addressId });
-    const v = this.customerPii.address(auth.tenantId, a);
-    const snapshot: Omit<ShipTo, 'addressId'> = {
-      recipientName: v.recipientName,
-      phone: v.phone,
-      provinceCode: v.provinceCode,
-      districtCode: v.districtCode,
-      wardCode: v.wardCode,
-      line: v.line,
-    };
+    const { recipientName, phone, provinceCode, districtCode, wardCode, line } = this.customerPii.address(auth.tenantId, a);
+    return { addressId, recipientName, phone, provinceCode, districtCode, wardCode, line };
+  }
+
+  sealAddress(auth: TenantRef, { addressId, ...to }: ShipTo): ShipAddressSnapshot {
     return {
       addressId,
-      enc: this.pii.seal(auth.tenantId, 'order.ship_address', JSON.stringify(snapshot)),
-      provinceCode: v.provinceCode,
-      wardCode: v.wardCode,
-      phoneHmac: this.pii.lookupHash(auth.tenantId, 'phone', v.phone),
+      enc: this.pii.seal(auth.tenantId, 'order.ship_address', JSON.stringify(to)),
+      provinceCode: to.provinceCode,
+      wardCode: to.wardCode,
+      phoneHmac: this.pii.lookupHash(auth.tenantId, 'phone', to.phone),
     };
+  }
+
+  async snapshotAddress(tx: Tx, auth: TenantRef, customerId: string, addressId: string): Promise<ShipAddressSnapshot> {
+    return this.sealAddress(auth, await this.addressOf(tx, auth, customerId, addressId));
   }
 
   /**
@@ -241,12 +242,15 @@ export class OrderService {
     return { id, status };
   }
 
-  /** Changes an item's quantity and its reservation together. A short stock refuses the increase (409). */
-  async changeQuantity(tx: Tx, auth: TenantRef, item: ItemRow, quantity: number): Promise<ItemStatus> {
+  /**
+   * Changes an item's quantity and its reservation together. A new discount goes with them, because the table refuses one that is above
+   * the value of the line. A short stock refuses the increase (409).
+   */
+  async changeQuantity(tx: Tx, auth: TenantRef, item: ItemRow, quantity: number, lineDiscount?: Money): Promise<ItemStatus> {
     if (item.status === 'WAITLISTED') {
       // A waitlisted item tries again with the new quantity.
       const reserved = await this.catalog.takeStock(tx, item.variantId, quantity);
-      await this.orders.updateItem(tx, item.id, { quantity, status: reserved ? 'ACTIVE' : 'WAITLISTED' });
+      await this.orders.updateItem(tx, item.id, { quantity, lineDiscount, status: reserved ? 'ACTIVE' : 'WAITLISTED' });
       if (reserved) await this.orders.createReservation(tx, { tenantId: auth.tenantId, variantId: item.variantId, itemId: item.id, quantity });
       return reserved ? 'ACTIVE' : 'WAITLISTED';
     }
@@ -256,7 +260,7 @@ export class OrderService {
     if (delta > 0 && !(await this.catalog.takeStock(tx, item.variantId, delta))) throw conflict('INSUFFICIENT_STOCK', { sku: item.sku, requested: delta });
     if (delta < 0) await this.catalog.returnStock(tx, item.variantId, -delta);
     await this.orders.setReservationQuantity(tx, r.id, quantity);
-    await this.orders.updateItem(tx, item.id, { quantity });
+    await this.orders.updateItem(tx, item.id, { quantity, lineDiscount });
     return 'ACTIVE';
   }
 
@@ -275,6 +279,13 @@ export class OrderService {
     await this.orders.createReservation(tx, { tenantId: auth.tenantId, variantId: item.variantId, itemId: item.id, quantity: item.quantity });
     await this.orders.updateItem(tx, item.id, { status: 'ACTIVE' });
     return true;
+  }
+
+  /** Puts a removed line back with this quantity, at the price it had. A short stock refuses it (409); it never goes on the waiting list. */
+  async restoreLine(tx: Tx, auth: TenantRef, item: ItemRow, quantity: number, lineDiscount?: Money): Promise<void> {
+    if (!(await this.catalog.takeStock(tx, item.variantId, quantity))) throw conflict('INSUFFICIENT_STOCK', { sku: item.sku, requested: quantity });
+    await this.orders.updateItem(tx, item.id, { quantity, lineDiscount, status: 'ACTIVE' });
+    await this.orders.createReservation(tx, { tenantId: auth.tenantId, variantId: item.variantId, itemId: item.id, quantity });
   }
 
   /** Gives an item's reserved units back to sellable stock. */

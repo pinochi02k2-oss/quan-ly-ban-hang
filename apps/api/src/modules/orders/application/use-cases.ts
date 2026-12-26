@@ -196,8 +196,8 @@ export class UpdateOrderItem {
       const quantity = patch.quantity ?? item.quantity;
       const lineDiscount = patch.lineDiscount ?? item.lineDiscount;
       if (lineDiscount.compare(item.unitPrice.times(quantity)) > 0) throw invalid('LINE_DISCOUNT_TOO_LARGE', { itemId });
-      const status = quantity === item.quantity ? item.status : await this.service.changeQuantity(t, auth, item, quantity);
-      if (patch.lineDiscount) await this.orders.updateItem(t, itemId, { lineDiscount });
+      const status = quantity === item.quantity ? item.status : await this.service.changeQuantity(t, auth, item, quantity, patch.lineDiscount);
+      if (patch.lineDiscount && quantity === item.quantity) await this.orders.updateItem(t, itemId, { lineDiscount });
       await this.service.bumpVersion(t, o);
       return finish(t, auth, { audit: this.audit, outbox: this.outbox, service: this.service }, o.id, 'order.item_updated', 'order.changed', {
         itemId,

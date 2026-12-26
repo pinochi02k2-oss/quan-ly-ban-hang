@@ -1,6 +1,6 @@
 # Phase 12 — 11.E: step plan (change requests, then the lock after submission)
 
-**Status:** 2026-12-24, fourth draft, after three reviews by a second agent (§12). No code yet. **The founder accepted all four points of §1 on 2026-12-24** ("Đồng ý cả chín"). They are in [ADR-016](../ARCHITECTURE_DECISION_RECORDS/ADR-016-order-confirmation-post-submission-lock.md) §3.10, where B-1 to B-15 are called `11.E-B1` to `11.E-B15`.
+**Status:** 2026-12-24, fourth draft, after three reviews by a second agent (§12). E1 is built (2026-12-26, migration 0065, [Task Record](../tasks/2026-12-25-phase-12-11e-e1.md)); E2 to E4 are not. **The founder accepted all four points of §1 on 2026-12-24** ("Đồng ý cả chín"). They are in [ADR-016](../ARCHITECTURE_DECISION_RECORDS/ADR-016-order-confirmation-post-submission-lock.md) §3.10, where B-1 to B-15 are called `11.E-B1` to `11.E-B15`.
 
 **Basis:** ADR-016 §3.3 (D2.1 to D2.7, the cancellation table), the late waybill (K-1 to K-8) and the two roles of X-1 (§3.6), the approved plan of Phase 12 (Q6, Q7), and the code of PR #153 (`6efad1d`, migrations up to 0060). 11.H.3 brings 0061. The migrations of this plan take the next free numbers when they are merged.
 
@@ -164,6 +164,9 @@ One pull request each, with a Task Record, a review by a second agent and green 
 8. **A late waybill in the middle of a cancellation.** A hold stops the end, but not the recording: an outcome always belongs to the parcel that counts at that moment. If the late waybill is kept, it is the parcel that counts from then on, and the request waits for the outcome of this one.
 9. **When the shop keeps the money,** the order cannot be cancelled (FR-ORD-4). A person ends the request with `FAILED`, `MONEY_KEPT`, so that it does not stay open for ever. The order stays as it is. If the money is paid back later, a new request can end the order (point 2).
 10. **Erasure:** covered by question 3, because the request stays open until the refund is done. Not covered, as today: a parcel that came back without any request, while the shop holds a deposit. Blocking this case would block the erasure for ever where the shop keeps the deposit. It belongs to 11.I (O-16).
+11. **Left by E1 for this step** (2026-12-26):
+    - A cancellation has no parts and no `before` or `proposed`; the database refuses them. Opening a request, the data export and `application/content.ts` read only a `CHANGE` today and have to learn this.
+    - An outcome that the carrier itself reported names an event of a parcel. The database does not check yet that it is an event of *this* parcel. The guard of `order_change_request_events` gets this rule.
 
 ### E3: the lock
 1. **One condition,** as one shared piece of SQL, like the one for secondary parcels: a carrier row that is not `FAILED_FINAL`, or a kept late waybill (K-2), or an open hold (B-2). `ExportRepository.carrierLockedOrders` uses it for the first two parts. The snapshot keeps its meaning, so no version changes.
@@ -185,7 +188,7 @@ One pull request each, with a Task Record, a review by a second agent and green 
 ### E4: the screens
 1. **On the order:** whether it is locked and why, its requests, a form for a change (with a small form for a new address of the buyer, because the web has none), a button for a cancellation.
 2. **A list** with what is to be decided, to be done on the portal, waiting for the carrier, for a hold or for a refund.
-3. **A request:** what the carrier holds beside what is asked for, whether LSC tracks the parcel, the decision, the outcome with a file, the history.
+3. **A request:** what the carrier holds beside what is asked for, whether LSC tracks the parcel, the decision, the outcome with a file, the history. For the person at the portal it shows the whole part as the order has it now, beside `before`, and not only the steps of the request: after a part that the carrier refused, `before` still has what was refused, and the steps of the next request do not name it (found by the review of E1).
 4. **Members page:** the new role with its explanation.
 5. Every button follows the permission. The server decides in any case.
 

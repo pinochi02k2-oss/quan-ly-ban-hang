@@ -23,6 +23,7 @@ import type { Tx } from '../src/shared/application/transaction';
 import { queryOne } from '../src/shared/infrastructure/db/sql';
 import { totp } from '../src/shared/infrastructure/security/totp';
 import { FROM_REQUEST } from './support/audit-trace';
+import { insertRequestWithoutParcel } from './support/change-request-rows';
 import { approvedScenario, shippingFeeOnEveryOrder } from './support/flows';
 import { adminPool, bearer, createHarness, login, type Harness } from './support/harness';
 import { holdNext } from './support/locks';
@@ -207,6 +208,15 @@ describe('StartFileBSubmission (11.B.6b)', () => {
     expect(reported.status, JSON.stringify(reported.body)).toBe(201);
     const r = await go(starter, starterToken, s.versionId);
     expect([r.status, r.body.code]).toEqual([409, 'ORDER_HOLD_OPEN']);
+    expect(await version(s.versionId)).toEqual({ status: 'PARTIALLY_APPROVED', submission_channel: null });
+    expect(await placeholders(s.versionId)).toEqual([]);
+  });
+
+  it('B-8 (11.E) an open request about an order refuses the whole start (CHANGE_REQUEST_OPEN, not a database error); nothing is written', async () => {
+    const s = await scenario();
+    await insertRequestWithoutParcel(admin, { exportItemId: s.paid.exportItemId, requestedBy: world.a.staff.id });
+    const r = await go(starter, starterToken, s.versionId);
+    expect([r.status, r.body.code, r.body.meta]).toEqual([409, 'CHANGE_REQUEST_OPEN', { orderId: s.orders.paid }]);
     expect(await version(s.versionId)).toEqual({ status: 'PARTIALLY_APPROVED', submission_channel: null });
     expect(await placeholders(s.versionId)).toEqual([]);
   });

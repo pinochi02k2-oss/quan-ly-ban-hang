@@ -1002,6 +1002,12 @@ describe('temporary-table shadowing of database functions (migration 0040)', () 
       'live_comment_edits_redaction', // 0057
       'live_comments_redacted_final', // 0057
       'messages_customer_not_erased', // 0060
+      'order_change_request_events_append_only', // 0065
+      'order_change_request_events_guard', // 0065
+      'order_change_request_events_no_truncate', // 0065
+      'order_change_requests_guard', // 0065
+      'order_change_requests_no_delete', // 0065
+      'order_change_requests_no_truncate', // 0065
       'order_export_versions_channel_guard', // 0044
       'order_export_versions_file_b_guard', // 0046
       'order_hold_events_append_only', // 0052

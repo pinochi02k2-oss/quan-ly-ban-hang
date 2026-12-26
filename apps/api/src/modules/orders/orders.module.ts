@@ -4,6 +4,7 @@ import { CatalogModule } from '../catalog/catalog.module';
 import { CustomersModule } from '../customers/customers.module';
 import { OutboxModule } from '../outbox/outbox.module';
 import { PoliciesModule } from '../policies/policies.module';
+import { ApplyOrderChange } from './application/apply-change';
 import { OrderService } from './application/order-service';
 import { OrderRepository } from './application/ports';
 import { AddOrderItem, CancelOrder, ConfirmOrder, CreateOrder, GetOrder, ListOrders, RefreshOrderSummaries, RemoveOrderItem, UpdateOrder, UpdateOrderItem } from './application/use-cases';
@@ -19,6 +20,7 @@ import { PgAddressRepository } from './infrastructure/pg-address.repository';
   providers: [
     { provide: OrderRepository, useClass: PgOrderRepository },
     OrderService,
+    ApplyOrderChange,
     CreateOrder,
     ListOrders,
     GetOrder,
@@ -36,6 +38,6 @@ import { PgAddressRepository } from './infrastructure/pg-address.repository';
     GetAddressValidation,
     BrowseAdminUnits,
   ],
-  exports: [OrderRepository, OrderService, RefreshOrderSummaries, AddressValidator],
+  exports: [OrderRepository, OrderService, ApplyOrderChange, RefreshOrderSummaries, AddressValidator],
 })
 export class OrdersModule {}

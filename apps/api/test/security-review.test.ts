@@ -31,6 +31,11 @@ const REFUSED: Readonly<Record<string, (text: string) => object>> = {
   'POST /shipment-followups/{id}/resolve': (note) => ({ note }),
   'POST /ai-reviews/{id}/decide': (note) => ({ decision: 'REJECT', note }),
   'POST /customers/{id}/risk-events': (reason) => ({ reason }),
+  // The new notes of the order are no typed reason: they are sealed in the request, then in `orders.notes` (change-request-decision.test.ts).
+  'POST /orders/{id}/change-requests': (reason) => ({ orderVersion: 1, notes: 'giao buổi tối', reason }),
+  'POST /order-change-requests/{id}/decision': (note) => ({ decision: 'REJECT', note }),
+  'POST /order-change-requests/{id}/withdraw': (reason) => ({ reason }),
+  'POST /order-change-requests/{id}/outcomes': (note) => ({ part: 'NOTES', outcome: 'UNKNOWN', note }),
 };
 /**
  * The text stays in the column that is named, and the audit entry of the action does not repeat it. `expectNotInAuditLog` proves it:

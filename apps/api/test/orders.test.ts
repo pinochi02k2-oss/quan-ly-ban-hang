@@ -205,6 +205,17 @@ describe('orders and stock reservation (FR-ORD-1..4, FR-PRD-2)', () => {
     expect(lineTooMuch.body.code).toBe('LINE_DISCOUNT_TOO_LARGE');
   });
 
+  it('ORD-06 fewer pieces and a smaller discount of their line go in together: neither fits without the other', async () => {
+    const v = await variant(5, '100000');
+    const o = (await createOrder({ items: [{ variantId: v, quantity: 3, lineDiscount: '250000' }] })).body as OrderBody;
+    const change = (body: object) => h.http().patch(`/order-items/${o.items[0]!.id}`).set(bearer(owner)).set('If-Match', '"1"').send(body).then((r) => r);
+    const alone = await change({ quantity: 1 });
+    expect([alone.status, alone.body.code]).toEqual([400, 'LINE_DISCOUNT_TOO_LARGE']);
+    const both = await change({ quantity: 1, lineDiscount: '50000' });
+    expect([both.status, both.body]).toMatchObject([200, { version: 2, items: [{ status: 'ACTIVE', quantity: 1 }], financial: { finalCod: '50000' } }]);
+    expect(await stock(v)).toBe(4);
+  });
+
   it("ORD-07 another shop's variant or customer cannot be ordered", async () => {
     const bVariant = world.bEntities.variant[0]!;
     const res = await createOrder({ items: [{ variantId: bVariant, quantity: 1 }] });

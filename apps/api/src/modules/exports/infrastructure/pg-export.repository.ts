@@ -194,6 +194,10 @@ export class PgExportRepository extends ExportRepository {
     return queryMany(tx, itemRow, `${ITEM_SELECT} WHERE version_id = $1 ORDER BY position`, [versionId]);
   }
 
+  getItem(tx: Tx, id: string): Promise<StoredItem | undefined> {
+    return queryOne(tx, itemRow, `${ITEM_SELECT} WHERE id = $1`, [id]);
+  }
+
   async setSubmissionChannel(tx: Tx, versionId: string, channel: 'API' | 'FILE_B'): Promise<void> {
     await execute(tx, 'UPDATE order_export_versions SET submission_channel = $2 WHERE id = $1 AND submission_channel IS NULL', [versionId, channel]);
   }

@@ -10,6 +10,7 @@ import { CarrierResultRepository, type ShippingAccountRow } from '../src/modules
 import { SubmitApprovedItem } from '../src/modules/shipping/application/submit-approved-item';
 import { CreateShipment } from '../src/modules/shipping/application/tracking';
 import { parseResultCsv, ResultFileError } from '../src/modules/shipping/domain/result-import';
+import { insertRequestWithoutParcel } from './support/change-request-rows';
 import { approveAll, approvedScenario } from './support/flows';
 import { adminPool, bearer, createHarness, login, type Harness } from './support/harness';
 import { holdNext, lockProbe } from './support/locks';
@@ -144,6 +145,15 @@ describe('manual import of carrier results (8.5, EXP-12)', () => {
     const csv = `Ma don hang,Ma van don\n${s.refs.paid},VTPH${randomUUID().replace(/-/g, '').slice(0, 10)}`;
     const refused = await importCsv(s.versionId, csv);
     expect([refused.status, refused.body.code]).toEqual([409, 'ORDER_HOLD_OPEN']);
+    expect((await admin.query('SELECT 1 FROM carrier_batch_results WHERE version_id = $1', [s.versionId])).rowCount).toBe(0);
+    expect(await status(s.versionId)).toBe('PARTIALLY_APPROVED');
+  });
+
+  it('B-8 (11.E) a file with a line for an order with an open request is refused as a whole (CHANGE_REQUEST_OPEN); nothing is recorded', async () => {
+    const s = await scenario();
+    await insertRequestWithoutParcel(admin, { exportItemId: s.paid.exportItemId, requestedBy: world.a.staff.id });
+    const refused = await importCsv(s.versionId, `Ma don hang,Ma van don\n${s.refs.paid},VTPC${randomUUID().replace(/-/g, '').slice(0, 10)}`);
+    expect([refused.status, refused.body.code, refused.body.meta]).toEqual([409, 'CHANGE_REQUEST_OPEN', { orderId: s.orders.paid }]);
     expect((await admin.query('SELECT 1 FROM carrier_batch_results WHERE version_id = $1', [s.versionId])).rowCount).toBe(0);
     expect(await status(s.versionId)).toBe('PARTIALLY_APPROVED');
   });

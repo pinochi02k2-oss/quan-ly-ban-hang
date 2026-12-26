@@ -270,6 +270,13 @@ export class SubmissionGate {
   approvedItemIds(tx: Tx, decisionId: string): Promise<string[]> {
     return this.approvals.approvedItemIds(tx, decisionId);
   }
+
+  /** What a request to change a sent order needs of the frozen item behind its parcel: the content of the order at that moment, and the hash. */
+  async frozenItem(tx: Tx, exportItemId: string): Promise<{ contentVersion: number; itemHash: string }> {
+    const i = await this.exports.getItem(tx, exportItemId);
+    if (!i) throw new Error(`export item ${exportItemId} not found`);
+    return { contentVersion: i.orderVersion, itemHash: i.itemHash };
+  }
 }
 
 export function layerOne(f: SubmissionFacts): GateRefusal | null {

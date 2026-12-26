@@ -61,6 +61,42 @@ export class PgNotificationRepository extends NotificationRepository {
     );
   }
 
+  changeRequestFacts(tx: Tx, id: string) {
+    return queryOne(
+      tx,
+      z.object({ orderId: z.string(), status: z.string(), requestedBy: z.string(), onPortal: z.boolean() }),
+      `SELECT order_id AS "orderId", status, requested_by AS "requestedBy", cardinality(parts) > 0 AND parcel_state <> 'SENDING_FAILED' AS "onPortal" FROM order_change_requests WHERE id = $1`,
+      [id],
+    );
+  }
+
+  changeApprovers(tx: Tx): Promise<string[]> {
+    return this.activeMembers(tx, "bool_or(r.code = 'order_change_approver') AND bool_or(r.code IN ('shop_owner', 'shop_manager')) AND u.totp_enabled");
+  }
+
+  owners(tx: Tx): Promise<string[]> {
+    return this.activeMembers(tx, "bool_or(r.code = 'shop_owner')");
+  }
+
+  async isActiveMember(tx: Tx, userId: string): Promise<boolean> {
+    return (await this.activeMembers(tx, 'true')).includes(userId);
+  }
+
+  /** The users of the active members whose roles meet this condition. */
+  private async activeMembers(tx: Tx, having: string): Promise<string[]> {
+    const rows = await queryMany(
+      tx,
+      z.object({ userId: z.string() }),
+      `SELECT m.user_id AS "userId"
+         FROM tenant_members m JOIN users u ON u.id = m.user_id
+         LEFT JOIN tenant_member_roles mr ON mr.tenant_id = m.tenant_id AND mr.membership_id = m.id
+         LEFT JOIN roles r ON r.tenant_id = mr.tenant_id AND r.id = mr.role_id
+        WHERE m.status = 'active' AND u.status = 'active'
+        GROUP BY m.user_id, u.totp_enabled HAVING ${having} ORDER BY 1`,
+    );
+    return rows.map((r) => r.userId);
+  }
+
   async insert(tx: Tx, p: { tenantId: string; recipients: string[]; message: Message; entityType: string; entityId: string; sourceEventId: string }): Promise<number> {
     const r = await queryOne(
       tx,

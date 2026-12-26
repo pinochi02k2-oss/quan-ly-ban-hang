@@ -1,7 +1,7 @@
 /**
- * The dedicated roles (ADR-016 §3.6): the three for the carrier (amendment of 2026-12-07 A-1 to A-4; step 11.B.2) and the one for
- * confirming orders by hand (X-1, Z-3; step 5 of 11.D). Pure.
- * The database holds the same rules in `dedicated_roles` and `dedicated_role_permissions` (migrations 0042 and 0064) and
+ * The dedicated roles (ADR-016 §3.6): the three for the carrier (amendment of 2026-12-07 A-1 to A-4; step 11.B.2), the one for
+ * confirming orders by hand and the one for deciding about changes of sent orders (X-1, Z-3; step 5 of 11.D, step E1 of 11.E). Pure.
+ * The database holds the same rules in `dedicated_roles` and `dedicated_role_permissions` (migrations 0042, 0064 and 0065) and
  * enforces them with triggers; test/dedicated-roles.test.ts asserts that this copy equals the database.
  *
  * Each role is given and taken one at a time (O-20), only by a `shop_owner`, never to oneself (O-27, O-29, O-31),
@@ -37,6 +37,7 @@ export const DEDICATED_ROLES: readonly DedicatedRole[] = Object.freeze([
     eligibleRoles: ['shop_owner', 'shop_admin', 'shop_manager', 'order_staff', 'customer_service'], // the ones with `orders.manage`
     grantorRole: OWNER_ROLE,
   },
+  { code: 'order_change_approver', permissions: ['orders.change_request.approve'], exclusiveGroup: 'order_change_approval', eligibleRoles: ['shop_owner', 'shop_manager'], grantorRole: OWNER_ROLE },
 ]);
 
 export function dedicatedRole(code: string): DedicatedRole | undefined {

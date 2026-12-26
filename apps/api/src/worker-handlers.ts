@@ -7,7 +7,7 @@ import { RefreshOrderSummaries } from './modules/orders/application/use-cases';
 import { CreateBatchForRun, MarkStaleVersions } from './modules/exports/application/versions';
 import { GenerateExportFiles } from './modules/exports/application/files';
 import { OpenApprovalRequest } from './modules/exports/application/approvals';
-import { NotifyApprovalEvent, NotifyFollowUpHandedToStaff } from './modules/notifications/application/notifications';
+import { NotifyApprovalEvent, NotifyChangeDecided, NotifyChangeRequested, NotifyFollowUpHandedToStaff } from './modules/notifications/application/notifications';
 import { RecordShipmentOutcome } from './modules/risk/application/risk';
 import { RunFollowUps, StopFollowUps } from './modules/shipping/application/followup';
 import { RunRetention } from './modules/privacy/application/privacy';
@@ -22,6 +22,7 @@ export function buildHandlers(app: INestApplicationContext): OutboxHandlers {
   const webhookEvent = z.object({ webhookEventId: z.uuid() });
   const livestreamEvent = z.object({ livestreamId: z.uuid() });
   const orderEvent = z.object({ orderId: z.uuid() });
+  const changeRequestEvent = z.object({ changeRequestId: z.uuid() });
   const runEvent = z.object({ runId: z.uuid(), livestreamId: z.uuid() });
   const versionEvent = z.object({ versionId: z.uuid() });
   const decisionEvent = z.object({ decisionId: z.uuid(), versionId: z.uuid() });
@@ -45,6 +46,13 @@ export function buildHandlers(app: INestApplicationContext): OutboxHandlers {
     // ADR-016 §3.1 (11.D-A5): a decision has just compared the orders that it confirms. Only a confirmation by hand is looked at.
     'order.confirmed': (event) => (event.payload.source === 'approval' ? Promise.resolve() : recheck('order confirmed')(event)),
     'order.cancelled': recheck('order cancelled'),
+    // Step E1 of 11.E: a request to change an order that a carrier has. The order itself changes with an approval, which sends `order.changed`.
+    'order.change_requested': async (event) => {
+      await app.get(NotifyChangeRequested).execute(event.tenantId, { id: event.id, ...changeRequestEvent.parse(event.payload) });
+    },
+    'order.change_decided': async (event) => {
+      await app.get(NotifyChangeDecided).execute(event.tenantId, { id: event.id, ...changeRequestEvent.parse(event.payload) });
+    },
     // Phase 7: a ledger change marks affected export/approval versions stale (COD-12).
     'payment.recorded': recheck('payment recorded'),
     'payment.verified': recheck('payment verified'),
