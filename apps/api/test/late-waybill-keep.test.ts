@@ -27,6 +27,7 @@ import { AdoptLateWaybill } from '../src/modules/shipping/application/adopt-late
 import { MAX_TRIES, ProcessDispatchItem, RetryLaterError } from '../src/modules/shipping/application/dispatch';
 import { approvedScenario, deliver } from './support/flows';
 import { adminPool, bearer, createHarness, login, type Harness } from './support/harness';
+import { truncateAnswer } from './support/truncate';
 import { expectNotInAuditLog } from './support/typed-texts';
 import { createWorld, type TestUser, type World } from './support/world';
 
@@ -517,14 +518,7 @@ describe('keeping a late waybill (K-1 … K-8, 0055)', () => {
     const a = (await admin.query<{ id: string }>('SELECT id FROM late_waybill_adoptions WHERE order_id = $1', [orderId])).rows[0]!;
     await expect(admin.query("UPDATE late_waybill_adoptions SET reason = 'y' WHERE id = $1", [a.id])).rejects.toMatchObject({ code: '42501', message: expect.stringMatching(/UPDATE is not allowed on append-only table late_waybill_adoptions/) });
     await expect(admin.query('DELETE FROM late_waybill_adoptions WHERE id = $1', [a.id])).rejects.toMatchObject({ code: '42501', message: expect.stringMatching(/DELETE is not allowed on append-only table late_waybill_adoptions/) });
-    const c = await admin.connect();
-    try {
-      await c.query('BEGIN');
-      await expect(c.query('TRUNCATE late_waybill_adoptions CASCADE')).rejects.toMatchObject({ message: expect.stringMatching(/not allowed on append-only table late_waybill_adoptions/) });
-    } finally {
-      await c.query('ROLLBACK');
-      c.release();
-    }
+    expect(await truncateAnswer(admin, 'late_waybill_adoptions CASCADE')).toMatch(/not allowed on append-only table late_waybill_adoptions/);
     await expect(admin.query("UPDATE shipments SET origin = 'CARRIER_RESULT', result_id = $2, adoption_id = NULL WHERE adoption_id = $1", [a.id, r1.id])).rejects.toMatchObject({ message: expect.stringMatching(/immutable/) });
     await expect(admin.query('UPDATE shipments SET adoption_id = NULL WHERE adoption_id = $1', [a.id])).rejects.toBeTruthy();
     // One origin: an adoption shipment with a result, or a carrier shipment without one, is refused by the CHECK.
