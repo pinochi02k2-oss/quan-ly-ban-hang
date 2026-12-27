@@ -28,11 +28,11 @@ describe('personal data in change requests', { timeout: 60_000 }, () => {
   };
 
   describe('erasing the buyer', () => {
-    it('waits while a request of one of their orders is open, although the parcel is delivered or the order cancelled', async () => {
+    it('waits while a request of one of their orders is open, although the parcel is delivered or the order cancelled (by a build before step E3)', async () => {
       const [delivered, cancelled] = [await x.sent(), await x.sent('CREATED', 'unpaid')];
       const open = [await x.asked(delivered.id, { notes: 'Giao buổi tối' }), await x.asked(cancelled.id, { notes: 'Giao buổi tối' })];
       await x.setParcel(delivered.id, 'DELIVERED');
-      await x.act(cancelled.id, 'post', `/orders/${cancelled.id}/cancel`, { reason: 'khách đổi ý' });
+      await x.withoutLock(() => x.act(cancelled.id, 'post', `/orders/${cancelled.id}/cancel`, { reason: 'khách đổi ý' }));
       for (const [n, o] of [delivered, cancelled].entries()) {
         const buyer = await buyerOf(o.id);
         expect(await erase(buyer)).toMatchObject({ body: { status: 'REFUSED', refusalReason: 'OPEN_ORDERS', summary: { openOrders: 1 } } });

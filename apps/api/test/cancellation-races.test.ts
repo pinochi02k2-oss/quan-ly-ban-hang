@@ -27,7 +27,7 @@ describe('cancellations of sent orders and other flows about the same order, for
     ['finish', 'finish', ['NOT_ENDED / ok', 'ok / NOT_ENDED']],
     ['finish', 'hold', ['NOT_ENDED / ok', 'ok / ok']],
     ['cancelledOnPortal', 'hold', ['ok / ok']],
-    ['finish', 'edit', ['ok / ORDER_CANCELLED', 'ok / ok']],
+    ['finish', 'edit', ['ok / ORDER_CANCELLED', 'ok / ORDER_LOCKED_AFTER_SUBMISSION']],
     ['finish', 'consolidate', ['ok / ok']],
     ['finishAfterFailure', 'resubmit', ['ok / CHANGE_REQUEST_OPEN', 'ok / FAILED_FINAL']],
   ];

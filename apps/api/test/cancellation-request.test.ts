@@ -129,7 +129,7 @@ describe('requests to cancel an order that a carrier has', { timeout: 60_000 }, 
       ]);
     });
 
-    it('CHG-21 an approval looks at the state of now: a parcel that was picked up or has come back since, a changed order or a hold refuses it, and the request stays open', async () => {
+    it('CHG-21 an approval looks at the state of now: a parcel that was picked up or has come back since, an order that a build before step E3 has changed, or a hold refuses it, and the request stays open', async () => {
       const o = await x.sent();
       const id = await x.cancelAsked(o.id);
       const refused = async (code: string) => {
@@ -144,7 +144,7 @@ describe('requests to cancel an order that a carrier has', { timeout: 60_000 }, 
       await x.setParcel(o.id, 'RETURNED');
       await refused('409 CHANGE_REQUEST_OUTDATED');
       await x.setParcel(o.id, 'CREATED');
-      await x.act(o.id, 'patch', `/orders/${o.id}`, { notes: 'Giao buổi tối' });
+      await x.withoutLock(() => x.act(o.id, 'patch', `/orders/${o.id}`, { notes: 'Giao buổi tối' }));
       await refused('412 VERSION_CONFLICT');
       const held = await x.sent();
       const about = await x.cancelAsked(held.id);

@@ -77,6 +77,13 @@ export interface NewItemRow {
   status: ItemStatus;
 }
 
+export interface CancelLock {
+  /** An open request about the order. */
+  requestId: string | null;
+  /** Its content is locked, and the carrier has not reported the end of the parcel that counts, or something else of it is open (11.E-B5). */
+  locked: boolean;
+}
+
 export abstract class OrderRepository {
   /** Returns undefined when an order with the same (source, sourceRef) already exists (idempotent creation). */
   abstract insertOrder(tx: Tx, p: NewOrderRow): Promise<string | undefined>;
@@ -93,8 +100,16 @@ export abstract class OrderRepository {
   /** DRAFT → CONFIRMED, `version` + 1, for those of these orders that are drafts. Returns how many. The caller holds their locks. */
   abstract confirmDrafts(tx: Tx, ids: readonly string[]): Promise<number>;
   /**
-   * Whether there is a parcel for this order, may be one, or may be one in a moment: it is carrier-locked, it has an open hold, or it is
-   * approved in a version that is being sent and has no answer yet. The caller holds the lock of the order, so no submission of it is under way.
+   * Those of these orders whose content is locked (ADR-016 D2.4): a carrier has them or may have them, a late waybill was kept, or a hold is
+   * open. The caller holds the locks of the orders. Each of these rows is written under the lock of its order, so it is seen here, or it
+   * waits for the commit.
+   */
+  abstract lockedOrders(tx: Tx, ids: readonly string[]): Promise<ReadonlySet<string>>;
+  /** What stands against a direct cancellation of this order. The caller holds the lock of the order. */
+  abstract cancelLock(tx: Tx, id: string): Promise<CancelLock>;
+  /**
+   * Whether there is a parcel for this order, may be one, or may be one in a moment: its content is locked, or it is approved in a version
+   * that is being sent and has no answer yet. The caller holds the lock of the order, so no submission of it is under way.
    */
   abstract mayHaveParcel(tx: Tx, id: string): Promise<boolean>;
   /** DRAFT and CONFIRMED orders (their payment summaries follow policy changes). */

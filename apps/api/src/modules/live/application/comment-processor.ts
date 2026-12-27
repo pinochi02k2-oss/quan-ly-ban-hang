@@ -114,7 +114,8 @@ export class CommentProcessor {
     if (!variant || variant.status !== 'active' || product?.status !== 'active') return { ok: false, reason: 'VARIANT_NOT_SELLABLE' };
     const customerId = await this.resolveCustomer(tx, actor, c);
     const order = await this.orders.ensureLiveDraft(tx, actor, customerId, live.id);
-    if (!(await this.takesLine(tx, order, via === 'review' || via === 'ai-review'))) return { ok: false, reason: 'ORDER_NOT_DRAFT' };
+    const refused = await this.lineRefusal(tx, order, via === 'review' || via === 'ai-review');
+    if (refused) return { ok: false, reason: refused };
     // Only drafts get stock back by themselves: in a confirmed order a line that waits for stock would take the approval away and stay.
     const item = await this.orders.addItem(tx, actor, order.id, { variantId: line.variantId, quantity: line.quantity, lineDiscount: Money.zero(), sourceCommentId: c.id }, order.status === 'DRAFT');
     if (!item) return { ok: false, reason: 'INSUFFICIENT_STOCK' };
@@ -134,12 +135,14 @@ export class CommentProcessor {
   }
 
   /**
-   * Whether a line from a comment may go into this locked order. A line that a person has looked at also goes into a confirmed one, as staff
-   * can add one by hand, unless there is or may be a parcel (RVW-02). The export version then goes STALE and waits for a new approval.
+   * Why a line from a comment cannot go into this locked order, or null. None goes in when there is or may be a parcel, or will be in a moment
+   * (ADR-016 §3.3 points 4 and 7): the goods need a new order. A line that a person has looked at also goes into a confirmed order, as staff
+   * can add one by hand (RVW-02). The export version then goes STALE and waits for a new approval.
    */
-  private async takesLine(tx: Tx, order: OrderRow, seenByPerson: boolean): Promise<boolean> {
-    if (order.status !== 'CONFIRMED') return order.status === 'DRAFT';
-    return seenByPerson && !(await this.orders.mayHaveParcel(tx, order.id));
+  private async lineRefusal(tx: Tx, order: OrderRow, seenByPerson: boolean): Promise<string | null> {
+    if (order.status === 'CANCELLED') return 'ORDER_NOT_DRAFT';
+    if (await this.orders.mayHaveParcel(tx, order.id)) return 'REVIEW_AFTER_SUBMISSION';
+    return order.status === 'DRAFT' || seenByPerson ? null : 'ORDER_NOT_DRAFT';
   }
 
   /**

@@ -199,20 +199,20 @@ describe('the money of an order that is being cancelled', { timeout: 60_000 }, (
       expect([await statusOf(id), await orderStatus(o.id)]).toEqual(['REQUESTED', 'CONFIRMED']);
     });
 
-    it('CHG-30 the order was cancelled directly in the meantime (until step E3): the request still ends, and the order is not cancelled twice', async () => {
+    it('CHG-30 a build before step E3 has cancelled the order directly in the meantime: the request still ends, and the order is not cancelled twice', async () => {
       const o = await x.sent('CREATED', 'unpaid');
       const id = await x.cancelling(o.id);
-      await x.act(o.id, 'post', `/orders/${o.id}/cancel`, { reason: 'khách đổi ý' });
+      await x.withoutLock(() => x.act(o.id, 'post', `/orders/${o.id}/cancel`, { reason: 'khách đổi ý' }));
       expect(await x.portal(id, CANCELLED_THERE)).toMatchObject({ status: 200, body: { status: 'APPLIED' } });
       expect((await x.auditOf(o.id)).filter((e) => e.action === 'order.cancelled')).toEqual([{ action: 'order.cancelled', by: x.a.owner.id, data: expect.objectContaining({ releasedItems: 2 }) as object }]);
       expect((await admin.query('SELECT cancel_reason FROM orders WHERE id = $1', [o.id])).rows).toEqual([{ cancel_reason: 'khách đổi ý' }]);
     });
 
-    it('CHG-30 when it was cancelled directly before anybody decided, the request can only be turned down or taken back', async () => {
+    it('CHG-30 when such a build has cancelled it before anybody decided, the request can only be turned down or taken back', async () => {
       for (const end of [(id: string) => x.withdraw(id), (id: string) => x.decide(id, { decision: 'REJECT', note: 'đơn đã huỷ rồi' })]) {
         const o = await x.sent('CREATED', 'unpaid');
         const id = await x.cancelAsked(o.id);
-        await x.act(o.id, 'post', `/orders/${o.id}/cancel`, { reason: 'khách đổi ý' });
+        await x.withoutLock(() => x.act(o.id, 'post', `/orders/${o.id}/cancel`, { reason: 'khách đổi ý' }));
         expect(answer(await x.decide(id))).toBe('409 ORDER_CANCELLED');
         await x.work(o.id);
         expect(await x.finish(id)).toMatchObject({ body: { status: 'REQUESTED', waitsFor: 'DECISION' } });

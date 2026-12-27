@@ -282,11 +282,11 @@ export class CancelOrder {
     private readonly cancellation: OrderCancellation,
   ) {}
 
-  /** Cancels and returns every reserved unit to stock. Refused while the order holds money (FR-ORD-4). */
+  /** Cancels and returns every reserved unit to stock. Refused while the order holds money (FR-ORD-4), and while a carrier has it or may have it. */
   execute(auth: AuthContext, id: string, expectedVersion: number, reason: string): Promise<OrderView> {
     if (containsContactData(reason)) throw invalid('CONTACT_DATA_IN_NOTE');
     return this.tx.inTenant(auth, async (t) => {
-      const o = await this.service.lockForChange(t, id, expectedVersion);
+      const o = await this.service.lockToCancel(t, id, expectedVersion);
       if (!o) throw notFound();
       await this.cancellation.execute(t, auth, o, reason, { reason });
       const view = await this.service.view(t, auth, id);

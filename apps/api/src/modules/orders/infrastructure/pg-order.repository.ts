@@ -3,10 +3,11 @@ import { z } from 'zod';
 import { Money } from '../../../shared/domain/money';
 import { conflict } from '../../../shared/application/errors';
 import type { Tx } from '../../../shared/application/transaction';
-import { carrierLockedSql } from '../../../shared/infrastructure/db/carrier-locked';
+import { contentLockedSql } from '../../../shared/infrastructure/db/carrier-locked';
+import { endedByCarrier } from '../../../shared/infrastructure/db/secondary-shipment';
 import { execute, queryMany, queryOne } from '../../../shared/infrastructure/db/sql';
 import type { FinancialSummary, LedgerTransaction } from '../../payments/application/order-financials';
-import { OrderRepository, type ItemRow, type ItemStatus, type NewItemRow, type NewOrderRow, type OrderRow, type OrderSource, type OrderStatus, type ShipAddressSnapshot } from '../application/ports';
+import { OrderRepository, type CancelLock, type ItemRow, type ItemStatus, type NewItemRow, type NewOrderRow, type OrderRow, type OrderSource, type OrderStatus, type ShipAddressSnapshot } from '../application/ports';
 
 const orderRow = z
   .object({
@@ -129,12 +130,28 @@ export class PgOrderRepository extends OrderRepository {
     return execute(tx, "UPDATE orders SET status = 'CONFIRMED', version = version + 1, updated_at = now() WHERE id = ANY($1::uuid[]) AND status = 'DRAFT'", [ids]);
   }
 
+  async lockedOrders(tx: Tx, ids: readonly string[]): Promise<ReadonlySet<string>> {
+    if (ids.length === 0) return new Set();
+    return new Set((await queryMany(tx, z.object({ id: z.string() }), contentLockedSql('$1::uuid[]'), [ids])).map((r) => r.id));
+  }
+
+  async cancelLock(tx: Tx, id: string): Promise<CancelLock> {
+    const r = await queryOne(
+      tx,
+      z.object({ requestId: z.string().nullable(), locked: z.boolean() }),
+      `SELECT (SELECT q.id FROM order_change_requests q WHERE q.order_id = $1 AND q.status IN ('REQUESTED', 'APPROVED')) AS "requestId",
+              EXISTS (${contentLockedSql('ARRAY[$1::uuid]')})
+                AND (EXISTS (SELECT 1 FROM order_holds h WHERE h.order_id = $1 AND h.state = 'OPEN') OR NOT ${endedByCarrier('$1')}) AS locked`,
+      [id],
+    );
+    return r!;
+  }
+
   async mayHaveParcel(tx: Tx, id: string): Promise<boolean> {
     const r = await queryOne(
       tx,
       z.object({ may: z.boolean() }),
-      `SELECT EXISTS (${carrierLockedSql('ARRAY[$1::uuid]')})
-           OR EXISTS (SELECT 1 FROM order_holds WHERE order_id = $1 AND state = 'OPEN')
+      `SELECT EXISTS (${contentLockedSql('ARRAY[$1::uuid]')})
            OR EXISTS (SELECT 1 FROM orders o
                         JOIN order_export_batches b ON b.tenant_id = o.tenant_id AND b.livestream_id = o.livestream_id
                         JOIN order_export_versions v ON v.tenant_id = b.tenant_id AND v.batch_id = b.id AND v.status = 'SUBMITTING'

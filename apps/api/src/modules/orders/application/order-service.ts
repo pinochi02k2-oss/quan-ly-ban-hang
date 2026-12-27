@@ -93,6 +93,8 @@ const shipToSnapshot = z.object({
 /** Order mechanics need only the tenant, so system processing (webhooks) can use them without a user. */
 export type TenantRef = Pick<AuthContext, 'tenantId'>;
 
+const LOCKED = 'ORDER_LOCKED_AFTER_SUBMISSION';
+
 export const versionConflict = () => new AppError('PRECONDITION_FAILED', 'VERSION_CONFLICT', 'The resource was changed by someone else');
 
 /**
@@ -114,8 +116,30 @@ export class OrderService {
     if (o.status === 'CANCELLED') throw conflict('ORDER_CANCELLED');
   }
 
-  /** Locks the order, checks it can change and that the caller saw the current version. */
+  /**
+   * Locks the order, checks it can change and that the caller saw the current version. When a carrier has it or may have it, it can only be
+   * changed by a request that a second person approves (ADR-016 D2.4, §3.3 point 6).
+   */
   async lockForChange(tx: Tx, id: string, expectedVersion: number): Promise<OrderRow | undefined> {
+    const o = await this.lockAsSeen(tx, id, expectedVersion);
+    if (o && (await this.orders.lockedOrders(tx, [id])).size > 0) throw conflict(LOCKED);
+    return o;
+  }
+
+  /**
+   * The same before a cancellation. It stays possible once the carrier itself has reported that the parcel was cancelled or came back
+   * (11.E-B5); before that it takes a request, too.
+   */
+  async lockToCancel(tx: Tx, id: string, expectedVersion: number): Promise<OrderRow | undefined> {
+    const o = await this.lockAsSeen(tx, id, expectedVersion);
+    if (!o) return undefined;
+    const { requestId, locked } = await this.orders.cancelLock(tx, id);
+    if (requestId) throw conflict('CHANGE_REQUEST_OPEN', { changeRequestId: requestId });
+    if (locked) throw conflict(LOCKED);
+    return o;
+  }
+
+  private async lockAsSeen(tx: Tx, id: string, expectedVersion: number): Promise<OrderRow | undefined> {
     const o = await this.orders.getOrder(tx, id, true);
     if (!o) return undefined;
     this.assertMutable(o);

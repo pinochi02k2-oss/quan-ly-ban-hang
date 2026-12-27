@@ -1,10 +1,10 @@
 # Phase 12 — 11.E: step plan (change requests, then the lock after submission)
 
-**Status:** 2026-12-24, fourth draft, after three reviews by a second agent (§12). E1 is built (2026-12-26, migration 0065, [Task Record](../tasks/2026-12-25-phase-12-11e-e1.md)), and so is E2 (2026-12-26, migration 0066, [Task Record](../tasks/2026-12-26-phase-12-11e-e2.md); what is different from the plan: §5, E2, point 12). E3 and E4 are not. **The founder accepted all four points of §1 on 2026-12-24** ("Đồng ý cả chín"). They are in [ADR-016](../ARCHITECTURE_DECISION_RECORDS/ADR-016-order-confirmation-post-submission-lock.md) §3.10, where B-1 to B-15 are called `11.E-B1` to `11.E-B15`.
+**Status:** 2026-12-24, fourth draft, after three reviews by a second agent (§12). E1 is built (2026-12-26, migration 0065, [Task Record](../tasks/2026-12-25-phase-12-11e-e1.md)), and so is E2 (2026-12-26, migration 0066, [Task Record](../tasks/2026-12-26-phase-12-11e-e2.md); what is different from the plan: §5, E2, point 12); both were merged on 2026-12-26. E3 is built as well (2026-12-27, no migration, [Task Record](../tasks/2026-12-26-phase-12-11e-e3.md); §5, E3, point 5). E4 is not. **The founder accepted all four points of §1 on 2026-12-24** ("Đồng ý cả chín"). They are in [ADR-016](../ARCHITECTURE_DECISION_RECORDS/ADR-016-order-confirmation-post-submission-lock.md) §3.10, where B-1 to B-15 are called `11.E-B1` to `11.E-B15`.
 
 **Basis:** ADR-016 §3.3 (D2.1 to D2.7, the cancellation table), the late waybill (K-1 to K-8) and the two roles of X-1 (§3.6), the approved plan of Phase 12 (Q6, Q7), and the code of PR #153 (`6efad1d`, migrations up to 0060). 11.H.3 brings 0061. The migrations of this plan take the next free numbers when they are merged.
 
-**In short.** Today staff can still edit an order whose parcel is already at the carrier (tried, §11). LSC and the carrier then hold two different orders, and nobody is told unless the COD changes. After 11.E such an order is locked. Whoever wants to change or cancel it makes a request, a second person decides, and staff do the change on the carrier's portal and record what the carrier answered. LSC never calls the carrier for this.
+**In short.** Before 11.E staff could still edit an order whose parcel was already at the carrier (tried, §11). LSC and the carrier then held two different orders, and nobody was told unless the COD changed. After 11.E such an order is locked. Whoever wants to change or cancel it makes a request, a second person decides, and staff do the change on the carrier's portal and record what the carrier answered. LSC never calls the carrier for this.
 
 ---
 
@@ -69,7 +69,7 @@ One pull request each, with a Task Record, a review by a second agent and green 
 |---|---|---|---|
 | E1 | The table, the role `order_change_approver`, the request of the kind `CHANGE`: ask, decide, withdraw, record the outcome, lists | yes | CHG-01 to 05, 07, 08; CV-07 (its path); ROL-30 to 34, 37 to 39 |
 | E2 | The request of the kind `CANCEL_AFTER_SUBMISSION`: evidence, parcel cancelled, refund rule, end of the order, watching the parcel afterwards | yes, a small one | CHG-06, 07, 09 to 12, 14 |
-| E3 | The lock, with everything that writes the content of an order, and the answer for review items | none | LCK-01 to 12; RVW-03 (the code) |
+| E3 | The lock, with everything that writes the content of an order, and the answer for review items | none | LCK-01 to 12, 20 and 21; RVW-03 (the code) |
 | E4 | The screens | none | an end-to-end test on CI; web tests |
 
 **Order**
@@ -191,6 +191,15 @@ One pull request each, with a Task Record, a review by a second agent and green 
    Every new carrier row, every kept waybill and every hold is written under a lock of its order: the submission, the File B start, the hold and the adoption lock it themselves, the import of results through the foreign key. So a check after `FOR UPDATE` on the order sees the row or waits for it (read in the code, §11).
 3. **A test keeps the list true.** Step 3 of 11.D builds the table of all write paths as a test. E3 adds to each path whether it asks for the lock, or why not (key rotation, erasure).
 4. **No trigger in the database.** The ADR calls it an application lock. A trigger would need a way around it for requests, key rotation and erasure.
+5. **As built (2026-12-27),** where it is more exact than the points above, or different from them:
+   - The version comes before the lock: whoever sends an old one gets `412 VERSION_CONFLICT` and reads the order again. For a cancellation an open request comes next (`409 CHANGE_REQUEST_OPEN`, with its id), then the lock, then the money.
+   - A comment, a review and an accepted AI proposal ask a little more than staff do (`mayHaveParcel`, step 4 of 11.D): an order that is approved in a version which is being sent, and has no row yet, takes no line either. Staff can still edit or cancel it until its row is there; the sending is then refused as `STALE_ITEM`.
+   - A cancelled order that gets a comment keeps `ORDER_NOT_DRAFT`. `REVIEW_AFTER_SUBMISSION` always means that there is or may be a parcel.
+   - Since step 4 of 11.D a consolidation touches only drafts. What is left for the lock there: a draft with an open hold, and a draft that a carrier has from a build before that step.
+   - A hold can be opened for any order, also for one that was never sent. It then locks that one too, until somebody has decided about it. In a shop with one person nobody can (B-2).
+   - The lock sees what LSC knows. A File B that was uploaded to the portal by hand is not known before its results are imported, as long as R-13 is off.
+   - Point 3: the test looks at the statements of every transaction that has committed, and wants the question before the first write (LCK-20).
+   - An edit or a direct cancellation that an older build made after the sending stays as it is. What E1 and E2 do for such orders is still there and still tested.
 
 ### E4: the screens
 1. **On the order:** whether it is locked and why, its requests, a form for a change (with a small form for a new address of the buyer, because the web has none), a button for a cancellation.

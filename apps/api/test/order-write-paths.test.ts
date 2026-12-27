@@ -48,7 +48,7 @@ const sources = [
 /** How often each file matches, files without a match left out. */
 const matching = (pattern: RegExp) => Object.fromEntries(sources.map((s) => [s.file, [...s.text.matchAll(pattern)].length] as const).filter(([, n]) => n > 0));
 
-describe('the write paths of an order (11.D steps 3 and 4: CV-01 to 03, 06 to 08, 16, 17, CNF-11, CNF-21)', { timeout: 60_000 }, () => {
+describe('the write paths of an order (11.D steps 3 and 4: CV-01 to 03, 06 to 08, 16, 17, CNF-11, CNF-21; 11.E step E3: LCK-20)', { timeout: 60_000 }, () => {
   let admin: pg.Pool;
   let h: Harness;
   let world: World;
@@ -356,8 +356,14 @@ describe('the write paths of an order (11.D steps 3 and 4: CV-01 to 03, 06 to 08
   });
 
   describe('the list of the write paths is complete', () => {
+    /** What a transaction did, by its audit entries. */
+    const nameOf = (statements: readonly Statement[]) => {
+      const entries = statements.filter((s) => /^INSERT INTO audit_logs\b/.test(s.text)).flatMap((s) => JSON.parse(s.params[0] as string) as { action: string }[]);
+      return [...new Set(entries.map((e) => e.action))].sort().join(', ');
+    };
+
     it('CV-07 the statements that write an order or a line, and the places that call them, are the ones tested above', () => {
-      // A new entry here needs its row in the table of ADR-016 §3.1 (R-01) and a step in a test above.
+      // A new entry here needs its row in the table of ADR-016 §3.1 (R-01), a step in a test above, and then a place in the list of the lock below.
       expect(matching(/\b(INSERT\s+INTO|UPDATE|DELETE\s+FROM|MERGE\s+INTO)\s+(ONLY\s+)?(public\.)?"?orders\b|orders_reseal_address\(/gi)).toEqual({
         'cli/drill/one06-data.ts': 1, // orders of the restore drill, on a database made for it
         'modules/keys/infrastructure/pg-sealed-columns.repository.ts': 1, // the key rotation
@@ -428,7 +434,7 @@ describe('the write paths of an order (11.D steps 3 and 4: CV-01 to 03, 06 to 08
         if (/^UPDATE stock_reservations\b/.test(text)) return orderOfLine.get(lineOfReservation.get(id)!);
         return /^UPDATE product_variants SET sellable_qty\b/.test(text) ? 'stock' : undefined;
       };
-      const paths = new Set<string>(); // each by its audit entries
+      const paths = new Set<string>();
       for (const statements of recorded.committed) {
         const writes = statements.map(written);
         if (writes.every((w) => w === undefined)) continue;
@@ -439,8 +445,7 @@ describe('the write paths of an order (11.D steps 3 and 4: CV-01 to 03, 06 to 08
           const order = writes[i] === 'stock' ? (writes.slice(i).find((w) => w && w !== 'stock') ?? writes.slice(0, i).findLast((w) => w && w !== 'stock')) : writes[i];
           if (writes[i]) expect(locked.has(order!), s.text).toBe(true);
         }
-        const entries = statements.filter((s) => /^INSERT INTO audit_logs\b/.test(s.text)).flatMap((s) => JSON.parse(s.params[0] as string) as { action: string }[]);
-        paths.add([...new Set(entries.map((e) => e.action))].sort().join(', '));
+        paths.add(nameOf(statements));
       }
       expect([...paths].sort()).toEqual([
         'customer.created, order.item_added', // the first comment of a buyer
@@ -454,6 +459,44 @@ describe('the write paths of an order (11.D steps 3 and 4: CV-01 to 03, 06 to 08
         'order.item_added, review.resolved_by_ai_proposal',
         'order.item_removed',
         'order.item_updated',
+      ]);
+    });
+
+    it('LCK-20 every transaction of the flows above that wrote an order had asked before whether a carrier has it (step E3 of 11.E), except those that are named here', async () => {
+      const orderOfLine = new Map((await admin.query<{ id: string; of: string }>('SELECT id, order_id AS of FROM order_items WHERE tenant_id = $1', [world.a.id])).rows.map((r) => [r.id, r.of]));
+      const asksAbout = ({ text, params }: Statement) => (/ FROM carrier_batch_results .+ FROM late_waybill_adoptions .+ FROM order_holds /.test(text) ? ([params[0]].flat() as string[]) : []);
+      const writes = ({ text, params }: Statement): string[] => {
+        if (/^INSERT INTO order_items\b/.test(text)) return [params[1] as string];
+        if (/^UPDATE order_items\b/.test(text)) return [orderOfLine.get(params[0] as string)!];
+        return /^UPDATE orders\b|\borders_reseal_address\(/.test(text) ? ([params[0]].flat() as string[]) : [];
+      };
+      const [asking, others] = [new Set<string>(), new Set<string>()];
+      for (const statements of recorded.committed) {
+        const asked = new Set<string>();
+        for (const s of statements) {
+          for (const id of asksAbout(s)) asked.add(id);
+          for (const id of writes(s)) (asked.has(id) ? asking : others).add(nameOf(statements));
+        }
+      }
+      expect([...asking].sort()).toEqual([
+        'customer.created, order.item_added',
+        'live.consolidated, order.stock_reallocated',
+        'order.cancelled',
+        'order.confirmed',
+        'order.item_added',
+        'order.item_added, review.resolved',
+        'order.item_added, review.resolved_by_ai_proposal',
+        'order.item_removed',
+        'order.item_updated',
+        'order.updated',
+      ]);
+      expect([...others].sort()).toEqual([
+        '', // a key rotation: the same address under another key. Its entry has a transaction of its own
+        'approval.decided, approval.item_rejected, order.confirmed', // confirms what it approves, and an order that a carrier has cannot be approved (ONE-01)
+        'order.cancelled, order.change_ended', // a second person has approved it, and nothing is at the carrier any more
+        'order.change_applied, order.change_approved', // a second person has approved it: the one way to change an order that a carrier has
+        'order.created', // nobody can have it yet
+        'privacy.customer_erased', // refused while an order or a request is open. What stays of an order that a carrier had: 11.I (LCK-14)
       ]);
     });
 
