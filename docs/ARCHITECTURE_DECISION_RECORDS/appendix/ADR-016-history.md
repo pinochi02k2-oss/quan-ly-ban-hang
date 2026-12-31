@@ -5,6 +5,7 @@ This file is the history of [ADR-016](../ADR-016-order-confirmation-post-submiss
 - Part 1 lists what was replaced, by what, and why.
 - Parts 3 to 15 record the rounds held after consolidation.
 - Part 16 records the changes of 2026-12-24 for 11.D and 11.E.
+- Part 17 records the changes of 2026-12-29: refunds beside a second parcel, and the second order of a buyer.
 - Part 2 is the full text of ADR-016 as it stood on 2026-11-29 before consolidation: every round, every superseded passage, the original design review and all evidence. Only the relative link prefix was changed so that links still resolve from this folder.
 
 ## Part 1 — Replaced content and the reason
@@ -668,6 +669,34 @@ F-1 to F-5 are the faults named in the [proof of 11.D](../../phase-12/STEP_11D_P
 > - **Returns** are outside Phase 11.
 
 > - `order_change_requests`;
+
+## Part 17 — Refunds beside a second parcel, and the second order of a buyer (2026-12-29)
+
+### Question put and the founder's answer (as given)
+The question was worded by the drafter and shown in a dialog where more than one answer could be ticked: "Còn bốn đề xuất cho bước kế tiếp: khách đặt thêm khi đơn đầu đã gửi hãng thì LSC tạo đơn thứ hai. Anh đồng ý những điều nào? (Em đề xuất cả bốn.)"
+
+| | Choice | The words beside it |
+|---|---|---|
+| 1 | Bản ghi đơn giản | Ngày 29/11 anh chọn dùng yêu cầu CHANGE làm hồ sơ, loại này giờ cần người thứ hai duyệt. Thay bằng bản ghi ai tạo, lúc nào, vì sao. Đơn thứ hai vẫn phải được duyệt trước khi gửi hãng. Có sửa lời ADR-016. |
+| 2 | Cả khi đơn đầu đã huỷ | Khách đặt thêm sau khi đơn của phiên live đã bị huỷ thì cũng tạo được đơn mới. Hiện chỉ có thể bỏ qua bình luận đó. Có sửa lời ADR-016. |
+| 3 | Màn hình bình luận chờ | Thêm một bước làm màn hình xử lý các bình luận đang chờ người xem. Web chưa có, nên shop chưa dùng được tính năng này. |
+| 4 | Chặn hoàn tiền sớm | Khi đang huỷ một đơn đã gửi: chưa cho hoàn tiền nếu đơn còn bị tạm giữ, hoặc còn một kiện khác của đơn đang đi. Có sửa lời ADR-016. |
+
+The founder ticked all four. Points 1, 2 and 4 change the ADR; point 3 adds a step to Phase 12.
+
+### Replaced content
+| # | Replaced | Replaced by | Reason |
+|---|---|---|---|
+| H-61 | T-11: a `CHANGE` request, with an approver, records that goods were added after the sending | A simple record that nobody approves (§3.3) | Such a request now takes a second person. The new order needs an approval of its own before it is sent, so this person would protect nothing, and a shop with one person could never open a second order |
+| H-62 | T-11 speaks only of an order that was sent | Also after a cancelled order (§3.3) | Such a comment could only be dismissed |
+| H-63 | "A defined target for later comments", left open | The newest order of the buyer that takes them (§3.3) | A technical choice for 11.F, which the question above does not name: with more than one order the comments need a target |
+| H-64 | U-1, U-4, U-5: refunds wait for the parcel that counts and for nothing else | They also wait for an open hold and for another parcel that moves (11.E-B16) | The buyer could have the money back while a second parcel brought the goods |
+
+### Replaced text of ADR-016, as it was
+
+> - A `CHANGE` request records the exception (requester, approver, reason, before, after, times, result). It does not modify the shipped order.
+
+> a defined target for later comments of that customer, which today also reach the locked order;
 
 ## Part 2 — Full record before consolidation
 

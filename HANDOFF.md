@@ -639,6 +639,9 @@ Merged into `main` through PR #7 (`phase-11/counsel-round2`, 10 commits, +2117 l
      - There is still no screen for payments and refunds. The page of a cancellation says that it waits for one.
      - Changed in E1 with it: a change of an erased buyer leaves nothing to do on the portal. Before, it stayed on that list for good.
      - CHG-34 and CHG-W1 to W17 ✅; API 1,775 passed / 16 skipped. E2E-07 runs on CI only. Task Record: `docs/tasks/2026-12-27-phase-12-11e-e4.md`.
+   - **The founder's four decisions of 2026-12-29** (ADR-016 §2, §3.3, §3.10 and Part 17 of its appendix): (1) goods that come after the sending go into a second order, with a simple record instead of a `CHANGE` request that a second person approves; (2) also when the first order was cancelled; (3) a screen for the review queue as an extra step of Phase 12 after 11.F part 2, with a button for a new version; (4) no refund during a cancellation while a hold is open or another parcel of the order moves.
+     - **(4) is built (same branch as E4, no migration, not merged):** `blocksRefund` in `order-changes/domain/cancellation.ts`. The money of an approved cancellation can go back exactly when its `waitsFor` says `REFUND`. A second parcel that reached the buyer blocks it for good; then somebody ends the request with `NOT_CARRIED_OUT`, and the usual rules of a refund are back. Task Record: `docs/tasks/2026-12-29-phase-12-11e-refund-rule.md`.
+     - (1) and (2) are only text so far. The plan for the code: `docs/phase-12/STEP_11F2_PLAN.md`.
    - **PR #148 (branch `fix/erasure-race-2`, contains PR #146): an erasure misses nothing that is being stored at that moment.** Migration `0060`. PR #147 was the same change; it was closed because the secret scan stopped at a made-up test value in its history.
      - Before, an erasure that ran while a comment of the customer became an order reported COMPLETED, but the order kept the name, phone number and address. A forced test proved it.
      - The erasure now locks the customer first and waits for nothing else. `409 CUSTOMER_BUSY` means that somebody is working on the customer's data: nothing was changed, ask again.
@@ -660,7 +663,7 @@ Merged into `main` through PR #7 (`phase-11/counsel-round2`, 10 commits, +2117 l
      3. The founder decides about R-13.
      4. The D2 jobs host.
      5. Phase 12, PR #154 (11.H.3 and 11.H.4, migration `0061`): a person has to add two settings to the example environment file on its branch, because the guard hook lets no agent touch it. Until then DOC-01 fails, and so does CI.
-     6. Phase 12: all six steps of 11.D and the steps E1 and E2 of 11.E are merged (2026-12-26, PRs #159 to #167, `main` at `9908398`). E3 (the lock after an order was sent, PR #168) and E4 (the screens) are built, not merged. Next is 11.F part 2. 11.I is a design only and waits for ten answers of the founder and for counsel.
+     6. Phase 12: all six steps of 11.D and the steps E1 and E2 of 11.E are merged (2026-12-26, PRs #159 to #167, `main` at `9908398`). E3 (the lock after an order was sent, PR #168) and E4 (the screens) are built, not merged. Next is 11.F part 2, decided on 2026-12-29, then the screen for the review queue. 11.I is a design only and waits for ten answers of the founder and for counsel.
    - **Still to plan:**
      - RT-1, which waits for a real carrier (B1/B2);
      - a CI job that pushes images (OIDC);

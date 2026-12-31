@@ -1,7 +1,7 @@
 import { FAILURE_REASONS, type ParcelState, type Refusal } from './change';
 
 /**
- * Cancelling an order that a carrier has (ADR-016 §3.3 and §3.10, 11.E-B3 to B6, B12, B13, B15). Pure.
+ * Cancelling an order that a carrier has (ADR-016 §3.3 and §3.10, 11.E-B3 to B6, B12, B13, B15, B16). Pure.
  *
  * A second person approves, somebody cancels the parcel on the portal of the carrier, the money goes back, and only then the order ends.
  */
@@ -52,12 +52,14 @@ export function waitsFor(p: { standing: Standing; /** The last word about the pa
 }
 
 /**
- * Whether money must stay where it is while a cancellation is open (U-1, U-4, U-5): until the parcel was cancelled or came back. Without
- * a parcel until the approval (B-3), and not while an open hold says that there may be one after all.
+ * Whether money must stay where it is while a cancellation is open (U-1, U-4, U-5): until the parcel was cancelled or came back, without a
+ * parcel until the approval (B-3). In any case while an open hold says that there may be one more, or while another one of the order is
+ * moving (B-16). So the money of an approved cancellation can go back exactly when `waitsFor` names the refund.
  */
-export function blocksRefund(p: { state: StateNow; approved: boolean; onHold: boolean }): boolean {
+export function blocksRefund(p: { state: StateNow; approved: boolean; onHold: boolean; othersMoving: boolean }): boolean {
+  if (p.onHold || p.othersMoving) return true;
   if (p.state === 'CANCELLED' || p.state === 'RETURNED') return false;
-  return (p.state !== 'SENDING_FAILED' && p.state !== 'NO_PARCEL') || !p.approved || p.onHold;
+  return (p.state !== 'SENDING_FAILED' && p.state !== 'NO_PARCEL') || !p.approved;
 }
 
 /** Why an outcome cannot be recorded about an approved cancellation, or null when it can. `pickupReported`: by the carrier, at any time. */

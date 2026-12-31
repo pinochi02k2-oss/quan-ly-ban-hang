@@ -35,7 +35,7 @@ Everything else in this plan is a technical decision of the coordinating session
 
 ## 3. Text changes of ADR-016
 
-B-1 to B-12 change or add a rule. B-13 to B-15 say how an existing rule is read.
+B-1 to B-12 change or add a rule. B-13 to B-15 say how an existing rule is read. B-16 came later (Founder Decision of 2026-12-29) and changes a rule.
 
 "The parcel that counts" is the kept late waybill if there is one (K-7), otherwise the only parcel of the order.
 
@@ -56,6 +56,7 @@ B-1 to B-12 change or add a rule. B-13 to B-15 say how an existing rule is read.
 | B-13 | Cancellation, 3a | The carrier's own report `CANCELLED` is a confirmation of the carrier. It needs no file | It is stronger than a picture of a screen |
 | B-14 | D2.4 against D2.7 | Resolving a review item answers `409 REVIEW_AFTER_SUBMISSION`, not `ORDER_LOCKED_AFTER_SUBMISSION` | The two points name different codes. RVW-03 has the first one |
 | B-15 | U-4 | A `REVERSAL` counts as a refund | It lowers the money received in the same way |
+| B-16 | U-1, U-4, U-5 | While a cancellation is open, refunds also wait for an open hold and for another parcel of the order that is moving (picked up and not returned) | The buyer could have the money back while a second parcel brought the goods |
 
 The words of LCK-05, CHG-04, CHG-06 and CHG-10 in `TEST_STRATEGY.md` follow these changes.
 
@@ -153,7 +154,7 @@ One pull request each, with a Task Record, a review by a second agent and green 
 
    "Reported by the carrier", here and in B-5, always means an ended parcel **without the mark**. The event alone does not say who recorded the end.
 5. **Watching the parcel.** A cancelled parcel is not asked for any more today, so a later pickup would never be seen. A parcel with the mark of point 1 is polled for 14 more days or until the carrier confirms.
-6. **Refunds.** `RecordRefund` (`REFUND`, `REVERSAL`) and `VerifyPayment` of such an entry answer `409 REFUND_BLOCKED_BY_CANCELLATION` from the moment the request exists until it fails, is rejected or withdrawn, or the parcel that counts is `CANCELLED` or came back. With B-3 there is no parcel, and the rule ends with the approval. Rejecting stays possible. Both calls lock the order first, and so does the request, so they cannot pass each other.
+6. **Refunds.** `RecordRefund` (`REFUND`, `REVERSAL`) and `VerifyPayment` of such an entry answer `409 REFUND_BLOCKED_BY_CANCELLATION` from the moment the request exists until it fails, is rejected or withdrawn, or the parcel that counts is `CANCELLED` or came back. With B-3 there is no parcel, and the rule ends with the approval. Since 2026-12-29 it also lasts while a hold is open or another parcel is moving (B-16). Rejecting stays possible. Both calls lock the order first, and so does the request, so they cannot pass each other.
 7. **The end.** `FinishCancellation` cancels the order, gives the stock back and ends the request as `APPLIED` when four things are true:
    - the request is approved;
    - the parcel that counts is `CANCELLED` or came back, or there is none because the last sending failed for certain (its row is closed now, B-3);

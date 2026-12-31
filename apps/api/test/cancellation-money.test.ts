@@ -8,7 +8,7 @@ import { adminPool, bearer, createHarness, type Harness } from './support/harnes
 
 /**
  * Step E2 of 11.E: the money of an order that is being cancelled, and its end. No refund while the parcel can still reach the buyer (U-1,
- * U-4, U-5; 11.E-B15); the order ends when nothing of the money is left at the shop (FR-ORD-4), or not at all when the shop keeps it (B-12).
+ * U-4, U-5; 11.E-B15 and B16); the order ends when nothing of the money is left at the shop (FR-ORD-4), or not at all when the shop keeps it (B-12).
  */
 describe('the money of an order that is being cancelled', { timeout: 60_000 }, () => {
   let admin: pg.Pool;
@@ -111,25 +111,75 @@ describe('the money of an order that is being cancelled', { timeout: 60_000 }, (
       expect(await x.finish(id)).toMatchObject({ body: { status: 'APPROVED', waitsFor: 'HOLD' } });
     });
 
-    // The words of ADR-016 §3.3 ("not later"). Whether the rule should last longer here is a question to the founder.
-    it('CHG-11 it looks at the parcel that counts, and at no other: when that one is cancelled the money can go back, also while a hold is open or another parcel is moving', async () => {
+    // The founder's answer of 2026-12-29: the rule lasts longer than the parcel that counts.
+    it('CHG-11 B-16 the parcel that counts is cancelled, but a hold is open or another parcel is moving: the money still waits, and the answer says for what', async () => {
       const o = await cancelledThere('deposit');
       const first = await x.parcelOf(o.id);
-      const free = async (when: string) => {
-        const r = await x.refund(o.id);
-        expect(r.status, when).toBe(201);
-        expect(answer(await x.settle(r.body.transaction.id, 'reject'))).toBe('200');
+      const earlier = await x.refund(o.id);
+      expect(earlier.status).toBe(201);
+      const nothing = async (when: string, waitsFor: string) => {
+        const before = await ledgerOf(o.id);
+        expect(await x.refund(o.id), when).toMatchObject(blocked(o.request));
+        expect(await x.settle(earlier.body.transaction.id, 'verify'), when).toMatchObject(blocked(o.request));
+        expect(await ledgerOf(o.id), when).toEqual(before);
+        expect(await x.finish(o.request), when).toMatchObject({ status: 200, body: { status: 'APPROVED', waitsFor } });
       };
       await admin.query('INSERT INTO order_holds (tenant_id, order_id) VALUES ($1, $2)', [x.a.id, o.id]);
-      expect(await x.finish(o.request)).toMatchObject({ body: { waitsFor: 'HOLD' } });
-      await free('a hold is open');
+      await nothing('a hold is open', 'HOLD');
       await x.lateParcel(await x.keepLate(o));
-      expect(await x.refund(o.id), 'the late waybill counts now').toMatchObject(blocked(o.request));
+      await nothing('the late waybill counts now', 'PORTAL');
       expect(answer(await x.portal(o.request, CANCELLED_THERE))).toBe('200');
-      await x.directly("UPDATE order_holds SET state = 'RESOLVED', resolved_at = now(), resolved_by = $2 WHERE order_id = $1", [o.id, x.a.owner.id]);
+      await nothing('the late one is cancelled as well, but the hold is still open', 'HOLD');
       await x.carrierSays(first.id, ['in_transit']);
+      await x.directly("UPDATE order_holds SET state = 'RESOLVED', resolved_at = now(), resolved_by = $2 WHERE order_id = $1", [o.id, x.a.owner.id]);
+      await nothing('the first one is on its way after all', 'CARRIER');
+
+      await x.carrierSays(first.id, ['returning', 'returned'], new Date(Date.now() + 3_600_000));
+      expect(await x.finish(o.request)).toMatchObject({ body: { status: 'APPROVED', waitsFor: 'REFUND' } });
+      expect(answer(await x.settle(earlier.body.transaction.id, 'verify'))).toBe('200');
+      await x.work(o.id);
+      expect([await statusOf(o.request), await orderStatus(o.id)]).toEqual(['APPLIED', 'CANCELLED']);
+    });
+
+    it('CHG-11 B-16 the second parcel reached the buyer: the money never goes back within the cancellation; somebody ends it, and the usual rules are back', async () => {
+      const o = await cancelledThere('deposit');
+      const first = await x.parcelOf(o.id);
+      await x.lateParcel(await x.keepLate(o));
+      expect(answer(await x.portal(o.request, CANCELLED_THERE))).toBe('200');
+      await x.carrierSays(first.id, ['picked_up', 'out_for_delivery', 'delivered']);
       expect(await x.finish(o.request)).toMatchObject({ body: { status: 'APPROVED', waitsFor: 'CARRIER' } });
-      await free('another parcel is moving');
+      expect(await x.refund(o.id)).toMatchObject(blocked(o.request));
+      expect(await x.portal(o.request, failed('NOT_CARRIED_OUT'))).toMatchObject({ status: 200, body: { status: 'FAILED', waitsFor: null } });
+      expect((await x.refund(o.id)).status).toBe(201);
+      expect(await orderStatus(o.id)).toBe('CONFIRMED');
+    });
+
+    it('CHG-11 B-16 a parcel that came back does not free the money either while a hold is open, not even before the decision; when the request is taken back, the normal rules are back', async () => {
+      const o = await x.sent('RETURNED', 'deposit');
+      const id = await x.cancelAsked(o.id);
+      await admin.query('INSERT INTO order_holds (tenant_id, order_id) VALUES ($1, $2)', [x.a.id, o.id]);
+      expect(await x.refund(o.id)).toMatchObject(blocked(id));
+      expect(answer(await x.withdraw(id))).toBe('200');
+      expect((await x.refund(o.id)).status).toBe(201);
+    });
+
+    it('CHG-11 B-16 a hold alone keeps the money, and its decision alone frees it', async () => {
+      const o = await cancelledThere('deposit');
+      await admin.query('INSERT INTO order_holds (tenant_id, order_id) VALUES ($1, $2)', [x.a.id, o.id]);
+      expect(await x.refund(o.id)).toMatchObject(blocked(o.request));
+      await x.directly("UPDATE order_holds SET state = 'RESOLVED', resolved_at = now(), resolved_by = $2 WHERE order_id = $1", [o.id, x.a.owner.id]);
+      expect((await x.refund(o.id)).status).toBe(201);
+    });
+
+    it('CHG-11 B-16 another parcel alone keeps it as well, from its pickup until it has come back, already before the decision', async () => {
+      const o = await x.sent('CREATED', 'deposit');
+      const first = await x.parcelOf(o.id);
+      await x.carrierSays(await x.lateParcel(await x.keepLate(o)), ['cancelled']);
+      const id = await x.cancelAsked(o.id);
+      await x.carrierSays(first.id, ['picked_up']);
+      expect(await x.refund(o.id)).toMatchObject(blocked(id));
+      await x.carrierSays(first.id, ['returning', 'returned'], new Date(Date.now() + 3_600_000));
+      expect((await x.refund(o.id)).status).toBe(201);
     });
   });
 

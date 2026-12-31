@@ -333,6 +333,11 @@ export function bench(label: string, lanes = 6) {
     return h.app.get(RecordRefund).execute(x.staff, paid.id, { type: 'REFUND', amount: Money.parse(paid.amount), method: 'BANK_TRANSFER', provider: 'MANUAL', providerRef: null, occurredAt: new Date(), reason: 'trả lại tiền cho khách', evidenceRef: null });
   };
   const onPortal = once(async (x) => cancelledOnPortal(x, await cancelling(x)));
+  /** Its parcel has been cancelled on the portal, for a cancellation that is approved. */
+  const cancelledThere: There = async (x) => {
+    await shipped(x);
+    await onPortal(x);
+  };
   /** The deposit has gone back, which is possible only when nothing of the order can reach the buyer any more. */
   const refunded = once(async (x) => verify(x, (await recordRefund(x)).transaction.id));
   const finish = async (x: Shop) => {
@@ -501,10 +506,11 @@ export function bench(label: string, lanes = 6) {
       return () => report(x, shipmentId, 'pickup_pending', 'picked_up');
     },
     /** Staff write down that the deposit goes back to the buyer. */
-    refund: async (x: Shop): Promise<Call> => {
-      await shipped(x);
+    refund: async (x: Shop, there: There = shipped): Promise<Call> => {
+      await there(x);
       return () => recordRefund(x);
     },
+    refundAfterPortal: (x: Shop): Promise<Call> => flows.refund(x, cancelledThere),
     /** Somebody else confirms it. */
     verifyRefund: async (x: Shop, there: There = shipped): Promise<Call> => {
       await there(x);
@@ -512,11 +518,7 @@ export function bench(label: string, lanes = 6) {
       return () => verify(x, transaction.id);
     },
     verifyRefundAfterFailure: (x: Shop): Promise<Call> => flows.verifyRefund(x, failed),
-    verifyRefundAfterPortal: (x: Shop): Promise<Call> =>
-      flows.verifyRefund(x, async (s) => {
-        await shipped(s);
-        await onPortal(s);
-      }),
+    verifyRefundAfterPortal: (x: Shop): Promise<Call> => flows.verifyRefund(x, cancelledThere),
     /** The deposit is gone, so the event of the refund ends the cancellation with its order: after the parcel was cancelled ... */
     finish: async (x: Shop): Promise<Call> => {
       await shipped(x);

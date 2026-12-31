@@ -12,6 +12,9 @@ export function stateOf(p: OrderParcel): StateNow {
   return p.kind === 'FAILED' ? 'SENDING_FAILED' : p.kind === 'NONE' ? 'NO_PARCEL' : 'UNKNOWN';
 }
 
+/** Another parcel of the order is on its way (K-4.5). There can be one only beside a parcel that counts. */
+export const othersMoving = (p: OrderParcel): boolean => p.kind === 'PARCEL' && p.othersMoving;
+
 export interface CancellationNow {
   parcel: OrderParcel;
   /** What an outcome is about: the parcel that counts at this moment, or without one the parcel that somebody asked about. */
@@ -52,7 +55,7 @@ export class CancellationStanding {
         standing,
         unanswered: state === 'UNKNOWN' || last?.outcome === 'UNKNOWN',
         onHold: await this.parcels.onHold(t, o.id),
-        othersMoving: parcel.kind === 'PARCEL' && parcel.othersMoving,
+        othersMoving: othersMoving(parcel),
         moneyHeld,
       }),
     };

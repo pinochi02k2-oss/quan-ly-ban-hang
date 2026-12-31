@@ -178,7 +178,7 @@ Already-succeeded carrier results stay valid. Only items not yet submitted are a
 It is a request as in §8d: the same roles, one open request for each order, the same taking back, and nothing is sent meanwhile. What is different:
 
 - **When it can be asked for and approved:** before the pickup (`CREATED`, `PICKUP_PENDING`); after a sending that failed for certain; and when the parcel is `CANCELLED` or `RETURNED` already, whoever recorded that. From the pickup on it is `CANCEL_NOT_POSSIBLE_AFTER_PICKUP`. In the seconds between the answer of the carrier and the parcel in LSC it is `SHIPMENT_NOT_READY`.
-- **No refund from the moment somebody asks,** until the parcel that counts is out of the way (FINANCIAL_AND_COD_RULES §3, L-8). This is the point of the whole flow: the buyer must not have the money and get the goods as well. A second parcel of the order: see the limits.
+- **No refund from the moment somebody asks,** until the parcel that counts is out of the way, no hold is open and no other parcel of the order is moving (FINANCIAL_AND_COD_RULES §3, L-8). This is the point of the whole flow: the buyer must not have the money and get the goods as well.
 - **What came of it** is recorded after the approval:
 
   | Outcome | File | What happens |
@@ -191,19 +191,19 @@ It is a request as in §8d: the same roles, one open request for each order, the
   | `UNKNOWN` | possible | nothing; the request stays on the list until another outcome comes |
 
 - **What the carrier itself reports goes first,** once the request is approved. If it reports the cancellation (`CANCELLED`), LSC records the outcome by itself, without a file. If it reports a state from the pickup on, the request ends by itself as `FAILED`, `AFTER_PICKUP`. In both cases the outcome names the report. Once the carrier has ever reported a pickup, nobody can record a success any more.
-  - Before the decision a report changes nothing at the request. After a pickup it can no longer be approved: somebody turns it down or takes it back. Until then no refund is possible, unless the parcel has come back.
+  - Before the decision a report changes nothing at the request. After a pickup it can no longer be approved: somebody turns it down or takes it back. Until then no refund is possible, unless the parcel has come back, no hold is open and no other parcel is moving.
 - **The carrier row stays `SUCCEEDED`,** the frozen item and its approval stay too, and the order stays carrier-locked. After a failed sending the row becomes `FAILED_FINAL` together with the cancellation of the order, not before.
 - **The end.** The order is cancelled when the request is approved, nothing of the order is at the carrier, no hold is open, no other parcel of the order is moving, and the shop holds no money of it. LSC looks at this after every step that can matter: the decision, an outcome, a verified or rejected payment, a move of a parcel, a decided hold. Somebody can also start it by hand (`/finish`). `waitsFor` says what is still missing. An unpaid order whose sending had failed is cancelled with the approval.
 - **The parcel after a cancellation that a person recorded.** The carrier has not said it yet. The parcel gets a mark, and LSC goes on asking about it for 14 days, or until the carrier confirms.
   - If the carrier reports a state from the pickup on, whatever time the report carries, the parcel takes that state, and the exception `MOVED_AFTER_CANCELLATION` opens. An approved request that is still open ends as `FAILED`. An order that is cancelled already stays cancelled: people have to get the parcel back. LSC does not ask the carrier to deliver such a parcel, and what becomes of it is not held against the buyer (AUTOMATION_WORKFLOWS §5 and §6).
   - Once the carrier has confirmed, the cancellation is final.
-- **A late waybill in the middle of it.** An open hold stops the end, not the recording. If the late waybill is kept, that parcel counts from then on, and the request waits for its outcome.
+- **A late waybill in the middle of it.** An open hold stops the refund and the end, not the recording. If the late waybill is kept, that parcel counts from then on, and the request waits for its outcome.
 - **When the shop pays the kept money back later,** a new request ends the order. Nothing has to happen at the carrier then.
 - **An erased buyer** is no reason to refuse a cancellation: it holds no personal data.
 
 **Limits**
 - **A report that skips the pickup.** If the carrier reports `DELIVERED` for a parcel that LSC knows as `CREATED`, the parcel does not move and the exception `INVALID_TRANSITION` opens, as always. The request does not end by itself then. Nobody can record a success any more, so a person records `AFTER_PICKUP`.
-- **A second parcel** (only after a late waybill). The refund rule looks at the parcel that counts and at no other, by the words of the ADR. When that one is cancelled, the money can go back also while a hold is open or while the other parcel is moving. Only the end of the order waits then. Whether the rule should last longer is a question to the founder.
+- **A second parcel that reached the buyer** (only after a late waybill) counts as one that is moving. Then neither the refund nor the end of the order can follow. Somebody ends the request (`FAILED` with `NOT_CARRIED_OUT`), and from then on refunds follow the usual rules.
 - **A parcel without tracking** (from a File B): LSC never sees its pickup or its end. Everything rests on what people record, with the file. Nobody watches such a parcel after its cancellation.
 - **After the 14 days** LSC does not ask any more. Somebody can still refresh the parcel by hand (`POST /shipments/:id/refresh`), and a report that comes in is taken in then too.
 
