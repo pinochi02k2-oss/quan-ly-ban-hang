@@ -4,6 +4,7 @@ import { z } from 'zod';
 import type { AuthContext } from '../../../../shared/domain/auth-context';
 import { Auth, RequirePermission, TenantCollection, TenantCreate, TenantResource } from '../../../../shared/interface/decorators';
 import { Idempotent } from '../../../../shared/interface/idempotency.interceptor';
+import { cursorParam, encodeCursor } from '../../../../shared/interface/keyset-cursor';
 import { ApiProblems, ApiZodBody } from '../../../../shared/interface/openapi';
 import { parseInput } from '../../../../shared/interface/validation';
 import {
@@ -14,11 +15,11 @@ import {
   ImportComments,
   ListComments,
   ListLivestreams,
-  ListReviewQueue,
   parseCommentsCsv,
   ResolveReviewItem,
 } from '../../application/use-cases';
 import { ConsolidateLivestream, ListConsolidationRuns } from '../../application/consolidation';
+import { ListReviewQueue, ReadReviewItem } from '../../application/review-queue';
 
 const createBody = z.object({
   socialAccountId: z.uuid(),
@@ -45,7 +46,9 @@ const importBody = z.union([
 ]);
 const listQuery = z.object({ status: z.enum(['SCHEDULED', 'LIVE', 'ENDED']).optional(), limit: z.coerce.number().int().min(1).max(200).default(50) });
 const commentsQuery = z.object({ status: z.enum(['PENDING', 'NO_INTENT', 'NEEDS_REVIEW', 'ORDERED', 'DISMISSED']).optional(), limit: z.coerce.number().int().min(1).max(500).default(200) });
-const reviewQuery = z.object({ status: z.enum(['OPEN', 'RESOLVED', 'DISMISSED']).default('OPEN'), limit: z.coerce.number().int().min(1).max(200).default(100) });
+const reviewQuery = z.object({ status: z.enum(['OPEN', 'RESOLVED', 'DISMISSED']).default('OPEN'), cursor: cursorParam.optional(), limit: z.coerce.number().int().min(1).max(200).default(100) });
+/** The `editSeq` of the comment that the person has read: 409 COMMENT_CHANGED when it says something else by now. */
+const editSeq = z.number().int().min(0).optional();
 const resolveBody = z.discriminatedUnion('action', [
   z
     .object({
@@ -55,9 +58,10 @@ const resolveBody = z.discriminatedUnion('action', [
       /** One more order for these goods, when none of the buyer's orders of the livestream takes them; the note says why. */
       newOrder: z.boolean().default(false),
       note: z.string().trim().min(1).max(500).nullable().default(null),
+      editSeq,
     })
     .refine((d) => d.newOrder === (d.note !== null), { message: 'a reason, for a new order and only then', path: ['note'] }),
-  z.object({ action: z.literal('DISMISS'), note: z.string().max(500).nullable().default(null) }),
+  z.object({ action: z.literal('DISMISS'), note: z.string().max(500).nullable().default(null), editSeq }),
 ]);
 
 @ApiTags('live')
@@ -73,6 +77,7 @@ export class LiveController {
     private readonly importComments: ImportComments,
     private readonly listComments: ListComments,
     private readonly listReview: ListReviewQueue,
+    private readonly readReview: ReadReviewItem,
     private readonly resolveReview: ResolveReviewItem,
     private readonly consolidate: ConsolidateLivestream,
     private readonly listRuns: ListConsolidationRuns,
@@ -160,11 +165,22 @@ export class LiveController {
     return { items: await this.listRuns.execute(auth, id) };
   }
 
+  /** Comments that wait for a person, the oldest first; or closed ones, the last decision first. */
   @Get('review-queue')
   @TenantCollection()
   @RequirePermission('orders.manage')
   async review(@Auth() auth: AuthContext, @Query() query: unknown) {
-    return { items: await this.listReview.execute(auth, parseInput(reviewQuery, query)) };
+    const { status, cursor, limit } = parseInput(reviewQuery, query);
+    const page = await this.listReview.execute(auth, { status, after: cursor ?? null, limit });
+    return { items: page.items, nextCursor: encodeCursor(page.next) };
+  }
+
+  /** One comment with what a person needs to decide about it: the orders of the buyer, the goods, and what `resolve` would do now. */
+  @Get('review-queue/:id')
+  @TenantResource('review_item')
+  @RequirePermission('orders.manage')
+  reviewItem(@Auth() auth: AuthContext, @Param('id', ParseUUIDPipe) id: string) {
+    return this.readReview.execute(auth, id);
   }
 
   /**

@@ -1,5 +1,6 @@
 import { Module } from '@nestjs/common';
 import { AuditModule } from '../audit/audit.module';
+import { LiveModule } from '../live/live.module';
 import { OrdersModule } from '../orders/orders.module';
 import { OutboxModule } from '../outbox/outbox.module';
 import { PoliciesModule } from '../policies/policies.module';
@@ -13,6 +14,7 @@ import { DownloadExportFile, GenerateExportFiles, ListExportFiles } from './appl
 import { ExportRepository, FileStore } from './application/ports';
 import { SnapshotBuilder } from './application/snapshot-builder';
 import { CreateBatchForRun, MarkStaleVersions, ReadExports, RegenerateVersion, VersionService } from './application/versions';
+import { ListWaitingOrders, MakeNextVersion } from './application/waiting-orders';
 import { PgApprovalRepository } from './infrastructure/pg-approval.repository';
 import { PgExportRepository } from './infrastructure/pg-export.repository';
 import { PgFileStore } from './infrastructure/pg-file-store';
@@ -21,7 +23,7 @@ import { ExportsController } from './interface/http/exports.controller';
 
 /** Export batches, immutable versions and their staleness (7.4); the Excel writer (7.3); File A/B, storage and downloads (7.5); the approval gate (7.6). */
 @Module({
-  imports: [AuditModule, OutboxModule, OrdersModule, PoliciesModule],
+  imports: [AuditModule, LiveModule, OutboxModule, OrdersModule, PoliciesModule],
   controllers: [ExportsController],
   providers: [
     { provide: ExcelWriter, useClass: WriteExcelFileWriter },
@@ -39,6 +41,8 @@ import { ExportsController } from './interface/http/exports.controller';
     CreateBatchForRun,
     MarkStaleVersions,
     RegenerateVersion,
+    ListWaitingOrders,
+    MakeNextVersion,
     ReadExports,
     GenerateExportFiles,
     ListExportFiles,

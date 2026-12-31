@@ -11,11 +11,11 @@ interface Note {
 }
 
 /**
- * One form about a request: sends what it says, one attempt at a time, and shows what came of it. The key changes only after a success, so
- * for a write that takes one a repeat after a lost answer gets the answer of the first attempt. A new address and an outcome of a change take
- * none: a repeat would store them twice, so the note after a lost answer says to look first.
+ * One form: sends what it says, one attempt at a time, and shows what came of it. The key changes only after a success, so for a write that
+ * takes one a repeat after a lost answer gets the answer of the first attempt. The API refuses most repeats without a key, but it would store
+ * a new address or an outcome of a change twice, so the note after a lost answer says to look first.
  */
-export function useWrite(name: WriteName, id: string) {
+export function useWrite(name: WriteName, id: string, errorText = changeErrorText) {
   const router = useRouter();
   const [busy, setBusy] = useState(false);
   const [note, setNote] = useState<Note | null>(null);
@@ -32,7 +32,7 @@ export function useWrite(name: WriteName, id: string) {
       const res = await fetch(`/bff/order-changes/${name}`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ id, body, key: key.current, version: p.version }) });
       const answer = (await res.json().catch(() => ({}))) as { id?: string; code?: string };
       if (!res.ok) {
-        setNote({ ok: false, text: changeErrorText(answer.code, res.status) });
+        setNote({ ok: false, text: errorText(answer.code, res.status) });
         return null;
       }
       key.current = crypto.randomUUID();
@@ -40,7 +40,7 @@ export function useWrite(name: WriteName, id: string) {
       router.refresh();
       return answer;
     } catch {
-      setNote({ ok: false, text: changeErrorText('NETWORK', 0) });
+      setNote({ ok: false, text: errorText('NETWORK', 0) });
       router.refresh();
       return null;
     } finally {
@@ -48,7 +48,7 @@ export function useWrite(name: WriteName, id: string) {
       setBusy(false);
     }
   }
-  return { busy, note, refuse: (code: string) => setNote({ ok: false, text: changeErrorText(code, 400) }), send };
+  return { busy, note, refuse: (code: string) => setNote({ ok: false, text: errorText(code, 400) }), send };
 }
 
 export function WriteNote({ note }: { note: Note | null }) {

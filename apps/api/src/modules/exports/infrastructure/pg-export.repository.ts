@@ -1,9 +1,9 @@
 import { Injectable } from '@nestjs/common';
 import { z } from 'zod';
 import type { Tx } from '../../../shared/application/transaction';
-import { carrierLockedSql } from '../../../shared/infrastructure/db/carrier-locked';
+import { carrierLockedSql, contentLockedSql } from '../../../shared/infrastructure/db/carrier-locked';
 import { execute, queryMany, queryOne } from '../../../shared/infrastructure/db/sql';
-import { ExportRepository, LIVE_STATUSES, type BatchRow, type BatchSummary, type ExportFileRow, type StoredItem, type VersionEventRow, type VersionRow, type VersionStatus } from '../application/ports';
+import { ExportRepository, LIVE_STATUSES, type BatchRow, type BatchSummary, type ExportFileRow, type StoredItem, type VersionEventRow, type VersionRow, type VersionStatus, type WaitingOrder } from '../application/ports';
 import type { CarrierTemplate, ExportContext } from '../domain/workbooks';
 
 const status = z.enum(['GENERATED', 'PENDING_APPROVAL', 'APPROVED', 'PARTIALLY_APPROVED', 'REJECTED', 'SUBMITTING', 'SUBMITTED', 'PARTIALLY_SUBMITTED', 'STALE', 'SUPERSEDED']);
@@ -41,6 +41,14 @@ const itemRow: z.ZodType<StoredItem> = z.object({
   reasonCodes: z.array(z.string()),
   rowEnc: z.string(),
   itemHash: z.string(),
+});
+const waitingRow: z.ZodType<WaitingOrder> = z.object({
+  livestreamId: z.string(),
+  livestreamTitle: z.string(),
+  endedAt: z.date(),
+  inTheMaking: z.boolean(),
+  orderId: z.string(),
+  missing: z.array(z.enum(['ADDRESS', 'GOODS', 'STOCK', 'MONEY'])),
 });
 const eventRow: z.ZodType<VersionEventRow> = z.object({ fromStatus: z.string().nullable(), toStatus: z.string(), reason: z.string(), actorUserId: z.string().nullable(), createdAt: z.date() });
 
@@ -267,6 +275,49 @@ export class PgExportRepository extends ExportRepository {
       [orderIds, exceptVersionId],
     );
     return new Set(rows.map((r) => r.id));
+  }
+
+  /**
+   * One statement, because the worker makes a version without the lock on the livestream: between two reads a run could get its version.
+   * The next consolidation fills the waiting lines of drafts only, so a confirmed order keeps on lacking its stock.
+   */
+  waitingOrders(tx: Tx, livestreamId?: string): Promise<WaitingOrder[]> {
+    return queryMany(
+      tx,
+      waitingRow,
+      `WITH live AS (
+         SELECT l.* FROM livestreams l
+          WHERE l.status = 'ENDED' AND ($1::uuid IS NULL OR l.id = $1)
+            AND EXISTS (SELECT 1 FROM order_export_batches b WHERE b.tenant_id = l.tenant_id AND b.livestream_id = l.id)
+            AND NOT EXISTS (SELECT 1 FROM order_export_batches b JOIN order_export_versions v ON v.tenant_id = b.tenant_id AND v.id = b.current_version_id
+                             WHERE b.tenant_id = l.tenant_id AND b.livestream_id = l.id AND v.status = ANY($2::text[]))
+       ), open_orders AS (
+         SELECT o.*, live.title, live.ended_at FROM orders o JOIN live ON live.tenant_id = o.tenant_id AND live.id = o.livestream_id
+          WHERE o.status IN ('DRAFT', 'CONFIRMED') AND o.created_at > now() - interval '60 days'
+       )
+       SELECT o.livestream_id AS "livestreamId", o.title AS "livestreamTitle", o.ended_at AS "endedAt", o.id AS "orderId", m.missing,
+              EXISTS (SELECT 1 FROM consolidation_runs r
+                       WHERE r.tenant_id = o.tenant_id AND r.livestream_id = o.livestream_id AND r.status = 'COMPLETED' AND r.completed_at > now() - interval '1 hour'
+                         AND NOT EXISTS (SELECT 1 FROM order_export_batches b WHERE b.tenant_id = r.tenant_id AND b.run_id = r.id)) AS "inTheMaking"
+         FROM open_orders o
+         LEFT JOIN order_payment_summaries s ON s.tenant_id = o.tenant_id AND s.order_id = o.id
+        CROSS JOIN LATERAL (
+          SELECT coalesce(sum(i.lines), 0) AS lines, count(*) FILTER (WHERE i.waiting > 0 AND (o.status <> 'DRAFT' OR v.sellable_qty < i.waiting)) AS short
+            FROM (SELECT variant_id, count(*) AS lines, sum(quantity) FILTER (WHERE status = 'WAITLISTED') AS waiting
+                    FROM order_items WHERE tenant_id = o.tenant_id AND order_id = o.id AND status <> 'REMOVED' GROUP BY variant_id) i
+            JOIN product_variants v ON v.tenant_id = o.tenant_id AND v.id = i.variant_id
+        ) l
+        CROSS JOIN LATERAL (
+          SELECT array_remove(ARRAY[CASE WHEN o.ship_address_enc IS NULL THEN 'ADDRESS' END, CASE WHEN l.lines = 0 THEN 'GOODS' END,
+                                    CASE WHEN l.short > 0 THEN 'STOCK' END, CASE WHEN s.blocks_submission THEN 'MONEY' END], NULL) AS missing
+        ) m
+        WHERE o.id NOT IN (${contentLockedSql('ARRAY(SELECT id FROM open_orders)')})
+          AND (cardinality(m.missing) = 0
+               OR NOT EXISTS (SELECT 1 FROM order_export_batches b JOIN order_export_versions v ON v.tenant_id = b.tenant_id AND v.batch_id = b.id
+                               WHERE b.tenant_id = o.tenant_id AND b.livestream_id = o.livestream_id AND o.id = ANY(v.order_ids)))
+        ORDER BY o.ended_at DESC, o.livestream_id, o.created_at DESC, o.id`,
+      [livestreamId ?? null, [...LIVE_STATUSES, 'SUBMITTING']],
+    );
   }
 
   async livestreamExists(tx: Tx, livestreamId: string): Promise<boolean> {

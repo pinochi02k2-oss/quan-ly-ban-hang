@@ -1,5 +1,5 @@
 import { spawn, type ChildProcess } from 'node:child_process';
-import { randomUUID } from 'node:crypto';
+import { createHmac, randomUUID } from 'node:crypto';
 import path from 'node:path';
 import { expect, request, test, type APIRequestContext, type Locator, type Page } from '@playwright/test';
 import pg from 'pg';
@@ -32,6 +32,8 @@ const API = 'http://localhost:3000/api/v1/';
 let worker: ChildProcess | undefined;
 let api: APIRequestContext;
 let live: { id: string; title: string; batchId: string; paidOrder: string; depositOrder: string; depositPayment: string };
+/** What the simulated platform needs to send a comment: the page, the livestream there, the secret of the signature, and what the author ids end with. */
+let platform: { page: string; liveId: string; secret: string; sfx: string };
 let builderAuth: Record<string, string>;
 let shippingAccountId: string;
 
@@ -111,6 +113,16 @@ async function post<T>(url: string, data: unknown, headers: Record<string, strin
   return (await r.json()) as T;
 }
 
+/** A comment as the simulated platform sends it, signed. It also comes after the end of the livestream. */
+async function says(author: string, text: string) {
+  const at = new Date().toISOString();
+  const data = { liveId: platform.liveId, commentId: randomUUID(), authorId: `${author}-${platform.sfx}`, authorName: author, text, createdAt: at };
+  const raw = Buffer.from(JSON.stringify({ eventId: randomUUID(), pageId: platform.page, sentAt: at, type: 'live_comment', data }));
+  const signature = `sha256=${createHmac('sha256', platform.secret).update(raw).digest('hex')}`;
+  const r = await api.post('webhooks/facebook_page_sim', { headers: { 'Content-Type': 'application/json', 'X-Sim-Signature-256': signature }, data: raw });
+  expect(r.status(), await r.text()).toBe(200);
+}
+
 test.beforeAll(async () => {
   test.setTimeout(120_000);
   // The outbox worker turns `livestream.ended` into consolidation, a version, files and the approval request.
@@ -127,18 +139,19 @@ test.beforeAll(async () => {
   builderAuth = builder;
   const staff = { Authorization: `Bearer ${await apiLogin(env('E2E_STAFF_EMAIL'), env('E2E_STAFF_PASSWORD'))}` };
   const sfx = randomUUID().slice(0, 6);
+  platform = { page: `e2e-sim-${sfx}`, liveId: `e2e-live-${sfx}`, secret: randomUUID() + randomUUID(), sfx };
   const account = await post<{ id: string }>('social-accounts', // Only platform accounts can be simulated (a MANUAL account is real by definition: MANUAL_ACCOUNTS_ARE_REAL).
-  // The webhook secret is a per-run test value; no webhook is sent in this test.
+  // The webhook secret is a per-run test value.
   {
     platform: 'FACEBOOK_PAGE',
-    externalId: `e2e-sim-${sfx}`,
+    externalId: platform.page,
     displayName: 'Trang mô phỏng E2E',
     simulated: true,
-    webhookSecret: randomUUID() + randomUUID(),
+    webhookSecret: platform.secret,
   });
   const product = await post<{ id: string }>('products', { name: `Áo E2E ${sfx}`, variants: [{ sku: `AO-${sfx}`, price: '500000', sellableQty: 10 }] });
   const title = `Live duyệt E2E ${sfx}`;
-  const ls = await post<{ id: string }>('livestreams', { socialAccountId: account.id, title });
+  const ls = await post<{ id: string }>('livestreams', { socialAccountId: account.id, title, platformLiveId: platform.liveId });
   await post(`livestreams/${ls.id}/items`, { liveCode: 'A12', productId: product.id });
   await post(`livestreams/${ls.id}/start`, {});
   await post(
@@ -424,4 +437,75 @@ test('E2E-07 (11.E) of two orders that the carrier has, one is changed and one i
   await expect.poll(status, { timeout: 30_000, intervals: [1000] }).toBe('Đơn đã huỷ');
   await page.getByRole('link', { name: 'Mở đơn hàng' }).click();
   await expect(page.getByTestId('order-lock')).toHaveText('Đơn này đã huỷ.');
+});
+
+test('E2E-08 (11.F) a buyer whose order was sent orders more: staff open one more order with a reason, make a new version, and the manager approves it', async ({ page, browser }) => {
+  test.setTimeout(180_000);
+  await says('paid', 'chốt thêm A12');
+  await says('unpaid', 'cảm ơn shop nhiều');
+  await staffLogin(page);
+  await page.getByTestId('main-nav').getByRole('link', { name: 'Bình luận chờ xử lý' }).click();
+  await expect(page).toHaveURL(/\/app\/review-queue$/);
+  const list = page.getByTestId('reviews');
+  const waiting = async () => {
+    await page.reload();
+    return [await list.getByText('chốt thêm A12').count(), await list.getByText('cảm ơn shop nhiều').count()];
+  };
+  await expect.poll(waiting, { timeout: 30_000, intervals: [1000] }).toEqual([1, 1]);
+
+  // No order: closed right in the list.
+  const thanks = list.getByRole('row').filter({ hasText: 'cảm ơn shop nhiều' });
+  const close = thanks.getByRole('button', { name: 'Đóng bình luận', exact: true });
+  const ask = (first: Locator, second: Locator) =>
+    enter(async () => {
+      if (!(await second.isVisible())) await first.click({ timeout: 2000 });
+    }, second);
+  await ask(thanks.getByRole('button', { name: 'Đóng bình luận của unpaid' }), close);
+  await close.click();
+  await expect(thanks).toHaveCount(0, { timeout: 20_000 });
+
+  // The order of this buyer is at the carrier, so the goods go into one more.
+  await list.getByRole('link', { name: 'chốt thêm A12' }).click();
+  await expect(page.getByTestId('buyer-order-1')).toContainText('Đơn đã gửi hãng');
+  const form = page.getByTestId('goods-form');
+  await expect(form.getByLabel('Số lượng')).toHaveValue('1');
+  const open = form.getByRole('button', { name: 'Mở thêm một đơn', disabled: false });
+  await enter(() => type(form.getByLabel('Lý do mở thêm đơn'), 'Khách nhắn mua thêm sau khi đơn đã gửi'), open);
+  await open.click();
+  await expect(page.getByTestId('review-state')).toContainText('Đã mở thêm một đơn', { timeout: 20_000 });
+  await page.getByTestId('review-order').click();
+  await expect(page.getByText('đơn thứ 2 của khách')).toBeVisible();
+  const later = new URL(page.url()).pathname;
+
+  // It is in no version yet. Staff ask for the next one, and the worker makes it.
+  await page.getByTestId('main-nav').getByRole('link', { name: 'Duyệt đơn xuất' }).click();
+  const orders = page.getByTestId('waiting-orders');
+  await expect(orders.getByTestId('waiting-ready').getByRole('link')).toHaveCount(1);
+  await expect(orders.getByTestId('waiting-ready').getByRole('link')).toHaveAttribute('href', later);
+  const make = orders.getByRole('button', { name: 'Tạo phiên bản', exact: true });
+  await ask(orders.getByRole('button', { name: 'Tạo phiên bản mới' }), make);
+  const asked = page.waitForResponse('**/bff/order-changes/next-version');
+  await make.click();
+  expect((await asked).status()).toBe(200);
+  const row = page.getByTestId('batches-table').getByRole('row').filter({ hasText: 'Chờ duyệt' });
+  const made = async () => {
+    await page.reload();
+    return [await orders.count(), await row.count()];
+  };
+  await expect.poll(made, { timeout: 60_000, intervals: [1000] }).toEqual([0, 1]);
+
+  const context = await browser.newContext({ baseURL: 'http://localhost:3001', locale: 'vi-VN' });
+  const approver = await context.newPage();
+  await enrollOrLogin(approver, env('E2E_MANAGER_EMAIL'), env('E2E_MANAGER_PASSWORD'));
+  await approver.goto('/app/batches?status=PENDING_APPROVAL');
+  await approver.getByTestId('batches-table').getByRole('link', { name: live.title }).click();
+  await expect(approver.getByTestId('version-status')).toHaveText('Chờ duyệt');
+  const result = approver.getByTestId('decision-result');
+  await expect(async () => {
+    if ((await result.count()) === 0) await approver.getByRole('button', { name: 'Duyệt tất cả đơn hợp lệ' }).click({ timeout: 2000 });
+    await expect(result).toHaveText('Duyệt một phần', { timeout: 5000 });
+  }).toPass({ timeout: 30_000 });
+  const outcomes = await approver.getByTestId('review-table').getByTestId('outcome').allInnerTexts();
+  expect(outcomes.filter((o) => o === 'Đã duyệt'), 'the later order and no other').toHaveLength(1);
+  await context.close();
 });

@@ -1,6 +1,6 @@
 import Link from 'next/link';
 import { fillPath, formatVnd, label, PAYMENT_STATUS_LABEL, vnTime } from '../../../../lib/format';
-import { HOLD_EVENT_LABEL, holdEvidenceHref, holdSummary, ORDER_STATUS_LABEL } from '../../../../lib/holds';
+import { HOLD_EVENT_LABEL, holdEvidenceHref, holdSummary, LINE_STATUS_LABEL, ORDER_STATUS_LABEL, ORDER_WARNING_LABEL } from '../../../../lib/holds';
 import type { OrderContent, OrderOptions, RequestSummary } from '../../../../lib/order-changes';
 import { api, type Me } from '../../../../lib/session';
 import { OrderLinks, type OtherOrders } from '../order-links';
@@ -24,10 +24,6 @@ interface HoldBody {
 }
 
 export const dynamic = 'force-dynamic';
-
-const WARNING_LABEL: Readonly<Record<string, string>> = { STOCK_SHORTAGE: 'Thiếu tồn kho', ADDRESS_MISSING: 'Thiếu địa chỉ', NO_ITEMS: 'Đơn không có dòng hàng' };
-/** A line that counts for the order needs no word. */
-const LINE_STATUS_LABEL: Readonly<Record<string, string>> = { WAITLISTED: 'Chờ hàng', REMOVED: 'Đã bỏ khỏi đơn' };
 
 /**
  * One order with what can be changed about it (step E4 of 11.E) and its hold (11.B). The delivery address is not shown here, only whether
@@ -61,7 +57,7 @@ export default async function OrderPage({ params }: { params: Promise<{ id: stri
       </p>
       {o.warnings.length > 0 && (
         <p role="status" className="blocked" data-testid="order-warnings">
-          {o.warnings.map((w) => label(WARNING_LABEL, w)).join(' · ')}
+          {o.warnings.map((w) => label(ORDER_WARNING_LABEL, w)).join(' · ')}
         </p>
       )}
       <OrderLinks follows={o.follows} followedBy={o.followedBy} />

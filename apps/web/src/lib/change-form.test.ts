@@ -114,9 +114,9 @@ describe('what the forms about changing and cancelling an order send (11.E, step
     const [id, key] = [SHIRT, HAT];
     const sent = { id, key, version: 7, body: { reason: 'x' } };
     const call = (name: string, change: object = {}) => writeCall(name, { ...sent, ...change });
-    expect(call('ask-change')).toEqual({ path: '/api/v1/orders/{id}/change-requests', id, body: sent.body, headers: { 'Idempotency-Key': key } });
-    expect(call('cancel-order')).toEqual({ path: '/api/v1/orders/{id}/cancel', id, body: sent.body, headers: { 'If-Match': '"7"' } });
-    expect(call('withdraw')).toEqual({ path: '/api/v1/order-change-requests/{id}/withdraw', id, body: sent.body, headers: {} });
+    expect(call('ask-change')).toEqual({ path: '/api/v1/orders/{id}/change-requests', method: 'POST', id, body: sent.body, headers: { 'Idempotency-Key': key } });
+    expect(call('cancel-order')).toEqual({ path: '/api/v1/orders/{id}/cancel', method: 'POST', id, body: sent.body, headers: { 'If-Match': '"7"' } });
+    expect(call('withdraw')).toEqual({ path: '/api/v1/order-change-requests/{id}/withdraw', method: 'POST', id, body: sent.body, headers: {} });
     const names = ['cancel-order', 'ask-change', 'ask-cancellation', 'decide', 'withdraw', 'change-outcome', 'cancellation-outcome', 'finish', 'new-address'];
     expect(new Set(names.map((n) => call(n)?.path)).size).toBe(9);
     // Those that make something or end something are safe to repeat.

@@ -229,6 +229,11 @@ export class OrderService {
   /** The orders of one buyer in a livestream, locked as above, the newest first. The last one is their first one. */
   async lockOrdersOfBuyer(tx: Tx, livestreamId: string, customerId: string): Promise<OrderRow[]> {
     await this.lockLiveOrders(tx, livestreamId, [customerId]);
+    return this.ordersOfBuyer(tx, livestreamId, customerId);
+  }
+
+  /** The same without the locks, to show them. */
+  ordersOfBuyer(tx: Tx, livestreamId: string, customerId: string): Promise<OrderRow[]> {
     return this.orders.ordersOfBuyer(tx, livestreamId, customerId);
   }
 

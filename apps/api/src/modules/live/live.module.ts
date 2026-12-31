@@ -10,6 +10,7 @@ import { ApplyAiReview } from './application/apply-ai-review';
 import { CommentProcessor } from './application/comment-processor';
 import { ConsolidateLivestream, ListConsolidationRuns } from './application/consolidation';
 import { LiveRepository } from './application/ports';
+import { ListReviewQueue, ReadReviewItem } from './application/review-queue';
 import {
   AddLiveCode,
   ChangeLivestreamStatus,
@@ -18,7 +19,6 @@ import {
   ImportComments,
   ListComments,
   ListLivestreams,
-  ListReviewQueue,
   ProcessWebhookEvent,
   ResolveReviewItem,
 } from './application/use-cases';
@@ -42,6 +42,7 @@ import { LiveController } from './interface/http/live.controller';
     ProcessWebhookEvent,
     ListComments,
     ListReviewQueue,
+    ReadReviewItem,
     ResolveReviewItem,
     ConsolidateLivestream,
     ListConsolidationRuns,

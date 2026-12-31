@@ -79,6 +79,8 @@ export abstract class CustomerRepository {
   abstract hold(tx: Tx, id: string, alone?: boolean): Promise<{ erased: boolean } | undefined>;
   /** The customers these platform accounts are linked to in this shop, held as by `hold`; one who has just been erased is left out. */
   abstract holdByIdentities(tx: Tx, identities: readonly { platform: IdentityPlatform; platformUserId: string }[]): Promise<string[]>;
+  /** Whom this platform account is linked to; an erasure ends that. Holds nobody: for showing only. */
+  abstract findByIdentity(tx: Tx, identity: { platform: IdentityPlatform; platformUserId: string }): Promise<string | undefined>;
   abstract getCustomer(tx: Tx, id: string): Promise<CustomerRow | undefined>;
   abstract listCustomers(tx: Tx, p: { phoneHmac?: string; nameContains?: string; status?: CustomerStatus; limit: number }): Promise<CustomerRow[]>;
   /** `phone: null` clears it; `undefined` keeps it. Returns false on a version mismatch. */

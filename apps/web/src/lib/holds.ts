@@ -5,6 +5,12 @@ export const ORDER_STATUS_LABEL: Readonly<Record<string, string>> = {
   CANCELLED: 'Đã huỷ',
 };
 
+/** What an order lacks. */
+export const ORDER_WARNING_LABEL: Readonly<Record<string, string>> = { STOCK_SHORTAGE: 'Thiếu tồn kho', ADDRESS_MISSING: 'Thiếu địa chỉ', NO_ITEMS: 'Đơn không có dòng hàng' };
+
+/** A line that counts for the order needs no word. */
+export const LINE_STATUS_LABEL: Readonly<Record<string, string>> = { WAITLISTED: 'Chờ hàng', REMOVED: 'Đã bỏ khỏi đơn' };
+
 export const HOLD_STATE_LABEL: Readonly<Record<string, string>> = {
   OPEN: 'Đang giữ đơn',
   RESOLVED: 'Đã giải quyết',

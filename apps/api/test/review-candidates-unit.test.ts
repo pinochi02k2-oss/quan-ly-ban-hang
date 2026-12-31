@@ -32,12 +32,12 @@ function useCase(parseResult: unknown, o: { kind?: string; parseStatus?: string;
     orderLine: async (_t: unknown, _a: unknown, _l: unknown, _c: unknown, line: { variantId: string }) => {
       if (o.orderLine) return o.orderLine;
       writes.push(`line ${line.variantId}`);
-      return { ok: true, itemStatus: 'ACTIVE', order: { id: 'o-1', isNew: false } };
+      return { ok: true, item: { id: 'i-1', status: 'ACTIVE' }, order: { id: 'o-1', isNew: false } };
     },
     laterOrderLine: async (_t: unknown, _a: unknown, _l: unknown, _c: unknown, reviewItemId: string, line: { variantId: string }) => {
       if (o.orderLine) return o.orderLine;
       writes.push(`new order for ${reviewItemId}: ${line.variantId}`);
-      return { ok: true, itemStatus: 'ACTIVE', order: { id: 'o-2', isNew: true } };
+      return { ok: true, item: { id: 'i-2', status: 'ACTIVE' }, order: { id: 'o-2', isNew: true } };
     },
   };
   const catalog = { getVariant: async (_t: unknown, id: string) => (PRODUCT_OF[id] ? { id, productId: PRODUCT_OF[id], status: 'active' } : undefined) };

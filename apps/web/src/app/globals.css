@@ -49,7 +49,7 @@ th, td { text-align: left; padding: 10px; border-bottom: 1px solid var(--border)
 }
 /* 7.7 approval review */
 button.danger { background: var(--danger); }
-button:disabled { opacity: 0.5; cursor: not-allowed; }
+button:disabled, button[aria-disabled='true'] { opacity: 0.5; cursor: not-allowed; }
 .muted { color: var(--muted); }
 .filters .badge { text-decoration: none; color: var(--text); }
 .filters .badge.active { border-color: var(--accent); color: var(--accent); }

@@ -7,7 +7,7 @@ import { CommentProcessor } from './comment-processor';
 import { LiveRepository } from './ports';
 
 /** The proposal shape as stored by the AI module (validated there against its strict schema before insert). */
-const intent = z.object({ isOrder: z.boolean(), liveCode: z.string().nullable(), quantity: z.number().int().min(1).max(99), variantHint: z.string().nullable() });
+export const orderIntent = z.object({ isOrder: z.boolean(), liveCode: z.string().nullable(), quantity: z.number().int().min(1).max(99), variantHint: z.string().nullable() });
 
 export interface ReviewDecided {
   reviewId: string;
@@ -38,7 +38,7 @@ export class ApplyAiReview {
     if (e.task !== 'extractOrderIntent' || e.subjectType !== 'live_comment' || e.decision !== 'ACCEPTED') return Promise.resolve({ applied: false, reason: 'NOT_APPLICABLE' });
     return this.tx.inTenant({ tenantId }, async (t) => {
       const review = await this.lookup.get(t, e.reviewId);
-      const parsed = intent.safeParse(review?.proposal);
+      const parsed = orderIntent.safeParse(review?.proposal);
       if (!review || review.status !== 'ACCEPTED' || !parsed.success) return { applied: false, reason: 'NO_ACCEPTED_PROPOSAL' };
       const comment = await this.live.getComment(t, e.subjectId, true);
       if (!comment || comment.parseStatus !== 'NEEDS_REVIEW') return { applied: false, reason: 'COMMENT_NOT_WAITING' };
@@ -48,9 +48,11 @@ export class ApplyAiReview {
       const resolved = this.processor.resolveIntent(parsed.data, await this.processor.lineup(t, live.id));
       if (resolved.kind !== 'ORDER') return { applied: false, reason: 'PROPOSAL_UNRESOLVED' };
       const actor = { tenantId, userId: e.decidedBy };
-      const done = await this.processor.orderLine(t, actor, live, comment, { variantId: resolved.variantId, quantity: resolved.quantity }, 'ai-review', { aiReviewId: review.id });
+      const line = { variantId: resolved.variantId, quantity: resolved.quantity };
+      const done = await this.processor.orderLine(t, actor, live, comment, line, 'ai-review', { aiReviewId: review.id });
       if (!done.ok) return { applied: false, reason: done.reason };
-      await this.live.closeOpenReviewsFor(t, comment.id, 'COMMENT_PARSE', { reason: 'ai_review_accepted', aiReviewId: review.id, resolvedBy: e.decidedBy });
+      const resolution = { reason: 'ai_review_accepted', aiReviewId: review.id, ...line, orderId: done.order.id, itemId: done.item.id };
+      await this.live.closeOpenReviewsFor(t, comment.id, 'COMMENT_PARSE', { status: 'RESOLVED', resolution, resolvedBy: e.decidedBy });
       await this.audit.record(t, { tenantId, actorUserId: e.decidedBy, action: 'review.resolved_by_ai_proposal', entityType: 'live_comment', entityId: comment.id, data: { aiReviewId: review.id, proposal: parsed.data } });
       return { applied: true, reason: null };
     });
