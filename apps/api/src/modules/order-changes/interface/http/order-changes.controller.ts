@@ -8,6 +8,7 @@ import { Idempotent } from '../../../../shared/interface/idempotency.interceptor
 import { cursorParam, encodeCursor } from '../../../../shared/interface/keyset-cursor';
 import { ApiProblems, ApiZodBody } from '../../../../shared/interface/openapi';
 import { parseInput } from '../../../../shared/interface/validation';
+import { ReadOrderOptions } from '../../application/options';
 import { DecideOrderChange, RecordChangeOutcome, RequestOrderChange, WithdrawOrderChange } from '../../application/use-cases';
 import { ReadChangeRequests } from '../../application/views';
 import { FAILURE_REASONS, PARTS, needsCod } from '../../domain/change';
@@ -74,7 +75,19 @@ export class OrderChangesController {
     private readonly withdrawChange: WithdrawOrderChange,
     private readonly recordOutcome: RecordChangeOutcome,
     private readonly reads: ReadChangeRequests,
+    private readonly readOptions: ReadOrderOptions,
   ) {}
+
+  /**
+   * What staff can do with the order now and why not, for the screens: whether it is locked, the parcel, the open request, which parts a
+   * change may have, and whether it can be cancelled directly or by a request. The refusals are those of the routes that do it.
+   */
+  @Get('orders/:id/change-options')
+  @TenantResource('order')
+  @RequirePermission('orders.read')
+  options(@Auth() auth: AuthContext, @Param('id', ParseUUIDPipe) id: string) {
+    return this.readOptions.execute(auth, id);
+  }
 
   /**
    * Asks for a change of an order that a carrier has; nothing changes yet. 409 ORDER_NOT_LOCKED (change the order itself), ORDER_CANCELLED,

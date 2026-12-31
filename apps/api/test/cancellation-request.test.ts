@@ -365,8 +365,8 @@ describe('requests to cancel an order that a carrier has', { timeout: 60_000 }, 
   describe('who hears about it', () => {
     const told = async (shop: ChangeShop, id: string) =>
       (
-        await admin.query<{ to: string; kind: string; title: string; body: string }>(
-          'SELECT n.recipient_user_id AS to, n.kind, n.title, n.body FROM notifications n WHERE n.tenant_id = $1 AND n.entity_id = $2 ORDER BY n.created_at',
+        await admin.query<{ to: string; kind: string; title: string; body: string; link: string }>(
+          'SELECT n.recipient_user_id AS to, n.kind, n.title, n.body, n.link FROM notifications n WHERE n.tenant_id = $1 AND n.entity_id = $2 ORDER BY n.created_at',
           [shop.a.id, id],
         )
       ).rows;
@@ -376,7 +376,7 @@ describe('requests to cancel an order that a carrier has', { timeout: 60_000 }, 
       const turnedDown = await x.cancelAsked(o.id);
       await x.decide(turnedDown, { decision: 'REJECT', note: 'khách lại muốn nhận' });
       await x.work(o.id);
-      expect(await told(x, turnedDown)).toEqual([{ to: x.a.staff.id, kind: 'CHANGE_REQUEST_DECIDED', title: 'Yêu cầu huỷ đơn không được duyệt', body: 'Đơn giữ nguyên. Lý do có trong yêu cầu.' }]);
+      expect(await told(x, turnedDown)).toEqual([{ to: x.a.staff.id, kind: 'CHANGE_REQUEST_DECIDED', title: 'Yêu cầu huỷ đơn không được duyệt', body: 'Đơn giữ nguyên. Lý do có trong yêu cầu.', link: `/app/change-requests/${turnedDown}` }]);
 
       const id = await x.cancelAsked(o.id);
       await x.work(o.id);
@@ -393,6 +393,7 @@ describe('requests to cancel an order that a carrier has', { timeout: 60_000 }, 
         [x.a.staff.id, 'CHANGE_REQUEST_DECIDED', 'Yêu cầu huỷ đơn đã được duyệt'],
         [x.a.staff.id, 'CHANGE_REQUEST_ENDED', 'Đơn đã được huỷ'],
       ]);
+      expect(heard.map((n) => n.link)).toEqual(heard.map(() => `/app/change-requests/${id}`));
       expect(heard[1]!.body).toBe('Giờ cần huỷ vận đơn trên cổng của hãng rồi ghi lại kết quả kèm ảnh chụp.');
       expect(JSON.stringify(heard)).not.toMatch(/không mua nữa|Hàng Bài|Người nhận/);
     });
@@ -426,7 +427,7 @@ describe('requests to cancel an order that a carrier has', { timeout: 60_000 }, 
       expect((await h.http().post(`/members/${shop.approver.membershipId}/dedicated-roles/revoke`).set(bearer(shop.owner)).send({ role: 'order_change_approver', reason: 'nghỉ việc' })).status).toBe(200);
       const id = await shop.cancelAsked(other.id);
       await shop.work(other.id);
-      expect(await told(shop, id)).toMatchObject([{ to: shop.a.owner.id, kind: 'CHANGE_REQUESTED', title: 'Yêu cầu huỷ đơn chưa có ai duyệt được' }]);
+      expect(await told(shop, id)).toMatchObject([{ to: shop.a.owner.id, kind: 'CHANGE_REQUESTED', title: 'Yêu cầu huỷ đơn chưa có ai duyệt được', link: '/app/members' }]);
     });
   });
 

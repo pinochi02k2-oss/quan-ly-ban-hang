@@ -55,7 +55,8 @@ const COLUMNS = `q.id, q.order_id AS "orderId", q.kind, q.status, q.order_versio
 /**
  * The parts of the applied changes `q` that a parcel does not have in its content: the parcel that counts now (the kept late waybill, or
  * else the row that succeeded), the latest outcome for it, and whether somebody still has to do something on the portal of the carrier.
- * Nothing is to do for a part that the carrier has changed, that a later request undid or changed again, or whose parcel ended elsewhere.
+ * Nothing is to do for a part that the carrier has changed, that a later request undid or changed again, or whose parcel ended elsewhere;
+ * nor once the buyer was erased: the order cannot be changed any more, and nobody can read what the portal should say.
  */
 const PORTAL = `
   FROM order_change_requests q
@@ -74,7 +75,7 @@ const PORTAL = `
      ORDER BY e.seq DESC LIMIT 1
   ) e ON true
   CROSS JOIN LATERAL (
-    SELECT e.outcome IS DISTINCT FROM 'SUCCEEDED' AND coalesce(s.status NOT IN ('RETURNED', 'CANCELLED'), true)
+    SELECT q.redacted_at IS NULL AND e.outcome IS DISTINCT FROM 'SUCCEEDED' AND coalesce(s.status NOT IN ('RETURNED', 'CANCELLED'), true)
        AND NOT EXISTS (SELECT 1 FROM order_change_requests later
                         WHERE later.order_id = q.order_id AND later.applied_content_version > q.applied_content_version AND p.part = ANY (later.parts || later.undo_parts)) AS to_do
   ) d`;

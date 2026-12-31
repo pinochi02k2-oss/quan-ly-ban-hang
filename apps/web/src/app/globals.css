@@ -33,9 +33,9 @@ button.secondary { background: transparent; color: var(--accent); border: 1px so
 .error { color: var(--danger); margin-top: 12px; }
 code.secret { display: block; word-break: break-all; padding: 8px; background: var(--bg); border-radius: 6px; margin: 8px 0; }
 .shell { display: grid; grid-template-columns: 240px 1fr; min-height: 100vh; }
-.shell nav { background: var(--surface); border-right: 1px solid var(--border); padding: 20px 12px; }
-.shell nav a { display: block; padding: 8px 12px; border-radius: 6px; text-decoration: none; color: var(--text); }
-.shell nav a:hover { background: var(--bg); }
+.shell > nav { background: var(--surface); border-right: 1px solid var(--border); padding: 20px 12px; }
+.shell > nav a { display: block; padding: 8px 12px; border-radius: 6px; text-decoration: none; color: var(--text); }
+.shell > nav a:hover { background: var(--bg); }
 .shell main { padding: 24px; min-width: 0; }
 .brand { font-weight: 700; padding: 0 12px 16px; }
 .who { font-size: 0.85rem; color: var(--muted); padding: 16px 12px 0; border-top: 1px solid var(--border); margin-top: 16px; }
@@ -45,7 +45,7 @@ th, td { text-align: left; padding: 10px; border-bottom: 1px solid var(--border)
 .badge { display: inline-block; padding: 2px 8px; border-radius: 999px; background: var(--bg); border: 1px solid var(--border); font-size: 0.8rem; margin: 2px; }
 @media (max-width: 720px) {
   .shell { grid-template-columns: 1fr; }
-  .shell nav { border-right: 0; border-bottom: 1px solid var(--border); }
+  .shell > nav { border-right: 0; border-bottom: 1px solid var(--border); }
 }
 /* 7.7 approval review */
 button.danger { background: var(--danger); }
@@ -64,7 +64,7 @@ tr.blocked td { background: color-mix(in srgb, var(--danger) 8%, transparent); }
 .actions, .decision { margin: 16px 0; }
 .decision.invalidated { border-color: var(--danger); }
 .history { color: var(--muted); font-size: 0.9rem; }
-td input[type='checkbox'] { width: auto; }
+input[type='checkbox'] { width: auto; }
 /* 7.8 notifications */
 .badge.count { background: var(--accent); color: var(--accent-text); border-color: var(--accent); margin-left: 6px; }
 .notifications { list-style: none; padding: 0; }
@@ -74,3 +74,13 @@ td input[type='checkbox'] { width: auto; }
 
 .dashboard-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(260px, 1fr)); gap: 16px; }
 .dashboard-grid h3 { margin-top: 0; }
+/* 11.E, step E4: requests to change or to cancel an order */
+label + select { display: block; }
+select, textarea { max-width: 100%; padding: 10px 12px; border: 1px solid var(--border); border-radius: 8px; background: var(--bg); color: var(--text); font: inherit; }
+textarea { width: 100%; }
+fieldset { border: 1px solid var(--border); border-radius: var(--radius); margin: 16px 0; padding: 4px 16px 16px; min-width: 0; }
+legend { font-weight: 600; padding: 0 6px; }
+label.check { display: flex; gap: 8px; align-items: baseline; color: var(--text); }
+.beside { display: grid; grid-template-columns: repeat(auto-fit, minmax(220px, 1fr)); gap: 16px; }
+.buttons { display: flex; gap: 12px; }
+.card + .card { margin-top: 16px; }

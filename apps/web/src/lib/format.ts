@@ -35,6 +35,20 @@ export const PAYMENT_STATUS_LABEL: Readonly<Record<string, string>> = {
   REFUNDED: 'Đã hoàn tiền',
 };
 
+export const SHIPMENT_STATUS_LABEL: Readonly<Record<string, string>> = {
+  CREATED: 'Đã tạo vận đơn',
+  PICKUP_PENDING: 'Chờ lấy hàng',
+  PICKED_UP: 'Đã lấy hàng',
+  IN_TRANSIT: 'Đang vận chuyển',
+  AT_DELIVERY_HUB: 'Tại kho giao',
+  OUT_FOR_DELIVERY: 'Đang giao',
+  DELIVERED: 'Đã giao',
+  DELIVERY_FAILED: 'Giao thất bại',
+  RETURNING: 'Đang hoàn',
+  RETURNED: 'Đã hoàn',
+  CANCELLED: 'Đã huỷ',
+};
+
 export const label = (map: Readonly<Record<string, string>>, code: string | null | undefined): string => (code ? (map[code] ?? code) : '—');
 
 export const vnTime = (iso: string): string => new Date(iso).toLocaleString('vi-VN', { timeZone: 'Asia/Ho_Chi_Minh' });

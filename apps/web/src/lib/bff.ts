@@ -26,6 +26,17 @@ export async function forward(path: string, init: { method: string; body?: unkno
   return { status: res.status, body };
 }
 
+/** Passes the exact bytes of a stored file through as the API sends them (an attachment with its digest), or the refusal. */
+export async function passFile(res: Response): Promise<NextResponse> {
+  if (!res.ok) return NextResponse.json(await res.json().catch(() => ({ code: 'DOWNLOAD_FAILED' })), { status: res.status });
+  const headers = new Headers({ 'Cache-Control': 'no-store', 'X-Content-Type-Options': 'nosniff' });
+  for (const h of ['content-type', 'content-disposition', 'content-length', 'x-content-sha256']) {
+    const v = res.headers.get(h);
+    if (v) headers.set(h, v);
+  }
+  return new NextResponse(await res.arrayBuffer(), { status: 200, headers });
+}
+
 interface TokenBody {
   status?: string;
   accessToken?: string;

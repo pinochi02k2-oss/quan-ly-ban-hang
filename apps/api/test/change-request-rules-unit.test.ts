@@ -10,6 +10,7 @@ import {
   heldAsOrdered,
   parcelRefusal,
   propose,
+  waysBack,
   type Address,
   type AppliedChange,
   type Line,
@@ -157,6 +158,19 @@ describe('B-10 an undo takes a part back to what the parcel holds', () => {
     for (const p of PARTS) expect(outcome(sent, { undo: [p] }, heldAsOrdered(sent)), p).toMatchObject({ code: 'UNDO_NOT_NEEDED', part: p });
     expect(outcome(now, { undo: ['GOODS'], lines: [{ itemId: 'a', remove: true }] }, heldAsOrdered(sent))).toMatchObject({ code: 'PART_CHANGED_AND_UNDONE' });
     expect(outcome(now, { undo: ['GOODS'], shippingFee: vnd(1) }, heldAsOrdered(sent))).toMatchObject({ parts: ['MONEY'], undo: ['GOODS'] });
+  });
+
+  it('the ways back are the sets of parts that can go back at once, also where one part needs another one beside it', () => {
+    const ways = (o: OrderContent, then: OrderContent, parts: readonly Part[] = PARTS) => waysBack(parts, o, heldAsOrdered(then)).map((p) => p.undoParts.join(' '));
+    expect(ways(sent, sent)).toEqual([]);
+    expect(ways(now, sent, ['ADDRESS', 'NOTES'])).toEqual(['ADDRESS', 'NOTES', 'ADDRESS NOTES']);
+    expect(ways(now, sent)).toHaveLength(15);
+    expect(ways(now, sent, [])).toEqual([]);
+    // The old discount is too much for the one piece that is left.
+    const [then, less] = [order({ lines: [line('a', { lineDiscount: vnd(150_000) })] }), order({ lines: [line('a', { quantity: 1 })] })];
+    expect(outcome(less, { undo: ['MONEY'] }, heldAsOrdered(then))).toMatchObject({ code: 'LINE_DISCOUNT_TOO_LARGE' });
+    expect(ways(less, then)).toEqual(['GOODS', 'GOODS MONEY']);
+    expect(ways(less, then, ['MONEY'])).toEqual([]);
   });
 });
 

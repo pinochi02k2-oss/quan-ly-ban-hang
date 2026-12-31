@@ -1,4 +1,4 @@
-import { formatVnd, label, vnTime } from '../../../lib/format';
+import { formatVnd, label, SHIPMENT_STATUS_LABEL, vnTime } from '../../../lib/format';
 import { api } from '../../../lib/session';
 
 interface ShipmentsBody {
@@ -10,19 +10,6 @@ interface ExceptionsBody {
 
 export const dynamic = 'force-dynamic';
 
-const SHIPMENT_STATUS_LABEL: Readonly<Record<string, string>> = {
-  CREATED: 'Đã tạo vận đơn',
-  PICKUP_PENDING: 'Chờ lấy hàng',
-  PICKED_UP: 'Đã lấy hàng',
-  IN_TRANSIT: 'Đang vận chuyển',
-  AT_DELIVERY_HUB: 'Tại kho giao',
-  OUT_FOR_DELIVERY: 'Đang giao',
-  DELIVERED: 'Đã giao',
-  DELIVERY_FAILED: 'Giao thất bại',
-  RETURNING: 'Đang hoàn',
-  RETURNED: 'Đã hoàn',
-  CANCELLED: 'Đã huỷ',
-};
 const EXCEPTION_LABEL: Readonly<Record<string, string>> = {
   INVALID_TRANSITION: 'Trạng thái bất thường',
   UNKNOWN_CARRIER_STATUS: 'Trạng thái lạ từ hãng',

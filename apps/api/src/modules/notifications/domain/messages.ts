@@ -70,7 +70,7 @@ export function approvalInvalidated(v: VersionFacts, cause: string): PermissionM
 
 /** What the texts about a request to change or to cancel an order that a carrier has need to know (ADR-016 §3.3). */
 export interface ChangeRequestFacts {
-  orderId: string;
+  id: string;
   /** It asks for the cancellation of the order. */
   cancel: boolean;
   status: string;
@@ -78,11 +78,13 @@ export interface ChangeRequestFacts {
   onPortal: boolean;
 }
 
+const requestLink = (r: ChangeRequestFacts) => `/app/change-requests/${r.id}`;
+
 /** When nobody can decide about it, the owners are told what is missing. */
 export function changeRequested(r: ChangeRequestFacts, canDecide: boolean): Message {
   const verb = r.cancel ? 'huỷ' : 'đổi';
   return canDecide
-    ? { kind: 'CHANGE_REQUESTED', title: `Có yêu cầu ${verb} đơn chờ duyệt`, body: `Một đơn đã gửi cho hãng cần ${verb}. Chưa có gì thay đổi cho tới khi có người duyệt.`, link: `/app/orders/${r.orderId}` }
+    ? { kind: 'CHANGE_REQUESTED', title: `Có yêu cầu ${verb} đơn chờ duyệt`, body: `Một đơn đã gửi cho hãng cần ${verb}. Chưa có gì thay đổi cho tới khi có người duyệt.`, link: requestLink(r) }
     : {
         kind: 'CHANGE_REQUESTED',
         title: `Yêu cầu ${verb} đơn chưa có ai duyệt được`,
@@ -93,7 +95,7 @@ export function changeRequested(r: ChangeRequestFacts, canDecide: boolean): Mess
 
 export function changeDecided(r: ChangeRequestFacts): Message {
   const verb = r.cancel ? 'huỷ' : 'đổi';
-  const message = (title: string, body: string): Message => ({ kind: 'CHANGE_REQUEST_DECIDED', title, body, link: `/app/orders/${r.orderId}` });
+  const message = (title: string, body: string): Message => ({ kind: 'CHANGE_REQUEST_DECIDED', title, body, link: requestLink(r) });
   if (r.status === 'REJECTED') return message(`Yêu cầu ${verb} đơn không được duyệt`, 'Đơn giữ nguyên. Lý do có trong yêu cầu.');
   const next = r.cancel
     ? r.status !== 'APPROVED'
@@ -111,5 +113,5 @@ const ENDED_BODY: Record<string, string> = { APPLIED: 'Đơn đã được huỷ
 
 /** An approved cancellation has come to its end. */
 export function cancellationEnded(r: ChangeRequestFacts): Message {
-  return { kind: 'CHANGE_REQUEST_ENDED', title: r.status === 'APPLIED' ? 'Đơn đã được huỷ' : 'Không huỷ được đơn', body: ENDED_BODY[r.status]!, link: `/app/orders/${r.orderId}` };
+  return { kind: 'CHANGE_REQUEST_ENDED', title: r.status === 'APPLIED' ? 'Đơn đã được huỷ' : 'Không huỷ được đơn', body: ENDED_BODY[r.status]!, link: requestLink(r) };
 }

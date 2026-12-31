@@ -1,6 +1,6 @@
 # Phase 12 — 11.E: step plan (change requests, then the lock after submission)
 
-**Status:** 2026-12-24, fourth draft, after three reviews by a second agent (§12). E1 is built (2026-12-26, migration 0065, [Task Record](../tasks/2026-12-25-phase-12-11e-e1.md)), and so is E2 (2026-12-26, migration 0066, [Task Record](../tasks/2026-12-26-phase-12-11e-e2.md); what is different from the plan: §5, E2, point 12); both were merged on 2026-12-26. E3 is built as well (2026-12-27, no migration, [Task Record](../tasks/2026-12-26-phase-12-11e-e3.md); §5, E3, point 5). E4 is not. **The founder accepted all four points of §1 on 2026-12-24** ("Đồng ý cả chín"). They are in [ADR-016](../ARCHITECTURE_DECISION_RECORDS/ADR-016-order-confirmation-post-submission-lock.md) §3.10, where B-1 to B-15 are called `11.E-B1` to `11.E-B15`.
+**Status:** 2026-12-24, fourth draft, after three reviews by a second agent (§12). E1 is built (2026-12-26, migration 0065, [Task Record](../tasks/2026-12-25-phase-12-11e-e1.md)), and so is E2 (2026-12-26, migration 0066, [Task Record](../tasks/2026-12-26-phase-12-11e-e2.md); what is different from the plan: §5, E2, point 12); both were merged on 2026-12-26. E3 is built as well (2026-12-27, no migration, [Task Record](../tasks/2026-12-26-phase-12-11e-e3.md); §5, E3, point 5), and so is E4, the last step (2026-12-27, no migration, [Task Record](../tasks/2026-12-27-phase-12-11e-e4.md); §5, E4, point 6). **The founder accepted all four points of §1 on 2026-12-24** ("Đồng ý cả chín"). They are in [ADR-016](../ARCHITECTURE_DECISION_RECORDS/ADR-016-order-confirmation-post-submission-lock.md) §3.10, where B-1 to B-15 are called `11.E-B1` to `11.E-B15`.
 
 **Basis:** ADR-016 §3.3 (D2.1 to D2.7, the cancellation table), the late waybill (K-1 to K-8) and the two roles of X-1 (§3.6), the approved plan of Phase 12 (Q6, Q7), and the code of PR #153 (`6efad1d`, migrations up to 0060). 11.H.3 brings 0061. The migrations of this plan take the next free numbers when they are merged.
 
@@ -207,6 +207,13 @@ One pull request each, with a Task Record, a review by a second agent and green 
 3. **A request:** what the carrier holds beside what is asked for, whether LSC tracks the parcel, the decision, the outcome with a file, the history. For the person at the portal it shows the whole part as the order has it now, beside `before`, and not only the steps of the request: after a part that the carrier refused, `before` still has what was refused, and the steps of the next request do not name it (found by the review of E1).
 4. **Members page:** the new role with its explanation.
 5. Every button follows the permission. The server decides in any case.
+6. **As built (2026-12-27),** where it is more exact than the points above, or different from them:
+   - One new route that was not planned, `GET /orders/{id}/change-options`: what staff can do with an order now, and why not. Without it the web would have to repeat the rules of the API to know which button to show. It runs the checks of the operations themselves. A test compares its answer with what the routes then do, in 42 situations (CHG-34).
+   - Point 2: three lists, as the API has had them since E2: to decide, to do on the portal, not finished. Each line says what it waits for: the decision, the portal, the carrier, a hold or a refund.
+   - A message about a request opens the request. Until now it opened the order. The one that nobody can decide opens the members page as before.
+   - E1, point 6, has one more end: a part that was not carried out also leaves the list "to do" when the buyer is erased. The order cannot be changed any more then, and the address that the portal should show is gone. Before, such a request stayed on the list for good.
+   - Whoever may see the members of the shop reads the names of the members who asked, decided and recorded. The others read only whether it was themselves or somebody else, and so does everybody about an operator of the Central, who is not a member.
+   - There is still no screen for payments. The page of a cancellation says that it waits for the refund, and that is recorded and verified through the API.
 
 ---
 
