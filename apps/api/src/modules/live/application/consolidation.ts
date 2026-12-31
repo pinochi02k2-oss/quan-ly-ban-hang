@@ -46,11 +46,13 @@ export class ConsolidateLivestream {
     private readonly addresses: AddressValidator,
   ) {}
 
-  execute(actor: Actor, livestreamId: string, trigger: 'LIVESTREAM_ENDED' | 'MANUAL'): Promise<ConsolidationRunRow> {
+  /** `assertWanted` may refuse the run. It is asked while the livestream is locked, so of two calls at the same moment the second one sees the run of the first. */
+  execute(actor: Actor, livestreamId: string, trigger: 'LIVESTREAM_ENDED' | 'MANUAL', assertWanted?: (t: Tx) => Promise<void>): Promise<ConsolidationRunRow> {
     return this.tx.inTenant({ tenantId: actor.tenantId, userId: actor.userId }, async (t) => {
       const live = await this.processor.lockLive(t, livestreamId);
       if (!live) throw notFound();
       if (live.status !== 'ENDED') throw conflict('LIVESTREAM_NOT_ENDED', { status: live.status });
+      await assertWanted?.(t);
       const runId = await this.live.createRun(t, { tenantId: actor.tenantId, livestreamId, trigger, startedBy: actor.userId });
       if (!runId) {
         const existing = await this.live.autoRun(t, livestreamId);

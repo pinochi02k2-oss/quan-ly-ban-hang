@@ -293,28 +293,6 @@ export class ListComments {
   }
 }
 
-export type ReviewView = ReviewItemRow & { comment: CommentRow };
-
-@Injectable()
-export class ListReviewQueue {
-  constructor(
-    private readonly tx: TransactionRunner,
-    private readonly live: LiveRepository,
-  ) {}
-
-  execute(auth: AuthContext, p: { status: 'OPEN' | 'RESOLVED' | 'DISMISSED'; limit: number }): Promise<ReviewView[]> {
-    return this.tx.inTenant(auth, async (t) => {
-      const items = await this.live.listReview(t, p);
-      const out: ReviewView[] = [];
-      for (const i of items) {
-        const comment = await this.live.getComment(t, i.commentId);
-        if (comment) out.push({ ...i, comment });
-      }
-      return out;
-    });
-  }
-}
-
 /**
  * The answer of a resolution. It is kept with the Idempotency-Key, where an erasure does not reach, so it holds ids and
  * states only: never the buyer's name, the comment, the parse result or the note.
@@ -330,10 +308,14 @@ export interface ReviewResolution {
   order: { id: string; isNew: boolean } | null;
 }
 
-/** `newOrder`: the goods go into one more order of the buyer, because none of those that they have takes them. The note says why, and only then. */
-export type ReviewDecision =
+/**
+ * `newOrder`: the goods go into one more order of the buyer, because none of those that they have takes them. The note says why, and only then.
+ * `editSeq`: which text of the comment the person has read. They decide again when the buyer has changed it since.
+ */
+export type ReviewDecision = { editSeq?: number } & (
   | { action: 'CREATE_ITEM'; variantId: string; quantity: number; newOrder?: boolean; note?: string | null }
-  | { action: 'DISMISS'; note: string | null };
+  | { action: 'DISMISS'; note: string | null }
+);
 
 /**
  * A person decides: create the order line the parser could not, or dismiss. AI never resolves (ADR-009). The variant
@@ -360,6 +342,7 @@ export class ResolveReviewItem {
       if (item.status !== 'OPEN') throw conflict('REVIEW_ALREADY_CLOSED', { status: item.status });
       const comment = await this.live.getComment(t, item.commentId, true);
       if (!comment) throw notFound();
+      if (decision.editSeq !== undefined && decision.editSeq !== comment.editSeq) throw conflict('COMMENT_CHANGED');
       const actor = { tenantId: auth.tenantId, userId: auth.userId };
       let order: ReviewResolution['order'] = null;
       if (decision.action === 'CREATE_ITEM') {
@@ -371,7 +354,7 @@ export class ResolveReviewItem {
         const done = newOrder ? await this.processor.laterOrderLine(t, actor, live, comment, item.id, line) : await this.processor.orderLine(t, actor, live, comment, line, 'review');
         if (!done.ok) throw conflict(done.reason);
         order = done.order;
-        await this.live.closeReview(t, id, { status: 'RESOLVED', resolution: decision, resolvedBy: auth.userId });
+        await this.live.closeReview(t, id, { status: 'RESOLVED', resolution: { ...decision, orderId: order.id, itemId: done.item.id }, resolvedBy: auth.userId });
       } else {
         await this.live.closeReview(t, id, { status: 'DISMISSED', resolution: decision, resolvedBy: auth.userId });
         if (comment.parseStatus === 'NEEDS_REVIEW') await this.live.setParse(t, comment.id, { status: 'DISMISSED', result: comment.parseResult });

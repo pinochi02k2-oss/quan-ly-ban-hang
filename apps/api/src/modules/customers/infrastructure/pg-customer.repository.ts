@@ -129,6 +129,10 @@ export class PgCustomerRepository extends CustomerRepository {
     return rows.map((r) => r.id);
   }
 
+  async findByIdentity(tx: Tx, { platform, platformUserId }: { platform: IdentityPlatform; platformUserId: string }): Promise<string | undefined> {
+    return (await queryOne(tx, idRow, 'SELECT customer_id AS id FROM customer_identities WHERE platform = $1 AND platform_user_id = $2', [platform, platformUserId]))?.id;
+  }
+
   getCustomer(tx: Tx, id: string): Promise<CustomerRow | undefined> {
     return queryOne(tx, customerRow, `${CUSTOMER_SELECT} WHERE id = $1`, [id]);
   }

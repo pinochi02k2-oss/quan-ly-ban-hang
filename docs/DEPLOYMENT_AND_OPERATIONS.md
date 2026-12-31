@@ -68,9 +68,14 @@ Secrets: secret manager + KMS · Observability: OTel collector → logs/metrics/
    - **Back to the build before:** the web first, then the API and the worker. Messages that were written meanwhile lead to a page that the older web does not have; the requests themselves are not touched.
 13. **Part 2 of 11.F (one more order for goods that come after the sending), into use and back:** migration `0067`.
    - **Into use:** migrate, then start the new build, which cannot work without the new table. The migration changes no row and no right of a member. It comes together with step E3 or after it.
-   - **What people see:** nothing by itself. Whoever resolves a waiting comment through the API can say `newOrder` (`ORDER_APPROVAL_WORKFLOW.md` §8h). The screen for it is the next step. A program that makes orders with `POST /orders` and a `sourceRef` that begins with `live:` or `review:` gets `400` from now on.
+   - **What people see:** nothing by itself. Whoever resolves a waiting comment through the API can say `newOrder` (`ORDER_APPROVAL_WORKFLOW.md` §8h). The screen for it comes with point 14. A program that makes orders with `POST /orders` and a `sourceRef` that begins with `live:` or `review:` gets `400` from now on.
    - **Both builds side by side for a moment:** no harm. The older one knows only the first order of a buyer: it sends a comment of somebody whose first order is at the carrier to a person, also when a second order is open. To a call with `newOrder` it answers as if that word were not there.
    - **Back to the build before:** nothing to do. The later orders stay, and go their way like every order; only the links between them are not shown. The migration stays.
+14. **The screen for the comments that wait, and the button for the next version, into use and back:** no migration; part 2 of 11.F comes before it or with it.
+   - **The API and the worker first, then the web:** the pages need the new routes `GET /review-queue/{id}`, `GET /waiting-orders` and `POST /livestreams/{id}/next-version`. The older web works with the newer API.
+   - **Tell the shops:** whoever may change orders finds the waiting comments in the menu. After the end of a livestream every comment that the platform still sends lands there, a "thank you" too, so there can be many. The shop manager, the order staff and the operators with these tasks can now make the next version of a livestream that has none open. That shares the stock again among its drafts; the page says so before.
+   - **What a program that reads `GET /review-queue` notices:** the answer has more fields and comes in pages (`nextCursor`), closed items now have the last decision first, and an accepted proposal of the AI is `RESOLVED` instead of `DISMISSED`. Items that were closed before stay as they are.
+   - **Back to the build before:** the web first, then the API and the worker. Nothing else is to be done: what was decided stays, and the older build reads it.
 
 **Current state:**
 - Steps 2–4 are not built: there is no staging environment and no deployment.

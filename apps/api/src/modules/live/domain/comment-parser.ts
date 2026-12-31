@@ -53,7 +53,7 @@ export function fold(s: string): string {
 const PURCHASE_WORDS = /\b(chot|lay|mua|dat|order|ib|inbox)\b/;
 const CANCEL_WORDS = /\b(huy|bo|khong lay|ko lay|k lay|cancel)\b/;
 const CODE_LIKE = /(?:^|[^a-z0-9])#?([a-z]{1,3}\d{1,4})(?![a-z0-9])/g;
-const QTY_PATTERNS = [
+export const QTY_PATTERNS = [
   /(?:^|[^a-z0-9])[x*](\d{1,4})(?![0-9])/, // x2, *2
   /\bsl\s*[:=]?\s*(\d{1,4})\b/, // sl 2, sl:2
   /\b(\d{1,4})\s*(?:cai|chiec|bo|doi|sp|san pham|cap|hop)\b/, // 2 cái

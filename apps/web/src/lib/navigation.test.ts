@@ -21,6 +21,10 @@ describe('role-based navigation', () => {
     expect(buildNavigation(['shipments.reconciliation.read_evidence'], { isOperator: false }).map((i) => i.href)).toEqual(['/app', '/app/notifications', '/app/order-holds']);
   });
 
+  it('NAV-06 the comments that wait for a person need orders.manage, as the API route does', () => {
+    expect(buildNavigation(['orders.manage'], { isOperator: false }).map((i) => i.href)).toEqual(['/app', '/app/notifications', '/app/review-queue']);
+  });
+
   it('NAV-02 the operations console appears only for operators', () => {
     expect(buildNavigation(['members.read', 'audit.read', 'analytics.read'], { isOperator: false }).some((i) => i.href === '/app/ops')).toBe(false);
   });

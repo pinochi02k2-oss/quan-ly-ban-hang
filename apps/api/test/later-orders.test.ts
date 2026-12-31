@@ -1,28 +1,22 @@
 import { randomUUID } from 'node:crypto';
 import type pg from 'pg';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
-import { TransactionRunner } from '../src/shared/application/transaction';
 import { AiProviders } from '../src/modules/ai/application/ports';
 import type { BoundAiProviders } from '../src/modules/ai/infrastructure/providers';
 import { OpenApprovalRequest } from '../src/modules/exports/application/approvals';
 import { GenerateExportFiles } from '../src/modules/exports/application/files';
 import { CreateBatchForRun } from '../src/modules/exports/application/versions';
 import { ApplyAiReview, type ReviewDecided } from '../src/modules/live/application/apply-ai-review';
-import { CommentProcessor } from '../src/modules/live/application/comment-processor';
 import { ConsolidateLivestream } from '../src/modules/live/application/consolidation';
-import type { SocialPlatform } from '../src/modules/integrations/application/ports';
+import { buyersOf, NEW, WHY, type Order, type Review } from './support/buyers';
 import { insertResolvedHold } from './support/carrier-rows';
 import { answer, openChangeShop, type Buyer, type ChangeShop } from './support/changes';
-import { addressOnEveryOrder, approveAll, startDispatch } from './support/flows';
+import { approveAll, startDispatch } from './support/flows';
 import { adminPool, bearer, createHarness, type Harness } from './support/harness';
 import type { Decided } from './support/shop';
 import { truncateAnswer } from './support/truncate';
 import { expectNotInAuditLog } from './support/typed-texts';
 
-type Order = { id: string; live: string };
-type Review = { id: string; comment: string; reasons: string[] };
-/** What the tests read of the answer to a resolution. */
-type Resolved = { code?: string; status: string; order: { id: string; isNew: boolean } | null; comment: { id: string; orderItemId: string | null } };
 interface Shown {
   id: string;
   customerId: string;
@@ -37,8 +31,6 @@ interface Shown {
   follows: { orderId: string; no: number; reason: string | null; by: string; at: string } | null;
   followedBy: { orderId: string; no: number; status: string; at: string }[];
 }
-
-const WHY = 'khách nhắn thêm sau khi đơn đã gửi';
 
 /**
  * Part 2 of 11.F (STEP_11F2_PLAN; ADR-016 §2 and §3.3, T-11): a buyer wants more when none of their orders in the livestream takes goods any
@@ -58,69 +50,10 @@ describe('a later order of a buyer in a livestream (T-11)', { timeout: 60_000 },
     await admin?.end();
   });
 
-  const one = async <T>(sql: string, params: unknown[]) => (await admin.query<T & pg.QueryResultRow>(sql, params)).rows[0]!;
   const show = async (id: string) => (await x.get<Shown>(`/orders/${id}`)).body;
-  const authorOf = async (orderId: string) => (await one<{ a: string }>('SELECT c.author_platform_id AS a FROM live_comments c JOIN order_items i ON i.id = c.order_item_id WHERE i.order_id = $1 LIMIT 1', [orderId])).a;
-  const itemOf = (comment: string) => one<{ line: string | null; status: string; order: string | null }>('SELECT c.order_item_id AS line, c.parse_status AS status, i.order_id AS order FROM live_comments c LEFT JOIN order_items i ON i.id = c.order_item_id WHERE c.id = $1', [comment]);
-
-  /** A comment as the platform sends it, also after the end of the livestream; with the id of an earlier one it is an edit of that. Gives the review item that it opened. */
-  const says = async (live: string, author: string, text: string, platformCommentId: string = randomUUID(), platform: SocialPlatform = 'MANUAL'): Promise<Review & { platformCommentId: string }> => {
-    const processor = h.app.get(CommentProcessor);
-    const now = new Date();
-    const comment = await h.app.get(TransactionRunner).inTenant(x.actor, async (t) => {
-      await processor.lockLive(t, live);
-      const c = { livestreamId: live, platform, platformCommentId, authorPlatformId: author, authorName: 'Chị Lan', rawText: text, platformCreatedAt: now, webhookEventId: null, isSimulated: false };
-      const { commentId } = await processor.intake(t, x.actor, c, now);
-      await processor.processPending(t, x.actor, live);
-      return commentId;
-    });
-    const open = (await admin.query<{ id: string; reasons: string[] }>("SELECT id, reasons FROM review_queue_items WHERE comment_id = $1 AND status = 'OPEN'", [comment])).rows[0];
-    return { id: open?.id ?? '', reasons: open?.reasons ?? [], comment, platformCommentId };
-  };
-  /** The same for the buyer of this order. */
-  const saysMore = async (o: Order, text = 'A12') => says(o.live, await authorOf(o.id), text);
-
-  const resolve = async (review: Pick<Review, 'id'>, body: object, token = x.staff, key?: string) => {
-    const r = await x.post(`/review-queue/${review.id}/resolve`, token, { action: 'CREATE_ITEM', quantity: 1, ...body }, key);
-    return { ...r, body: r.body as unknown as Resolved };
-  };
-  const NEW = { newOrder: true, note: WHY };
-  /** Opens the later order, where that has to succeed. */
-  const opened = async (review: Pick<Review, 'id'>, variantId: string, more: object = {}): Promise<string> => {
-    const r = await resolve(review, { variantId, ...NEW, ...more });
-    expect(r.status, JSON.stringify(r.body)).toBe(200);
-    expect(r.body.order).toEqual({ id: expect.any(String) as string, isNew: true });
-    return r.body.order!.id;
-  };
   /** What the carrier has of an approved item. */
   const carried = async (approvalItemId: string) => (await admin.query<{ status: string; cod: string }>('SELECT status, cod_sent::text AS cod FROM carrier_batch_results WHERE approval_item_id = $1', [approvalItemId])).rows;
-  /** The shirt that this order has, with more of them in stock than the scenario leaves. */
-  const moreShirts = async (orderId: string) => {
-    const { v } = await one<{ v: string }>('SELECT variant_id AS v FROM order_items WHERE order_id = $1 AND variant_id <> $2 LIMIT 1', [orderId, x.hat]);
-    await admin.query('UPDATE product_variants SET sellable_qty = 50 WHERE id = $1', [v]);
-    return v;
-  };
-  const hold = async (orderId: string) => expect(answer(await x.post(`/orders/${orderId}/hold-reports`, x.owner, { carrierCode: 'GHN', waybill: `GHN-${randomUUID().slice(0, 6)}`, reason: 'khách báo có hai vận đơn' }))).toBe('201');
-  const release = (orderId: string) => x.directly("UPDATE order_holds SET state = 'RESOLVED', resolved_at = now(), resolved_by = $2 WHERE order_id = $1", [orderId, x.a.owner.id]);
-  const cancel = (orderId: string) => x.act(orderId, 'post', `/orders/${orderId}/cancel`, { reason: 'Khách đổi ý' });
-
-  /** A running livestream that sells `stock` pieces under the code A1, with a first comment of Lan. */
-  const running = async (stock = 50, author?: string, platform?: SocialPlatform) => {
-    const product = await x.created<{ id: string; variants: { id: string }[] }>('/products', { name: 'Áo', variants: [{ sku: `AO-${randomUUID().slice(0, 8)}`, price: '200000', sellableQty: stock }] });
-    const live = (await x.created('/livestreams', { socialAccountId: x.seller.socialAccountId, title: 'Live' })).id;
-    expect((await x.post(`/livestreams/${live}/items`, x.owner, { liveCode: 'A1', productId: product.id })).status).toBe(201);
-    expect((await x.post(`/livestreams/${live}/start`, x.owner, {})).status).toBeLessThan(300);
-    const lan = author ?? `lan-${live}`;
-    const first = await itemOf((await says(live, lan, 'chốt A1', undefined, platform)).comment);
-    await addressOnEveryOrder(h, admin, x.owner)(live);
-    return { live, author: lan, variantId: product.variants[0]!.id, id: first.order!, lan: (text = 'chốt A1', platformCommentId?: string) => says(live, lan, text, platformCommentId, platform) };
-  };
-  /** The same, and Lan has a second order because the first one was cancelled. */
-  const withSecond = async () => {
-    const o = await running();
-    await cancel(o.id);
-    return { ...o, second: await opened(await o.lan(), o.variantId) };
-  };
+  const { one, itemOf, says, saysMore, resolve, opened, moreShirts, hold, release, cancel, running, withSecond } = buyersOf(() => ({ h, admin, x }));
 
   describe('CHG-13 the first order takes nothing any more, whatever the reason', () => {
     it.each<{ first: string; bring: () => Promise<Order & { result?: string }>; refused?: string; was?: string }>([

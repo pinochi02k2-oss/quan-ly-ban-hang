@@ -201,7 +201,7 @@ export function cancellationChoices(waitsFor: string | null, tracked: boolean): 
   ];
 }
 
-/** A write of these screens: where the forwarding route sends it. */
+/** A write of these screens, or of the one for the comments that wait: where the forwarding route sends it. */
 interface Write {
   path:
     | '/api/v1/orders/{id}/cancel'
@@ -212,7 +212,14 @@ interface Write {
     | '/api/v1/order-change-requests/{id}/outcomes'
     | '/api/v1/order-change-requests/{id}/cancellation-outcomes'
     | '/api/v1/order-change-requests/{id}/finish'
-    | '/api/v1/customers/{id}/addresses';
+    | '/api/v1/customers/{id}/addresses'
+    | '/api/v1/review-queue/{id}/resolve'
+    | '/api/v1/livestreams/{id}/next-version'
+    | '/api/v1/orders/{id}/items'
+    | '/api/v1/order-items/{id}'
+    | '/api/v1/order-items/{id}/remove';
+  /** POST where it says nothing. */
+  method?: 'PATCH';
   /** The header that the route wants: the key of the attempt, or the version of the order that the person saw. */
   needs?: 'key' | 'version';
 }
@@ -226,6 +233,11 @@ const WRITES = {
   'cancellation-outcome': { path: '/api/v1/order-change-requests/{id}/cancellation-outcomes', needs: 'key' },
   finish: { path: '/api/v1/order-change-requests/{id}/finish' },
   'new-address': { path: '/api/v1/customers/{id}/addresses' },
+  'resolve-review': { path: '/api/v1/review-queue/{id}/resolve', needs: 'key' },
+  'next-version': { path: '/api/v1/livestreams/{id}/next-version' },
+  'add-line': { path: '/api/v1/orders/{id}/items', needs: 'version' },
+  'set-line': { path: '/api/v1/order-items/{id}', method: 'PATCH', needs: 'version' },
+  'remove-line': { path: '/api/v1/order-items/{id}/remove', needs: 'version' },
 } as const satisfies Record<string, Write>;
 export type WriteName = keyof typeof WRITES;
 
@@ -239,14 +251,14 @@ export interface WriteRequest {
 
 /**
  * The call of the API for what the browser sent, or null when it does not make one. The address and the headers are checked here, because
- * they come from the browser; the API checks the body field by field and refuses any that it does not know.
+ * they come from the browser; the API checks the body field by field.
  */
-export function writeCall(name: string, sent: unknown): { path: Write['path']; id: string; body: Record<string, unknown>; headers: Record<string, string> } | null {
+export function writeCall(name: string, sent: unknown): { path: Write['path']; method: 'POST' | 'PATCH'; id: string; body: Record<string, unknown>; headers: Record<string, string> } | null {
   const write: Write | undefined = Object.hasOwn(WRITES, name) ? WRITES[name as WriteName] : undefined;
   if (!write || !isRecord(sent) || !isRecord(sent.body) || typeof sent.id !== 'string' || !isUuid(sent.id)) return null;
   const { evidence } = sent.body;
   if (evidence !== undefined && evidence !== null && !isEvidenceBody(evidence)) return null;
-  const call = { path: write.path, id: sent.id, body: sent.body };
+  const call = { path: write.path, method: write.method ?? 'POST', id: sent.id, body: sent.body } as const;
   if (write.needs === 'key') return typeof sent.key === 'string' && isUuid(sent.key) ? { ...call, headers: { 'Idempotency-Key': sent.key } } : null;
   if (write.needs === 'version') return typeof sent.version === 'number' && Number.isSafeInteger(sent.version) && sent.version > 0 ? { ...call, headers: { 'If-Match': `"${sent.version}"` } } : null;
   return { ...call, headers: {} };

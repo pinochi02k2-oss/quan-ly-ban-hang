@@ -1,6 +1,6 @@
 /**
- * The work lists: the order holds and the carrier rows awaiting reconciliation (Phase 11 follow-up), and the requests to change or to cancel
- * an order (step E4 of 11.E).
+ * The work lists: the order holds and the carrier rows awaiting reconciliation (Phase 11 follow-up), the requests to change or to cancel an
+ * order (step E4 of 11.E), and the comments that wait for a person.
  * Presentation only: the API checks every permission, filters and pages; this file only turns the page's search
  * parameters into the API query (dropping anything the API would refuse) and builds the "next page" link.
  */
@@ -57,6 +57,18 @@ export const REQUEST_LIST_LABEL: Readonly<Record<string, string>> = { to_decide:
 export function requestListQuery(p: Params): URLSearchParams {
   const list = one(p, 'list');
   const q = new URLSearchParams({ list: list && Object.hasOwn(REQUEST_LIST_LABEL, list) ? list : 'to_decide' });
+  const cursor = one(p, 'cursor');
+  if (isCursor(cursor)) q.set('cursor', cursor);
+  return q;
+}
+
+/** The three lists of comments. */
+export const REVIEW_LIST_LABEL: Readonly<Record<string, string>> = { OPEN: 'Đang chờ', RESOLVED: 'Đã lên đơn', DISMISSED: 'Đã đóng' };
+
+/** The query for the comments: which list (`OPEN` by default) and the cursor. */
+export function reviewListQuery(p: Params): URLSearchParams {
+  const status = one(p, 'status');
+  const q = new URLSearchParams({ status: status && Object.hasOwn(REVIEW_LIST_LABEL, status) ? status : 'OPEN' });
   const cursor = one(p, 'cursor');
   if (isCursor(cursor)) q.set('cursor', cursor);
   return q;

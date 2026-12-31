@@ -3,18 +3,21 @@ import { Money } from '../../../shared/domain/money';
 import type { Tx } from '../../../shared/application/transaction';
 import { ProposeWithAi } from '../../ai/application/ai';
 import { AuditLog } from '../../audit/application/audit-log.port';
-import { CatalogRepository } from '../../catalog/application/ports';
+import { CatalogRepository, type VariantView } from '../../catalog/application/ports';
 import { holdCustomer } from '../../customers/application/hold-customer';
 import { CustomerRepository, type IdentityPlatform } from '../../customers/application/ports';
 import type { SocialPlatform } from '../../integrations/application/ports';
 import { OrderService } from '../../orders/application/order-service';
 import type { OrderRow } from '../../orders/application/ports';
 import { Outbox } from '../../outbox/application/outbox.port';
-import { PARSER_VERSION, parseComment, type LineupEntry, type ParseResult } from '../domain/comment-parser';
+import { PARSER_VERSION, parseComment, type LineupEntry, type LineupVariant, type ParseResult } from '../domain/comment-parser';
 import { LiveRepository, type CommentRow, type LivestreamRow, type NewComment } from './ports';
 
 /** Where a line went, or why there is none. `isNew`: the order was made for it. */
-export type LineResult = { ok: true; itemStatus: string; order: { id: string; isNew: boolean } } | { ok: false; reason: string };
+export type LineResult = { ok: true; item: { id: string; status: string }; order: { id: string; isNew: boolean } } | { ok: false; reason: string };
+
+/** The goods under a live code that can be sold: what the parser needs, and what a page shows. */
+export type SellableEntry = LineupEntry & { productName: string; variants: readonly (LineupVariant & Pick<VariantView, 'sku' | 'price' | 'sellableQty'>)[] };
 
 /** Who is acting: a staff member (import, review) or the system (webhook processing, userId null). */
 export interface Actor {
@@ -61,17 +64,18 @@ export class CommentProcessor {
       await this.live.openReview(tx, { tenantId: actor.tenantId, kind: 'COMMENT_EDITED', commentId: existing.id, reasons: ['EDITED_AFTER_ORDER'] });
       return { outcome: 'edited_after_order', commentId: existing.id };
     }
-    await this.live.closeOpenReviewsFor(tx, existing.id, 'COMMENT_PARSE', { reason: 'superseded_by_edit' });
+    await this.live.closeOpenReviewsFor(tx, existing.id, 'COMMENT_PARSE', { status: 'DISMISSED', resolution: { reason: 'superseded_by_edit' }, resolvedBy: null });
     return { outcome: 'edited', commentId: existing.id };
   }
 
-  async lineup(tx: Tx, livestreamId: string): Promise<LineupEntry[]> {
+  async lineup(tx: Tx, livestreamId: string): Promise<SellableEntry[]> {
     const rows = await this.live.lineup(tx, livestreamId);
-    const out: LineupEntry[] = [];
-    for (const r of rows) {
-      const p = await this.catalog.getProduct(tx, r.productId);
+    const out: SellableEntry[] = [];
+    for (const { liveCode, productId } of rows) {
+      const p = await this.catalog.getProduct(tx, productId);
       if (!p || p.status !== 'active') continue;
-      out.push({ liveCode: r.liveCode, productId: r.productId, variants: p.variants.filter((v) => v.status === 'active').map((v) => ({ variantId: v.id, attributes: v.attributes })) });
+      const variants = p.variants.filter((v) => v.status === 'active').map(({ id, attributes, sku, price, sellableQty }) => ({ variantId: id, attributes, sku, price, sellableQty }));
+      out.push({ liveCode, productId, productName: p.name, variants });
     }
     return out;
   }
@@ -134,7 +138,7 @@ export class CommentProcessor {
       entityId: order.id,
       data: { itemId: item.id, variantId: line.variantId, quantity: line.quantity, status: item.status, commentId: c.id, via, parser: PARSER_VERSION, ...(via === 'ai' ? { actor: 'system:ai' } : {}), ...extra },
     });
-    return { ok: true, itemStatus: item.status, order: { id: order.id, isNew } };
+    return { ok: true, item, order: { id: order.id, isNew } };
   }
 
   /**
@@ -162,7 +166,19 @@ export class CommentProcessor {
       entityId: order.id,
       data: { no, originalOrderId: original.id, originalContentVersion: original.contentVersion, originalWas: original.was, livestreamId: live.id, reviewItemId, commentId: c.id, itemId: item.id, ...line },
     });
-    return { ok: true, itemStatus: item.status, order: { id: order.id, isNew: true } };
+    return { ok: true, item, order: { id: order.id, isNew: true } };
+  }
+
+  /**
+   * The orders that the buyer of this comment has in its livestream, the newest first, and why each takes no goods from a person, or null.
+   * The goods go into the first one without a refusal. For showing only: it holds nobody and locks nothing, and the decision looks again.
+   */
+  async ordersOfAuthor(tx: Tx, c: CommentRow): Promise<{ order: OrderRow; refusal: string | null }[]> {
+    const customerId = c.customerId ?? (await this.customers.findByIdentity(tx, { platform: IDENTITY_PLATFORM[c.platform], platformUserId: c.authorPlatformId }));
+    if (!customerId) return [];
+    const theirs: { order: OrderRow; refusal: string | null }[] = [];
+    for (const order of await this.orders.ordersOfBuyer(tx, c.livestreamId, customerId)) theirs.push({ order, refusal: await this.lineRefusal(tx, order, true) });
+    return theirs;
   }
 
   private async isSellable(tx: Tx, variantId: string): Promise<boolean> {

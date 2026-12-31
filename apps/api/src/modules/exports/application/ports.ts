@@ -69,6 +69,20 @@ export interface StoredItem {
   itemHash: string;
 }
 
+/** What an order lacks before it can be sent. */
+export type Missing = 'ADDRESS' | 'GOODS' | 'STOCK' | 'MONEY';
+
+/** An order of an ended livestream that has no open version. With nothing missing it could be sent; one that lacks something has never been in a version. */
+export interface WaitingOrder {
+  livestreamId: string;
+  livestreamTitle: string;
+  endedAt: Date;
+  /** The livestream was consolidated in the last hour, and the version of that run is not there yet. */
+  inTheMaking: boolean;
+  orderId: string;
+  missing: Missing[];
+}
+
 export interface VersionEventRow {
   fromStatus: string | null;
   toStatus: string;
@@ -123,6 +137,8 @@ export abstract class ExportRepository {
    * (ADR-016 K-2, 0055) always counts, whatever version is rebuilt.
    */
   abstract carrierLockedOrders(tx: Tx, orderIds: string[], exceptVersionId: string | null): Promise<Set<string>>;
+  /** The orders of the last 60 days that wait for a next version, of all livestreams or of this one, the newest first. */
+  abstract waitingOrders(tx: Tx, livestreamId?: string): Promise<WaitingOrder[]>;
   /** RLS-scoped existence check: another shop's livestream does not exist here. */
   abstract livestreamExists(tx: Tx, livestreamId: string): Promise<boolean>;
   abstract livestreamIsSimulated(tx: Tx, livestreamId: string): Promise<boolean>;

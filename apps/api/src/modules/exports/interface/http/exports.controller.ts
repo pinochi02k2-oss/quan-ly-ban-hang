@@ -10,6 +10,7 @@ import { parseInput } from '../../../../shared/interface/validation';
 import { DecideApproval, ReadApproval } from '../../application/approvals';
 import { DownloadExportFile, GenerateExportFiles, ListExportFiles } from '../../application/files';
 import { ReadExports, RegenerateVersion } from '../../application/versions';
+import { ListWaitingOrders, MakeNextVersion } from '../../application/waiting-orders';
 
 const hash = z.string().regex(/^[0-9a-f]{64}$/);
 const reason = z.string().trim().min(1).max(500);
@@ -51,6 +52,8 @@ export class ExportsController {
     private readonly download: DownloadExportFile,
     private readonly decide: DecideApproval,
     private readonly readApproval: ReadApproval,
+    private readonly waitingOrders: ListWaitingOrders,
+    private readonly makeNext: MakeNextVersion,
   ) {}
 
   /** Approval inbox (ORDER_APPROVAL §8): `?status=PENDING_APPROVAL,STALE` filters by the current version's status. */
@@ -66,6 +69,30 @@ export class ExportsController {
   @RequirePermission('batches.read')
   async batches(@Auth() auth: AuthContext, @Param('id', ParseUUIDPipe) id: string) {
     return { items: await this.read.batches(auth, id) };
+  }
+
+  /**
+   * Orders of the last 60 days that wait for a next version, in livestreams that have had one and have none open. `ready` could be sent;
+   * `unfinished` are new ones that cannot, with what they lack.
+   */
+  @Get('waiting-orders')
+  @TenantCollection()
+  @RequirePermission('orders.read')
+  async waiting(@Auth() auth: AuthContext) {
+    return { items: await this.waitingOrders.execute(auth) };
+  }
+
+  /**
+   * The next version of such a livestream, for the orders that wait. It consolidates the livestream, which also shares the stock again among
+   * its drafts; the version is there a moment later. 409 LIVESTREAM_NOT_ENDED, NO_ORDERS_WAITING, VERSION_IN_THE_MAKING.
+   */
+  @Post('livestreams/:id/next-version')
+  @HttpCode(200)
+  @ApiProblems(400, 401, 403, 404, 409)
+  @TenantResource('livestream')
+  @RequirePermission('batches.generate')
+  nextVersion(@Auth() auth: AuthContext, @Param('id', ParseUUIDPipe) id: string) {
+    return this.makeNext.execute(auth, id);
   }
 
   @Get('export-batches/:id')
