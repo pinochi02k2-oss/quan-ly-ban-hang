@@ -272,6 +272,7 @@ Confirmed by code inspection on 2026-11-29, not by tests. CV-07 keeps this table
 | Path | Writes | Order lock first | `version` today | `content_version` (proposed) |
 |---|---|---|---|---|
 | `UpdateOrder` (`use-cases.ts:143`) | address, fee, discount, `notes` | yes, `lockForChange` | +1 | +1 |
+| `EnterOrderAddress` (`enter-address.ts`; added 2026-12-31, the screen to edit an order) | address, as somebody typed it; the same transaction stores it with the buyer | yes, `lockForChange`, after the customer | +1; 0 when the order has exactly this address already | the same |
 | `AddOrderItem` (`use-cases.ts:167–168`) | new line, stock | yes | +1 (`bumpVersion`) | +1 |
 | `UpdateOrderItem` (`use-cases.ts:196–197`) | quantity, line discount, allocation | yes | +1 | +1 |
 | `RemoveOrderItem` (`use-cases.ts:226–227`) | line REMOVED | yes | +1 | +1 |

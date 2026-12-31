@@ -14,6 +14,7 @@ import { DownloadExportFile, GenerateExportFiles, ListExportFiles } from './appl
 import { ExportRepository, FileStore } from './application/ports';
 import { SnapshotBuilder } from './application/snapshot-builder';
 import { CreateBatchForRun, MarkStaleVersions, ReadExports, RegenerateVersion, VersionService } from './application/versions';
+import { VersionOutlook } from './application/version-outlook';
 import { ListWaitingOrders, MakeNextVersion } from './application/waiting-orders';
 import { PgApprovalRepository } from './infrastructure/pg-approval.repository';
 import { PgExportRepository } from './infrastructure/pg-export.repository';
@@ -43,11 +44,12 @@ import { ExportsController } from './interface/http/exports.controller';
     RegenerateVersion,
     ListWaitingOrders,
     MakeNextVersion,
+    VersionOutlook,
     ReadExports,
     GenerateExportFiles,
     ListExportFiles,
     DownloadExportFile,
   ],
-  exports: [ExcelWriter, CreateBatchForRun, MarkStaleVersions, GenerateExportFiles, OpenApprovalRequest, SubmissionGate, FileStore, R13Switch],
+  exports: [ExcelWriter, CreateBatchForRun, MarkStaleVersions, GenerateExportFiles, OpenApprovalRequest, SubmissionGate, FileStore, R13Switch, VersionOutlook],
 })
 export class ExportsModule {}

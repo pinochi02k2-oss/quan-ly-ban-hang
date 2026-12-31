@@ -20,7 +20,12 @@ export abstract class NotificationRepository {
   /** Active members of the shop holding the permission. */
   abstract membersWith(tx: Tx, permission: string): Promise<string[]>;
   abstract versionFacts(tx: Tx, versionId: string): Promise<VersionFacts | undefined>;
-  abstract decisionFacts(tx: Tx, decisionId: string): Promise<{ versionId: string; resultingStatus: string; approvedCount: number; rejectedCount: number; approvedBy: string; cause: string | null } | undefined>;
+  /**
+   * Who has an unread message that the batch of this version waits for them, and it still holds: it came with this version or an earlier one,
+   * and nobody has decided about that one or a later one since.
+   */
+  abstract alreadyAsked(tx: Tx, versionId: string): Promise<string[]>;
+  abstract decisionFacts(tx: Tx, decisionId: string): Promise<{ versionId: string; resultingStatus: string; approvedCount: number; rejectedCount: number; approvedBy: string } | undefined>;
   abstract changeRequestFacts(tx: Tx, id: string): Promise<(ChangeRequestFacts & { requestedBy: string }) | undefined>;
   /** Who can decide about a change of a sent order now (ADR-016 §3.6): the role for it, owner or manager, and a second factor. Active members only. */
   abstract changeApprovers(tx: Tx): Promise<string[]>;
@@ -43,6 +48,7 @@ export type ApprovalEvent =
  * Outbox consumer for the approval events (AUTOMATION_WORKFLOWS §8): approvers learn that a batch waits
  * for them or that their approval was invalidated; order staff learn the decision. In-app only for now
  * (email needs a verified sender: INTEGRATION_SPECIFICATION §7). Idempotent per event and recipient.
+ * Each saved change of an order makes a new version, so a batch asks an approver once until they read it or somebody decides.
  */
 @Injectable()
 export class NotifyApprovalEvent {
@@ -56,22 +62,24 @@ export class NotifyApprovalEvent {
       const version = await this.repo.versionFacts(t, event.payload.versionId);
       if (!version) return { created: 0 };
       let message: PermissionMessage;
-      let exclude: string | null = null;
+      let exclude: string[] = [];
       let entity: { type: string; id: string };
       if (event.topic === 'approval.requested') {
+        if (!version.pending) return { created: 0 }; // decided or replaced meanwhile
         message = approvalRequired(version);
+        exclude = await this.repo.alreadyAsked(t, event.payload.versionId);
         entity = { type: 'export_version', id: event.payload.versionId };
       } else {
         const d = await this.repo.decisionFacts(t, event.payload.decisionId);
         if (!d) return { created: 0 };
         entity = { type: 'approval_decision', id: event.payload.decisionId };
-        if (event.topic === 'approval.invalidated') message = approvalInvalidated(version, d.cause ?? 'dữ liệu thay đổi');
+        if (event.topic === 'approval.invalidated') message = approvalInvalidated(version);
         else {
           message = approvalDecided(version, d);
-          exclude = d.approvedBy; // the decider knows already
+          exclude = [d.approvedBy]; // the decider knows already
         }
       }
-      const recipients = (await this.repo.membersWith(t, message.recipientsWith)).filter((u) => u !== exclude);
+      const recipients = (await this.repo.membersWith(t, message.recipientsWith)).filter((u) => !exclude.includes(u));
       if (recipients.length === 0) return { created: 0 };
       return { created: await this.repo.insert(t, { tenantId, recipients, message, entityType: entity.type, entityId: entity.id, sourceEventId: event.id }) };
     });

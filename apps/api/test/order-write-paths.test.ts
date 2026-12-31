@@ -145,8 +145,10 @@ describe('the write paths of an order (11.D steps 3 and 4: CV-01 to 03, 06 to 08
     expect(await counters(o.id), 'an order made by hand').toEqual({ content: 1, version: 1 });
     const line = o.items[0]!.id;
     const waiting = async () => (await admin.query<{ id: string }>("SELECT id FROM order_items WHERE order_id = $1 AND status = 'WAITLISTED'", [o.id])).rows[0]!.id;
+    const typed = () => act(o.id, 'post', `/orders/${o.id}/address`, { recipientName: 'Chị Hoa', phone: '0912345678', provinceCode: '01', wardCode: '00004', line: '9 Hàng Mã' });
     const steps: [string, number, () => Promise<unknown>][] = [
       ['another address', 1, () => act(o.id, 'patch', `/orders/${o.id}`, { addressId: addresses[1] })],
+      ['an address typed for the order', 1, typed],
       ['the shipping fee', 1, () => act(o.id, 'patch', `/orders/${o.id}`, { shippingFee: '30000' })],
       ['the discount', 1, () => act(o.id, 'patch', `/orders/${o.id}`, { orderDiscount: '10000' })],
       ['the notes', 1, () => act(o.id, 'patch', `/orders/${o.id}`, { notes: 'Giao buổi sáng' })],
@@ -162,7 +164,10 @@ describe('the write paths of an order (11.D steps 3 and 4: CV-01 to 03, 06 to 08
       ['the notes of a confirmed order', 1, () => act(o.id, 'patch', `/orders/${o.id}`, { notes: 'Giao buổi chiều' })],
       ['the cancellation', 1, () => act(o.id, 'post', `/orders/${o.id}/cancel`, { reason: 'Khách đổi ý' })],
     ];
-    for (const [what, content, run] of steps) expect([what, await moved(o.id, run)]).toEqual([what, { content, version: 1 }]);
+    for (const [what, content, run] of steps) {
+      expect([what, await moved(o.id, run)]).toEqual([what, { content, version: 1 }]);
+      if (run === typed) expect(await moved(o.id, run), 'the same address typed again').toEqual({ content: 0, version: 0 });
+    }
     // The screen does not show the counter.
     expect(JSON.stringify((await h.http().get(`/orders/${o.id}`).set(bearer(owner))).body)).not.toMatch(/contentVersion|content_version/);
   });
@@ -394,6 +399,7 @@ describe('the write paths of an order (11.D steps 3 and 4: CV-01 to 03, 06 to 08
         'modules/live/application/consolidation.ts': 2, // the stock shared again: setAllocation, bumpVersion
         'modules/orders/application/apply-change.ts': 3, // an approved change of an order that a carrier has: updateItem 2 (a line taken out, its discount), updateOrder 1
         'modules/orders/application/cancel.ts': 1, // the end of an order, by staff or by an approved request: updateOrder
+        'modules/orders/application/enter-address.ts': 1, // an address typed for the order: updateOrder
         'modules/orders/application/order-service.ts': 10, // the shared parts: insertOrder 3, addItem 1, updateItem 5 (quantity 2, allocation 2, a line put back 1), updateOrder 1 (bumpVersion)
         'modules/orders/application/use-cases.ts': 10, // staff: create 2, update 1, add a line 2, change a line 2, remove a line 2, confirm 1
       });
@@ -495,6 +501,7 @@ describe('the write paths of an order (11.D steps 3 and 4: CV-01 to 03, 06 to 08
         }
       }
       expect([...asking].sort()).toEqual([
+        'customer.address_added, order.updated', // an address typed for the order
         'customer.created, order.item_added',
         'live.consolidated, order.stock_reallocated',
         'order.cancelled',

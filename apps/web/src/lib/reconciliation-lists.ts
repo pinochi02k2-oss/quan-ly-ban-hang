@@ -1,6 +1,6 @@
 /**
  * The work lists: the order holds and the carrier rows awaiting reconciliation (Phase 11 follow-up), the requests to change or to cancel an
- * order (step E4 of 11.E), and the comments that wait for a person.
+ * order (step E4 of 11.E), the comments that wait for a person, and the orders.
  * Presentation only: the API checks every permission, filters and pages; this file only turns the page's search
  * parameters into the API query (dropping anything the API would refuse) and builds the "next page" link.
  */
@@ -21,7 +21,7 @@ const one = (p: Params, k: string): string | undefined => {
   return typeof v === 'string' ? v : undefined;
 };
 /** The API's cursor alphabet (base64url); anything else is dropped rather than sent. */
-const isCursor = (s: string | undefined): s is string => typeof s === 'string' && s.length > 0 && s.length <= 120 && /^[A-Za-z0-9_-]+$/.test(s);
+export const isCursor = (s: unknown): s is string => typeof s === 'string' && s.length > 0 && s.length <= 120 && /^[A-Za-z0-9_-]+$/.test(s);
 const isFlag = (s: string | undefined): s is 'true' | 'false' => s === 'true' || s === 'false';
 
 /** The holds query: `state` (OPEN by default) and the cursor. */
@@ -69,6 +69,14 @@ export const REVIEW_LIST_LABEL: Readonly<Record<string, string>> = { OPEN: 'Đan
 export function reviewListQuery(p: Params): URLSearchParams {
   const status = one(p, 'status');
   const q = new URLSearchParams({ status: status && Object.hasOwn(REVIEW_LIST_LABEL, status) ? status : 'OPEN' });
+  const cursor = one(p, 'cursor');
+  if (isCursor(cursor)) q.set('cursor', cursor);
+  return q;
+}
+
+/** The query for the orders: those without an address, for whoever may see buyers (`named`), or all; and the cursor. */
+export function orderListQuery(p: Params, named: boolean): URLSearchParams {
+  const q = new URLSearchParams(named && one(p, 'missing') === 'ADDRESS' ? { missing: 'ADDRESS' } : {});
   const cursor = one(p, 'cursor');
   if (isCursor(cursor)) q.set('cursor', cursor);
   return q;

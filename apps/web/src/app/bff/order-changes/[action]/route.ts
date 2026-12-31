@@ -5,8 +5,8 @@ import { fillPath } from '../../../../lib/format';
 import { api } from '../../../../lib/session';
 
 /**
- * The writes of the screens about changing and cancelling orders (step E4 of 11.E) and about the comments that wait; `writeCall` knows which
- * route of the API each one is.
+ * The writes of the screens that change orders: requests for those that a carrier has (step E4 of 11.E), the comments that wait, and the
+ * edit page. `writeCall` knows which route of the API each one is.
  * The API decides everything. The browser gets the id of what was made or the refusal, not the order with the address of the buyer.
  */
 export async function POST(req: NextRequest, { params }: { params: Promise<{ action: string }> }) {

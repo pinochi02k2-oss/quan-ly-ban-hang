@@ -19,6 +19,7 @@ import {
   ResolveReviewItem,
 } from '../../application/use-cases';
 import { ConsolidateLivestream, ListConsolidationRuns } from '../../application/consolidation';
+import { ListGoodsForOrder } from '../../application/goods-for-order';
 import { ListReviewQueue, ReadReviewItem } from '../../application/review-queue';
 
 const createBody = z.object({
@@ -47,6 +48,7 @@ const importBody = z.union([
 const listQuery = z.object({ status: z.enum(['SCHEDULED', 'LIVE', 'ENDED']).optional(), limit: z.coerce.number().int().min(1).max(200).default(50) });
 const commentsQuery = z.object({ status: z.enum(['PENDING', 'NO_INTENT', 'NEEDS_REVIEW', 'ORDERED', 'DISMISSED']).optional(), limit: z.coerce.number().int().min(1).max(500).default(200) });
 const reviewQuery = z.object({ status: z.enum(['OPEN', 'RESOLVED', 'DISMISSED']).default('OPEN'), cursor: cursorParam.optional(), limit: z.coerce.number().int().min(1).max(200).default(100) });
+const goodsQuery = z.object({ q: z.string().trim().min(1).max(100).optional() });
 /** The `editSeq` of the comment that the person has read: 409 COMMENT_CHANGED when it says something else by now. */
 const editSeq = z.number().int().min(0).optional();
 const resolveBody = z.discriminatedUnion('action', [
@@ -81,6 +83,7 @@ export class LiveController {
     private readonly resolveReview: ResolveReviewItem,
     private readonly consolidate: ConsolidateLivestream,
     private readonly listRuns: ListConsolidationRuns,
+    private readonly listGoods: ListGoodsForOrder,
   ) {}
 
   @Get('livestreams')
@@ -163,6 +166,17 @@ export class LiveController {
   @RequirePermission('live.manage')
   async runs(@Auth() auth: AuthContext, @Param('id', ParseUUIDPipe) id: string) {
     return { items: await this.listRuns.execute(auth, id) };
+  }
+
+  /**
+   * The goods that can be added to an order, 50 at most (`more`: there are others): those that its livestream shows, or with `q` those of
+   * the shop that have all these words in live code, name, SKU or attributes, accents ignored.
+   */
+  @Get('orders/:id/goods')
+  @TenantResource('order')
+  @RequirePermission('orders.manage')
+  goods(@Auth() auth: AuthContext, @Param('id', ParseUUIDPipe) id: string, @Query() query: unknown) {
+    return this.listGoods.execute(auth, id, parseInput(goodsQuery, query).q ?? null);
   }
 
   /** Comments that wait for a person, the oldest first; or closed ones, the last decision first. */

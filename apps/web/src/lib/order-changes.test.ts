@@ -107,6 +107,7 @@ describe('the words and lines of the pages about changing and cancelling an orde
       onHold: false,
       parcel: { state, carrierCode: 'GHN', waybill: null, codSent: '1', tracked: true },
       openRequestId: null,
+      versions: { next: 'ON_REQUEST', approved: 0 },
       change: { obstacle: null, parts: [] },
       cancel: { direct: false, obstacle: null },
       ...more,

@@ -1,11 +1,13 @@
 import { Injectable } from '@nestjs/common';
 import { z } from 'zod';
+import { Money } from '../../../shared/domain/money';
 import { conflict } from '../../../shared/application/errors';
 import type { KeysetPage, KeysetPosition } from '../../../shared/application/keyset';
 import type { Tx } from '../../../shared/application/transaction';
 import { keysetAtSql, toKeysetPage } from '../../../shared/infrastructure/db/keyset';
 import { isSimulationGuardRefusal } from '../../../shared/infrastructure/db/simulation-guard';
 import { execute, queryMany, queryOne } from '../../../shared/infrastructure/db/sql';
+import { hasWholeWordsSql, hasWordsSql } from '../../../shared/infrastructure/db/unaccented';
 import type { SocialPlatform } from '../../integrations/application/ports';
 import {
   LiveRepository,
@@ -23,6 +25,7 @@ import {
   type ReviewKind,
   type ReviewRow,
   type ReviewStatus,
+  type SellableGoods,
   type WebhookEventRow,
 } from '../application/ports';
 
@@ -57,6 +60,17 @@ const commentRow: z.ZodType<CommentRow> = z.object({
   orderItemId: z.string().nullable(),
   isSimulated: z.boolean(),
 });
+const goodsRow = z
+  .object({
+    variantId: z.string(),
+    liveCodes: z.array(z.string()),
+    productName: z.string(),
+    sku: z.string(),
+    attributes: z.record(z.string(), z.string()),
+    price: z.string(),
+    stock: z.number().int(),
+  })
+  .transform((r): SellableGoods => ({ ...r, price: Money.parse(r.price) }));
 const reviewShape = z.object({
   id: z.string(),
   kind: z.enum(['COMMENT_PARSE', 'COMMENT_EDITED']),
@@ -179,6 +193,25 @@ export class PgLiveRepository extends LiveRepository {
     return queryMany(tx, z.object({ id: z.string(), liveCode: z.string(), productId: z.string() }), 'SELECT id, live_code AS "liveCode", product_id AS "productId" FROM livestream_items WHERE livestream_id = $1 ORDER BY live_code', [
       livestreamId,
     ]);
+  }
+
+  sellableGoods(tx: Tx, p: { livestreamId: string | null; words: string[] | null; limit: number }): Promise<SellableGoods[]> {
+    return queryMany(
+      tx,
+      goodsRow,
+      `SELECT v.id AS "variantId", coalesce(shown.codes, '{}') AS "liveCodes", p.name AS "productName", v.sku, v.attributes, v.price::text AS price, v.sellable_qty AS stock
+         FROM product_variants v
+         JOIN products p ON p.tenant_id = v.tenant_id AND p.id = v.product_id
+         LEFT JOIN LATERAL (SELECT array_agg(i.live_code ORDER BY i.live_code) AS codes FROM livestream_items i
+                             WHERE i.tenant_id = p.tenant_id AND i.livestream_id = $1 AND i.product_id = p.id) shown ON true
+        CROSS JOIN LATERAL (SELECT concat_ws(' ', array_to_string(shown.codes, ' '), p.name, v.sku,
+                                             (SELECT string_agg(a.key || ' ' || a.value, ' ') FROM jsonb_each_text(v.attributes) a)) AS words) said
+        WHERE v.status = 'active' AND p.status = 'active'
+          AND CASE WHEN $2::text[] IS NULL THEN shown.codes IS NOT NULL ELSE ${hasWordsSql('said.words', '$2')} END
+        ORDER BY ($2::text[] IS NOT NULL AND ${hasWholeWordsSql('said.words', '$2')}) DESC, shown.codes, lower(p.name), v.sku
+        LIMIT $3`,
+      [p.livestreamId, p.words, p.limit],
+    );
   }
 
   async insertComment(tx: Tx, c: NewComment): Promise<string | undefined> {

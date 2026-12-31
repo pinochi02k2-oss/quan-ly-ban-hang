@@ -80,7 +80,8 @@ export class OrderChangesController {
 
   /**
    * What staff can do with the order now and why not, for the screens: whether it is locked, the parcel, the open request, which parts a
-   * change may have, and whether it can be cancelled directly or by a request. The refusals are those of the routes that do it.
+   * change may have, and whether it can be cancelled directly or by a request. The refusals are those of the routes that do it. `versions`:
+   * how an order that is not locked gets into an export version after a change, and how many approved orders would need a new approval.
    */
   @Get('orders/:id/change-options')
   @TenantResource('order')

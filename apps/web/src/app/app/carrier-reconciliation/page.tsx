@@ -1,6 +1,6 @@
 import Link from 'next/link';
 import { label, vnTime } from '../../../lib/format';
-import { shortId } from '../../../lib/holds';
+import { orderCode, shortId } from '../../../lib/holds';
 import { AWAITING_STATUS_LABEL, AWAITING_STATUSES, awaitingListQuery, CARRIER_CODES, firstPageHref, nextPageHref } from '../../../lib/reconciliation-lists';
 import { api } from '../../../lib/session';
 
@@ -114,7 +114,7 @@ export default async function CarrierReconciliationPage({ searchParams }: { sear
                   <td>{r.openRequest ? r.openRequest.reason : '—'}</td>
                   <td>
                     <Link href={`/app/orders/${r.orderId}`} title={r.orderId}>
-                      <code>{shortId(r.orderId)}</code>
+                      <code>{orderCode(r.orderId)}</code>
                     </Link>
                   </td>
                   <td>

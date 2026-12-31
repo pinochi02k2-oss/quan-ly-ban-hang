@@ -1,7 +1,9 @@
 import Link from 'next/link';
 import { label, vnTime } from '../../../../lib/format';
+import { editHref } from '../../../../lib/order-edit';
 import { ORDER_STATUS_LABEL } from '../../../../lib/holds';
 import { confirmedText, lacksText, linesOf, lineText, ORDER_REFUSAL_LABEL, orderToChange, outcomeText, reasonsText, warningsOf, wayText, type BuyerOrder, type GoodsChoice, type ReviewDetail } from '../../../../lib/review-queue';
+import { KeepsTyped } from '../../change-requests/use-write';
 import { DismissForm } from './dismiss-form';
 import { GoodsForm } from './goods-form';
 import { OrderLines } from './order-lines';
@@ -31,7 +33,12 @@ export function ReviewView({ review: r, by, nextId }: { review: ReviewDetail; by
             <Link href={`/app/orders/${outcome.orderId}`} data-testid="review-order">
               Mở đơn đã nhận hàng →
             </Link>
-            {lacks && <> Đơn này chưa gửi được: {lacks}.</>}
+            {lacks && (
+              <>
+                {' '}
+                Đơn này chưa gửi được: {lacks}. <Link href={editHref(outcome.orderId)}>Sửa đơn →</Link>
+              </>
+            )}
           </p>
         )}
         {outcome && (
@@ -90,7 +97,12 @@ function OrderCard({ order: o, goods, change }: { order: BuyerOrder; goods: Good
         <details open={change}>
           <summary>Sửa hàng trong đơn này</summary>
           {again && <p>{again}</p>}
-          <OrderLines order={o} goods={goods} />
+          <p>
+            <Link href={editHref(o.id)}>Nhập địa chỉ, phí giao, giảm giá, ghi chú →</Link>
+          </p>
+          <KeepsTyped>
+            <OrderLines order={o} goods={goods} />
+          </KeepsTyped>
         </details>
       )}
     </section>

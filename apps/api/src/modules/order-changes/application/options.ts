@@ -2,6 +2,7 @@ import { Injectable } from '@nestjs/common';
 import type { AuthContext } from '../../../shared/domain/auth-context';
 import { AppError, conflict, notFound } from '../../../shared/application/errors';
 import { TransactionRunner, type Tx } from '../../../shared/application/transaction';
+import { VersionOutlook, type Outlook } from '../../exports/application/version-outlook';
 import { ApplyOrderChange } from '../../orders/application/apply-change';
 import { OrderCancellation } from '../../orders/application/cancel';
 import { OrderService } from '../../orders/application/order-service';
@@ -37,6 +38,8 @@ export interface OrderOptions {
   /** Null when no carrier has the order. Only the state is there when nobody can tell (UNKNOWN). LSC hears nothing about a parcel that is not `tracked`. */
   parcel: { state: StateNow; carrierCode: string | null; waybill: string | null; codSent: string | null; tracked: boolean } | null;
   openRequestId: string | null;
+  /** While the order is not `locked`: what a change of it does to the export versions of its livestream. */
+  versions: Outlook;
   /** `parts` is empty when a request is not possible at all. */
   change: { obstacle: Obstacle | null; parts: PartOption[] };
   /** `direct`: the order can be cancelled itself. Otherwise it takes a request. */
@@ -77,6 +80,7 @@ export class ReadOrderOptions {
     private readonly desk: ChangeRequestDesk,
     private readonly situation: ChangeSituation,
     private readonly apply: ApplyOrderChange,
+    private readonly outlook: VersionOutlook,
   ) {}
 
   execute(auth: AuthContext, orderId: string): Promise<OrderOptions> {
@@ -89,6 +93,7 @@ export class ReadOrderOptions {
         onHold: await this.parcels.onHold(t, orderId),
         parcel: shown(await this.parcels.of(t, orderId)),
         openRequestId: lock.requestId,
+        versions: await this.outlook.of(t, o),
         change: await this.change(t, auth, o),
         cancel: { direct: !lock.locked, obstacle: await obstacleOf(() => this.checkCancel(t, o, lock)) },
       };

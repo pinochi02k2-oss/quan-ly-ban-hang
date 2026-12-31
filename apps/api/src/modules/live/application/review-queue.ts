@@ -1,7 +1,6 @@
 import { Injectable } from '@nestjs/common';
 import { z } from 'zod';
 import type { AuthContext } from '../../../shared/domain/auth-context';
-import type { Money } from '../../../shared/domain/money';
 import { notFound } from '../../../shared/application/errors';
 import type { KeysetPage, KeysetPosition } from '../../../shared/application/keyset';
 import { TransactionRunner, type Tx } from '../../../shared/application/transaction';
@@ -12,7 +11,7 @@ import { suggest, type Suggestion } from '../domain/review-suggestion';
 import { allowedVariants } from '../domain/review-variants';
 import { orderIntent } from './apply-ai-review';
 import { CommentProcessor, type SellableEntry } from './comment-processor';
-import { LiveRepository, type CommentEdit, type CommentRow, type ReviewItemRow, type ReviewRow, type ReviewStatus } from './ports';
+import { LiveRepository, type CommentEdit, type CommentRow, type ReviewItemRow, type ReviewRow, type ReviewStatus, type SellableGoods } from './ports';
 
 /** What became of an item: a person put goods into an order, accepted a proposal of the AI, or closed it; or its text was changed or erased first. */
 export interface ReviewOutcome {
@@ -76,14 +75,7 @@ export interface BuyerOrder {
   lines: (Pick<ItemRow, 'id' | 'variantId' | 'sku' | 'productName' | 'quantity' | 'status'> & { ofThisComment: boolean })[];
 }
 
-export interface GoodsChoice {
-  variantId: string;
-  liveCodes: string[];
-  productName: string;
-  sku: string;
-  attributes: Readonly<Record<string, string>>;
-  price: Money;
-  stock: number;
+export interface GoodsChoice extends SellableGoods {
   /** Whether a decision about this comment may take it. Staff can add any of them to an order by hand. */
   allowed: boolean;
 }

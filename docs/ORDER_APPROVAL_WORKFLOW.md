@@ -251,7 +251,7 @@ It is a request as in §8d: the same roles, one open request for each order, the
 
 **Not there**
 - **Refunds have no screen.** The page of a cancellation says that it waits for the refund. Recording and verifying one goes through the API.
-- **An order that no carrier has** can be cancelled on its page, but not edited there. Its goods can be changed on the page of a comment of the buyer in that livestream, waiting or closed, if there is one (§8i); the rest goes through the API.
+- **An order that no carrier has** can be cancelled on its page. It is edited on a page of its own (§8j).
 - **That the buyer was erased** is not said before. The request is refused then (`CUSTOMER_ERASED`).
 
 ## 8h. Built in Phase 12, part 2 of 11.F: one more order for goods that come after the sending
@@ -296,10 +296,38 @@ It is a request as in §8d: the same roles, one open request for each order, the
 **What it means for a shop with one person.** An owner can do all of this alone.
 
 **Not there**
-- **Editing an order apart from its goods** (address, notes, fee, discount): it goes through the API.
+- **Editing an order apart from its goods** (address, notes, fee, discount): there is a page for it (§8j), and this one leads to it.
 - **Comments by hand after the end of a livestream** (`409 LIVESTREAM_ENDED`). After the end a comment can only come from the platform.
 - **Better reading during a livestream.** What LSC orders by itself follows the parser, which did not change. Its known mistakes are in [STEP_REVIEW_SCREEN_PLAN](phase-12/STEP_REVIEW_SCREEN_PLAN.md) §6.
 - **An open proposal of the AI** stays in its own list when a person decides about its comment here.
 
+## 8j. Built in Phase 12, after §8i: the screen to edit an order that no carrier has (web)
+**In short.** An order from a livestream begins without an address, and an order without one cannot be sent (`ADDRESS_INVALID`). Until now an address, a note, the shipping fee and a discount of such an order went through the API only. Now there is a list of the orders without an address, a search by buyer, and a page to edit an order.
+
+- **The list,** `/app/orders` (`orders.read`), says what each order still lacks. Whoever may see buyers (`customers.manage`) finds more there:
+  - who bought what, and in which livestream. A phone number or an address is not in it;
+  - a tab with the orders without an address: those of a livestream, not cancelled, with at least one line that was not removed; the newest first;
+  - a search by phone number, in any spelling, or by name, with or without accents. A "chị" or "anh" in front of the name does not count. It also finds the orders of a buyer whose parcels go to somebody else, by the number or the name of that person.
+- **Editing,** `/app/order-edit?id=…` (`orders.manage`), for an order that no carrier has. A locked or cancelled one leads to its own page (§8f, §8g).
+  - **The address** (needs `customers.manage` as well). For an order that has none, one that the buyer has already takes one press. Another one is typed, with province and ward chosen from the list, and is stored with the buyer and in the order in one step (`EnterOrderAddress`). One that is wrong can be corrected: with the buyer and in this order. Other orders keep what they have, and the page says so.
+  - **The goods:** another quantity, a discount of a line, a line less, a line more, from the livestream or from the whole shop. A line that waits can try the stock again. In a draft a new line waits when the stock is short; a confirmed order does not take it (`409 INSUFFICIENT_STOCK`), because nothing would ever give it its goods. The form offers the first 50 goods of the livestream and says when there are more; its search finds all.
+  - **The shipping fee, the discount of the order and the note for the carrier.** The page says that the fee goes into the COD only if the policy of the shop says so. Which policy the shop has does not stand there; the COD on the page follows it.
+  - **After an address** the page leads to the next order without one.
+- **A change can undo an approval.** When orders of the livestream are approved and not on their way to the carrier, the page says how many, and what a change does: the version is replaced, and all of them have to be approved again (APR-09). The boxes are there only after a press on "Vẫn sửa". While a sending runs, an order whose turn has not come can still be changed; it then drops out of this sending and needs a next version. The page says that, too.
+- **How the change gets into a version** stands on the page in one sentence, once the order lacks nothing: with the first version at the end of the livestream; by itself, because LSC makes the next one at once; or on request, because the last one was sent already (the button of §8i). An order without a livestream gets into none.
+- **The page sends only what differs,** and an address that the order has already leaves it as it is. A higher version of an order alone would end approvals for nothing. The other routes of the API raise it in any case.
+- **When somebody else changes the order meanwhile,** the change is refused (`412`), and the page shows the new state. What was typed stays, but not where the order says something else by now, and not in a correction of an address that somebody else has corrected. So a second press undoes nothing that a colleague did, unless its button says so: when the order has got an address meanwhile, the one that somebody is typing says that it replaces it. And the form that adds goods forgets the choice after a refusal that can mean that they are in the order already.
+- **The table of a version** says in words why an order cannot be approved, leads from an order to its page, and says how many orders have no usable address and who can enter one. Whoever decides about a version that was replaced meanwhile is refused; the page loads the new one and says why. When that one is still being made, they load the page again a little later. Orders that they had left out stay left out.
+- **One message for each batch.** Every saved change makes a new version and asks for its approval. As long as an approver has an unread message about the batch, they get no second one (AUTOMATION_WORKFLOWS §8).
+
+**Who can do what.** Owner, administrator, order staff, customer service and operators with both permissions do all of it. The shop manager may edit orders but not see buyers, so they change everything but the address. That was decided with the roles, and this step does not touch it.
+
+**What it means for a shop with one person.** An owner can do all of this alone.
+
+**Not there**
+- **An order made by hand** still has no livestream, so it gets into no version, and LSC cannot send it. It can be edited here.
+- **One address for all open orders of a buyer.** The page names the other orders, and each one takes the address with one press.
+- **Waiting before the next version is made.** A hundred addresses after the end of a livestream make up to a hundred versions. Only the last one is there to approve. The numbers are in [STEP_ORDER_EDIT_PLAN](phase-12/STEP_ORDER_EDIT_PLAN.md) §1.
+
 ## 9. Tests
-APR-01 no approval → 0 carrier calls · APR-02 invalid approval (wrong permission, SoD, ineligible item) → 0 calls · APR-03 stale approval → 0 calls · APR-04 tenant A cannot approve tenant B's batch (404) · APR-05 retrying a successful submission → no new waybill · APR-06 partial failure → only failed items retried · APR-07 every decision and invalidation is in the audit log, and the chain verifies · APR-08 an operator without `batches.approve` scope is refused · APR-09 an edit during review → STALE → v2 generated · APR-10 concurrent approve + payment verify → exactly one of {approval rejected as stale, approval invalidated}; never approved with a stale COD · CNF-01 … CNF-30 ([TEST_STRATEGY](TEST_STRATEGY.md) §2.6): the confirmation by an approval, also at the same moment as changes, payments, imports and submissions · CHG-01 to 39, CHG-W1 to W17 and E2E-07 (same place): changing or cancelling an order that a carrier has · RVW-01 to 14, RVW-W1 to W5, EXP-23, EXP-24 and E2E-08 (same place): the comments that wait for a person, and the next version after the sending.
+APR-01 no approval → 0 carrier calls · APR-02 invalid approval (wrong permission, SoD, ineligible item) → 0 calls · APR-03 stale approval → 0 calls · APR-04 tenant A cannot approve tenant B's batch (404) · APR-05 retrying a successful submission → no new waybill · APR-06 partial failure → only failed items retried · APR-07 every decision and invalidation is in the audit log, and the chain verifies · APR-08 an operator without `batches.approve` scope is refused · APR-09 an edit during review → STALE → v2 generated · APR-10 concurrent approve + payment verify → exactly one of {approval rejected as stale, approval invalidated}; never approved with a stale COD · CNF-01 … CNF-30 ([TEST_STRATEGY](TEST_STRATEGY.md) §2.6): the confirmation by an approval, also at the same moment as changes, payments, imports and submissions · CHG-01 to 39, CHG-W1 to W18 and E2E-07 (same place): changing or cancelling an order that a carrier has · RVW-01 to 14, RVW-W1 to W5, EXP-23, EXP-24 and E2E-08 (same place): the comments that wait for a person, and the next version after the sending · ORD-08 to 13, ORD-W1 to W8, CHG-40, NTF-03 and E2E-09 (same place): finding and editing an order that no carrier has.

@@ -55,6 +55,8 @@ Version 1.0 · 2026-11-27 · Directive §4, §15 · **Not legal advice: professi
 | Files (evidence, exports) | Encrypted bucket; tenant-prefixed keys; presigned URLs ≤ 5 min | Download audited |
 | Backups | Encrypted; access restricted to ops | Restore drills logged |
 
+**The list of orders with buyers (`GET /order-worklist`, since the screen to edit an order):** it needs `customers.manage` beside `orders.read`, and shows the name of the buyer, their platforms and the goods, but no phone number and no address. Like the list of customers it is not audited; opening an order to edit it reads the buyer with their addresses, and that is (`customer.viewed`). `GET /orders` stays without anything about buyers, because the finance reviewer and the auditor read it. A search by name or phone number goes to the web server in a `POST`, so neither stands in an address of the browser or in a log on the way there. The web server passes it to the API in the query, as with `GET /customers`; the request log of the API holds only the names of parameters (LOG-02). The browser keeps the text beside the entry of its history, so that somebody who goes back finds the same again; closing the search removes it. After an erasure the buyer is found neither by name nor by number. What a page hands to a form stands in the data of the page, also when nothing shows it. So the page to edit an order hands the address only to the part that shows it, and for a shop manager, who may not see buyers, it is not in the page at all.
+
 TLS 1.2+ everywhere. HSTS on the web app. Secure cookies (httpOnly, Secure, SameSite=Strict).
 
 ### 3.4 Application security

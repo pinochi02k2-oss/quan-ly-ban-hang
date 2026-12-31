@@ -1,8 +1,9 @@
 import { NextRequest } from 'next/server';
-import { Children, createElement, isValidElement, type ReactElement, type ReactNode } from 'react';
+import { createElement, type ReactNode } from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { describe, expect, it, vi } from 'vitest';
 import type { BuyerOrder, GoodsChoice, ListedReview, ReviewDetail, WaitingLivestream } from '../../../lib/review-queue';
+import { formOf, ids, madeBy, sendAll } from '../../../testing/markup';
 import { POST } from '../../bff/order-changes/[action]/route';
 import BatchesPage from '../batches/page';
 import { AskFirst } from './ask-first';
@@ -64,24 +65,10 @@ const review = (more: Partial<ReviewDetail> = {}): ReviewDetail => ({
   ...more,
 });
 const shown = (more: Partial<ReviewDetail>, nextId: string | null = null) => renderToStaticMarkup(createElement(ReviewView, { review: review(more), by: 'bạn', nextId }));
-const ids = (html: string) => [...html.matchAll(/data-testid="([^"]+)"/g)].map((m) => m[1]);
-const formOf = (html: string, id: string) => new RegExp(`<form[^>]*data-testid="${id}".*?</form>`).exec(html)?.[0] ?? '';
-
-type Made = ReactElement<{ children?: ReactNode; onSubmit?: (e: object) => void; onYes?: () => void }>;
-const within = (node: ReactNode): Made[] => Children.toArray(node).flatMap((n) => (isValidElement(n) ? [n as Made, ...within((n as Made).props.children)] : []));
-/** The elements that a component makes of these properties. */
-function madeBy<P>(component: (props: P) => ReactNode, props: P): Made[] {
-  let made: ReactNode;
-  renderToStaticMarkup(createElement(() => (made = component(props))));
-  return within(made);
-}
-/** What one of its forms sends, or the button that asks first. */
+/** What the forms of a component send, and its buttons that ask first. */
 function sends<P>(component: (props: P) => ReactNode, props: P): unknown[] {
   sent.length = 0;
-  for (const { props: p } of madeBy(component, props)) {
-    p.onSubmit?.({ preventDefault: () => undefined });
-    p.onYes?.();
-  }
+  sendAll(component, props);
   return [...sent];
 }
 
@@ -139,6 +126,14 @@ describe('RVW-W3 the page of one comment', () => {
     expect(after).toContain('thêm bằng tay');
   });
 
+  it('what the order still lacks, and the page that edits it', () => {
+    const done = { status: 'RESOLVED', now: null, outcome: { how: 'GOODS', orderId: 'order-1', newOrder: true, note: null } } as const;
+    const html = shown({ ...done, orders: [order(1, { warnings: ['ADDRESS_MISSING'] })] });
+    expect(html).toContain('Đơn này chưa gửi được: Thiếu địa chỉ. <a href="/app/order-edit?id=order-1">Sửa đơn →</a>');
+    expect(html).toContain('<a href="/app/order-edit?id=order-1">Nhập địa chỉ, phí giao, giảm giá, ghi chú →</a>');
+    expect(shown({ ...done, orders: [order(1)] })).not.toContain('chưa gửi được');
+  });
+
   it('more than there is: a draft waits for the stock, anything else is not sent', () => {
     const short = (waitsForStock: boolean) => formOf(shown({ now: { way: 'INTO', orderId: 'order-1', waitsForStock }, orders: [order(1)], suggestion: { by: 'RULES', variantId: 'a1', quantity: 6 } }), 'goods-form');
     expect(short(true)).toMatch(/Dòng này sẽ chờ hàng.*<button type="submit">/);
@@ -159,7 +154,7 @@ describe('RVW-W3 the page of one comment', () => {
     expect(formOf(html, 'add-line-1'), 'all goods of the livestream, by hand').toContain('Hàng c3');
     expect(formOf(html, 'line-sku-1'), 'the quantity is as it was').toMatch(/disabled="">Đổi số lượng/);
     expect(formOf(html, 'add-line-1'), 'nothing is chosen').toMatch(/disabled="">Thêm vào đơn/);
-    expect(html).toMatch(/Thiếu tồn kho.*Đang bị chặn gửi hãng vì thanh toán.*<details open="">.*phải duyệt lại/);
+    expect(html).toMatch(/Có món chờ hàng.*Đang bị chặn gửi hãng vì thanh toán.*<details open="">.*phải duyệt lại/);
     // A changed comment gives no goods by itself: change the order, then close the comment.
     expect(ids(html)).not.toContain('goods-form');
     expect(ids(html)).toContain('dismiss-form');
@@ -250,8 +245,8 @@ describe('RVW-W5 the orders that wait for a version', () => {
   it('names the orders, what the unfinished ones lack, and how many more there are', () => {
     const html = block([waiting({ ready: { count: 3, orderIds: ['aaaaaaaa-1', 'bbbbbbbb-1'] }, unfinished: { count: 1, orders: [{ id: 'cccccccc-1', missing: ['ADDRESS', 'STOCK'] }] } })]);
     expect(html).toContain('Live &lt;i&gt;tối&lt;/i&gt;');
-    expect(html).toMatch(/3 đơn có thể gửi:.*href="\/app\/orders\/aaaaaaaa-1"[^>]*><code>aaaaaaaa<.*và 1 đơn khác/);
-    expect(html).toMatch(/1 đơn mới chưa gửi được:.*cccccccc.*thiếu địa chỉ, chờ hàng/);
+    expect(html).toMatch(/3 đơn có thể gửi:.*href="\/app\/orders\/aaaaaaaa-1"[^>]*><code>AAAAAAAA1<.*và 1 đơn khác/);
+    expect(html).toMatch(/1 đơn mới chưa gửi được:.*CCCCCCCC1.*thiếu địa chỉ, chờ hàng/);
     expect(html.match(/đơn khác/g)).toHaveLength(1);
   });
 

@@ -2,13 +2,13 @@ import { describe, expect, it } from 'vitest';
 import { writeCall, type WriteName } from './change-form';
 import { REVIEW_LIST_LABEL, reviewListQuery } from './reconciliation-lists';
 import {
-  boxText,
   closesInList,
   confirmedText,
   dismissBody,
   goodsBody,
   goodsDraft,
   goodsText,
+  kindText,
   lacksText,
   lineByHand,
   linesOf,
@@ -23,6 +23,7 @@ import {
   reasonsText,
   reviewErrorText,
   shortText,
+  stillTyped,
   typedQuantity,
   warningsOf,
   wayText,
@@ -81,8 +82,11 @@ describe('RVW-W1 what the screens about the comments that wait send', () => {
     for (const nothing of [lineByHand('DRAFT', undefined, '1'), lineByHand('DRAFT', SHIRT, '0')]) expect(nothing).toEqual({ body: null, short: null });
   });
 
-  it('the box for a quantity shows what was typed, until the line has another quantity', () => {
-    expect([boxText(null, 2), boxText({ over: 2, text: '5' }, 2), boxText({ over: 2, text: '' }, 2), boxText({ over: 2, text: '5' }, 7)]).toEqual(['2', '5', '', '7']);
+  it('what was typed stays until the order says something else there; then it is gone for good, and only there', () => {
+    const typed = { quantity: { over: '2', text: '5' }, lineDiscount: { over: '0', text: '' } };
+    expect(stillTyped(typed, { quantity: '2', lineDiscount: '0' }), 'the same object, so a page does not begin anew').toBe(typed);
+    expect(stillTyped(typed, { quantity: '7', lineDiscount: '0' })).toEqual({ lineDiscount: { over: '0', text: '' } });
+    expect(stillTyped({}, { quantity: '2' })).toEqual({});
   });
 
   it('each write goes to its route, with the header that this route wants', () => {
@@ -170,6 +174,8 @@ describe('RVW-W3 what the button does is said before it is pressed', () => {
   it('goods with their codes, kind, price and stock', () => {
     expect(goodsText(SHIRT)).toBe('A1, B8 · Áo (đen, M) · 150.000 ₫ · còn 5');
     expect(goodsText(HAT)).toBe('C3 · Mũ · 90.000 ₫ · hết hàng');
+    expect(goodsText({ ...HAT, liveCodes: [] }), 'not in the livestream').toBe('MU · Mũ · 90.000 ₫ · hết hàng');
+    expect(kindText({ color: 'đen', size: '', other: 'M' })).toBe('đen, M');
   });
 
   it('a short stock: the line waits, or it is not possible', () => {
@@ -228,7 +234,7 @@ describe('RVW-W4 what a person should notice first', () => {
 
   it('what an order lacks, as long as it can be changed', () => {
     const lacks = { refusal: null, warnings: ['ADDRESS_MISSING', 'STOCK_SHORTAGE'], blocksSubmission: true };
-    expect(lacksText(lacks)).toBe('Thiếu địa chỉ · Thiếu tồn kho · Đang bị chặn gửi hãng vì thanh toán');
+    expect(lacksText(lacks)).toBe('Thiếu địa chỉ · Có món chờ hàng · Đang bị chặn gửi hãng vì thanh toán');
     expect(lacksText({ ...lacks, warnings: [] })).toBe('Đang bị chặn gửi hãng vì thanh toán');
     expect([lacksText({ ...lacks, refusal: 'ORDER_NOT_DRAFT' }), lacksText({ refusal: null, warnings: [], blocksSubmission: false })]).toEqual([null, null]);
   });

@@ -1,5 +1,5 @@
 import type pg from 'pg';
-import { expect } from 'vitest';
+import { expect, onTestFinished } from 'vitest';
 import { z } from 'zod';
 import type { Tx } from '../../src/shared/application/transaction';
 import { queryOne } from '../../src/shared/infrastructure/db/sql';
@@ -45,7 +45,8 @@ export function lockProbe(admin: pg.Pool) {
 /**
  * Stops the next call of `method` of a singleton of the running app after it did its work, inside its transaction, until `release()`,
  * or until `fail(e)`: then it ends with that error instead. `pid` is the backend that then holds the locks. Calls after it run as they
- * are; `when` leaves out calls that are not the one meant.
+ * are; `when` leaves out calls that are not the one meant. At the end of the test all of this is over in any case: a test that fails must not
+ * leave locks behind for which the next ones would wait.
  */
 export function holdNext<T extends object>(target: T, method: keyof T & string, when: (args: unknown[]) => boolean = () => true) {
   const original = target[method] as unknown as (...args: unknown[]) => Promise<unknown>;
@@ -73,5 +74,7 @@ export function holdNext<T extends object>(target: T, method: keyof T & string, 
       }
     },
   });
-  return { pid, release: () => (restore(), release()), fail: (e: unknown) => (restore(), fail(e)) };
+  const go = () => (restore(), release());
+  onTestFinished(go);
+  return { pid, release: go, fail: (e: unknown) => (restore(), fail(e)) };
 }

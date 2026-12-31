@@ -288,6 +288,7 @@ describe('what staff can do with an order now, and why not (CHG-34)', { timeout:
       onHold: false,
       parcel: { state: 'CREATED', carrierCode: 'GHN', waybill, codSent: '1570000', tracked: true },
       openRequestId: null,
+      versions: { next: 'BY_ITSELF', approved: expect.any(Number) as number }, // for an order that can be edited: CHG-40
       change: { obstacle: null, parts: PARTS.map((part) => ({ part, obstacle: null, undoOf: part === 'NOTES' ? o.request : null })) },
       cancel: { direct: false, obstacle: null },
     });

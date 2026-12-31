@@ -1,5 +1,5 @@
-import { formatVnd, label } from './format';
-import { LINE_STATUS_LABEL, ORDER_WARNING_LABEL } from './holds';
+import { formatVnd } from './format';
+import { LINE_STATUS_LABEL, warningTexts } from './holds';
 import { changeErrorText } from './order-changes';
 
 /**
@@ -60,14 +60,18 @@ export interface BuyerOrder {
   blocksSubmission: boolean;
   lines: OrderLine[];
 }
-export interface GoodsChoice {
+/** Goods that can be sold now. */
+export interface SellableGoods {
   variantId: string;
+  /** The codes under which the livestream shows them; none for other goods of the shop. */
   liveCodes: string[];
   productName: string;
   sku: string;
   attributes: Record<string, string>;
   price: string;
   stock: number;
+}
+export interface GoodsChoice extends SellableGoods {
   allowed: boolean;
 }
 /** Where goods of this comment would go now. */
@@ -121,13 +125,13 @@ export const ORDER_REFUSAL_LABEL: Readonly<Record<string, string>> = {
 export const linesOf = (o: Pick<BuyerOrder, 'lines'>): OrderLine[] => o.lines.filter((l) => l.status !== 'REMOVED');
 
 /** "Áo (AO-M) × 2 · Chờ hàng · dòng của bình luận này" */
-export const lineText = (l: OrderLine): string =>
+export const lineText = (l: Pick<OrderLine, 'productName' | 'sku' | 'quantity' | 'status'> & Partial<Pick<OrderLine, 'ofThisComment'>>): string =>
   [`${l.productName} (${l.sku}) × ${l.quantity}`, ...(l.status === 'ACTIVE' ? [] : [LINE_STATUS_LABEL[l.status] ?? l.status]), ...(l.ofThisComment ? ['dòng của bình luận này'] : [])].join(' · ');
 
 /** What an order still lacks before it can be sent, or null for nothing. Of no interest for an order that takes no goods any more. */
 export function lacksText({ refusal, warnings, blocksSubmission }: Pick<BuyerOrder, 'refusal' | 'warnings' | 'blocksSubmission'>): string | null {
   if (refusal !== null) return null;
-  return [...warnings.map((w) => label(ORDER_WARNING_LABEL, w)), ...(blocksSubmission ? ['Đang bị chặn gửi hãng vì thanh toán'] : [])].join(' · ') || null;
+  return [...warningTexts(warnings), ...(blocksSubmission ? ['Đang bị chặn gửi hãng vì thanh toán'] : [])].join(' · ') || null;
 }
 
 /** The order that got one of the goods of this comment, when the comment named several and the order can still be changed. */
@@ -180,10 +184,12 @@ export function wayText({ way, orderId }: WayNow, orders: readonly Pick<BuyerOrd
 export const noGoodsText = ({ way }: WayNow): string =>
   `Không có hàng nào để chọn cho bình luận này. Hàng khách nhắc tới có thể đã ngừng bán. ${way === 'INTO' ? 'Khách lấy hàng khác thì thêm bằng tay vào đơn ở trên, rồi đóng bình luận.' : 'Báo cho khách, rồi đóng bình luận.'}`;
 
-/** "A1, B8 · Quần (đen, M) · 150.000 ₫ · còn 20" */
-export function goodsText(g: GoodsChoice): string {
-  const kind = Object.values(g.attributes).filter(Boolean).join(', ');
-  return `${g.liveCodes.join(', ')} · ${g.productName}${kind && ` (${kind})`} · ${formatVnd(g.price)} · ${g.stock > 0 ? `còn ${g.stock}` : 'hết hàng'}`;
+/** "đen, M" */
+export const kindText = (attributes: SellableGoods['attributes']): string => Object.values(attributes).filter(Boolean).join(', ');
+/** "A1, B8 · Quần (đen, M) · 150.000 ₫ · còn 20"; goods without a live code begin with their SKU. */
+export function goodsText(g: SellableGoods): string {
+  const kind = kindText(g.attributes);
+  return `${g.liveCodes.join(', ') || g.sku} · ${g.productName}${kind && ` (${kind})`} · ${formatVnd(g.price)} · ${g.stock > 0 ? `còn ${g.stock}` : 'hết hàng'}`;
 }
 
 /** The fields of the form for the goods, as they are typed. */
@@ -225,7 +231,7 @@ export function shortText(stock: number, quantity: number, waits: boolean): stri
 }
 
 /** What the form for a line by hand sends, or null when it cannot. Only a draft gets its goods when the stock is back: a line that waits in a confirmed order would hold it up for good. */
-export function lineByHand(status: string, goods: GoodsChoice | undefined, typed: string): { body: { variantId: string; quantity: number } | null; short: string | null } {
+export function lineByHand(status: string, goods: SellableGoods | undefined, typed: string): { body: { variantId: string; quantity: number } | null; short: string | null } {
   const quantity = typedQuantity(typed);
   if (!goods || quantity === null) return { body: null, short: null };
   const waits = status === 'DRAFT';
@@ -233,13 +239,17 @@ export function lineByHand(status: string, goods: GoodsChoice | undefined, typed
   return { body: short === null || waits ? { variantId: goods.variantId, quantity } : null, short };
 }
 
-/** What was typed into the box for a quantity, and the quantity that the line had then. */
+/** What was typed into a box, and what the order said there at that moment. */
 export interface TypedOver {
-  over: number;
+  over: string;
   text: string;
 }
-/** What the box shows: what was typed, until the line has another quantity. */
-export const boxText = (typed: TypedOver | null, quantity: number): string => (typed?.over === quantity ? typed.text : String(quantity));
+/** Without the boxes where the order says something else by now: a value that was saved, or that somebody else has changed, takes the place of the typed one for good. */
+export function stillTyped<K extends string>(typed: Partial<Record<K, TypedOver>>, now: Readonly<Record<K, string>>): Partial<Record<K, TypedOver>> {
+  const all = Object.entries(typed) as [K, TypedOver][];
+  const still = all.filter(([key, { over }]) => over === now[key]);
+  return still.length === all.length ? typed : (Object.fromEntries(still) as Partial<Record<K, TypedOver>>);
+}
 
 export interface WaitingLivestream {
   livestream: { id: string; title: string; endedAt: string };

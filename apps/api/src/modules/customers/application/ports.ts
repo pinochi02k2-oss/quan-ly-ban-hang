@@ -74,7 +74,8 @@ export abstract class CustomerRepository {
   abstract createFromPlatform(tx: Tx, p: { tenantId: string; displayName: string; platform: IdentityPlatform; platformUserId: string; createdBy: string | null }): Promise<string | undefined>;
   /**
    * Holds the customer until the transaction ends, so that an erasure waits for it (use `holdCustomer`). With `alone`, everybody else who
-   * holds them `alone` waits as well: consent and the messages that depend on it (ADR-023 §2). New orders and addresses do not wait.
+   * holds them `alone` waits as well: consent and the messages that depend on it (ADR-023 §2), and whoever writes one of their addresses,
+   * because only one can be the default. New orders do not wait.
    */
   abstract hold(tx: Tx, id: string, alone?: boolean): Promise<{ erased: boolean } | undefined>;
   /** The customers these platform accounts are linked to in this shop, held as by `hold`; one who has just been erased is left out. */

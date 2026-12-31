@@ -201,9 +201,11 @@ export function cancellationChoices(waitsFor: string | null, tracked: boolean): 
   ];
 }
 
-/** A write of these screens, or of the one for the comments that wait: where the forwarding route sends it. */
+/** A write of these screens, of the one for the comments that wait or of the one that edits an order: where the forwarding route sends it. */
 interface Write {
   path:
+    | '/api/v1/orders/{id}'
+    | '/api/v1/orders/{id}/address'
     | '/api/v1/orders/{id}/cancel'
     | '/api/v1/orders/{id}/change-requests'
     | '/api/v1/orders/{id}/cancellation-requests'
@@ -235,6 +237,8 @@ const WRITES = {
   'new-address': { path: '/api/v1/customers/{id}/addresses' },
   'resolve-review': { path: '/api/v1/review-queue/{id}/resolve', needs: 'key' },
   'next-version': { path: '/api/v1/livestreams/{id}/next-version' },
+  'edit-order': { path: '/api/v1/orders/{id}', method: 'PATCH', needs: 'version' },
+  'order-address': { path: '/api/v1/orders/{id}/address', needs: 'version' },
   'add-line': { path: '/api/v1/orders/{id}/items', needs: 'version' },
   'set-line': { path: '/api/v1/order-items/{id}', method: 'PATCH', needs: 'version' },
   'remove-line': { path: '/api/v1/order-items/{id}/remove', needs: 'version' },

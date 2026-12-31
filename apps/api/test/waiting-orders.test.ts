@@ -1,9 +1,13 @@
 import { randomUUID } from 'node:crypto';
 import type pg from 'pg';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import type { Outlook } from '../src/modules/exports/application/version-outlook';
+import { MarkStaleVersions } from '../src/modules/exports/application/versions';
 import type { WaitingLivestream } from '../src/modules/exports/application/waiting-orders';
+import { ConsolidateLivestream } from '../src/modules/live/application/consolidation';
 import { buildHandlers } from '../src/worker-handlers';
 import { buyersOf, type Order } from './support/buyers';
+import { insertCarrierRow } from './support/carrier-rows';
 import { answer, openChangeShop, type ChangeShop } from './support/changes';
 import { addressOnEveryOrder, approveAll, approvedScenario, startDispatch } from './support/flows';
 import { adminPool, createHarness, type Harness } from './support/harness';
@@ -204,6 +208,106 @@ describe('orders that wait for a next version', { timeout: 120_000 }, () => {
       for (const i of all) expect(mine).toContain(i.livestream.id);
       expect((await listed((await x.join('host', ['live_host_assistant'])).token)).map((i) => i.livestream.id), 'who sees no versions').toContain(o.live);
       expect((await x.get('/waiting-orders', (await x.join('no-role', [])).token)).status).toBe(403);
+    });
+  });
+
+  describe('CHG-40 what a change of an order does to the versions of its livestream, as the edit page says it before', () => {
+    const outlook = async (orderId: string) => (await x.get<{ versions: Outlook }>(`/orders/${orderId}/change-options`)).body.versions;
+    /** Staff change the order, and the worker looks at the versions. How many it makes anew. */
+    const change = async (orderId: string) => {
+      await x.act(orderId, 'patch', `/orders/${orderId}`, { notes: `giao lúc ${randomUUID()}` });
+      return (await h.app.get(MarkStaleVersions).execute(x.actor, { orderId }, 'order changed')).regenerated;
+    };
+    const current = async (live: string) => (await one<{ v: string }>('SELECT current_version_id AS v FROM order_export_batches WHERE livestream_id = $1 ORDER BY created_at DESC LIMIT 1', [live])).v;
+
+    it('from the first comment to the first version', async () => {
+      const o = await running();
+      expect(await outlook(o.id)).toEqual({ next: 'AT_THE_END', approved: 0 });
+      expect(await change(o.id)).toBe(0);
+      expect((await x.post(`/livestreams/${o.live}/end`, x.owner, {})).status).toBe(200);
+      expect(await outlook(o.id), 'the end makes one').toEqual({ next: 'BY_ITSELF', approved: 0 });
+      await h.app.get(ConsolidateLivestream).execute(x.actor, o.live, 'LIVESTREAM_ENDED');
+      expect(await outlook(o.id), 'it is being made').toEqual({ next: 'BY_ITSELF', approved: 0 });
+      await work(o.live);
+      expect(await outlook(o.id)).toEqual({ next: 'BY_ITSELF', approved: 0 });
+      expect(await change(o.id)).toBe(1);
+      expect((await approveAll(h, x.owner, await current(o.live))).status).toBe(409); // the new version has no files yet
+      await work(o.live);
+      expect((await approveAll(h, x.owner, await current(o.live))).status).toBe(201);
+      expect(await outlook(o.id)).toEqual({ next: 'BY_ITSELF', approved: 1 });
+    });
+
+    it('approved orders need a new approval, whichever order of the livestream changes; after the sending somebody has to ask for the next version', async () => {
+      const s = await approvedScenario(h, admin, x.seller);
+      for (const id of Object.values(s.orders)) expect(await outlook(id)).toEqual({ next: 'BY_ITSELF', approved: 2 }); // the third one has no address
+      await x.act(s.orders.unpaid, 'patch', `/orders/${s.orders.unpaid}`, { notes: 'giao tối' });
+      expect(await outlook(s.orders.paid), 'this change has undone them, though the worker has not looked yet').toEqual({ next: 'BY_ITSELF', approved: 0 });
+      expect(await change(s.orders.unpaid)).toBe(1);
+      expect(await outlook(s.orders.paid)).toEqual({ next: 'BY_ITSELF', approved: 0 });
+
+      const sent = await sentLive();
+      expect(await outlook(sent.orders.unpaid)).toEqual({ next: 'ON_REQUEST', approved: 0 });
+      expect(await change(sent.orders.unpaid)).toBe(0);
+      await address({ id: sent.orders.unpaid, live: sent.live });
+      expect((await next(sent.live)).status).toBe(200);
+      expect(await outlook(sent.orders.unpaid), 'asked for, and being made').toEqual({ next: 'BY_ITSELF', approved: 0 });
+      await work(sent.live);
+      expect(await outlook(sent.orders.unpaid)).toEqual({ next: 'BY_ITSELF', approved: 0 });
+      expect((await approveAll(h, x.owner, await current(sent.live))).status).toBe(201);
+      expect(await outlook(sent.orders.unpaid), 'without those of the first version, which were sent').toEqual({ next: 'BY_ITSELF', approved: 1 });
+      expect(await change(sent.orders.unpaid)).toBe(1);
+    });
+
+    it('an approved order whose turn in a sending has not come yet: a change takes it out, and then somebody has to ask for the next version', async () => {
+      const s = await approvedScenario(h, admin, x.seller);
+      const { paid, deposit, unpaid } = s.orders;
+      const send = await startDispatch(h, admin, { ...x.seller, shippingAccountId: x.account.id }, s.versionId);
+      const each = async () => [await outlook(paid), await outlook(deposit), await outlook(unpaid)].map((o) => [o.next, o.approved]);
+      expect(await each(), 'the third one was not approved').toEqual([['BEING_SENT', 0], ['BEING_SENT', 0], ['ON_REQUEST', 0]]);
+      expect(await change(paid)).toBe(0);
+      expect(await each()).toEqual([['ON_REQUEST', 0], ['BEING_SENT', 0], ['ON_REQUEST', 0]]);
+      await send();
+      expect((await admin.query<{ id: string }>('SELECT order_id AS id FROM carrier_batch_results WHERE version_id = $1', [s.versionId])).rows).toEqual([{ id: deposit }]);
+      expect([await stateOf({ id: paid, live: s.live }), (await next(s.live)).status]).toEqual(['ready', 200]);
+      await work(s.live);
+      expect(await outlook(paid)).toEqual({ next: 'BY_ITSELF', approved: 0 });
+    });
+
+    it('one that the carrier has refused in a sending that still runs waits for the next version', async () => {
+      const s = await approvedScenario(h, admin, x.seller);
+      await startDispatch(h, admin, { ...x.seller, shippingAccountId: x.account.id }, s.versionId);
+      await insertCarrierRow(admin, { versionId: s.versionId, approvalItemId: s.paid.id, staffId: x.a.staff.id, accountId: x.account.id }, 'FAILED_FINAL');
+      expect([(await outlook(s.orders.paid)).next, (await outlook(s.orders.deposit)).next]).toEqual(['ON_REQUEST', 'BEING_SENT']);
+    });
+
+    it('a livestream with two open batches: an order counts once, and not at all when it was sent with the other one', async () => {
+      const s = await approvedScenario(h, admin, x.seller);
+      expect((await x.post(`/livestreams/${s.live}/consolidate`, x.owner, {})).status).toBe(200);
+      await work(s.live);
+      const second = await current(s.live);
+      expect(second).not.toBe(s.versionId);
+      expect((await approveAll(h, x.owner, second)).status).toBe(201);
+      expect(await outlook(s.orders.unpaid)).toEqual({ next: 'BY_ITSELF', approved: 2 });
+      await (await startDispatch(h, admin, { ...x.seller, shippingAccountId: x.account.id }, second))();
+      expect(await one('SELECT status FROM order_export_versions WHERE id = $1', [s.versionId]), 'the first one is open all the same').toEqual({ status: 'PARTIALLY_APPROVED' });
+      expect(await outlook(s.orders.unpaid)).toEqual({ next: 'BY_ITSELF', approved: 0 });
+    });
+
+    it.each([
+      ...['GENERATED', 'PENDING_APPROVAL', 'APPROVED', 'PARTIALLY_APPROVED', 'REJECTED'].map((status) => [status, 'BY_ITSELF', 2, 1] as const),
+      ...['SUBMITTING', 'SUBMITTED', 'PARTIALLY_SUBMITTED', 'STALE', 'SUPERSEDED'].map((status) => [status, 'ON_REQUEST', 0, 0] as const),
+    ])('a version that is %s: %s, and that is what happens', async (status, when, approved, made) => {
+      const s = await approvedScenario(h, admin, x.seller);
+      await x.directly('UPDATE order_export_versions SET status = $2 WHERE id = $1', [s.versionId, status]);
+      expect(await outlook(s.orders.unpaid)).toEqual({ next: when, approved });
+      expect(await change(s.orders.unpaid)).toBe(made);
+    });
+
+    it('an order without a livestream gets into no version', async () => {
+      const { customer } = await one<{ customer: string }>('SELECT customer_id AS customer FROM orders WHERE id = $1', [(await running()).id]);
+      const { id } = await x.created('/orders', { customerId: customer, items: [] });
+      expect(await outlook(id)).toEqual({ next: 'NEVER', approved: 0 });
+      expect(await change(id)).toBe(0);
     });
   });
 

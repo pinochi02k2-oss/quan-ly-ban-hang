@@ -10,7 +10,7 @@ import { ConsolidateLivestream } from '../src/modules/live/application/consolida
 import { NotifyApprovalEvent } from '../src/modules/notifications/application/notifications';
 import { orderRef } from '../src/modules/payments/domain/vietqr';
 import { adminPool, bearer, createHarness, login, type Harness } from './support/harness';
-import { createWorld, type World } from './support/world';
+import { addShopMember, createWorld, type World } from './support/world';
 
 const it_ = (id: string, over: Partial<DecisionItem> = {}): DecisionItem => ({
   id,
@@ -353,7 +353,7 @@ describe('the approval gate on export versions (7.6, ORDER_APPROVAL §3–§6)',
     expect(mine.unreadCount).toBe(before.owner + 1);
     const n = mine.items.find((i) => i.kind === 'APPROVAL_REQUIRED' && i.entityId === s.versionId)!;
     expect(n).toMatchObject({ title: 'Có lô đơn cần duyệt', link: `/app/batches/${s.batchId}` });
-    expect(n.body).toContain('3 đơn đang chờ duyệt');
+    expect(n.body).toMatch(/^Livestream ".+" có đơn đang chờ duyệt\.$/);
     expect(JSON.stringify(mine.items)).not.toMatch(/0912345678|Người nhận|Hàng Bài/);
     expect((await inbox(staff)).unreadCount).toBe(before.staff); // no batches.approve
     expect((await inbox(shopAdmin)).unreadCount).toBe(before.admin);
@@ -368,7 +368,9 @@ describe('the approval gate on export versions (7.6, ORDER_APPROVAL §3–§6)',
     await editNotes(s.unpaid, 'đổi giờ giao');
     await h.app.get(MarkStaleVersions).execute(actor(), { orderId: s.unpaid }, 'order changed');
     await notify('approval.invalidated', s.versionId);
-    expect((await inbox(owner)).items[0]).toMatchObject({ kind: 'APPROVAL_INVALIDATED', title: 'Quyết định duyệt đã bị vô hiệu' });
+    const undone = (await inbox(owner)).items[0]!;
+    expect(undone).toMatchObject({ kind: 'APPROVAL_INVALIDATED', title: 'Quyết định duyệt đã bị vô hiệu' });
+    expect(undone.body, 'no English cause in it').toMatch(/^Livestream ".+" — phiên bản v1 đã thay đổi sau khi duyệt\. Phiên bản mới cần được duyệt lại\.$/);
   });
 
   it('7.8 a user reads only their own notifications: another member gets 404; read-all; read_at is set once', async () => {
@@ -385,6 +387,67 @@ describe('the approval gate on export versions (7.6, ORDER_APPROVAL §3–§6)',
     await expect(admin.query("UPDATE notifications SET title = 'x' WHERE id = $1", [n.id])).rejects.toMatchObject({ code: '23000' });
     expect((await h.http().post('/notifications/read-all').set(bearer(owner))).body.unreadCount).toBe(0);
     expect((await inbox(owner)).unreadCount).toBe(0);
+  });
+
+  describe('NTF-03 an approver is asked once for a batch, however many versions follow each other', () => {
+    let manager: string;
+    beforeAll(async () => {
+      manager = (await login(h, await addShopMember(admin, world.a.id, 'manager', ['shop_manager']), world.a.slug)).accessToken;
+    });
+    /** Staff change an order: the next version, with its request for an approval. */
+    const nextVersion = async (s: Awaited<ReturnType<typeof scenario>>) => {
+      await editNotes(s.unpaid, `giao lúc ${randomUUID()}`);
+      await h.app.get(MarkStaleVersions).execute(actor(), { orderId: s.unpaid }, 'order changed');
+      const id = await currentOf(s.batchId);
+      await ready(id);
+      return id;
+    };
+    const told = async (versionId: string) => (await notify('approval.requested', versionId)).created;
+    /** The unread messages of the owner and of the manager that this batch waits for them. */
+    const unread = async (batchId: string) =>
+      Promise.all(
+        [owner, manager].map(async (token) => {
+          const { items } = (await h.http().get('/notifications?unread=true').set(bearer(token))).body as { items: { id: string; kind: string; link: string }[] };
+          return items.filter((i) => i.kind === 'APPROVAL_REQUIRED' && i.link === `/app/batches/${batchId}`);
+        }),
+      );
+    const counts = async (batchId: string) => (await unread(batchId)).map((m) => m.length);
+    const approveNow = async (versionId: string) => expect((await decide(versionId, { decision: 'APPROVE_ALL', contentHashSeen: (await version(versionId)).contentHash })).status).toBe(201);
+
+    it('not again while their message is unread; again after they have read it, each by themselves', async () => {
+      const s = await scenario();
+      expect(await told(s.versionId)).toBe(2);
+      for (let n = 0; n < 3; n++) expect(await told(await nextVersion(s))).toBe(0);
+      expect(await counts(s.batchId)).toEqual([1, 1]);
+      const [[mine]] = (await unread(s.batchId)) as [{ id: string }[], unknown];
+      expect((await h.http().post(`/notifications/${mine!.id}/read`).set(bearer(owner))).status).toBe(200);
+      expect(await told(await nextVersion(s)), 'the owner only').toBe(1);
+      expect(await counts(s.batchId)).toEqual([1, 1]);
+      expect(await told((await scenario()).versionId), 'another batch is another matter').toBe(2);
+    });
+
+    it('again after a decision, whoever made it, also when the old message was never read', async () => {
+      const s = await scenario();
+      expect(await told(s.versionId)).toBe(2);
+      await approveNow(s.versionId);
+      expect(await told(await nextVersion(s))).toBe(2);
+      expect(await counts(s.batchId)).toEqual([2, 2]);
+      const v3 = await nextVersion(s);
+      expect(await told(v3)).toBe(0);
+      const hash = (await version(v3)).contentHash;
+      expect((await decide(v3, { decision: 'REJECT_VERSION', reason: 'sai giá', contentHashSeen: hash })).status).toBe(201);
+      expect(await told(await nextVersion(s))).toBe(2);
+    });
+
+    it('none about a version that was decided or replaced before the message was written, and such a one keeps nobody from the next', async () => {
+      const s = await scenario();
+      const v2 = await nextVersion(s);
+      expect(await told(s.versionId), 'replaced').toBe(0);
+      await approveNow(v2);
+      expect(await told(v2), 'decided').toBe(0);
+      expect(await counts(s.batchId)).toEqual([0, 0]);
+      expect(await told(await nextVersion(s))).toBe(2);
+    });
   });
 
   // Last: it activates a tenant-wide policy.

@@ -116,6 +116,12 @@ export interface OrderOptions {
   onHold: boolean;
   parcel: { state: string; carrierCode: string | null; waybill: string | null; codSent: string | null; tracked: boolean } | null;
   openRequestId: string | null;
+  /**
+   * How a change of the order gets into an export version: at the end of the livestream, by itself, when somebody asks for one, or never,
+   * because the order has no livestream. BEING_SENT: it is approved and waits for its turn in a sending that runs. `approved`: how many
+   * orders of the livestream are approved and wait for their sending; any change ends that.
+   */
+  versions: { next: 'AT_THE_END' | 'BY_ITSELF' | 'ON_REQUEST' | 'BEING_SENT' | 'NEVER'; approved: number };
   change: { obstacle: Obstacle | null; parts: { part: Part; obstacle: Obstacle | null; undoOf: string | null }[] };
   cancel: { direct: boolean; obstacle: Obstacle | null };
 }
@@ -210,7 +216,7 @@ export const CHANGE_ERROR_TEXT: Readonly<Record<string, string>> = {
   CANCEL_NOT_POSSIBLE_AFTER_PICKUP: 'Hãng đã lấy hàng nên không huỷ được nữa.',
   ORDER_HAS_PAYMENTS: 'Shop đang giữ tiền của khách. Hoàn tiền và xác minh khoản hoàn xong mới huỷ được đơn.',
   // what a change may contain
-  ADDRESS_NOT_USABLE: 'Địa chỉ này không dùng được nữa. Chọn địa chỉ khác của khách.',
+  ADDRESS_NOT_USABLE: 'Địa chỉ này không dùng được nữa. Chọn hoặc nhập địa chỉ khác.',
   CHANGE_NOT_POSSIBLE: 'Kiện hàng đã đi quá xa, không đổi được nữa.',
   CHANGE_OUTCOME_MISSING: 'Đã đổi một lần mà chưa ai ghi hãng có làm theo hay không. Ghi kết quả của lần đó trước.',
   PICKUP_STATEMENT_NEEDED: 'Hệ thống không theo dõi được kiện này. Muốn bớt hàng thì xem trên cổng của hãng và xác nhận hãng chưa lấy hàng.',
@@ -251,7 +257,6 @@ export const CHANGE_ERROR_TEXT: Readonly<Record<string, string>> = {
   EVIDENCE_TYPE_MISMATCH: 'Nội dung tệp không đúng loại. Dùng ảnh PNG, JPEG hoặc tệp PDF.',
   // a new address of the buyer
   INVALID_PHONE: 'Số điện thoại không đúng, ví dụ đúng: 0912345678.',
-  WARDS_NOT_LOADED: 'Chưa tải được danh sách phường, xã. Chọn lại tỉnh, thành phố.',
   // every form
   UNAUTHENTICATED: 'Phiên đăng nhập đã hết. Đăng nhập lại rồi làm lại.',
   FORBIDDEN: 'Bạn không có quyền làm việc này.',

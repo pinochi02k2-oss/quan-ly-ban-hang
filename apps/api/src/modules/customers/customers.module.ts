@@ -3,6 +3,7 @@ import { AuditModule } from '../audit/audit.module';
 import { CustomerRepository } from './application/ports';
 import {
   AddCustomerAddress,
+  AddressBook,
   CreateCustomer,
   CustomerPii,
   GetCustomer,
@@ -22,6 +23,7 @@ import { CustomersController } from './interface/http/customers.controller';
   providers: [
     { provide: CustomerRepository, useClass: PgCustomerRepository },
     CustomerPii,
+    AddressBook,
     CreateCustomer,
     ListCustomers,
     GetCustomer,
@@ -32,6 +34,6 @@ import { CustomersController } from './interface/http/customers.controller';
     RecordConsent,
     GetConsents,
   ],
-  exports: [CustomerRepository, CustomerPii],
+  exports: [CustomerRepository, CustomerPii, AddressBook],
 })
 export class CustomersModule {}

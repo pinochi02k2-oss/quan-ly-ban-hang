@@ -1,5 +1,6 @@
 import Link from 'next/link';
 import { formatVnd, label } from '../../../../lib/format';
+import { editHref } from '../../../../lib/order-edit';
 import { codSentLabel, lockText, PARCEL_STATE_LABEL, type OrderOptions, type RequestSummary } from '../../../../lib/order-changes';
 import { RequestTable } from '../../change-requests/request-table';
 import { CancelForm } from './cancel-form';
@@ -33,6 +34,11 @@ export function ChangePanel({ orderId, version, options, requests, mayAsk }: { o
                 <Link href={`/app/orders/${orderId}/change`} data-testid="ask-change">
                   Tạo yêu cầu đổi đơn →
                 </Link>
+              </p>
+            )}
+            {!locked && mayAsk && (
+              <p>
+                <Link href={editHref(orderId)}>Sửa đơn này →</Link>
               </p>
             )}
             {change.obstacle && locked && (
