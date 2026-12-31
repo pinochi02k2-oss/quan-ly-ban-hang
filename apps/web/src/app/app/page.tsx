@@ -1,4 +1,4 @@
-import { formatVnd, label, PAYMENT_STATUS_LABEL, VERSION_STATUS_LABEL } from '../../lib/format';
+import { formatVnd, label, PAYMENT_STATUS_LABEL, SHIPMENT_STATUS_LABEL, VERSION_STATUS_LABEL } from '../../lib/format';
 import { api, type Me } from '../../lib/session';
 
 export const dynamic = 'force-dynamic';
@@ -17,18 +17,6 @@ interface DashboardBody {
 }
 
 const ORDER_STATUS: Readonly<Record<string, string>> = { DRAFT: 'Nháp', CONFIRMED: 'Đã xác nhận', CANCELLED: 'Đã huỷ' };
-const SHIPMENT_STATUS: Readonly<Record<string, string>> = {
-  CREATED: 'Đã tạo vận đơn',
-  PICKED_UP: 'Đã lấy hàng',
-  IN_TRANSIT: 'Đang vận chuyển',
-  AT_DELIVERY_HUB: 'Tại kho giao',
-  OUT_FOR_DELIVERY: 'Đang giao',
-  DELIVERED: 'Đã giao',
-  DELIVERY_FAILED: 'Giao thất bại',
-  RETURNING: 'Đang hoàn',
-  RETURNED: 'Đã hoàn',
-  CANCELLED: 'Đã huỷ',
-};
 const RISK_LEVEL: Readonly<Record<string, string>> = { MEDIUM: 'Cần chú ý', HIGH: 'Rủi ro cao' };
 const SUGGESTION: Readonly<Record<string, string>> = { CALL_BEFORE_SHIPPING: 'gọi trước khi giao', REQUIRE_DEPOSIT: 'yêu cầu đặt cọc' };
 const sum = (c: Counts) => Object.values(c).reduce((a, b) => a + b, 0);
@@ -93,7 +81,7 @@ export default async function Dashboard() {
             </div>
             <div className="card">
               <h3>Vận chuyển</h3>
-              <CountList counts={d.body.shipping.shipmentsByStatus} labels={SHIPMENT_STATUS} testId="dash-shipments" />
+              <CountList counts={d.body.shipping.shipmentsByStatus} labels={SHIPMENT_STATUS_LABEL} testId="dash-shipments" />
               <p>
                 COD đơn đã giao: {formatVnd(d.body.shipping.deliveredCod)} · Ngoại lệ đang mở: <strong>{sum(d.body.shipping.openExceptionsByKind)}</strong> · Đơn đứng yên cần người xử lý:{' '}
                 <strong>{d.body.followUps.HANDED_TO_STAFF ?? 0}</strong>

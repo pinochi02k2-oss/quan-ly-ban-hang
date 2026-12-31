@@ -4,6 +4,7 @@ import type { Tx } from '../../../shared/application/transaction';
 import { ProposeWithAi } from '../../ai/application/ai';
 import { AuditLog } from '../../audit/application/audit-log.port';
 import { CatalogRepository } from '../../catalog/application/ports';
+import { holdCustomer } from '../../customers/application/hold-customer';
 import { CustomerRepository, type IdentityPlatform } from '../../customers/application/ports';
 import type { SocialPlatform } from '../../integrations/application/ports';
 import { OrderService } from '../../orders/application/order-service';
@@ -11,6 +12,9 @@ import type { OrderRow } from '../../orders/application/ports';
 import { Outbox } from '../../outbox/application/outbox.port';
 import { PARSER_VERSION, parseComment, type LineupEntry, type ParseResult } from '../domain/comment-parser';
 import { LiveRepository, type CommentRow, type LivestreamRow, type NewComment } from './ports';
+
+/** Where a line went, or why there is none. `isNew`: the order was made for it. */
+export type LineResult = { ok: true; itemStatus: string; order: { id: string; isNew: boolean } } | { ok: false; reason: string };
 
 /** Who is acting: a staff member (import, review) or the system (webhook processing, userId null). */
 export interface Actor {
@@ -106,20 +110,21 @@ export class CommentProcessor {
     return this.customers.holdByIdentities(tx, comments.map((c) => ({ platform: IDENTITY_PLATFORM[c.platform], platformUserId: c.authorPlatformId })));
   }
 
-  /** Puts one order line for a comment into the customer's order of the livestream. A refusal has written nothing. */
-  async orderLine(tx: Tx, actor: Actor, live: LivestreamRow, c: CommentRow, line: { variantId: string; quantity: number }, via: 'parser' | 'review' | 'ai' | 'ai-review', extra: Record<string, unknown> = {}): Promise<{ ok: true; itemStatus: string } | { ok: false; reason: string }> {
+  /**
+   * Puts one order line for a comment into the newest order of the customer in this livestream that takes it; their first order is made when
+   * there is none. A refusal has written nothing.
+   */
+  async orderLine(tx: Tx, actor: Actor, live: LivestreamRow, c: CommentRow, line: { variantId: string; quantity: number }, via: 'parser' | 'review' | 'ai' | 'ai-review', extra: Record<string, unknown> = {}): Promise<LineResult> {
     // Checked before anything is written, so a refusal never leaves an empty draft or an aborted transaction.
-    const variant = await this.catalog.getVariant(tx, line.variantId);
-    const product = variant ? await this.catalog.getProduct(tx, variant.productId) : undefined;
-    if (!variant || variant.status !== 'active' || product?.status !== 'active') return { ok: false, reason: 'VARIANT_NOT_SELLABLE' };
+    if (!(await this.isSellable(tx, line.variantId))) return { ok: false, reason: 'VARIANT_NOT_SELLABLE' };
     const customerId = await this.resolveCustomer(tx, actor, c);
-    const order = await this.orders.ensureLiveDraft(tx, actor, customerId, live.id);
-    if (!(await this.takesLine(tx, order, via === 'review' || via === 'ai-review'))) return { ok: false, reason: 'ORDER_NOT_DRAFT' };
+    const theirs = await this.orders.lockOrdersOfBuyer(tx, live.id, customerId);
+    const isNew = theirs.length === 0;
+    const order = await this.takerOf(tx, isNew ? [await this.orders.ensureLiveDraft(tx, actor, customerId, live.id)] : theirs, via === 'review' || via === 'ai-review');
+    if (typeof order === 'string') return { ok: false, reason: order };
     // Only drafts get stock back by themselves: in a confirmed order a line that waits for stock would take the approval away and stay.
-    const item = await this.orders.addItem(tx, actor, order.id, { variantId: line.variantId, quantity: line.quantity, lineDiscount: Money.zero(), sourceCommentId: c.id }, order.status === 'DRAFT');
+    const item = await this.putLine(tx, actor, order, { ...line, sourceCommentId: c.id }, order.status === 'DRAFT');
     if (!item) return { ok: false, reason: 'INSUFFICIENT_STOCK' };
-    await this.orders.bumpVersion(tx, order);
-    await this.orders.refresh(tx, actor, order.id);
     await this.live.setParse(tx, c.id, { status: 'ORDERED', result: { parser: PARSER_VERSION, via, ...line, ...extra }, customerId, orderItemId: item.id });
     await this.audit.record(tx, {
       tenantId: actor.tenantId,
@@ -129,17 +134,73 @@ export class CommentProcessor {
       entityId: order.id,
       data: { itemId: item.id, variantId: line.variantId, quantity: line.quantity, status: item.status, commentId: c.id, via, parser: PARSER_VERSION, ...(via === 'ai' ? { actor: 'system:ai' } : {}), ...extra },
     });
-    await this.outbox.enqueue(tx, actor.tenantId, 'order.changed', { orderId: order.id, version: order.version + 1 });
-    return { ok: true, itemStatus: item.status };
+    return { ok: true, itemStatus: item.status, order: { id: order.id, isNew } };
   }
 
   /**
-   * Whether a line from a comment may go into this locked order. A line that a person has looked at also goes into a confirmed one, as staff
-   * can add one by hand, unless there is or may be a parcel (RVW-02). The export version then goes STALE and waits for a new approval.
+   * A person puts the goods of a review item into one more order of the customer, because none of those that they have in this livestream takes
+   * them (ADR-016 §3.3, T-11). Those stay as they are. After a refusal the caller ends the transaction. An edited comment has its line
+   * already, so its goods on top name no comment; the record of the order leads to it.
    */
-  private async takesLine(tx: Tx, order: OrderRow, seenByPerson: boolean): Promise<boolean> {
-    if (order.status !== 'CONFIRMED') return order.status === 'DRAFT';
-    return seenByPerson && !(await this.orders.mayHaveParcel(tx, order.id));
+  async laterOrderLine(tx: Tx, actor: Actor & { userId: string }, live: LivestreamRow, c: CommentRow, reviewItemId: string, line: { variantId: string; quantity: number }): Promise<LineResult> {
+    if (!(await this.isSellable(tx, line.variantId))) return { ok: false, reason: 'VARIANT_NOT_SELLABLE' };
+    if (c.customerId) await holdCustomer(this.customers, tx, c.customerId);
+    const customerId = c.customerId ?? (await this.holdBuyers(tx, [c]))[0];
+    const theirs = customerId ? await this.orders.lockOrdersOfBuyer(tx, live.id, customerId) : [];
+    const first = theirs.at(-1);
+    if (!first || typeof (await this.takerOf(tx, theirs, true)) !== 'string') return { ok: false, reason: 'ORDER_TAKES_GOODS' };
+    const { order, original, no } = await this.orders.openLater(tx, actor, { first, livestreamId: live.id, reviewItemId });
+    const edited = c.parseStatus === 'ORDERED';
+    const item = await this.putLine(tx, actor, order, { ...line, sourceCommentId: edited ? null : c.id }, false);
+    if (!item) return { ok: false, reason: 'INSUFFICIENT_STOCK' };
+    if (!edited) await this.live.setParse(tx, c.id, { status: 'ORDERED', result: { parser: PARSER_VERSION, via: 'review', ...line, newOrder: true }, customerId, orderItemId: item.id });
+    await this.audit.record(tx, {
+      tenantId: actor.tenantId,
+      actorUserId: actor.userId,
+      action: 'order.opened_later',
+      entityType: 'order',
+      entityId: order.id,
+      data: { no, originalOrderId: original.id, originalContentVersion: original.contentVersion, originalWas: original.was, livestreamId: live.id, reviewItemId, commentId: c.id, itemId: item.id, ...line },
+    });
+    return { ok: true, itemStatus: item.status, order: { id: order.id, isNew: true } };
+  }
+
+  private async isSellable(tx: Tx, variantId: string): Promise<boolean> {
+    const variant = await this.catalog.getVariant(tx, variantId);
+    const product = variant ? await this.catalog.getProduct(tx, variant.productId) : undefined;
+    return variant?.status === 'active' && product?.status === 'active';
+  }
+
+  /** Adds the line to this locked order, and says that the order changed. Undefined when the stock is short and the line is not to wait for it. */
+  private async putLine(tx: Tx, actor: Actor, order: OrderRow, line: { variantId: string; quantity: number; sourceCommentId: string | null }, waitlist: boolean): Promise<{ id: string; status: string } | undefined> {
+    const item = await this.orders.addItem(tx, actor, order.id, { ...line, lineDiscount: Money.zero() }, waitlist);
+    if (!item) return undefined;
+    await this.orders.bumpVersion(tx, order);
+    await this.orders.refresh(tx, actor, order.id);
+    await this.outbox.enqueue(tx, actor.tenantId, 'order.changed', { orderId: order.id, version: order.version + 1 });
+    return item;
+  }
+
+  /** The first of these orders, the newest first, that takes a line; or why none does: the answer of the newest one that is not cancelled. */
+  private async takerOf(tx: Tx, orders: readonly OrderRow[], seenByPerson: boolean): Promise<OrderRow | string> {
+    let why: string | null = null;
+    for (const order of orders) {
+      const refused = await this.lineRefusal(tx, order, seenByPerson);
+      if (!refused) return order;
+      if (order.status !== 'CANCELLED') why ??= refused;
+    }
+    return why ?? 'ORDER_NOT_DRAFT';
+  }
+
+  /**
+   * Why a line from a comment cannot go into this locked order, or null. None goes in when there is or may be a parcel, or will be in a moment
+   * (ADR-016 §3.3 points 4 and 7): the goods need a new order. A line that a person has looked at also goes into a confirmed order, as staff
+   * can add one by hand (RVW-02). The export version then goes STALE and waits for a new approval.
+   */
+  private async lineRefusal(tx: Tx, order: OrderRow, seenByPerson: boolean): Promise<string | null> {
+    if (order.status === 'CANCELLED') return 'ORDER_NOT_DRAFT';
+    if (await this.orders.mayHaveParcel(tx, order.id)) return 'REVIEW_AFTER_SUBMISSION';
+    return order.status === 'DRAFT' || seenByPerson ? null : 'ORDER_NOT_DRAFT';
   }
 
   /**

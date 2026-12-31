@@ -1,7 +1,7 @@
 import { spawn, type ChildProcess } from 'node:child_process';
 import { randomUUID } from 'node:crypto';
 import path from 'node:path';
-import { expect, request, test, type APIRequestContext, type Page } from '@playwright/test';
+import { expect, request, test, type APIRequestContext, type Locator, type Page } from '@playwright/test';
 import pg from 'pg';
 
 // eslint-disable-next-line @typescript-eslint/no-require-imports -- reason: Playwright loads e2e files as CommonJS; this reuses the compiled API code (CJS) instead of duplicating it.
@@ -31,7 +31,7 @@ const API = 'http://localhost:3000/api/v1/';
 
 let worker: ChildProcess | undefined;
 let api: APIRequestContext;
-let live: { id: string; title: string; batchId: string };
+let live: { id: string; title: string; batchId: string; paidOrder: string; depositOrder: string; depositPayment: string };
 let builderAuth: Record<string, string>;
 let shippingAccountId: string;
 
@@ -84,6 +84,33 @@ async function enrollInBrowser(page: Page, email: string, password: string) {
   await expect(page).toHaveURL(/\/app$/);
 }
 
+/** Order staff have no second factor. */
+async function staffLogin(page: Page) {
+  await page.goto('/login');
+  await page.getByLabel('Mã shop').fill(env('E2E_TENANT'));
+  await page.getByLabel('Email').fill(env('E2E_STAFF_EMAIL'));
+  await page.getByLabel('Mật khẩu').fill(env('E2E_STAFF_PASSWORD'));
+  await page.getByRole('button', { name: 'Đăng nhập' }).click();
+  await expect(page).toHaveURL(/\/app$/);
+}
+
+/** The first entry on a page that has just been loaded: until its script runs, what is typed or chosen is lost, so it is done again until the form has taken it. */
+const enter = (act: () => Promise<unknown>, taken: Locator) =>
+  expect(async () => {
+    await act();
+    await expect(taken).toBeVisible({ timeout: 1000 });
+  }).toPass({ timeout: 20_000 });
+const type = async (field: Locator, text: string) => {
+  await field.fill('');
+  await field.fill(text);
+};
+
+async function post<T>(url: string, data: unknown, headers: Record<string, string> = builderAuth): Promise<T> {
+  const r = await api.post(url, { headers, data });
+  expect(r.ok(), `${url}: ${r.status()} ${await r.text()}`).toBe(true);
+  return (await r.json()) as T;
+}
+
 test.beforeAll(async () => {
   test.setTimeout(120_000);
   // The outbox worker turns `livestream.ended` into consolidation, a version, files and the approval request.
@@ -99,11 +126,6 @@ test.beforeAll(async () => {
   const builder = { Authorization: `Bearer ${await apiLogin(env('E2E_BUILDER_EMAIL'), env('E2E_BUILDER_PASSWORD'))}` };
   builderAuth = builder;
   const staff = { Authorization: `Bearer ${await apiLogin(env('E2E_STAFF_EMAIL'), env('E2E_STAFF_PASSWORD'))}` };
-  const post = async <T>(url: string, data: unknown, headers: Record<string, string> = builder): Promise<T> => {
-    const r = await api.post(url, { headers, data });
-    expect(r.ok(), `${url}: ${r.status()} ${await r.text()}`).toBe(true);
-    return (await r.json()) as T;
-  };
   const sfx = randomUUID().slice(0, 6);
   const account = await post<{ id: string }>('social-accounts', // Only platform accounts can be simulated (a MANUAL account is real by definition: MANUAL_ACCOUNTS_ARE_REAL).
   // The webhook secret is a per-run test value; no webhook is sent in this test.
@@ -142,12 +164,14 @@ test.beforeAll(async () => {
     const r = await api.patch(`orders/${o.id}`, { headers: { ...builder, 'If-Match': `"${v}"` }, data: { addressId: addr.id } });
     expect(r.ok()).toBe(true);
   }
+  const payments: string[] = [];
   for (const [o, amount, purpose] of [
     [paid.id, '500000', 'FULL'],
     [deposit.id, '200000', 'DEPOSIT'],
   ] as const) {
     const rec = await post<{ transaction: { id: string } }>(`orders/${o}/payments`, { amount, method: 'BANK_TRANSFER', purpose, occurredAt: new Date().toISOString() }, { ...staff, 'Idempotency-Key': randomUUID() });
     await post(`payments/${rec.transaction.id}/verify`, { evidenceRef: 'sao-ke-e2e#1' });
+    payments.push(rec.transaction.id);
   }
   await post(`livestreams/${ls.id}/end`, {});
   // Wait for the worker: batch → v1 → files → PENDING_APPROVAL.
@@ -164,7 +188,7 @@ test.beforeAll(async () => {
       { timeout: 60_000, intervals: [1000] },
     )
     .toBe('PENDING_APPROVAL');
-  live = { id: ls.id, title, batchId };
+  live = { id: ls.id, title, batchId, paidOrder: paid.id, depositOrder: deposit.id, depositPayment: payments[1]! };
   // 8.3: a simulated carrier account for the dispatch (a real one is refused until the carrier is SANDBOX_VERIFIED).
   shippingAccountId = (
     await post<{ id: string }>('shipping-accounts', { carrierCode: 'GHN', displayName: `GHN mô phỏng ${sfx}`, simulated: true, pickup: { name: 'Kho E2E', phone: '0901234567', addressLine: '12 Lê Lợi, kho 2', provinceCode: '01', wardCode: '00004' } })
@@ -299,15 +323,105 @@ test('E2E-06 (Phase 8 gate) the approved batch is dispatched to the simulated ca
 });
 
 test('E2E-05 order staff can open the batch but has no approval controls', async ({ page }) => {
-  await page.goto('/login');
-  await page.getByLabel('Mã shop').fill(env('E2E_TENANT'));
-  await page.getByLabel('Email').fill(env('E2E_STAFF_EMAIL'));
-  await page.getByLabel('Mật khẩu').fill(env('E2E_STAFF_PASSWORD'));
-  await page.getByRole('button', { name: 'Đăng nhập' }).click();
-  await expect(page).toHaveURL(/\/app$/);
+  await staffLogin(page);
   await page.goto(`/app/batches/${live.batchId}`);
   await expect(page.getByTestId('review-table')).toBeVisible();
   await expect(page.getByTestId('decision-form')).toHaveCount(0);
   await expect(page.getByTestId('dispatch-panel')).toHaveCount(0); // no shipments.dispatch
   await expect(page.getByTestId('decision-result')).toHaveText('Duyệt một phần');
+});
+
+test('E2E-07 (11.E) of two orders that the carrier has, one is changed and one is cancelled: staff ask, somebody else decides, and the money goes back first', async ({ page, browser }) => {
+  test.setTimeout(180_000);
+  // The owner gives the manager the role for these decisions.
+  const members = (await (await api.get('members', { headers: builderAuth })).json()) as { items: { id: string; email: string }[] };
+  const manager = members.items.find((m) => m.email === env('E2E_MANAGER_EMAIL'))!;
+  await post(`members/${manager.id}/dedicated-roles/grant`, { role: 'order_change_approver', reason: 'Duyệt đổi và huỷ đơn' });
+  // The worker makes a parcel from each answer of the carrier.
+  for (const order of [live.paidOrder, live.depositOrder]) {
+    const parcel = async () => ((await (await api.get(`orders/${order}/change-options`, { headers: builderAuth })).json()) as { parcel: { state: string } | null }).parcel?.state;
+    await expect.poll(parcel, { timeout: 30_000, intervals: [1000] }).toBe('CREATED');
+  }
+
+  await staffLogin(page);
+  await page.goto(`/app/orders/${live.paidOrder}`);
+  await expect(page.getByTestId('order-lock')).toContainText('Đang khoá');
+  await page.getByTestId('ask-change').click();
+  const form = page.getByTestId('change-form');
+  await enter(() => type(form.getByLabel('Ghi chú giao hàng'), 'Giao buổi tối'), form.getByText('Cần lý do'));
+  await form.getByLabel('Lý do').fill('Khách nhắn xin đổi giờ nhận');
+  await form.getByRole('button', { name: 'Tạo yêu cầu đổi đơn' }).click();
+  await expect(page.getByTestId('request-status')).toHaveText('Chờ duyệt', { timeout: 20_000 });
+  await expect(page.getByTestId('waits-for-approver')).toContainText('một người khác phải duyệt');
+  const change = page.url();
+
+  await page.goto(`/app/orders/${live.depositOrder}`);
+  const cancel = page.getByTestId('cancel-form');
+  await enter(() => type(cancel.getByLabel('Lý do'), 'Khách không mua nữa'), cancel.getByRole('button', { name: 'Tạo yêu cầu huỷ đơn', disabled: false }));
+  await cancel.getByRole('button', { name: 'Tạo yêu cầu huỷ đơn' }).click();
+  await expect(page.getByTestId('request-status')).toHaveText('Chờ duyệt', { timeout: 20_000 });
+  const cancellation = page.url();
+
+  // The approver hears about both, and opens one from the message and one from the list.
+  const context = await browser.newContext({ baseURL: 'http://localhost:3001', locale: 'vi-VN' });
+  const approver = await context.newPage();
+  await enrollOrLogin(approver, env('E2E_MANAGER_EMAIL'), env('E2E_MANAGER_PASSWORD'));
+  const message = (title: string) => approver.getByTestId('notification-CHANGE_REQUESTED').filter({ hasText: title });
+  const heard = async () => {
+    await approver.goto('/app/notifications');
+    return [await message('Có yêu cầu đổi đơn chờ duyệt').count(), await message('Có yêu cầu huỷ đơn chờ duyệt').count()];
+  };
+  await expect.poll(heard, { timeout: 30_000, intervals: [1000] }).toEqual([1, 1]);
+  await message('Có yêu cầu đổi đơn chờ duyệt').getByRole('link', { name: 'Mở' }).click();
+  await expect(approver).toHaveURL(change);
+  await expect(approver.getByTestId('request-content')).toContainText('Giao buổi tối');
+  const button = approver.getByTestId('decision-form').getByRole('button', { name: 'Duyệt', exact: true });
+  const reached = approver.getByTestId('request-status');
+  const approve = (status: string) =>
+    expect(async () => {
+      if ((await reached.innerText()) !== status) await button.click({ timeout: 2000 });
+      await expect(reached).toHaveText(status, { timeout: 5000 });
+    }).toPass({ timeout: 30_000 });
+  await approve('Đã đổi trong đơn');
+  await approver.getByTestId('main-nav').getByRole('link', { name: 'Yêu cầu đổi/huỷ đơn' }).click();
+  await approver.getByTestId('change-requests').getByRole('link', { name: 'Huỷ đơn' }).click();
+  await expect(approver).toHaveURL(cancellation);
+  await approve('Đã duyệt, đang làm');
+  await context.close();
+
+  // Staff did it on the portal of the carrier, and write down what came of it.
+  await page.goto(change);
+  const notes = page.getByTestId('outcome-NOTES');
+  await enter(() => notes.getByLabel('Kết quả').selectOption('DONE'), notes.getByLabel('Ghi chú'));
+  await notes.getByRole('button', { name: 'Ghi kết quả' }).click();
+  await expect(page.getByTestId('portal-work')).toHaveCount(0, { timeout: 20_000 });
+  await expect(page.getByTestId('request-history')).toContainText('Ghi chú: Đã xong ở hãng');
+
+  await page.goto(cancellation);
+  const picture = Buffer.concat([Buffer.from('89504e470d0a1a0a', 'hex'), Buffer.from('cổng của hãng')]);
+  const parcel = page.getByTestId('outcome-parcel');
+  await enter(() => parcel.getByLabel('Kết quả').selectOption('CANCELLED'), parcel.getByRole('checkbox'));
+  await parcel.getByRole('checkbox').check();
+  await parcel.getByLabel('Ảnh chụp màn hình').setInputFiles({ name: 'cong-hang.png', mimeType: 'image/png', buffer: picture });
+  await parcel.getByRole('button', { name: 'Ghi kết quả' }).click();
+  await expect(page.getByTestId('next-step')).toContainText('hoàn tiền', { timeout: 20_000 });
+  const file = await page.request.get((await page.getByTestId('outcome-evidence').getAttribute('href'))!);
+  expect(file.status()).toBe(200);
+  expect((await file.body()).equals(picture)).toBe(true);
+
+  // The shop still holds the deposit. When a second person has confirmed the refund, the order is cancelled without another step.
+  const refund = await post<{ transaction: { id: string } }>(
+    `payments/${live.depositPayment}/refunds`,
+    { type: 'REFUND', amount: '200000', method: 'BANK_TRANSFER', occurredAt: new Date().toISOString(), reason: 'Trả lại tiền cọc' },
+    { ...builderAuth, 'Idempotency-Key': randomUUID() },
+  );
+  const finance = { Authorization: `Bearer ${await apiLogin(env('E2E_FINANCE_EMAIL'), env('E2E_FINANCE_PASSWORD'))}` };
+  await post(`payments/${refund.transaction.id}/verify`, { evidenceRef: 'uy-nhiem-chi-e2e#1' }, finance);
+  const status = async () => {
+    await page.reload();
+    return page.getByTestId('request-status').innerText();
+  };
+  await expect.poll(status, { timeout: 30_000, intervals: [1000] }).toBe('Đơn đã huỷ');
+  await page.getByRole('link', { name: 'Mở đơn hàng' }).click();
+  await expect(page.getByTestId('order-lock')).toHaveText('Đơn này đã huỷ.');
 });

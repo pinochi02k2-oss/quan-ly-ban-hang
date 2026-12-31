@@ -177,7 +177,7 @@ describe('the parcel of an order that is being cancelled', { timeout: 60_000 }, 
       expect(kinds).toEqual([['RETURNED'], []]);
     });
 
-    it('CHG-33 a follow-up that has begun rests when the order is cancelled', async () => {
+    it('CHG-33 a follow-up that has begun rests when the order is cancelled, which only a build before step E3 could do at that time', async () => {
       const shop = await openChangeShop(h, admin, 'cnfr');
       const o = await shop.sent('AT_DELIVERY_HUB', 'unpaid');
       const parcel = (await shop.parcelOf(o.id)).id;
@@ -185,7 +185,7 @@ describe('the parcel of an order that is being cancelled', { timeout: 60_000 }, 
       const asked = async () => (await admin.query("SELECT 1 FROM followup_attempts a JOIN shipment_followups f ON f.id = a.followup_id WHERE f.shipment_id = $1 AND a.kind = 'MESSAGE'", [parcel])).rowCount;
       expect(await h.app.get(RunFollowUps).execute(shop.actor, inHours(13))).toEqual({ started: 1, processed: 1, failed: 0 });
       expect(await asked()).toBe(1);
-      await shop.act(o.id, 'post', `/orders/${o.id}/cancel`, { reason: 'khách đổi ý' });
+      await shop.withoutLock(() => shop.act(o.id, 'post', `/orders/${o.id}/cancel`, { reason: 'khách đổi ý' }));
       expect(await h.app.get(RunFollowUps).execute(shop.actor, inHours(20))).toEqual({ started: 0, processed: 0, failed: 0 });
       expect(await asked()).toBe(1);
     });

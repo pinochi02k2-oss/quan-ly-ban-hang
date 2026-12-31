@@ -18,6 +18,9 @@ describe('cancellations of sent orders and other flows about the same order, for
     ['verifyRefund', 'cancelledOnPortal', [`${BLOCKED} / ok`, 'ok / ok']],
     ['verifyRefundAfterFailure', 'approveCancelAfterFailure', [`${BLOCKED} / ok`, 'ok / ok']],
     ['verifyRefundAfterPortal', 'pickup', [`${BLOCKED} / ok`, 'ok / ok']],
+    // Somebody reports a second waybill: before the refund it stops the money, after it the money is gone, and the hold is there all the same.
+    ['verifyRefundAfterPortal', 'hold', [`${BLOCKED} / ok`, 'ok / ok']],
+    ['refundAfterPortal', 'hold', [`${BLOCKED} / ok`, 'ok / ok']],
     ['cancelEarly', 'makeShipment', ['SHIPMENT_NOT_READY / ok', 'ok / ok']],
     // The carrier picks the parcel up before the approval, before the outcome, or after it: then the parcel moves on, and somebody is told.
     ['approveCancel', 'pickup', [`${PICKED_UP} / ok`, 'ok / ok']],
@@ -27,7 +30,7 @@ describe('cancellations of sent orders and other flows about the same order, for
     ['finish', 'finish', ['NOT_ENDED / ok', 'ok / NOT_ENDED']],
     ['finish', 'hold', ['NOT_ENDED / ok', 'ok / ok']],
     ['cancelledOnPortal', 'hold', ['ok / ok']],
-    ['finish', 'edit', ['ok / ORDER_CANCELLED', 'ok / ok']],
+    ['finish', 'edit', ['ok / ORDER_CANCELLED', 'ok / ORDER_LOCKED_AFTER_SUBMISSION']],
     ['finish', 'consolidate', ['ok / ok']],
     ['finishAfterFailure', 'resubmit', ['ok / CHANGE_REQUEST_OPEN', 'ok / FAILED_FINAL']],
   ];

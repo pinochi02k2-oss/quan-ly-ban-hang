@@ -93,7 +93,7 @@ Already-succeeded carrier results stay valid. Only items not yet submitted are a
 - **Snapshot.** A carrier-locked order gets the critical exception `ALREADY_SUBMITTED` in a new version: listed in File A, never approvable (V-6), never in File B. A version's own submissions are not counted when it is re-checked (V-5, layer 2, staleness), so a version never looks changed because it was submitted.
 - **Before the call.** After layer 1, `SubmitApprovedItem` refuses an item whose order has a live row of another export item: refusal `ORDER_ALREADY_SUBMITTED`, zero calls, audit `shipping.submission_refused` (`detectedBy: PRECHECK`). The live row keeps its own path (an UNKNOWN one is only looked up).
 - **Race (R-15, R-16).** Two workers that both pass that check meet the unique index: the second insert waits for the first transaction, then fails. That aborts its transaction, so the use case catches the violation outside it and writes the refusal (`ORDER_ALREADY_SUBMITTED`, `detectedBy: UNIQUE_INDEX`) in a fresh transaction. No carrier call; a dispatch records the item as `REFUSED:ORDER_ALREADY_SUBMITTED` and continues with the other items.
-- **Not built here:** the application lock on order changes (D2.1 item 4, 11.E), MANUAL_SUBMITTING (R-13), the R-12 lookup before FAILED_FINAL.
+- **Not built here:** the application lock on order changes (D2.1 item 4; built in step E3 of 11.E, §8f), MANUAL_SUBMITTING (R-13), the R-12 lookup before FAILED_FINAL.
 - **Submission channel (11.B.4, migration 0044; R-13 still off):** each version has a channel, NULL, `API` or `FILE_B`, set once and never changed. While the R-13 switch is off (a code constant, `exports/application/r13-switch.ts`; TRN-06 pins it until every gate test of ADR-016 PC-5 is ✅) nothing sets a channel and the transition behaviour is unchanged. Once on: the first API dispatch sets `API`; an API dispatch of a FILE_B version, or of a version that already holds portal-imported rows, is refused `VERSION_CHANNEL_FILE_B`; a portal result import into an API version is refused `VERSION_CHANNEL_API`. The database refuses a channel change and rows of the other source. The decision history (`approval_decisions`, `approval_items`, `approval_invalidations`) is immutable by trigger (O-44, O-45).
 - **A live row of a version that was replaced (ADR-016 O-08; ONE-13, SHP-06):** it keeps the order carrier-locked, so the order's item in a newer version carries `ALREADY_SUBMITTED` until that row is settled.
   - An UNKNOWN or REQUESTING row is still looked up through its own approval item (§7 exception).
@@ -136,15 +136,15 @@ Already-succeeded carrier results stay valid. Only items not yet submitted are a
 - **Records:** one audit entry and one event `order.confirmed` for each order that was a draft, with `decisionId` and `source: "approval"`. The worker starts no check of the versions for these events, because the decision has just compared the orders.
 - **CONFIRMED is no right to send.** §7 still asks for an approved item of the current version.
 - **By hand** only a member with the dedicated role `order_confirmer` confirms an order, and only while that member can change orders (step 5 of 11.D, migration 0064; [SECURITY_AND_PRIVACY](SECURITY_AND_PRIVACY.md)). Nobody has the role until the shop owner gives it to somebody; the owner cannot take it themselves, and an operator never gets it. So a shop with one person confirms its orders only by approving a version. A confirmation by hand leaves the waiting version as it is.
-- **Never back to a draft:** not when the approval ends, not after a later rejection, not in a new version. Until the order is sent it can still be changed (new version, new approval) or cancelled.
+- **Never back to a draft:** not when the approval ends, not after a later rejection, not in a new version. Until the order is sent it can still be changed (new version, new approval) or cancelled. After that: §8d to §8f.
 - **The `version` of a confirmed order goes up.** Whoever had the order open before the approval gets `412 VERSION_CONFLICT` and has to load it again.
 - **An order without a product** cannot be approved (`NO_ITEMS`). Without this rule it would be confirmed and never sent.
 - **A review item whose buyer has a confirmed order:** AUTOMATION_WORKFLOWS §1.
 
 ## 8d. Built in Phase 12, step E1 of 11.E: changing an order that a carrier has (ADR-016 §3.3 point 6, §3.10)
-**In short.** A carrier has the parcel, and the buyer wants something else. Somebody asks for the change, a second person decides, somebody changes the parcel on the portal of the carrier and writes down what came of it. LSC never calls the carrier for this. The routes are in API_SPECIFICATION, the screens come with step E4.
+**In short.** A carrier has the parcel, and the buyer wants something else. Somebody asks for the change, a second person decides, somebody changes the parcel on the portal of the carrier and writes down what came of it. LSC never calls the carrier for this. The routes are in API_SPECIFICATION, the screens in §8g.
 
-- **Which orders:** those that are *carrier-locked* (§7), also with a late waybill that was kept. An order that no carrier has is changed directly (`ORDER_NOT_LOCKED`). While an open hold or an unknown result stands in the way, nothing can be asked for.
+- **Which orders:** those that are *carrier-locked* (§7), also with a late waybill that was kept. An order that no carrier has, and that has no open hold, is changed directly (`ORDER_NOT_LOCKED`). While an open hold or an unknown result stands in the way, nothing can be asked for.
 - **Asking** (`orders.manage`, an operator too): it names the version of the order that the person saw, a reason, and the parts. One request of an order can be open at a time. Until the decision, whoever may change orders can take it back.
 - **Four parts,** because a carrier can take over one and refuse another: the address, the notes, the goods (quantities, lines that go out) and the money (shipping fee and discounts). What each may be depends on the parcel:
 
@@ -163,22 +163,22 @@ Already-succeeded carrier results stay valid. Only items not yet submitted are a
 - **After a sending that failed for certain** the approval also ends the failed row (`FAILED_FINAL`, `STALE_AFTER_FAILURE`), so the order is free. The change gets into a version, and to the carrier, only with an approval of its own. If the version of now was sent already, no new one is made by itself: staff make one (§7).
 - **What came of it** is recorded for each part that was changed: carried out, not carried out (with one of four reasons) or not known yet. Goods and money count as carried out only with the COD that the portal shows (FINANCIAL_AND_COD_RULES §5). A later outcome corrects an earlier one. Before the outcome of a part is known, nobody can change this part again.
 - **What has to be on the portal is the whole part as the order has it now,** not only the steps of the last request. If the carrier refused one change of the goods and a second one was approved, the parcel still holds everything that the first one took out. The request shows it: `before` is what the parcel holds.
-- **A part that was not carried out** stays on the list of what is to be done until it is changed again or undone, or until the parcel came back or was cancelled. An undo is asked for and approved like a change. It takes the part back to what the parcel holds, at the price and the discounts of then, so it leaves nothing to do on the portal and takes no outcome. It is refused as a whole when the stock is short.
+- **A part that was not carried out** stays on the list of what is to be done until it is changed again or undone, or until the parcel came back or was cancelled. It also leaves the list when the buyer is erased (since step E4): the order cannot be changed any more then, and nobody can read what the portal should say. An undo is asked for and approved like a change. It takes the part back to what the parcel holds, at the price and the discounts of then, so it leaves nothing to do on the portal and takes no outcome. It is refused as a whole when the stock is short.
 - **Nothing is sent while a request is open** (`CHANGE_REQUEST_OPEN`), of whichever kind: not by the API, not with a File B, not by an import of results. The database refuses such a carrier row as well.
 - **Who hears about it:** AUTOMATION_WORKFLOWS §8.
 
 **Not built yet, and limits**
-- **The lock (step E3).** Until then an order that a carrier has can still be changed or cancelled directly, as before. If that happens while a request is open, the approval is refused (`VERSION_CONFLICT`, `ORDER_CANCELLED`); if it happened before, `before` can differ from the parcel, and the request says so (`exact: false`).
+- **An order that was edited after it was sent, by a build before step E3** (§8f): `before` can differ from the parcel, and the request says so (`exact: false`).
 - **After a late waybill was kept,** the order can hold something else than that parcel. LSC compares only the COD then (ADR-016 K-6), and a request starts from the order as it is. If changes were applied since the content of that parcel, nobody knows yet whether it has them: their outcome on this parcel has to be recorded first (`CHANGE_OUTCOME_MISSING`).
 - **A line that waits for stock** in an order that was sent cannot be changed by a request.
 
 ## 8e. Built in Phase 12, step E2 of 11.E: cancelling an order that a carrier has (ADR-016 §3.3, §3.10)
-**In short.** The buyer does not want the goods any more, but the carrier has the order. Somebody asks, a second person approves, somebody cancels the parcel on the portal of the carrier and writes down what came of it, with a file. Then the money goes back. Only then the order is cancelled and its goods return to the stock. LSC never calls the carrier for this. The screens come with step E4.
+**In short.** The buyer does not want the goods any more, but the carrier has the order. Somebody asks, a second person approves, somebody cancels the parcel on the portal of the carrier and writes down what came of it, with a file. Then the money goes back. Only then the order is cancelled and its goods return to the stock. LSC never calls the carrier for this. The screens: §8g.
 
 It is a request as in §8d: the same roles, one open request for each order, the same taking back, and nothing is sent meanwhile. What is different:
 
 - **When it can be asked for and approved:** before the pickup (`CREATED`, `PICKUP_PENDING`); after a sending that failed for certain; and when the parcel is `CANCELLED` or `RETURNED` already, whoever recorded that. From the pickup on it is `CANCEL_NOT_POSSIBLE_AFTER_PICKUP`. In the seconds between the answer of the carrier and the parcel in LSC it is `SHIPMENT_NOT_READY`.
-- **No refund from the moment somebody asks,** until the parcel that counts is out of the way (FINANCIAL_AND_COD_RULES §3, L-8). This is the point of the whole flow: the buyer must not have the money and get the goods as well. A second parcel of the order: see the limits.
+- **No refund from the moment somebody asks,** until the parcel that counts is out of the way, no hold is open and no other parcel of the order is moving (FINANCIAL_AND_COD_RULES §3, L-8). This is the point of the whole flow: the buyer must not have the money and get the goods as well.
 - **What came of it** is recorded after the approval:
 
   | Outcome | File | What happens |
@@ -191,22 +191,91 @@ It is a request as in §8d: the same roles, one open request for each order, the
   | `UNKNOWN` | possible | nothing; the request stays on the list until another outcome comes |
 
 - **What the carrier itself reports goes first,** once the request is approved. If it reports the cancellation (`CANCELLED`), LSC records the outcome by itself, without a file. If it reports a state from the pickup on, the request ends by itself as `FAILED`, `AFTER_PICKUP`. In both cases the outcome names the report. Once the carrier has ever reported a pickup, nobody can record a success any more.
-  - Before the decision a report changes nothing at the request. After a pickup it can no longer be approved: somebody turns it down or takes it back. Until then no refund is possible, unless the parcel has come back.
+  - Before the decision a report changes nothing at the request. After a pickup it can no longer be approved: somebody turns it down or takes it back. Until then no refund is possible, unless the parcel has come back, no hold is open and no other parcel is moving.
 - **The carrier row stays `SUCCEEDED`,** the frozen item and its approval stay too, and the order stays carrier-locked. After a failed sending the row becomes `FAILED_FINAL` together with the cancellation of the order, not before.
 - **The end.** The order is cancelled when the request is approved, nothing of the order is at the carrier, no hold is open, no other parcel of the order is moving, and the shop holds no money of it. LSC looks at this after every step that can matter: the decision, an outcome, a verified or rejected payment, a move of a parcel, a decided hold. Somebody can also start it by hand (`/finish`). `waitsFor` says what is still missing. An unpaid order whose sending had failed is cancelled with the approval.
 - **The parcel after a cancellation that a person recorded.** The carrier has not said it yet. The parcel gets a mark, and LSC goes on asking about it for 14 days, or until the carrier confirms.
   - If the carrier reports a state from the pickup on, whatever time the report carries, the parcel takes that state, and the exception `MOVED_AFTER_CANCELLATION` opens. An approved request that is still open ends as `FAILED`. An order that is cancelled already stays cancelled: people have to get the parcel back. LSC does not ask the carrier to deliver such a parcel, and what becomes of it is not held against the buyer (AUTOMATION_WORKFLOWS §5 and §6).
   - Once the carrier has confirmed, the cancellation is final.
-- **A late waybill in the middle of it.** An open hold stops the end, not the recording. If the late waybill is kept, that parcel counts from then on, and the request waits for its outcome.
+- **A late waybill in the middle of it.** An open hold stops the refund and the end, not the recording. If the late waybill is kept, that parcel counts from then on, and the request waits for its outcome.
 - **When the shop pays the kept money back later,** a new request ends the order. Nothing has to happen at the carrier then.
 - **An erased buyer** is no reason to refuse a cancellation: it holds no personal data.
 
 **Limits**
-- **The lock (step E3).** Until then such an order can still be cancelled directly when the shop holds no money of it, without anybody asking about the parcel, and edited as before. If somebody cancels it directly during a request, an approved one still ends once nothing of the order is at the carrier. One that nobody has decided about can only be turned down or taken back.
 - **A report that skips the pickup.** If the carrier reports `DELIVERED` for a parcel that LSC knows as `CREATED`, the parcel does not move and the exception `INVALID_TRANSITION` opens, as always. The request does not end by itself then. Nobody can record a success any more, so a person records `AFTER_PICKUP`.
-- **A second parcel** (only after a late waybill). The refund rule looks at the parcel that counts and at no other, by the words of the ADR. When that one is cancelled, the money can go back also while a hold is open or while the other parcel is moving. Only the end of the order waits then. Whether the rule should last longer is a question to the founder.
+- **A second parcel that reached the buyer** (only after a late waybill) counts as one that is moving. Then neither the refund nor the end of the order can follow. Somebody ends the request (`FAILED` with `NOT_CARRIED_OUT`), and from then on refunds follow the usual rules.
 - **A parcel without tracking** (from a File B): LSC never sees its pickup or its end. Everything rests on what people record, with the file. Nobody watches such a parcel after its cancellation.
 - **After the 14 days** LSC does not ask any more. Somebody can still refresh the parcel by hand (`POST /shipments/:id/refresh`), and a report that comes in is taken in then too.
 
+## 8f. Built in Phase 12, step E3 of 11.E: the lock on orders that a carrier has (ADR-016 §3.3 point 4)
+**In short.** From the moment LSC knows that a carrier has an order, or may have it, nobody changes or cancels it directly any more. Both are requests that a second person decides about (§8d, §8e).
+
+- **An order is locked while one of these is true:**
+
+  | What there is | Why |
+  |---|---|
+  | a carrier row that is not `FAILED_FINAL` | the carrier has the order, or nobody knows, or the same sending can be repeated (`FAILED_RETRYABLE`) |
+  | a late waybill that was kept | that parcel counts from then on |
+  | an open hold, also when the order was never sent | somebody has reported a second waybill |
+
+  It is free again when the carrier has refused the order for good, when "Retry failed" or a decision about an unknown result has closed the row, when the approval of a change has ended a failed sending (§8d), or when the hold is decided and nothing else is there. An order whose parcel was delivered stays locked.
+- **A File B that somebody has uploaded to the portal of a carrier by hand is not seen.** LSC learns of it only when the results of the portal are imported, as long as the start of a File B is not recorded (R-13). Until then these orders are not locked. So import the results right after the upload, before anybody edits or cancels one of them.
+- **What is refused:** another address, other notes, another shipping fee or discount, a line more or less, another quantity, the confirmation by hand, and the cancellation. The answer is `409 ORDER_LOCKED_AFTER_SUBMISSION`, and nothing is written.
+- **The direct cancellation stays possible once the carrier itself has reported that the parcel was cancelled or came back,** as long as the shop holds no money of the order, no other parcel of it is moving, and no hold is open.
+  - What a person has recorded is not enough. Then it takes a request, or a report of the carrier that confirms it.
+  - A parcel that LSC does not track (from a File B) never gets there: its cancellation is always a request.
+  - While a request about the order is open the answer is `409 CHANGE_REQUEST_OPEN`, with the id of the request.
+- **What LSC does by itself leaves a locked order alone.** A consolidation takes no stock from it and gives it none. A comment of its buyer adds nothing and goes to review, with the reason `REVIEW_AFTER_SUBMISSION`. Nobody can put its goods into the order from there either (`409 REVIEW_AFTER_SUBMISSION`): they need one more order (§8h).
+- **Not locked:** payments and refunds (one exception: §8e, no refund during a cancellation), a check of the address, and what follows from a new policy. If the COD moves, `POST_SUBMISSION_FINANCIAL_CHANGE` opens.
+- **What still writes a locked order:** the approval of a request, the end of an approved cancellation, the approval of a version (it confirms a draft), an erasure of the buyer and a key rotation. `order-write-paths.test.ts` holds the list of all places that write an order, and for each one whether it asks for the lock or why not. A new place without an entry fails the test.
+- **At the same moment:** whoever writes a carrier row, keeps a late waybill or opens a hold holds a lock on the order. So one of the two waits, and an edit that comes second is refused.
+- **It is a rule of the application,** as the ADR says, not one of the database. Only the application writes orders (`lsc_app`); a person with access to the database is not stopped by it.
+
+**What it means for a shop with one person.** Requests need two people, and so does the decision about a hold. Such a shop can correct an order until it is sent, unless a hold is open. After that it can only cancel it, and only once the carrier has reported the end of the parcel; for a parcel without tracking that never happens. For everything else somebody has to join the shop.
+
+## 8g. Built in Phase 12, step E4 of 11.E: the screens for changing and cancelling a sent order (web)
+**In short.** Whoever opens an order sees whether it is locked and why, and what can be done about it. Every request has a page of its own: there a second person decides, and there staff write down what came of it on the portal of the carrier. The screens only show the rules of §8d to §8f. The API decides each time.
+
+- **The order,** `/app/orders/{id}` (`orders.read`), says whether it is locked, which parcel counts (carrier, waybill, state, the COD that was sent), and whether LSC hears about this parcel. Below stand the requests of the order. What is not possible now says why, with a link to the request that stands in the way. With `orders.manage` there is more:
+  - **Asking for a change,** `/app/orders/{id}/change`. The form opens with what the order says, and only what differs is asked for. A part that cannot be changed now says why. Where the carrier did not carry out the last change of a part, the form offers to take this part back to what the parcel holds, as long as the two differ and it is possible. The old money may need the old goods beside it. Another address of the buyer, or a new one, needs `customers.manage`. A new one is typed into a small form of its own above, which stores it with the buyer at once. As long as it is typed and not stored, the change cannot be sent.
+  - **Cancelling,** with a reason. It makes a request, or cancels the order at once where that is possible (§8f).
+- **The list,** `/app/change-requests` (`orders.read`, in the menu): what waits for a decision, what is to be done on the portal, and which approved cancellations are not finished. The oldest come first. It says nothing about the buyers.
+- **A request,** `/app/change-requests/{id}` (`orders.read`):
+  - what the carrier holds beside what is asked for, the COD before and after, and the parcel as it was then and as it is now;
+  - the decision, for whoever has the role and did not ask themselves;
+  - what is to be done on the portal: for each part all of what the parcel has, beside all of what the order says now, and the COD that the portal has to show in the end;
+  - what came of it, for a cancellation with the file, and what the request waits for now;
+  - the history. Whoever may see the members of the shop reads the names of members there. The others read only whether it was themselves or somebody else. An operator of the Central is not a member, so there everybody reads "somebody else".
+- **A message about a request opens this page.** The one to the owners, that nobody can decide, opens the members page as before.
+- **What is possible now** comes from the API (`GET /orders/{id}/change-options`). It runs the checks of the operations themselves, without a lock, and gives the refusal as its answer. The moment can pass: a button that was there can still be refused, and then the screen says why.
+
+**Not there**
+- **Refunds have no screen.** The page of a cancellation says that it waits for the refund. Recording and verifying one goes through the API.
+- **An order that no carrier has** can be cancelled on its page, but not edited: that goes through the API too.
+- **That the buyer was erased** is not said before. The request is refused then (`CUSTOMER_ERASED`).
+
+## 8h. Built in Phase 12, part 2 of 11.F: one more order for goods that come after the sending
+**In short.** A buyer writes "one more A12" when their order is at the carrier already, or was cancelled. That order takes nothing any more. A person who looks at the comment puts the goods into a second order of the same buyer in the same livestream, and says why. This order goes its own way: its own version, its own approval, its own parcel, its own COD.
+
+- **Who and how.** Whoever may change orders (`orders.manage`), an operator too, with `newOrder` and a reason when they resolve the review item (`POST /review-queue/{id}/resolve`). Nobody has to approve this step. LSC never does it by itself.
+- **Only when no order of the buyer takes the goods.** A draft takes them, and so does a confirmed order. They do not when there is or may be a parcel, when a hold is open, or when a late waybill was kept. While one of the orders takes the goods, the answer is `409 ORDER_TAKES_GOODS`: two parcels where one is enough would cost a second shipping fee. A new order is possible while nobody knows whether the carrier has the first one. If it turns out that there is no parcel, both orders are open, and staff can cancel one.
+- **A comment that was edited** ("A12" became "A12 x3") has its line already. The pieces on top get into a new order in the same way. While one of the buyer's orders takes goods, staff change that order by hand, as before, and dismiss the item.
+- **What the new order is.** A draft like any other: nothing is approved or sent. It goes to the address that the first order names, as the buyer has it today; if the buyer does not use that any more, to their default one; else it has none, and cannot be approved until it gets one. No fee, no discount, no notes and no money come from the first order. A deposit that was paid for the first one stays there.
+- **The goods come from the stock at once.** When there is not enough, no order is made (`409 INSUFFICIENT_STOCK`), and the item stays open.
+- **The first order stays as it is:** its lines, its frozen version, its parcel and its money.
+- **The record** (table `later_orders`) is written once: which order, beside which one, what that one was at the time and with which content, from which review item, by whom and when. The words of the reason stay in the review item, where an erasure of the buyer, or the end of the retention period of the comment, replaces them by `[đã xoá]`. The pages of both orders name each other (API: `follows`, `followedBy`).
+- **A third one** works the same way. All later orders are beside the first one of the buyer, with the numbers 2, 3 and so on.
+- **What the buyer writes next** goes into the newest order that takes it (AUTOMATION_WORKFLOWS §1): during the livestream by itself, after its end when a person resolves the comment, without `newOrder`.
+- **How it gets into a version.** When the version of the livestream was approved but not sent yet, it is replaced, and the next one needs a new approval, as after every change of an order. When it was sent already, somebody has to start a consolidation (`POST /livestreams/{id}/consolidate`; the web has no button for it yet). In the new version the first order is `ALREADY_SUBMITTED`, so nobody can approve it again; the second one is approved by itself. Do not make the next version of the old batch for this (`regenerate`): "retry failed" would be refused for the version that was sent.
+- **The consolidation shares the stock again,** the older comment first, as for every draft. When somebody who wrote earlier still waits for the same goods, the new order can lose them and wait instead. So look at the new order afterwards.
+- **It counts as an order** in the usage of the plan.
+
+**What it means for a shop with one person.** It works for them: nobody else is needed. The approval of the version is still a step of its own, as for every order.
+
+**Not there**
+- **A screen for the comments that wait.** It is the next step. Until then this goes through the API.
+- Moving a deposit from one order to the other, and putting two open orders of a buyer together.
+- **An order made by hand** still has no livestream, so it gets into no version, and LSC cannot send it.
+
 ## 9. Tests
-APR-01 no approval → 0 carrier calls · APR-02 invalid approval (wrong permission, SoD, ineligible item) → 0 calls · APR-03 stale approval → 0 calls · APR-04 tenant A cannot approve tenant B's batch (404) · APR-05 retrying a successful submission → no new waybill · APR-06 partial failure → only failed items retried · APR-07 every decision and invalidation is in the audit log, and the chain verifies · APR-08 an operator without `batches.approve` scope is refused · APR-09 an edit during review → STALE → v2 generated · APR-10 concurrent approve + payment verify → exactly one of {approval rejected as stale, approval invalidated}; never approved with a stale COD · CNF-01 … CNF-30 ([TEST_STRATEGY](TEST_STRATEGY.md) §2.6): the confirmation by an approval, also at the same moment as changes, payments, imports and submissions · CHG-01 to 12 and 14 to 33 (same place): changing or cancelling an order that a carrier has.
+APR-01 no approval → 0 carrier calls · APR-02 invalid approval (wrong permission, SoD, ineligible item) → 0 calls · APR-03 stale approval → 0 calls · APR-04 tenant A cannot approve tenant B's batch (404) · APR-05 retrying a successful submission → no new waybill · APR-06 partial failure → only failed items retried · APR-07 every decision and invalidation is in the audit log, and the chain verifies · APR-08 an operator without `batches.approve` scope is refused · APR-09 an edit during review → STALE → v2 generated · APR-10 concurrent approve + payment verify → exactly one of {approval rejected as stale, approval invalidated}; never approved with a stale COD · CNF-01 … CNF-30 ([TEST_STRATEGY](TEST_STRATEGY.md) §2.6): the confirmation by an approval, also at the same moment as changes, payments, imports and submissions · CHG-01 to 39, CHG-W1 to W17 and E2E-07 (same place): changing or cancelling an order that a carrier has.

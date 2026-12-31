@@ -71,6 +71,7 @@ const NOT_APP_EXECUTABLE = [
   'public.messages_guard()',
   'public.notifications_guard()',
   'public.order_approval_requests_guard()',
+  'public.later_orders_guard()', // 0067
   'public.order_change_request_events_guard()', // 0065
   'public.order_change_requests_guard()', // 0065
   'public.order_export_versions_channel_guard()',

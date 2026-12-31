@@ -2,7 +2,7 @@ import type pg from 'pg';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { ReencryptTenant } from '../src/modules/keys/application/reencrypt';
 import { KeyManagement } from '../src/shared/application/keys';
-import { NOTES, answer, openChangeShop, type ChangeShop } from './support/changes';
+import { NOTES, answer, failed, openChangeShop, type ChangeShop } from './support/changes';
 import { adminPool, bearer, createHarness, type Harness } from './support/harness';
 
 /** Step E1 of 11.E (ADR-016 §3.10, 11.E-B11): the name, the address and the notes in a change request, when the buyer is erased, exported, and when the key changes. */
@@ -28,11 +28,11 @@ describe('personal data in change requests', { timeout: 60_000 }, () => {
   };
 
   describe('erasing the buyer', () => {
-    it('waits while a request of one of their orders is open, although the parcel is delivered or the order cancelled', async () => {
+    it('waits while a request of one of their orders is open, although the parcel is delivered or the order cancelled (by a build before step E3)', async () => {
       const [delivered, cancelled] = [await x.sent(), await x.sent('CREATED', 'unpaid')];
       const open = [await x.asked(delivered.id, { notes: 'Giao buổi tối' }), await x.asked(cancelled.id, { notes: 'Giao buổi tối' })];
       await x.setParcel(delivered.id, 'DELIVERED');
-      await x.act(cancelled.id, 'post', `/orders/${cancelled.id}/cancel`, { reason: 'khách đổi ý' });
+      await x.withoutLock(() => x.act(cancelled.id, 'post', `/orders/${cancelled.id}/cancel`, { reason: 'khách đổi ý' }));
       for (const [n, o] of [delivered, cancelled].entries()) {
         const buyer = await buyerOf(o.id);
         expect(await erase(buyer)).toMatchObject({ body: { status: 'REFUSED', refusalReason: 'OPEN_ORDERS', summary: { openOrders: 1 } } });
@@ -48,12 +48,19 @@ describe('personal data in change requests', { timeout: 60_000 }, () => {
       const refused = await x.asked(o.id, { notes: 'Để ở bảo vệ' });
       expect(answer(await x.decide(refused, { decision: 'REJECT', note: 'không liên lạc được' }))).toBe('200');
       const done = await x.applied(o.id, { address: { addressId: await x.otherAddress(o.id) }, notes: 'Hỏi cô Tám đầu ngõ', orderDiscount: '0' });
+      // The carrier did not do it. As long as the buyer is there, somebody has to make the order and the parcel the same again.
+      for (const part of ['ADDRESS', 'NOTES']) await x.recorded(done, { part, ...failed('REFUSED') });
       await x.setParcel(o.id, 'DELIVERED');
+      const onPortal = async () => (await x.get<{ items: { id: string }[] }>('/order-change-requests?list=on_portal')).body.items.map((r) => r.id);
+      expect(await onPortal()).toEqual([done]);
       const buyer = await buyerOf(o.id);
       expect(await erase(buyer)).toMatchObject({ body: { status: 'COMPLETED', summary: { changeRequests: 2 } } });
 
       const shown = await x.get(`/order-change-requests/${done}`);
       expect(shown.status).toBe(200);
+      // Nobody can do that any more, so it is no work that is left.
+      expect(shown.body).toMatchObject({ waitsFor: null, portal: [{ part: 'ADDRESS', outcome: 'FAILED', toDo: false }, { part: 'NOTES', outcome: 'FAILED', toDo: false }, { part: 'MONEY', outcome: null, toDo: false }] });
+      expect(await onPortal()).toEqual([]);
       expect(shown.body).toMatchObject({ erased: true, status: 'APPLIED', parts: ['ADDRESS', 'NOTES', 'MONEY'], before: { address: null, notes: null }, change: { money: { orderDiscount: { from: '10000', to: '0' } } } });
       expect(Object.keys(shown.body.change as object)).toEqual(['money']);
       for (const id of [done, refused]) expect(await x.requestRow(id)).toMatchObject({ before_enc: null, proposed_enc: null, redacted_at: expect.any(Date) as Date });

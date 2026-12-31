@@ -25,8 +25,15 @@ const orderBody = z
     /** Omit to use the customer's default address; null for none yet. */
     addressId: z.uuid().nullable().optional(),
     source: z.enum(['MANUAL', 'COMMENT', 'REVIEW']).default('MANUAL'),
-    /** Makes creation idempotent: the same (source, sourceRef) always returns the same order. */
-    sourceRef: z.string().trim().min(1).max(200).nullable().default(null),
+    /** Makes creation idempotent: the same (source, sourceRef) always returns the same order. LSC finds its own orders by `live:` and `review:`. */
+    sourceRef: z
+      .string()
+      .trim()
+      .min(1)
+      .max(200)
+      .regex(/^(?!(live|review):)/i, 'a reference that begins with live: or review: is of LSC itself')
+      .nullable()
+      .default(null),
     items: z.array(itemBody).max(50).default([]),
     shippingFee: vnd.default('0'),
     orderDiscount: vnd.default('0'),
@@ -95,6 +102,7 @@ export class OrdersController {
     return order;
   }
 
+  /** With the later orders of the same buyer that were opened beside it, or the one that it follows (ADR-016 T-11). */
   @Get('orders/:id')
   @TenantResource('order')
   @RequirePermission('orders.read')

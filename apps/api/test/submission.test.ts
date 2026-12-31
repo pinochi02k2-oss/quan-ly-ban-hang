@@ -356,7 +356,7 @@ describe('carrier submission of approved items (8.2: APR-01/02/03/05, SHP-01..04
     expect((await admin.query('SELECT uncertain_at, absence_verified_at FROM carrier_batch_results WHERE id = $1', [id])).rows[0]).toEqual({ uncertain_at: expect.any(Date), absence_verified_at: expect.any(Date) });
   });
 
-  it('ONE-18 (R-10 S1) while a submission holds its order, a refund, an order edit and a new payment on that order wait for the REQUESTING row; nothing is lost; no deadlock', async () => {
+  it('ONE-18 (R-10 S1) while a submission holds its order, a refund, an order edit and a new payment on that order wait for the REQUESTING row; the money is not lost, the edit is then refused (LCK-06); no deadlock', async () => {
     const s = await approvedScenario();
     const order = s.depositOrder;
     const paid = (await admin.query<{ id: string }>("SELECT id FROM payment_transactions WHERE order_id = $1 AND status = 'VERIFIED' LIMIT 1", [order])).rows[0]!.id;
@@ -397,7 +397,8 @@ describe('carrier submission of approved items (8.2: APR-01/02/03/05, SHP-01..04
       release();
       const [out, rf, edit, pay] = await Promise.all([submitting, refunding, editing, paying]);
       expect(out, JSON.stringify(out)).toMatchObject({ outcome: 'SUCCEEDED' });
-      for (const r of [rf, edit, pay]) expect(r.status, JSON.stringify(r.body)).toBeLessThan(300);
+      for (const r of [rf, pay]) expect(r.status, JSON.stringify(r.body)).toBeLessThan(300);
+      expect([edit.status, (edit.body as { code: string }).code]).toEqual([409, 'ORDER_LOCKED_AFTER_SUBMISSION']);
     } finally {
       release();
       gate.lockOrderShared = original;

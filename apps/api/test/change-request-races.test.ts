@@ -11,11 +11,12 @@ describe('requests for changes and other flows about the same order, forced to m
   type Name = keyof typeof flows;
   /** Two flows and what they end with; the last word is how the first one may be refused in between, when the other one is only half done. */
   const unknown = 'CARRIER_OUTCOME_UNKNOWN';
+  const LOCKED = 'ok / ORDER_LOCKED_AFTER_SUBMISSION';
   const PAIRS: [Name, Name, string[], string?][] = [
     // Two people ask at once: one request is open.
     ['ask', 'ask', ['CHANGE_REQUEST_OPEN / ok', 'ok / CHANGE_REQUEST_OPEN']],
-    // Until the lock of step E3 the order can still be edited: before the request, which then names an old version, or after it.
-    ['ask', 'edit', ['VERSION_CONFLICT / ok', 'ok / ok']],
+    // Nobody can edit the order any more (step E3), with a request or without one.
+    ['ask', 'edit', [LOCKED]],
     // Either nothing is sent, or nobody knows yet what the carrier has.
     ['askAfterFailure', 'resubmit', [`${unknown} / ok`, 'ok / CHANGE_REQUEST_OPEN'], unknown],
     // Either the failed row is closed and the order is free, or it stays because a request is open.
@@ -23,7 +24,7 @@ describe('requests for changes and other flows about the same order, forced to m
     ['approveChange', 'approveChange', ['CHANGE_REQUEST_NOT_OPEN / ok', 'ok / CHANGE_REQUEST_NOT_OPEN']],
     ['approveChange', 'takeBack', ['CHANGE_REQUEST_NOT_OPEN / ok', 'ok / CHANGE_REQUEST_NOT_OPEN']],
     ['approveChange', 'takeRole', ['APPROVER_ROLE_MISSING / ok', 'ok / ok']],
-    ['approveChange', 'edit', ['VERSION_CONFLICT / ok', 'ok / VERSION_CONFLICT']],
+    ['approveChange', 'edit', [LOCKED, 'ok / VERSION_CONFLICT']],
     ['approveChange', 'verify', ['ok / ok']],
     ['approveChange', 'consolidate', ['ok / ok']],
     ['approveAfterFailure', 'resubmit', ['ok / CHANGE_REQUEST_OPEN', 'ok / FAILED_FINAL']],

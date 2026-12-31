@@ -9,21 +9,24 @@ import { GenerateExportFiles } from '../../src/modules/exports/application/files
 import { CreateBatchForRun, MarkStaleVersions } from '../../src/modules/exports/application/versions';
 import { TokenIssuer } from '../../src/modules/identity/application/ports';
 import { GrantMemberRole, RevokeMemberRole } from '../../src/modules/identity/application/use-cases/dedicated-roles';
+import { StepUpVerifier } from '../../src/modules/identity/application/use-cases/step-up';
 import { ConsolidateLivestream } from '../../src/modules/live/application/consolidation';
-import { ProcessWebhookEvent } from '../../src/modules/live/application/use-cases';
+import { ProcessWebhookEvent, ResolveReviewItem } from '../../src/modules/live/application/use-cases';
 import { FinishCancellation, RecordCancellationOutcome, RequestCancellation } from '../../src/modules/order-changes/application/cancellation-use-cases';
 import { DecideOrderChange, RecordChangeOutcome, RequestOrderChange, WithdrawOrderChange, type AskInput } from '../../src/modules/order-changes/application/use-cases';
 import type { Outcome } from '../../src/modules/order-changes/domain/change';
 import { OrderService } from '../../src/modules/orders/application/order-service';
 import { OrderRepository } from '../../src/modules/orders/application/ports';
-import { UpdateOrder, UpdateOrderItem } from '../../src/modules/orders/application/use-cases';
+import { CancelOrder, RefreshOrderSummaries, UpdateOrder, UpdateOrderItem } from '../../src/modules/orders/application/use-cases';
 import { orderRef } from '../../src/modules/payments/application/order-financials';
 import { ImportBankStatement } from '../../src/modules/payments/application/reconciliation';
 import { RecordPayment, RecordRefund, VerifyPayment } from '../../src/modules/payments/application/use-cases';
 import { DecidePolicy, ProposePolicy } from '../../src/modules/policies/application/policies';
 import type { PolicyKey } from '../../src/modules/policies/domain/policies';
 import { ConnectShippingAccount } from '../../src/modules/shipping/application/accounts';
+import { StartFileBSubmission } from '../../src/modules/shipping/application/file-b-start';
 import { OpenOrderHold } from '../../src/modules/shipping/application/order-hold';
+import { ImportCarrierResults } from '../../src/modules/shipping/application/result-import';
 import { SubmitApprovedItem } from '../../src/modules/shipping/application/submit-approved-item';
 import { CreateShipment, IngestTrackingEvents } from '../../src/modules/shipping/application/tracking';
 import { addMember, provisionTenant } from '../../src/modules/tenancy/infrastructure/provisioning';
@@ -284,6 +287,34 @@ export function bench(label: string, lanes = 6) {
     await atCarrier(x);
     return (await (await makeShipment(x))())!.id;
   });
+  /** As if the buyer of `deposit` had not paid: only such an order can be cancelled directly. The database keeps every payment, so its rules are left out. */
+  const unpaid = once(async (x) => {
+    const c = await db.connect();
+    try {
+      await c.query('BEGIN');
+      await c.query('SET LOCAL session_replication_role = replica');
+      await c.query('DELETE FROM payment_transactions WHERE order_id = $1', [x.orders.deposit]);
+      await c.query('COMMIT');
+    } finally {
+      c.release();
+    }
+    await h.app.get(RefreshOrderSummaries).execute(x.tenantId);
+  });
+  const shippedUnpaid = once(async (x) => {
+    await unpaid(x);
+    return shipped(x);
+  });
+  /** The carrier reports these states of a parcel, a minute apart, the first one an hour ago. */
+  const report = (x: Shop, shipmentId: string, ...states: string[]) =>
+    h.app.get(IngestTrackingEvents).execute(
+      actor(x),
+      shipmentId,
+      'POLL',
+      states.map((s, i) => ({ carrierEventId: `${s}-${shipmentId}`, rawStatus: `sim.${s}`, occurredAt: new Date(Date.now() - 3_600_000 + i * 60_000) })),
+    );
+  /** The carrier has cancelled the parcel. */
+  const endedThere = once(async (x) => report(x, await shippedUnpaid(x), 'cancelled'));
+
   const askCancel = async (x: Shop) => {
     const orderVersion = await versionOf(x.orders.deposit);
     return () => h.app.get(RequestCancellation).execute(x.staff, x.orders.deposit, { orderVersion, reason: 'khách không mua nữa' });
@@ -302,6 +333,11 @@ export function bench(label: string, lanes = 6) {
     return h.app.get(RecordRefund).execute(x.staff, paid.id, { type: 'REFUND', amount: Money.parse(paid.amount), method: 'BANK_TRANSFER', provider: 'MANUAL', providerRef: null, occurredAt: new Date(), reason: 'trả lại tiền cho khách', evidenceRef: null });
   };
   const onPortal = once(async (x) => cancelledOnPortal(x, await cancelling(x)));
+  /** Its parcel has been cancelled on the portal, for a cancellation that is approved. */
+  const cancelledThere: There = async (x) => {
+    await shipped(x);
+    await onPortal(x);
+  };
   /** The deposit has gone back, which is possible only when nothing of the order can reach the buyer any more. */
   const refunded = once(async (x) => verify(x, (await recordRefund(x)).transaction.id));
   const finish = async (x: Shop) => {
@@ -309,6 +345,23 @@ export function bench(label: string, lanes = 6) {
     return async () => {
       if (!(await h.app.get(FinishCancellation).after(x.tenantId, x.orders.deposit))) throw refusal('NOT_ENDED');
     };
+  };
+
+  /** A comment of the buyer of `deposit` that waits for a person: it came after the end of the livestream. */
+  const wish = async (x: Shop) =>
+    (
+      await one<{ id: string }>(
+        `WITH c AS (INSERT INTO live_comments (tenant_id, livestream_id, platform, platform_comment_id, author_platform_id, author_name, raw_text, ordering_source, received_at, parse_status)
+           SELECT c.tenant_id, c.livestream_id, c.platform, gen_random_uuid()::text, c.author_platform_id, 'khách', 'A12 nữa', 'ARRIVAL', now(), 'NEEDS_REVIEW'
+             FROM live_comments c JOIN order_items i ON i.id = c.order_item_id WHERE i.order_id = $1 LIMIT 1 RETURNING tenant_id, id)
+         INSERT INTO review_queue_items (tenant_id, kind, comment_id, reasons) SELECT tenant_id, 'COMMENT_PARSE', id, '{LIVESTREAM_NOT_LIVE}' FROM c RETURNING id`,
+        [x.orders.deposit],
+      )
+    ).id;
+  const sameWish = once(wish);
+  const later = async (x: Shop, reviewItemId: string) => {
+    const { variant } = await lineOf(x.orders.deposit);
+    return () => h.app.get(ResolveReviewItem).execute(x.staff, reviewItemId, { action: 'CREATE_ITEM', variantId: variant, quantity: 1, newOrder: true, note: 'khách nhắn thêm một cái' });
   };
 
   /** The flows. Each makes what its call needs, and gives the call. */
@@ -467,14 +520,14 @@ export function bench(label: string, lanes = 6) {
     /** The carrier reports two states at once, the second one after the pickup. */
     pickup: async (x: Shop): Promise<Call> => {
       const shipmentId = await shipped(x);
-      const events = ['sim.pickup_pending', 'sim.picked_up'].map((rawStatus, i) => ({ carrierEventId: `${rawStatus}-${shipmentId}`, rawStatus, occurredAt: new Date(Date.now() - 3_600_000 + i * 60_000) }));
-      return () => h.app.get(IngestTrackingEvents).execute(actor(x), shipmentId, 'POLL', events);
+      return () => report(x, shipmentId, 'pickup_pending', 'picked_up');
     },
     /** Staff write down that the deposit goes back to the buyer. */
-    refund: async (x: Shop): Promise<Call> => {
-      await shipped(x);
+    refund: async (x: Shop, there: There = shipped): Promise<Call> => {
+      await there(x);
       return () => recordRefund(x);
     },
+    refundAfterPortal: (x: Shop): Promise<Call> => flows.refund(x, cancelledThere),
     /** Somebody else confirms it. */
     verifyRefund: async (x: Shop, there: There = shipped): Promise<Call> => {
       await there(x);
@@ -482,11 +535,7 @@ export function bench(label: string, lanes = 6) {
       return () => verify(x, transaction.id);
     },
     verifyRefundAfterFailure: (x: Shop): Promise<Call> => flows.verifyRefund(x, failed),
-    verifyRefundAfterPortal: (x: Shop): Promise<Call> =>
-      flows.verifyRefund(x, async (s) => {
-        await shipped(s);
-        await onPortal(s);
-      }),
+    verifyRefundAfterPortal: (x: Shop): Promise<Call> => flows.verifyRefund(x, cancelledThere),
     /** The deposit is gone, so the event of the refund ends the cancellation with its order: after the parcel was cancelled ... */
     finish: async (x: Shop): Promise<Call> => {
       await shipped(x);
@@ -500,8 +549,56 @@ export function bench(label: string, lanes = 6) {
       return finish(x);
     },
     /** Somebody reports a late waybill of the order, which puts a hold on it. */
-    hold: async (x: Shop): Promise<Call> => () =>
-      h.app.get(OpenOrderHold).execute(x.staff, { orderId: x.orders.deposit, source: 'PERSON_REPORT', reason: 'hãng báo có vận đơn muộn', evidence: {}, reported: { carrierCode: 'GHN', waybill: 'GHN-MUON-1' } }),
+    hold: async (x: Shop, orderId = x.orders.deposit): Promise<Call> => () =>
+      h.app.get(OpenOrderHold).execute(x.staff, { orderId, source: 'PERSON_REPORT', reason: 'hãng báo có vận đơn muộn', evidence: {}, reported: { carrierCode: 'GHN', waybill: 'GHN-MUON-1' } }),
+    /** The same for the order that gives its stock back in `consolidate`. */
+    holdGiver: (x: Shop): Promise<Call> => flows.hold(x, x.orders.third),
+    /** Staff cancel an order themselves, without a request. */
+    cancelNow: async (x: Shop, there: There = unpaid): Promise<Call> => {
+      await there(x);
+      const v = await versionOf(x.orders.deposit);
+      return () => h.app.get(CancelOrder).execute(x.owner, x.orders.deposit, v, 'khách đổi ý');
+    },
+    submitUnpaid: async (x: Shop): Promise<Call> => {
+      await unpaid(x);
+      return flows.submit(x);
+    },
+    /** The same for an order that the carrier has, and for one whose parcel the carrier has cancelled. */
+    cancelSent: (x: Shop): Promise<Call> => flows.cancelNow(x, shippedUnpaid),
+    cancelEnded: (x: Shop): Promise<Call> => flows.cancelNow(x, endedThere),
+    askEnded: (x: Shop): Promise<Call> => flows.cancel(x, endedThere),
+    carrierCancels: async (x: Shop): Promise<Call> => {
+      const shipmentId = await shippedUnpaid(x);
+      return () => report(x, shipmentId, 'cancelled');
+    },
+    /** Staff sent an approved order by hand, and bring in the file with the waybills of the carrier. */
+    importResults: async (x: Shop): Promise<Call> => {
+      const { versionId } = await sending(x);
+      const csv = `Ma don hang,Ma van don\n${orderRef(x.orders.deposit)},VTP${randomUUID().slice(0, 8)}`;
+      return () => h.app.get(ImportCarrierResults).execute(x.owner, versionId, { carrierCode: 'VTP', filename: 'ket-qua.csv', csv });
+    },
+    /** The buyer wants one piece more, after the livestream. A person opens a new order for it, as the one that they have takes nothing any more. */
+    later: async (x: Shop, there: There = shipped): Promise<Call> => {
+      await there(x);
+      return later(x, await wish(x));
+    },
+    /** The same item, by two people. */
+    laterSame: async (x: Shop): Promise<Call> => {
+      await shipped(x);
+      return later(x, await sameWish(x));
+    },
+    laterAfterFailure: (x: Shop): Promise<Call> => flows.later(x, failed),
+    laterOnHold: (x: Shop): Promise<Call> => flows.later(x, async () => (await flows.hold(x))()),
+    /** Their order still takes goods when this person looks at the comment. */
+    laterTooEarly: (x: Shop): Promise<Call> => flows.later(x, async () => undefined),
+    /** Somebody with the role for it starts a File B. The R-13 switch has to be on. The code from their phone is not asked for here. */
+    startFileB: async (x: Shop): Promise<Call> => {
+      const { versionId, accountId } = await sending(x);
+      await h.app.get(GrantMemberRole).execute(x.owner, x.staff.membershipId, 'carrier_file_submitter', 'nộp File B');
+      const tx = h.app.get(TransactionRunner);
+      vi.spyOn(h.app.get(StepUpVerifier), 'run').mockImplementation((auth, _asked, work) => tx.inTenant(auth, (t) => work(t, { method: 'totp', step: 1 })));
+      return () => h.app.get(StartFileBSubmission).execute(x.staff, versionId, { challengeId: randomUUID(), code: '', shippingAccountId: accountId });
+    },
   };
 
   /** What the calls ended with (the reason of a refusal depends on when the call looked) and all that they can leave behind, without ids and times. */
@@ -528,13 +625,17 @@ export function bench(label: string, lanes = 6) {
       reports: 'SELECT source, normalized_status, outcome FROM shipment_events WHERE tenant_id = $1',
       alarms: "SELECT kind, detail - 'occurredAt' AS detail FROM shipment_exceptions WHERE tenant_id = $1",
       holds: 'SELECT order_id, state, case_no FROM order_holds WHERE tenant_id = $1',
+      later: 'SELECT order_id, original_order_id, original_content_version, original_was, no FROM later_orders WHERE tenant_id = $1',
       events: 'SELECT topic, count(*) FROM outbox_events WHERE tenant_id = $1 GROUP BY topic',
       audit: 'SELECT action, count(*) FROM audit_logs WHERE tenant_id = $1 GROUP BY action',
       chain: 'SELECT ok, reason FROM audit_verify_chain($1)',
     };
     const columns = Object.entries(tables).map(([name, sql]) => `(SELECT json_agg(t::text) FROM (${sql}) t) AS ${name}`);
     const rows = await one<Record<string, string[] | null>>(`SELECT ${columns.join(', ')}`, [x.tenantId]);
-    const named = (row: string) => Object.entries(x.orders).reduce((text, [name, id]) => text.replaceAll(id, name), row);
+    const later = (await db.query<{ id: string; of: string; no: number }>('SELECT order_id AS id, original_order_id AS of, no FROM later_orders WHERE tenant_id = $1', [x.tenantId])).rows;
+    const names = new Map(Object.entries(x.orders).map(([name, id]) => [id, name]));
+    for (const o of later) names.set(o.id, `${names.get(o.of)} ${o.no}`);
+    const named = (row: string) => [...names].reduce((text, [id, name]) => text.replaceAll(id, name), row);
     return { results: results.map((r) => r.split(' ')[0]), ...Object.fromEntries(Object.entries(rows).map(([name, r]) => [name, (r ?? []).map(named).sort()])) };
   };
 
@@ -668,5 +769,5 @@ export function bench(label: string, lanes = 6) {
     });
     return { ...count, serial: serial.size, tally, odd };
   };
-  return { db: () => db, shop, start, flows, waitsFor, collide, oneByOne, meet, series };
+  return { app: () => h.app, db: () => db, shop, start, flows, waitsFor, collide, oneByOne, meet, series };
 }

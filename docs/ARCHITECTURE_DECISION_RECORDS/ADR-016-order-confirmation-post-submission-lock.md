@@ -13,6 +13,7 @@
 - OD-7 was decided the same day (option A, §2).
 - A further round on 2026-11-29 decided the count of immediate retries and OD-1 … OD-6 and OD-8 (§2). The lock modes of OD-6 stayed open until 2026-12-24 (11.D-A7).
 - On 2026-12-24 the founder accepted ten changes for 11.D, after a proof with a prototype, and fifteen for 11.E (§3.10). They stand in the text in place, marked `11.D-A…` and `11.E-B…`. The replaced text is in Part 16 of the appendix.
+- On 2026-12-29 the founder decided four more points. Three of them change this ADR. A refund also waits for an open hold and for another parcel that moves (11.E-B16, §3.10). For goods that come after the sending (T-11, §3.3) a simple record takes the place of the `CHANGE` request, and the same is possible after a cancelled order. Question, answer and the replaced text are in Part 17 of the appendix.
 - Contents: 1 what you are asked to decide · 2 context and base decisions · 3 design by business area · 4 consequences and alternatives · 5 risks · 6 pending points · 7 conflicts decided and still open · 8 O-point traceability · 9 verification.
 
 ## 1. What the founder is asked to do before accepting
@@ -112,6 +113,8 @@ English rendering; the founder's wording is in the appendix. For T-9, read the a
 | T-9 | **A.** The order becomes CANCELLED only after the cancel request is approved and the carrier confirms success. Succeeded, refused or failed, and UNKNOWN are distinguished; UNKNOWN is not success and is looked up or reconciled. No refund may leave the customer refunded while the carrier is still delivering; the exact order of cancellation and refund is described. If the carrier does not support or refuses cancellation, the request ends as failed and the order is not CANCELLED; returning goods is outside Phase 11. The shipment becomes CANCELLED only after confirmed success; the carrier result row stays SUCCEEDED. No adapter is assumed to support cancellation; each is verified before the operation is allowed |
 | T-11 | **A.** A `CHANGE` request records the exception; the shipped order stays as it is and the added goods become a new order, linked for tracing to the original order, the livestream and the source review item. The new order is independent, passes its own approval and dispatch, and is never approved or sent automatically. The shipped order is not edited. The work needed in 11.F is assessed and recorded if the current flow cannot create a new order from a review item |
 
+*Current effect (Founder Decision of 2026-12-29, Part 17 of the appendix):* for T-11 a simple record takes the place of the `CHANGE` request, and nobody has to approve it. The same is possible when the buyer's order of the livestream was cancelled. The rest of T-11 stays: the new order passes its own approval and dispatch, and nothing is approved or sent automatically (§3.3).
+
 ### Decisions on U-1 … U-5 (Founder Decisions, 2026-11-29)
 English rendering; the founder's wording is in the appendix.
 
@@ -126,6 +129,8 @@ English rendering; the founder's wording is in the appendix.
 *Current effect:* U-4 widens the U-1 wording "a refund belonging to the cancellation" to every refund of the order. Since 2026-12-24 (§3.10):
 - a `REVERSAL` counts as a refund (11.E-B15);
 - T-9 and U-1 … U-3 are completed for cases that they do not name: a request that is withdrawn (11.E-B1), a sending that failed for certain (11.E-B3), a parcel that moves after its recorded cancellation (11.E-B4), an end that the carrier itself reports (11.E-B5, 11.E-B13), a parcel without tracking (11.E-B6), and a shop that keeps the money (11.E-B12).
+
+Since 2026-12-29 the refusal of U-1, U-4 and U-5 also lasts while the order has an open hold or another parcel of it is moving (11.E-B16).
 
 ### Decisions on N-1 … N-3 (Founder Decisions, 2026-11-29)
 English rendering; the founder's wording is in the appendix. N-1 and N-2 are agreements **with conditions**; N-3 is **partial**.
@@ -273,7 +278,8 @@ Confirmed by code inspection on 2026-11-29, not by tests. CV-07 keeps this table
 | `ConfirmOrder` (`use-cases.ts:251`) | status CONFIRMED | yes | +1 | 0 |
 | `CancelOrder` (`use-cases.ts:279`) | status CANCELLED, stock released | yes | +1 | +1 |
 | `CreateOrder` (`use-cases.ts:88`) | insert | — | starts at 1 | starts at 1 |
-| `CommentProcessor.orderLine` (`comment-processor.ts:92–93`) | new line | yes, `ensureLiveDraft` | +1 | +1; an order that the same transaction creates keeps 1 (11.D-A3) |
+| `CommentProcessor.orderLine` (`comment-processor.ts:92–93`) | new line | yes, `ensureLiveDraft`; since 11.F part 2 (2026-12-31) all orders of the buyer in the livestream | +1 | +1; an order that the same transaction creates keeps 1 (11.D-A3) |
+| `CommentProcessor.laterOrderLine` (added 2026-12-31, 11.F part 2) | insert with one line, as one more order of the buyer | yes, all orders of the buyer in the livestream; it writes only the new one | 2, after its line | keeps 1, as the same transaction creates it |
 | consolidation `reallocate` (`consolidation.ts:100–123`) | allocation | yes, sorted by id | +1 per order | +1 per order |
 | new: confirmation in `DecideApproval` (D1.5) | status CONFIRMED | yes | +1 | 0 |
 | new: applying a change request (D2.6) | locked fields | yes | +1 | +1 |
@@ -515,15 +521,18 @@ Staff cancel on the carrier portal (OPEN-6). LSC calls no adapter; `CarrierAdapt
 - **When the shop keeps the money,** the order cannot become CANCELLED. A person then ends the approved request with `MONEY_KEPT` (11.E-B12); the order stays as it is.
 - **Refunds while pending or UNKNOWN (U-1):** LSC refuses to record any refund of the order, whatever its reason (U-4; a `REVERSAL` counts as a refund, 11.E-B15), from the moment the cancel request exists until it fails or the shipment is CANCELLED. This is an exception to D2.5 ("payments are not locked"). LSC records money; it cannot stop a transfer made outside it. A refund recorded before the request and not yet verified cannot be verified in the same window (U-5); rejecting it stays possible. The window ends when the shipment is CANCELLED or the request fails, not later: U-1 needs refunds to be verified before the order becomes CANCELLED.
   - *Current effect (2026-12-24):* the shipment here is the parcel that counts (§3.10). The window also ends when the request is rejected or withdrawn (11.E-B1), and when the parcel came back (11.E-B6). After a sending that failed for certain there is no parcel, so it ends with the approval of the request: by 11.E-B3 the order may only be cancelled after the refund. These ends are spelled out in STEP_11E_PLAN §5, E2 point 6. The refusal is `409 REFUND_BLOCKED_BY_CANCELLATION`.
+  - *Current effect (2026-12-29):* "not later" speaks of the parcel that counts. While the order has an open hold, or another parcel of it is moving, every refund stays refused, whatever the state of the parcel that counts (11.E-B16).
 - Step 5 comes after step 4 because cancellation is refused while an order holds money (FR-ORD-4).
 - **Returns** are outside Phase 11. One small exception: for a parcel without tracking, an approved cancel request can also record that the parcel came back (11.E-B6).
 - An automated cancel may be added later only for an adapter whose capability has been verified (C-1).
 - **Shipment states:** the database allows CANCELLED only from CREATED or PICKUP_PENDING (`0029_shipments.sql`, `shipment_transition_allowed`), which matches U-3. Design point: LSC's tracking can lag the carrier, so the evidence must be checked for a pickup, and a later pickup event on a CANCELLED shipment must raise an exception rather than be dropped. *Current effect:* 11.E-B4 goes further. When a person recorded the cancellation, the parcel also takes the state that the carrier reports.
 
 #### Review item after submission (T-11)
-- A `CHANGE` request records the exception (requester, approver, reason, before, after, times, result). It does not modify the shipped order.
+- The exception is a **record of its own**, written once and never changed: who, when, why, the review item, the livestream, the buyer's first order of it with its content version, and the new order. Nobody approves the record (Founder Decision of 2026-12-29). The words of the reason stand in the review item that the record names, so that an erasure of the buyer can empty them. The record does not modify the shipped order.
 - The added goods form a new, independent order, linked to the original order, the livestream and the source review item. It needs its own approval and dispatch; nothing is approved or sent automatically.
-- **Work needed in 11.F (the current flow cannot do this):** `ResolveReviewItem` offers only `CREATE_ITEM` and `DISMISS`; `CREATE_ITEM` goes through `CommentProcessor.orderLine`, which adds to the one order of (customer, livestream), here the shipped one (`live/application/use-cases.ts:323–360`). Needed: creation of a second order for the same customer and livestream with its own source reference; stored links to the original order and the review item; a defined target for later comments of that customer, which today also reach the locked order; stock reservation and idempotency for the new path; the lock order of X-2.
+- The same is possible when the buyer's order of this livestream was **cancelled** (Founder Decision of 2026-12-29).
+- **Later comments** of the buyer go into their newest order of this livestream that takes them by point 7. Only a person can open one more order, and only when none of the buyer's orders takes the goods. (A technical choice for 11.F, not part of the Founder Decision: [STEP_11F2_PLAN](../phase-12/STEP_11F2_PLAN.md) §5.3.)
+- **Built on 2026-12-31 in part 2 of 11.F** (migration 0067, table `later_orders`; `newOrder` with `CREATE_ITEM` in `ResolveReviewItem`). What it does in detail: [ORDER_APPROVAL_WORKFLOW](../ORDER_APPROVAL_WORKFLOW.md) §8h. Tests: CHG-13, CHG-35 to CHG-39, LCK-20 and LCK-21.
 
 #### UNKNOWN rows (X-6, Y-1, Y-2)
 - A row in UNKNOWN_NEEDS_RECONCILIATION only queries the carrier by client code. It is never resent.
@@ -1149,7 +1158,7 @@ Founder Decision of 2026-12-22. The founder approved this text as recommended ("
 ### 3.10 Changes for 11.D and 11.E (Founder Decision, 2026-12-24)
 The founder answered "Đồng ý cả chín" to nine points: the five of [STEP_11D_PLAN.md](../phase-12/STEP_11D_PLAN.md) §1 and the four of [STEP_11E_PLAN.md](../phase-12/STEP_11E_PLAN.md) §1. Question and answer are in Part 16 of the appendix. Where this section and an earlier clause differ, **this section prevails**. What of it is built is said step by step in [PROJECT_STATUS](../../PROJECT_STATUS.md), and no mechanism counts as proven before its tests pass.
 
-**Names.** The two plans number their items A-1 … A-10 and B-1 … B-15. A-1 … A-7 already exist here (amendment of 2026-12-07, §3.6). So this ADR writes `11.D-A1` … `11.D-A10` and `11.E-B1` … `11.E-B15`, with the same numbers.
+**Names.** The two plans number their items A-1 … A-10 and B-1 … B-15. A-1 … A-7 already exist here (amendment of 2026-12-07, §3.6). So this ADR writes `11.D-A1` … `11.D-A10` and `11.E-B1` … `11.E-B15`, with the same numbers. `11.E-B16` was decided on 2026-12-29.
 
 | Point | Decision | Where |
 |---|---|---|
@@ -1179,7 +1188,7 @@ A prototype was tried on a disposable PostgreSQL 16.16 on 2026-12-23 ([proof](..
 | 11.D-A10 | §3.4, *Serialisation per actor* | The weaker lock of the step-up (LO-2 of ADR-023) |
 
 #### 11.E: change requests, cancellation and the lock
-"The parcel that counts" is the kept late waybill if there is one (K-7), otherwise the only parcel of the order. B1 to B12 change or add a rule; B13 to B15 say how an existing rule is read.
+"The parcel that counts" is the kept late waybill if there is one (K-7), otherwise the only parcel of the order. B1 to B12 and B16 change or add a rule; B13 to B15 say how an existing rule is read.
 
 | Item | Where | Rule | Why |
 |---|---|---|---|
@@ -1198,6 +1207,7 @@ A prototype was tried on a disposable PostgreSQL 16.16 on 2026-12-23 ([proof](..
 | 11.E-B13 | Cancellation, 3a | The carrier's own report `CANCELLED` is a confirmation of the carrier. It needs no file | It is stronger than a picture of a screen |
 | 11.E-B14 | D2.4 against D2.7 | Resolving a review item answers `409 REVIEW_AFTER_SUBMISSION`, not `ORDER_LOCKED_AFTER_SUBMISSION` | The two points named different codes. RVW-03 has the first one |
 | 11.E-B15 | U-4 | A `REVERSAL` counts as a refund | It lowers the money received in the same way |
+| 11.E-B16 | U-1, U-4, U-5 | *Founder Decision of 2026-12-29.* While a cancellation is open, no refund of the order is recorded or verified as long as the order has an open hold, or another parcel of it is moving, that is: picked up (K-4.5) and not returned, so one that reached the buyer counts as well. It does not matter what state the parcel that counts has, nor whether somebody has approved yet | The earlier text looked at one parcel only. The buyer could have the money back while a second parcel brought the goods |
 
 **What a change may contain (11.E-B9).** What "the parcel holds" means part by part is in STEP_11E_PLAN §5, E1 point 3.
 

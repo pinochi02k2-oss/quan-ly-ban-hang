@@ -77,6 +77,35 @@ export interface NewItemRow {
   status: ItemStatus;
 }
 
+/** The record of one more order that a person opened for a buyer beside their first one in a livestream (ADR-016 T-11). Written once. */
+export interface NewLaterOrder {
+  tenantId: string;
+  orderId: string;
+  original: { id: string; contentVersion: number; was: 'SUBMITTED' | 'CANCELLED' };
+  livestreamId: string;
+  reviewItemId: string;
+  createdBy: string;
+}
+
+export interface LaterOrderRow {
+  orderId: string;
+  originalOrderId: string;
+  /** 2 for the second order of the buyer in the livestream, and so on. */
+  no: number;
+  status: OrderStatus;
+  /** The note of the review item, where an erasure of the buyer reaches it. */
+  reason: string | null;
+  createdBy: string;
+  createdAt: Date;
+}
+
+export interface CancelLock {
+  /** An open request about the order. */
+  requestId: string | null;
+  /** Its content is locked, and the carrier has not reported the end of the parcel that counts, or something else of it is open (11.E-B5). */
+  locked: boolean;
+}
+
 export abstract class OrderRepository {
   /** Returns undefined when an order with the same (source, sourceRef) already exists (idempotent creation). */
   abstract insertOrder(tx: Tx, p: NewOrderRow): Promise<string | undefined>;
@@ -93,8 +122,16 @@ export abstract class OrderRepository {
   /** DRAFT → CONFIRMED, `version` + 1, for those of these orders that are drafts. Returns how many. The caller holds their locks. */
   abstract confirmDrafts(tx: Tx, ids: readonly string[]): Promise<number>;
   /**
-   * Whether there is a parcel for this order, may be one, or may be one in a moment: it is carrier-locked, it has an open hold, or it is
-   * approved in a version that is being sent and has no answer yet. The caller holds the lock of the order, so no submission of it is under way.
+   * Those of these orders whose content is locked (ADR-016 D2.4): a carrier has them or may have them, a late waybill was kept, or a hold is
+   * open. The caller holds the locks of the orders. Each of these rows is written under the lock of its order, so it is seen here, or it
+   * waits for the commit.
+   */
+  abstract lockedOrders(tx: Tx, ids: readonly string[]): Promise<ReadonlySet<string>>;
+  /** What stands against a direct cancellation of this order. The caller holds the lock of the order. */
+  abstract cancelLock(tx: Tx, id: string): Promise<CancelLock>;
+  /**
+   * Whether there is a parcel for this order, may be one, or may be one in a moment: its content is locked, or it is approved in a version
+   * that is being sent and has no answer yet. The caller holds the lock of the order, so no submission of it is under way.
    */
   abstract mayHaveParcel(tx: Tx, id: string): Promise<boolean>;
   /** DRAFT and CONFIRMED orders (their payment summaries follow policy changes). */
@@ -107,6 +144,12 @@ export abstract class OrderRepository {
   abstract livestreamOrders(tx: Tx, livestreamId: string, lock?: boolean): Promise<OrderRow[]>;
   /** Locks orders of a livestream for change, whatever their status, by ascending id (R-05): all of them, or those of these customers. */
   abstract lockLivestreamOrders(tx: Tx, livestreamId: string, customerIds?: readonly string[]): Promise<void>;
+  /** The orders of one buyer in a livestream, whatever their status, the newest first; so the first of all is the last one here. */
+  abstract ordersOfBuyer(tx: Tx, livestreamId: string, customerId: string): Promise<OrderRow[]>;
+  /** Returns the number of the new order. The caller holds the livestream, so two of them never take the same one. */
+  abstract addLaterOrder(tx: Tx, p: NewLaterOrder): Promise<number>;
+  /** The records that name this order: its own when it is a later one, or those of the orders beside it. By number. */
+  abstract laterOrders(tx: Tx, orderId: string): Promise<LaterOrderRow[]>;
   abstract listOrders(tx: Tx, p: { status?: OrderStatus; customerId?: string; limit: number }): Promise<OrderRow[]>;
   /** Returns false on a version mismatch. Always bumps the version. */
   abstract updateOrder(

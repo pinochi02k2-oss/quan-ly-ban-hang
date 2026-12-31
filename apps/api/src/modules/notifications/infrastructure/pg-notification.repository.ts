@@ -65,8 +65,8 @@ export class PgNotificationRepository extends NotificationRepository {
   changeRequestFacts(tx: Tx, id: string) {
     return queryOne(
       tx,
-      z.object({ orderId: z.string(), cancel: z.boolean(), status: z.string(), requestedBy: z.string(), onPortal: z.boolean() }),
-      `SELECT q.order_id AS "orderId", q.kind = 'CANCEL_AFTER_SUBMISSION' AS cancel, q.status, q.requested_by AS "requestedBy",
+      z.object({ id: z.string(), cancel: z.boolean(), status: z.string(), requestedBy: z.string(), onPortal: z.boolean() }),
+      `SELECT q.id, q.kind = 'CANCEL_AFTER_SUBMISSION' AS cancel, q.status, q.requested_by AS "requestedBy",
               CASE q.kind WHEN 'CHANGE' THEN cardinality(q.parts) > 0 AND q.parcel_state <> 'SENDING_FAILED' ELSE ${parcelAtCarrier('q.order_id')} END AS "onPortal"
          FROM order_change_requests q WHERE q.id = $1`,
       [id],

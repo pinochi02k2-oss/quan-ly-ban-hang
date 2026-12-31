@@ -9,6 +9,7 @@ import { ShippingModule } from '../shipping/shipping.module';
 import { CancellationStanding } from './application/cancellation-standing';
 import { FinishCancellation, ReadCancellationEvidence, RecordCancellationOutcome, RequestCancellation } from './application/cancellation-use-cases';
 import { ChangeRequestDesk } from './application/desk';
+import { ReadOrderOptions } from './application/options';
 import { ChangeRequestRepository } from './application/ports';
 import { RefundRule } from './application/refund-rule';
 import { SettleCancellation } from './application/settle-cancellation';
@@ -19,7 +20,7 @@ import { PgChangeRequestRepository } from './infrastructure/pg-change-request.re
 import { OrderCancellationsController } from './interface/http/order-cancellations.controller';
 import { OrderChangesController } from './interface/http/order-changes.controller';
 
-/** Requests to change or to cancel an order that a carrier has (ADR-016 §3.3 and §3.10; Phase 12, steps E1 and E2 of 11.E). Payments ask it whether money may go back. */
+/** Requests to change or to cancel an order that a carrier has (ADR-016 §3.3 and §3.10; Phase 12, steps E1, E2 and E4 of 11.E). Payments ask it whether money may go back. */
 @Module({
   imports: [AuditModule, OutboxModule, IdentityModule, CustomersModule, OrdersModule, ExportsModule, ShippingModule],
   controllers: [OrderChangesController, OrderCancellationsController],
@@ -28,6 +29,7 @@ import { OrderChangesController } from './interface/http/order-changes.controlle
     ChangeSituation,
     CancellationStanding,
     ReadChangeRequests,
+    ReadOrderOptions,
     ChangeRequestDesk,
     SettleCancellation,
     RequestOrderChange,

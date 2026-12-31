@@ -6,6 +6,7 @@ import { insertCarrierRow } from './support/carrier-rows';
 import { approvedScenario } from './support/flows';
 import { adminPool, createHarness, type Harness } from './support/harness';
 import { openShop } from './support/shop';
+import { truncateAnswer } from './support/truncate';
 
 type Row = Record<string, unknown>;
 const STATUSES = ['REQUESTED', 'APPROVED', 'REJECTED', 'WITHDRAWN', 'APPLIED', 'FAILED'] as const;
@@ -226,8 +227,8 @@ describe('change requests: the rules of the database', { timeout: 60_000 }, () =
       await t.ask();
       for (const c of facts) expect(await t.refused(all(c)), c.name).toBe('23000 CHG: what a request asks for never changes');
       expect(await t.refused('DELETE FROM order_change_requests')).toBe('42501 DELETE is not allowed on append-only table order_change_requests');
-      expect(await t.refused('TRUNCATE order_change_requests CASCADE')).toMatch(/^42501 TRUNCATE is not allowed on append-only table/);
     });
+    expect(await truncateAnswer(admin, 'order_change_requests CASCADE')).toMatch(/^42501 TRUNCATE is not allowed on append-only table/);
     await scratch(async (t) => {
       await t.ask();
       const noRight = /^42501 permission denied for table order_change_request/;
@@ -378,8 +379,8 @@ describe('change requests: the rules of the database', { timeout: 60_000 }, () =
       await t.record(id, { seq: 3, part: 'MONEY', ...notDone, outcome: 'UNKNOWN' });
       expect(await t.refused("UPDATE order_change_request_events SET note = 'khác'")).toMatch(/append-only/);
       expect(await t.refused('DELETE FROM order_change_request_events')).toMatch(/append-only/);
-      expect(await t.refused('TRUNCATE order_change_request_events')).toMatch(/append-only/);
     });
+    expect(await truncateAnswer(admin, 'order_change_request_events')).toMatch(/append-only/);
   });
 
   it('B-10 the outcome that a request shows is the one that was recorded last', async () => {

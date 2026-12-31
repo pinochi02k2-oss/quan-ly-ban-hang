@@ -15,7 +15,7 @@ import { SHIPMENT_STATUSES, classifyEvent, pickedUp } from '../src/modules/shipp
 
 const FROM_PICKUP_ON: ParcelState[] = ['PICKED_UP', 'IN_TRANSIT', 'AT_DELIVERY_HUB', 'OUT_FOR_DELIVERY', 'DELIVERED', 'DELIVERY_FAILED', 'RETURNING'];
 
-/** The rules about cancelling an order that a carrier has (ADR-016 §3.3 and §3.10, 11.E-B3 to B6, B12, B13, B15), without a database. */
+/** The rules about cancelling an order that a carrier has (ADR-016 §3.3 and §3.10, 11.E-B3 to B6, B12, B13, B15, B16), without a database. */
 describe('CHG-26 when a cancellation can be asked for and approved', () => {
   it('B-3, B-12 before the pickup, after the parcel ended, and after a sending that failed for certain; never on its way or delivered', () => {
     const answers = Object.fromEntries(PARCEL_STATES.map((s) => [s, cancelRefusal(s)?.code ?? 'yes']));
@@ -53,15 +53,33 @@ describe('CHG-30 where an approved cancellation stands', () => {
   });
 });
 
-describe('CHG-11 U-1, U-4, U-5, B-3, B-15 when money can go back while a cancellation is open', () => {
-  it('not before the parcel was cancelled or came back; without a parcel not before the approval, and not while a hold says that there may be one', () => {
-    for (const approved of [true, false])
-      for (const onHold of [true, false]) {
-        const blocked = (state: StateNow) => blocksRefund({ state, approved, onHold });
+describe('CHG-11 U-1, U-4, U-5, B-3, B-15, B-16 when money can go back while a cancellation is open', () => {
+  const YES_NO = [true, false];
+  const others = YES_NO.flatMap((onHold) => YES_NO.map((othersMoving) => ({ onHold, othersMoving })));
+
+  it('not before the parcel was cancelled or came back; without a parcel not before the approval; never while a hold is open or another parcel is moving', () => {
+    for (const approved of YES_NO)
+      for (const other of others) {
+        const blocked = (state: StateNow) => blocksRefund({ state, approved, ...other });
+        const more = other.onHold || other.othersMoving;
         for (const s of ['UNKNOWN', 'NO_SHIPMENT', 'CREATED', 'PICKUP_PENDING', ...FROM_PICKUP_ON] as const) expect(blocked(s), s).toBe(true);
-        for (const s of ['CANCELLED', 'RETURNED'] as const) expect(blocked(s), s).toBe(false);
-        for (const s of ['SENDING_FAILED', 'NO_PARCEL'] as const) expect(blocked(s), s).toBe(!approved || onHold);
+        for (const s of ['CANCELLED', 'RETURNED'] as const) expect(blocked(s), s).toBe(more);
+        for (const s of ['SENDING_FAILED', 'NO_PARCEL'] as const) expect(blocked(s), s).toBe(!approved || more);
       }
+  });
+
+  it('B-16 an approved cancellation says that it waits for the refund exactly when the money can go back', () => {
+    const seen = new Set<string>();
+    for (const state of [...PARCEL_STATES, 'NO_PARCEL', 'UNKNOWN'] as const)
+      for (const returned of YES_NO)
+        for (const other of others) {
+          const standing = standingOf(state, returned);
+          if (standing === 'MOVED') continue; // it fails, and does not wait for anything
+          const waits = waitsFor({ standing, unanswered: false, moneyHeld: true, ...other });
+          seen.add(String(waits));
+          expect(blocksRefund({ state, approved: true, ...other }), `${state} ${JSON.stringify(other)}`).toBe(waits !== 'REFUND');
+        }
+    expect([...seen].sort()).toEqual(['CARRIER', 'HOLD', 'PORTAL', 'REFUND']);
   });
 });
 

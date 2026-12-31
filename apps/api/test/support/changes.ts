@@ -1,6 +1,7 @@
 import { randomUUID } from 'node:crypto';
 import type pg from 'pg';
-import { expect } from 'vitest';
+import { expect, vi } from 'vitest';
+import { OrderRepository } from '../../src/modules/orders/application/ports';
 import { CreateShipment, IngestTrackingEvents } from '../../src/modules/shipping/application/tracking';
 import { buildHandlers } from '../../src/worker-handlers';
 import { insertCarrierRow } from './carrier-rows';
@@ -110,6 +111,16 @@ export async function openChangeShop(h: Harness, admin: pg.Pool, label: string) 
       throw e;
     } finally {
       c.release();
+    }
+  };
+  /** Does something as a build before step E3 of 11.E does it: nobody asks whether a carrier has the order. */
+  const withoutLock = async <T>(act: () => Promise<T>): Promise<T> => {
+    const orders = h.app.get(OrderRepository);
+    const answers = [vi.spyOn(orders, 'lockedOrders').mockResolvedValue(new Set()), vi.spyOn(orders, 'cancelLock').mockResolvedValue({ requestId: null, locked: false })];
+    try {
+      return await act();
+    } finally {
+      for (const a of answers) a.mockRestore();
     }
   };
   const setParcel = (orderId: string, state: string) => directly('UPDATE shipments SET status = $2 WHERE order_id = $1', [orderId, state]);
@@ -253,6 +264,7 @@ export async function openChangeShop(h: Harness, admin: pg.Pool, label: string) 
     withRow,
     sent,
     directly,
+    withoutLock,
     setParcel,
     keepLate,
     lateParcel,

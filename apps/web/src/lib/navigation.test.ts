@@ -12,8 +12,8 @@ describe('role-based navigation', () => {
     expect(buildNavigation(['batches.read'], { isOperator: false }).map((i) => i.href)).toEqual(['/app', '/app/notifications', '/app/batches']);
   });
 
-  it('NAV-04 the orders screen needs orders.read (the hold on it needs its own permission, enforced by the API)', () => {
-    expect(buildNavigation(['orders.read'], { isOperator: false }).map((i) => i.href)).toEqual(['/app', '/app/notifications', '/app/orders']);
+  it('NAV-04 the orders and the requests about them need orders.read (the hold of an order and the decision about a request need their own permission, enforced by the API)', () => {
+    expect(buildNavigation(['orders.read'], { isOperator: false }).map((i) => i.href)).toEqual(['/app', '/app/notifications', '/app/orders', '/app/change-requests']);
   });
 
   it('NAV-05 the two reconciliation lists need the permission of their API route (shipments.dispatch; shipments.reconciliation.read_evidence)', () => {

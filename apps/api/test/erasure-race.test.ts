@@ -197,6 +197,32 @@ describe('an erasure and new data of the same customer', { timeout: 60_000 }, ()
     expect((await comment(earlier.platformCommentId))!.raw_text).toBe(COMMENT_MARK);
   });
 
+  it.each<[string, (said: ReturnType<typeof say>) => ReturnType<typeof say>]>([
+    ['wrote once more', (said) => say(said.authorPlatformId, 'C8')],
+    ['changed what they had written', (said) => ({ ...said, text: 'C8' })],
+  ])('DSR-12 an erasure waits for a person who is opening a later order for this customer, who %s (11.F part 2), and is then refused', async (_, next) => {
+    const b = await newBuyer();
+    const said = say(b.author, 'B7');
+    await ok(importing(said));
+    const first = (await one('SELECT id FROM orders WHERE customer_id = $1', b.id))!.id as string;
+    await cancel(first);
+    const more = next(said);
+    expect(await importing(more)).toMatchObject({ status: 200, body: { ordered: 0 } });
+    const review = (await one('SELECT id FROM review_queue_items WHERE comment_id = $1', (await comment(more.platformCommentId))!.id))!.id as string;
+    let [opening, erasing]: Promise<Answer>[] = [];
+    // Stopped at the first order, when it has written nothing yet.
+    await holding('SELECT 1 FROM orders WHERE id', first, async (holder) => {
+      opening = api.post(`/review-queue/${review}/resolve`, { action: 'CREATE_ITEM', variantId: c8, quantity: 1, newOrder: true, note: 'đặt lại sau khi huỷ' });
+      const opener = await waitsFor(holder);
+      erasing = erase(b);
+      expect(await answersOrWaits(erasing, opener)).toBe('waits');
+    });
+    const opened = await opening;
+    expect(opened, JSON.stringify(opened)).toMatchObject({ status: 200, body: { order: { isNew: true } } });
+    expect(await erasing).toMatchObject(OPEN_ORDERS);
+    expect(await phoneIn(b)).toEqual(expect.arrayContaining(['customers', 'customer_addresses', 'orders']));
+  });
+
   const ALREADY_ERASED = { status: 200, body: { status: 'REFUSED', refusalReason: 'ALREADY_ERASED' } };
   it.each<[string, (b: Buyer) => Promise<unknown>, object]>([
     ['a new order', (b) => order(b), CUSTOMER_ERASED],

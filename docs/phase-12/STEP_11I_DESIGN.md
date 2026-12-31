@@ -116,7 +116,7 @@ The claim period becomes a part of the `retention` policy of the shop, which onl
 | Returned | when the carrier says it came back | when the shop holds no money of this order any more, or a person has recorded that it keeps the money | yes | "keeps the money" cannot be recorded yet (I3) |
 | Cancelled, and nothing was ever sent, or every sending failed for certain | when it was cancelled | the same day (an order that holds money cannot be cancelled) | no, nothing was on its way | can be read |
 | Cancelled after an approved request (11.E): the parcel was cancelled on the portal | when the order was cancelled, but see "an end that only a person has recorded" (§4.1) | the same day | no | with 11.E |
-| Cancelled in LSC while a parcel is at the carrier (possible until the lock of 11.E is built) | like its parcel. If the carrier cancels the parcel: on that day | like its parcel | like its parcel; none if the carrier cancelled it | can be read |
+| Cancelled in LSC while a parcel is at the carrier (possible until step E3 of 11.E, which locks such an order) | like its parcel. If the carrier cancels the parcel: on that day | like its parcel | like its parcel; none if the carrier cancelled it | can be read |
 | Lost | when a person records "lost and compensated", with a file | the same day | yes | **missing** (I3) |
 | Parcel without tracking (File B, or sent by hand) | when a person records that it arrived or came back, with a file | as above | yes | **missing** (I3); the COD statement needs the same step |
 | Neither sent nor cancelled | not yet. The request shows the order to the shop: send it or cancel it | — | — | the last day (§4.5) |

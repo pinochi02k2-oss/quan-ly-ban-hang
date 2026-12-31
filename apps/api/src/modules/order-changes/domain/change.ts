@@ -276,6 +276,15 @@ export function propose(order: OrderContent, held: HeldContent, wish: Wish): Pro
   };
 }
 
+/**
+ * Every way to take back nothing but some of these parts. One part may only go back beside another: the old discount of a line can be more
+ * than what is left of its goods, or belong to a line that is out.
+ */
+export function waysBack(parts: readonly Part[], order: OrderContent, held: HeldContent): (Proposed & { ok: true })[] {
+  const sets = parts.reduce<Part[][]>((all, part) => [...all, ...all.map((s) => [...s, part])], [[]]);
+  return sets.map((undo) => propose(order, held, { lines: [], undo })).filter((p) => p.ok);
+}
+
 /** Whether a proposal takes something out of the parcel, so that it matters whether the carrier has picked it up. */
 export const takesGoodsOut = (parts: readonly Part[]): boolean => parts.includes('GOODS');
 

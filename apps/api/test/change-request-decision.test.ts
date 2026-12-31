@@ -503,9 +503,9 @@ describe('deciding about a change of an order that a carrier has', { timeout: 60
       expect((await x.orderNow(o.id)).notes).toBe(NOTES);
     });
 
-    it('the approver sees when the order was also changed in another way since it was sent', async () => {
+    it('the approver sees when the order was also changed in another way since it was sent, as a build before step E3 allowed', async () => {
       const o = await x.sent();
-      await x.act(o.id, 'patch', `/orders/${o.id}`, { notes: 'sửa thẳng trên đơn' });
+      await x.withoutLock(() => x.act(o.id, 'patch', `/orders/${o.id}`, { notes: 'sửa thẳng trên đơn' }));
       const id = await x.asked(o.id, { orderDiscount: '0' });
       expect((await x.get(`/order-change-requests/${id}`)).body).toMatchObject({ exact: false });
       expect(answer(await x.decide(id))).toBe('200');

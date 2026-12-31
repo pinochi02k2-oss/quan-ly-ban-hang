@@ -1,6 +1,7 @@
 import type pg from 'pg';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { adminPool, appPool } from './support/harness';
+import { truncateAnswer } from './support/truncate';
 import { createWorld, type World } from './support/world';
 
 describe('audit log: append-only hash chain', () => {
@@ -69,7 +70,7 @@ describe('audit log: append-only hash chain', () => {
   it('even the admin connection is blocked by the append-only trigger', async () => {
     await expect(admin.query("UPDATE audit_logs SET action = 'test.x' WHERE tenant_id = $1", [world.a.id])).rejects.toMatchObject({ code: '42501' });
     await expect(admin.query('DELETE FROM audit_logs WHERE tenant_id = $1', [world.a.id])).rejects.toMatchObject({ code: '42501' });
-    await expect(admin.query('TRUNCATE audit_logs')).rejects.toMatchObject({ code: '42501' });
+    expect(await truncateAnswer(admin, 'audit_logs')).toMatch(/^42501 /);
   });
 
   it('stays gap-free under concurrent writers', async () => {

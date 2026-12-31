@@ -126,8 +126,9 @@ describe('migration 0063 on shops at work (CV-04, CV-09, CV-10)', { timeout: 120
     expect(applied.at(-1)).toBe('0062_policy_heads.sql');
     await loadAdminUnits(adminUrl);
     db = new pg.Pool({ connectionString: adminUrl, max: 4 });
-    // The statement that reads an order names the column. Before 0063 it stands for `version`.
+    // The statement that reads an order names the column. Before 0063 it stands for `version`. The orders of a buyer are read with a table of 0067, empty here.
     await db.query('ALTER TABLE orders ADD COLUMN content_version int GENERATED ALWAYS AS (version) STORED');
+    await db.query('CREATE TABLE later_orders (tenant_id uuid, order_id uuid, original_order_id uuid, no int, review_item_id uuid, created_by uuid, created_at timestamptz); GRANT SELECT ON later_orders TO lsc_app');
     const drill = await createHarness({ databaseUrl: appUrl });
     try {
       const t = Date.now();
@@ -159,7 +160,7 @@ describe('migration 0063 on shops at work (CV-04, CV-09, CV-10)', { timeout: 120
     approved = await approvedScenario(b.h, db, shopOf(b));
     // The application is stopped for 0063.
     await stop();
-    await db.query('ALTER TABLE orders DROP COLUMN content_version');
+    await db.query('ALTER TABLE orders DROP COLUMN content_version; DROP TABLE later_orders');
   }, 300_000);
 
   afterAll(async () => {

@@ -116,17 +116,34 @@ export class ListOrders {
   }
 }
 
+/** One order with the others that the same buyer has in the livestream because goods came after the sending (ADR-016 §3.3, T-11). */
+export type OrderDetail = OrderView & {
+  /** Set for a later order: beside which one it was opened, why, by whom and when. `no` is 2 for the second order of the buyer. */
+  follows: { orderId: string; no: number; reason: string | null; by: string; at: Date } | null;
+  /** The later orders beside this one. */
+  followedBy: { orderId: string; no: number; status: OrderStatus; at: Date }[];
+};
+
 @Injectable()
 export class GetOrder {
   constructor(
     private readonly tx: TransactionRunner,
+    private readonly orders: OrderRepository,
     private readonly service: OrderService,
   ) {}
 
-  async execute(auth: AuthContext, id: string): Promise<OrderView> {
-    const o = await this.tx.inTenant(auth, (t) => this.service.view(t, auth, id));
-    if (!o) throw notFound();
-    return o;
+  execute(auth: AuthContext, id: string): Promise<OrderDetail> {
+    return this.tx.inTenant(auth, async (t) => {
+      const o = await this.service.view(t, auth, id);
+      if (!o) throw notFound();
+      const later = await this.orders.laterOrders(t, id);
+      const own = later.find((l) => l.orderId === id);
+      return {
+        ...o,
+        follows: own ? { orderId: own.originalOrderId, no: own.no, reason: own.reason, by: own.createdBy, at: own.createdAt } : null,
+        followedBy: later.filter((l) => l.originalOrderId === id).map((l) => ({ orderId: l.orderId, no: l.no, status: l.status, at: l.createdAt })),
+      };
+    });
   }
 }
 
@@ -282,11 +299,11 @@ export class CancelOrder {
     private readonly cancellation: OrderCancellation,
   ) {}
 
-  /** Cancels and returns every reserved unit to stock. Refused while the order holds money (FR-ORD-4). */
+  /** Cancels and returns every reserved unit to stock. Refused while the order holds money (FR-ORD-4), and while a carrier has it or may have it. */
   execute(auth: AuthContext, id: string, expectedVersion: number, reason: string): Promise<OrderView> {
     if (containsContactData(reason)) throw invalid('CONTACT_DATA_IN_NOTE');
     return this.tx.inTenant(auth, async (t) => {
-      const o = await this.service.lockForChange(t, id, expectedVersion);
+      const o = await this.service.lockToCancel(t, id, expectedVersion);
       if (!o) throw notFound();
       await this.cancellation.execute(t, auth, o, reason, { reason });
       const view = await this.service.view(t, auth, id);

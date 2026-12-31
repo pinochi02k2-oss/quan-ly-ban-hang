@@ -20,7 +20,7 @@ export const DEDICATED_ROLE_HINT: Readonly<Record<string, string>> = {
   order_confirmer:
     'Được xác nhận từng đơn bằng tay. Cấp cho người đang có quyền sửa đơn: chủ shop, quản trị, quản lý, nhân viên xử lý đơn hoặc chăm sóc khách hàng. Vai trò này không cho gửi hàng. Duyệt lô thì không cần vai trò này: đơn được duyệt là đã được xác nhận.',
   order_change_approver:
-    'Được duyệt hoặc từ chối yêu cầu đổi một đơn đã gửi cho hãng, trừ yêu cầu do chính mình tạo. Cấp cho chủ shop hoặc quản lý shop; người nhận phải bật xác thực 2 lớp. Duyệt xong thì đơn trong hệ thống đổi ngay; vẫn phải có người sửa trên cổng của hãng.',
+    'Được duyệt hoặc từ chối yêu cầu đổi hay huỷ một đơn đã gửi cho hãng, trừ yêu cầu do chính mình tạo. Cấp cho chủ shop hoặc quản lý shop; người nhận phải bật xác thực 2 lớp. Duyệt xong vẫn phải có người sửa hoặc huỷ vận đơn trên cổng của hãng.',
 };
 
 export const DEDICATED_ROLE_CODES: readonly string[] = Object.keys(DEDICATED_ROLE_LABEL);

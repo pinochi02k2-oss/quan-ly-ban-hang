@@ -111,16 +111,16 @@ describe('a review item whose buyer has a confirmed order (RVW-02)', { timeout: 
 
   describe.each(WAYS)('%s', (_name, way) => {
     it.each<{ order: string; buyer?: 'unpaid'; bring: (s: Scenario) => Promise<unknown>; refused: string }>([
-      { order: 'is at the carrier', bring: async (s) => (await approve(s), await send(s)), refused: 'ORDER_NOT_DRAFT' },
-      { order: 'may be at the carrier (its answer was lost)', bring: async (s) => (await approve(s), await send(s, 'TIMEOUT_AFTER_CREATE', 'TIMEOUT_AFTER_CREATE')), refused: 'ORDER_NOT_DRAFT' },
-      { order: 'is being sent', bring: async (s) => (await approve(s), await start(s)), refused: 'ORDER_NOT_DRAFT' },
+      { order: 'is at the carrier', bring: async (s) => (await approve(s), await send(s)), refused: 'REVIEW_AFTER_SUBMISSION' },
+      { order: 'may be at the carrier (its answer was lost)', bring: async (s) => (await approve(s), await send(s, 'TIMEOUT_AFTER_CREATE', 'TIMEOUT_AFTER_CREATE')), refused: 'REVIEW_AFTER_SUBMISSION' },
+      { order: 'is being sent', bring: async (s) => (await approve(s), await start(s)), refused: 'REVIEW_AFTER_SUBMISSION' },
       {
         order: 'has an open hold',
         bring: async (s) => {
           await approve(s);
           expect((await post(`/orders/${s.order}/hold-reports`, { carrierCode: 'GHN', waybill: `GHN-${randomUUID().slice(0, 6)}`, reason: 'khách báo có hai vận đơn' })).status).toBe(201);
         },
-        refused: 'ORDER_NOT_DRAFT',
+        refused: 'REVIEW_AFTER_SUBMISSION',
       },
       { order: 'needs stock that is not there', bring: async (s) => (await approve(s), await admin.query('UPDATE product_variants SET sellable_qty = 0 WHERE id = $1', [await variantOf(s.order)])), refused: 'INSUFFICIENT_STOCK' },
       { order: 'was cancelled', buyer: 'unpaid', bring: (s) => x.act(s.order, 'post', `/orders/${s.order}/cancel`, { reason: 'Khách đổi ý' }), refused: 'ORDER_NOT_DRAFT' },
@@ -205,7 +205,7 @@ describe('a review item whose buyer has a confirmed order (RVW-02)', { timeout: 
   it.each(LIVE_ROWS)('a carrier row that is $status stands for a parcel: the line does not go in', async ({ status, held }) => {
     const s = await scenario();
     await carrierRow(s, await approve(s), status, held);
-    expect(await (await WAYS[0]![1](s))()).toBe('409 ORDER_NOT_DRAFT');
+    expect(await (await WAYS[0]![1](s))()).toBe('409 REVIEW_AFTER_SUBMISSION');
   });
 
   it('a line that nobody has looked at does not go into a confirmed order: from the rules and from a sure AI it goes to a person, who may put it in', async () => {
@@ -261,7 +261,7 @@ describe('a review item whose buyer has a confirmed order (RVW-02)', { timeout: 
       } finally {
         held.release();
       }
-      expect([await submitting, await adding]).toMatchObject([{ outcome: 'SUCCEEDED' }, '409 ORDER_NOT_DRAFT']);
+      expect([await submitting, await adding]).toMatchObject([{ outcome: 'SUCCEEDED' }, '409 REVIEW_AFTER_SUBMISSION']);
       expect(await lines(s.order)).toEqual(['ACTIVE 1']);
     });
 

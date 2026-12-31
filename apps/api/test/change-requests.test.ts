@@ -412,13 +412,13 @@ describe('requests to change an order that a carrier has', { timeout: 60_000 }, 
       await h.app.get(NotifyChangeRequested).execute(shop.a.id, { id: event!.id, changeRequestId: id });
       const first = await told(shop.a.id, event!.id);
       expect(first.map((n) => n.recipient_user_id)).toEqual([shop.approver.id, second.id].sort());
-      expect(first[0]).toMatchObject({ kind: 'CHANGE_REQUESTED', link: `/app/orders/${o.id}` });
+      expect(first[0]).toMatchObject({ kind: 'CHANGE_REQUESTED', link: `/app/change-requests/${id}` });
 
       expect(answer(await shop.decide(id, { decision: 'REJECT', note: 'khách không nghe máy' }))).toBe('200');
       const [decided] = await shop.eventsOf('order.change_decided', o.id);
       await h.app.get(NotifyChangeDecided).execute(shop.a.id, { id: decided!.id, changeRequestId: id });
       const last = await told(shop.a.id, decided!.id);
-      expect(last).toMatchObject([{ recipient_user_id: shop.a.staff.id, kind: 'CHANGE_REQUEST_DECIDED', title: 'Yêu cầu đổi đơn không được duyệt' }]);
+      expect(last).toMatchObject([{ recipient_user_id: shop.a.staff.id, kind: 'CHANGE_REQUEST_DECIDED', title: 'Yêu cầu đổi đơn không được duyệt', link: `/app/change-requests/${id}` }]);
       expect(JSON.stringify([first, last])).not.toMatch(/cô Tư|không nghe máy|Hàng Bài/);
 
       // Somebody who can decide asks: only the other one hears about it.

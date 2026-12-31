@@ -10,7 +10,7 @@ import { CustomerRepository } from '../../customers/application/ports';
 import { CustomerPii } from '../../customers/application/use-cases';
 import { MONEY_POLICIES, PolicyReader } from '../../policies/application/policies';
 import { computeOrderFinancials, type FinancialPolicy, type FinancialSummary, type LedgerTransaction, type PaymentStatus, type ReasonCode } from '../../payments/application/order-financials';
-import { OrderRepository, type ItemRow, type ItemStatus, type NewOrderRow, type OrderRow, type OrderSource, type OrderStatus, type ShipAddressSnapshot } from './ports';
+import { OrderRepository, type ItemRow, type ItemStatus, type NewLaterOrder, type NewOrderRow, type OrderRow, type OrderSource, type OrderStatus, type ShipAddressSnapshot } from './ports';
 
 export interface ShipTo {
   addressId: string;
@@ -93,6 +93,8 @@ const shipToSnapshot = z.object({
 /** Order mechanics need only the tenant, so system processing (webhooks) can use them without a user. */
 export type TenantRef = Pick<AuthContext, 'tenantId'>;
 
+const LOCKED = 'ORDER_LOCKED_AFTER_SUBMISSION';
+
 export const versionConflict = () => new AppError('PRECONDITION_FAILED', 'VERSION_CONFLICT', 'The resource was changed by someone else');
 
 /**
@@ -114,8 +116,30 @@ export class OrderService {
     if (o.status === 'CANCELLED') throw conflict('ORDER_CANCELLED');
   }
 
-  /** Locks the order, checks it can change and that the caller saw the current version. */
+  /**
+   * Locks the order, checks it can change and that the caller saw the current version. When a carrier has it or may have it, it can only be
+   * changed by a request that a second person approves (ADR-016 D2.4, §3.3 point 6).
+   */
   async lockForChange(tx: Tx, id: string, expectedVersion: number): Promise<OrderRow | undefined> {
+    const o = await this.lockAsSeen(tx, id, expectedVersion);
+    if (o && (await this.orders.lockedOrders(tx, [id])).size > 0) throw conflict(LOCKED);
+    return o;
+  }
+
+  /**
+   * The same before a cancellation. It stays possible once the carrier itself has reported that the parcel was cancelled or came back
+   * (11.E-B5); before that it takes a request, too.
+   */
+  async lockToCancel(tx: Tx, id: string, expectedVersion: number): Promise<OrderRow | undefined> {
+    const o = await this.lockAsSeen(tx, id, expectedVersion);
+    if (!o) return undefined;
+    const { requestId, locked } = await this.orders.cancelLock(tx, id);
+    if (requestId) throw conflict('CHANGE_REQUEST_OPEN', { changeRequestId: requestId });
+    if (locked) throw conflict(LOCKED);
+    return o;
+  }
+
+  private async lockAsSeen(tx: Tx, id: string, expectedVersion: number): Promise<OrderRow | undefined> {
     const o = await this.orders.getOrder(tx, id, true);
     if (!o) return undefined;
     this.assertMutable(o);
@@ -164,8 +188,8 @@ export class OrderService {
   }
 
   /**
-   * The one order per (customer, livestream) that comment items go into (AUTOMATION_WORKFLOWS §1), made as a draft when there is none.
-   * It may be confirmed by now, or cancelled: the caller looks whether it still takes a line.
+   * The first order of a customer in a livestream, which their comments go into (AUTOMATION_WORKFLOWS §1), made as a draft when there is
+   * none. It may be confirmed by now, or cancelled: the caller looks whether it still takes a line. Later ones: `openLater`.
    * Idempotent through (source COMMENT, sourceRef live:<livestream>:<customer>). Returned locked.
    */
   async ensureLiveDraft(tx: Tx, auth: TenantRef & { userId: string | null }, customerId: string, livestreamId: string): Promise<OrderRow> {
@@ -200,6 +224,41 @@ export class OrderService {
    */
   lockLiveOrders(tx: Tx, livestreamId: string, customerIds?: readonly string[]): Promise<void> {
     return this.orders.lockLivestreamOrders(tx, livestreamId, customerIds);
+  }
+
+  /** The orders of one buyer in a livestream, locked as above, the newest first. The last one is their first one. */
+  async lockOrdersOfBuyer(tx: Tx, livestreamId: string, customerId: string): Promise<OrderRow[]> {
+    await this.lockLiveOrders(tx, livestreamId, [customerId]);
+    return this.orders.ordersOfBuyer(tx, livestreamId, customerId);
+  }
+
+  /**
+   * One more order of a buyer in a livestream, for goods that none of their orders there takes, with the record of who opened it beside
+   * which one (ADR-016 §3.3, T-11). It goes to the address that the first order names, as the buyer has it today, or else to their default
+   * one. Fee, discount, notes and money stay with the first order.
+   */
+  async openLater(tx: Tx, auth: TenantRef & { userId: string }, p: { first: OrderRow; livestreamId: string; reviewItemId: string }): Promise<{ order: OrderRow; original: NewLaterOrder['original']; no: number }> {
+    const { id: firstId, customerId, contentVersion, status, shipAddressId } = p.first;
+    const addresses = (await this.customers.addressesFor(tx, customerId)).filter((a) => a.status === 'active');
+    const address = addresses.find((a) => a.id === shipAddressId) ?? addresses.find((a) => a.isDefault);
+    const id = await this.insertOrder(tx, {
+      tenantId: auth.tenantId,
+      customerId,
+      livestreamId: p.livestreamId,
+      source: 'REVIEW',
+      sourceRef: `review:${p.reviewItemId}`,
+      shipAddress: address ? await this.snapshotAddress(tx, auth, customerId, address.id) : null,
+      shippingFee: Money.zero(),
+      orderDiscount: Money.zero(),
+      notes: null,
+      createdBy: auth.userId,
+    });
+    if (!id) throw new Error(`review item ${p.reviewItemId} has an order already`);
+    const original = { id: firstId, contentVersion, was: status === 'CANCELLED' ? ('CANCELLED' as const) : ('SUBMITTED' as const) };
+    const no = await this.orders.addLaterOrder(tx, { tenantId: auth.tenantId, orderId: id, original, livestreamId: p.livestreamId, reviewItemId: p.reviewItemId, createdBy: auth.userId });
+    const order = await this.orders.getOrder(tx, id);
+    if (!order) throw new Error('later order vanished after insert');
+    return { order, original, no };
   }
 
   /** Whether there is a parcel for this order, or may be one now or in a moment. The caller holds the lock of the order. */
