@@ -47,7 +47,16 @@ const listQuery = z.object({ status: z.enum(['SCHEDULED', 'LIVE', 'ENDED']).opti
 const commentsQuery = z.object({ status: z.enum(['PENDING', 'NO_INTENT', 'NEEDS_REVIEW', 'ORDERED', 'DISMISSED']).optional(), limit: z.coerce.number().int().min(1).max(500).default(200) });
 const reviewQuery = z.object({ status: z.enum(['OPEN', 'RESOLVED', 'DISMISSED']).default('OPEN'), limit: z.coerce.number().int().min(1).max(200).default(100) });
 const resolveBody = z.discriminatedUnion('action', [
-  z.object({ action: z.literal('CREATE_ITEM'), variantId: z.uuid(), quantity: z.number().int().min(1).max(10_000) }),
+  z
+    .object({
+      action: z.literal('CREATE_ITEM'),
+      variantId: z.uuid(),
+      quantity: z.number().int().min(1).max(10_000),
+      /** One more order for these goods, when none of the buyer's orders of the livestream takes them; the note says why. */
+      newOrder: z.boolean().default(false),
+      note: z.string().trim().min(1).max(500).nullable().default(null),
+    })
+    .refine((d) => d.newOrder === (d.note !== null), { message: 'a reason, for a new order and only then', path: ['note'] }),
   z.object({ action: z.literal('DISMISS'), note: z.string().max(500).nullable().default(null) }),
 ]);
 
@@ -158,7 +167,13 @@ export class LiveController {
     return { items: await this.listReview.execute(auth, parseInput(reviewQuery, query)) };
   }
 
-  /** CREATE_ITEM takes a candidate of the parser, or a variant of the lineup when there are none (409 REVIEW_VARIANT_NOT_ALLOWED). */
+  /**
+   * CREATE_ITEM takes a candidate of the parser, or a variant of the lineup when there are none (409 REVIEW_VARIANT_NOT_ALLOWED). The goods go
+   * into the buyer's newest order of the livestream that takes them. When none does, because a carrier has it or may have it (409
+   * REVIEW_AFTER_SUBMISSION) or all are cancelled (409 ORDER_NOT_DRAFT), `newOrder` with a note opens one more; it needs an approval of its own
+   * like every order. 409 ORDER_TAKES_GOODS: one of them does take them, or the buyer has none yet. 409 INSUFFICIENT_STOCK: a new order never
+   * waits for stock. An edited comment (its line exists) takes `newOrder` only: 409 REVIEW_NOT_ORDERABLE without it.
+   */
   @Post('review-queue/:id/resolve')
   @HttpCode(200)
   @Idempotent()

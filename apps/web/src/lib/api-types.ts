@@ -13878,6 +13878,10 @@ export interface operations {
                     /** Format: uuid */
                     variantId: string;
                     quantity: number;
+                    /** @default false */
+                    newOrder?: boolean;
+                    /** @default null */
+                    note?: string | null;
                 } | {
                     /** @enum {string} */
                     action: "DISMISS";

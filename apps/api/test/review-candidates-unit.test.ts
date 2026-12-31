@@ -32,7 +32,12 @@ function useCase(parseResult: unknown, o: { kind?: string; parseStatus?: string;
     orderLine: async (_t: unknown, _a: unknown, _l: unknown, _c: unknown, line: { variantId: string }) => {
       if (o.orderLine) return o.orderLine;
       writes.push(`line ${line.variantId}`);
-      return { ok: true, itemStatus: 'ACTIVE' };
+      return { ok: true, itemStatus: 'ACTIVE', order: { id: 'o-1', isNew: false } };
+    },
+    laterOrderLine: async (_t: unknown, _a: unknown, _l: unknown, _c: unknown, reviewItemId: string, line: { variantId: string }) => {
+      if (o.orderLine) return o.orderLine;
+      writes.push(`new order for ${reviewItemId}: ${line.variantId}`);
+      return { ok: true, itemStatus: 'ACTIVE', order: { id: 'o-2', isNew: true } };
     },
   };
   const catalog = { getVariant: async (_t: unknown, id: string) => (PRODUCT_OF[id] ? { id, productId: PRODUCT_OF[id], status: 'active' } : undefined) };
@@ -44,9 +49,9 @@ function useCase(parseResult: unknown, o: { kind?: string; parseStatus?: string;
     catalog as unknown as Args[4],
   );
   const auth = { tenantId: 't', userId: 'u' } as unknown as AuthContext;
-  const choose = async (variantId: string) => {
+  const choose = async (variantId: string, more: { newOrder?: boolean; note?: string } = {}) => {
     try {
-      return { ok: await run.execute(auth, 'r-1', { action: 'CREATE_ITEM', variantId, quantity: 1 }) };
+      return { ok: await run.execute(auth, 'r-1', { action: 'CREATE_ITEM', variantId, quantity: 1, ...more }) };
     } catch (e) {
       if (!(e instanceof AppError)) throw e;
       return { code: e.code, details: e.details };
@@ -92,6 +97,20 @@ describe('variants a review item accepts (11.F part 1, no database)', () => {
     expect(await useCase(review(['red']), { orderLine: { ok: false, reason: 'VARIANT_NOT_SELLABLE' } }).choose('red')).toMatchObject({ code: 'VARIANT_NOT_SELLABLE' });
   });
 
+  it('CHG-36 a new order takes the same variants, also for an edited comment; contact data in its reason is refused before anything is read', async () => {
+    const NEW = { newOrder: true, note: 'khách nhắn thêm' };
+    const u = useCase(review(['red']));
+    expect(await u.choose('blue', NEW)).toEqual(refused('CANDIDATES'));
+    expect(await u.choose('red', { ...NEW, note: 'gọi 0901234567' })).toMatchObject({ code: 'CONTACT_DATA_IN_NOTE' });
+    expect(u.writes).toEqual([]);
+    expect(await u.choose('red', NEW)).toHaveProperty('ok');
+    expect(u.writes).toEqual(['new order for r-1: red', 'close RESOLVED', 'audit review.resolved']);
+    expect(await useCase(null, { kind: 'COMMENT_EDITED', parseStatus: 'ORDERED' }).choose('b7', NEW)).toHaveProperty('ok');
+    expect(await useCase(null, { kind: 'COMMENT_EDITED', parseStatus: 'ORDERED' }).choose('outside', NEW)).toEqual(refused('LINEUP'));
+    expect(await useCase(null, { parseStatus: 'ORDERED' }).choose('b7', NEW), 'the comment has its line').toMatchObject({ code: 'REVIEW_NOT_ORDERABLE' });
+    expect(await useCase(null, { orderLine: { ok: false, reason: 'ORDER_TAKES_GOODS' } }).choose('b7', NEW)).toMatchObject({ code: 'ORDER_TAKES_GOODS' });
+  });
+
   it('RVW-06 the answer names ids and states only: no buyer name, comment text, phone number or note', async () => {
     const resolved = (await useCase(review(['red'])).choose('red')).ok!;
     expect(resolved).toEqual({
@@ -101,7 +120,12 @@ describe('variants a review item accepts (11.F part 1, no database)', () => {
       createdAt: new Date(0),
       resolvedAt: null,
       comment: { id: 'c-1', parseStatus: 'ORDERED', customerId: 'cus-1', orderItemId: 'oi-1' },
+      order: { id: 'o-1', isNew: false },
     });
+    const note = 'Lan nhắn thêm A12';
+    const later = (await useCase(review(['red'])).choose('red', { newOrder: true, note })).ok!;
+    expect(later.order).toEqual({ id: 'o-2', isNew: true });
+    expect(JSON.stringify(later)).not.toMatch(/Lan|A12/);
     expect(JSON.stringify(await useCase(null).dismiss())).not.toMatch(/Lan|0901234567|A12|psid/);
   });
 });

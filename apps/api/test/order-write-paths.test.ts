@@ -229,6 +229,21 @@ describe('the write paths of an order (11.D steps 3 and 4: CV-01 to 03, 06 to 08
     expect(await moved(lan, async () => expect(await h.app.get(ApplyAiReview).execute(world.a.id, event)).toMatchObject({ applied: true }))).toEqual({ content: 1, version: 1 });
   });
 
+  it('CV-01 / CV-07 a second order that a person opens because the first one takes nothing any more starts as every order does, and leaves the first one alone', async () => {
+    const { id: productId, variantId } = await product();
+    const live = await livestream({ A1: productId });
+    await comments(live, [['Lan', 'chốt A1']]);
+    const first = await orderOf(live, 'Lan');
+    await act(first, 'post', `/orders/${first}/cancel`, { reason: 'Khách đổi ý' });
+    await comments(live, [['Lan', 'chốt A1']]);
+    const review = (await admin.query<{ id: string }>("SELECT r.id FROM review_queue_items r JOIN live_comments c ON c.id = r.comment_id WHERE c.livestream_id = $1 AND r.status = 'OPEN'", [live])).rows[0]!.id;
+    let second!: string;
+    const open = async () => (second = ((await ok(post(`/review-queue/${review}/resolve`, { action: 'CREATE_ITEM', variantId, quantity: 1, newOrder: true, note: 'khách đặt lại sau khi huỷ' }))).order as { id: string }).id);
+    expect(await moved(first, open)).toEqual({ content: 0, version: 0 });
+    expect(await counters(second)).toEqual({ content: 1, version: 2 });
+    expect(await moved(second, () => comments(live, [['Lan', 'chốt A1']]))).toEqual({ content: 1, version: 1 });
+  });
+
   it('CV-01 / CV-07 a consolidation that shares the stock again counts once for each order it changes, and leaves the others alone', async () => {
     const live = await livestream({ A1: (await product(1)).id, B2: (await product()).id });
     await comments(live, [['Late', 'chốt A1', 1]]);
@@ -375,11 +390,11 @@ describe('the write paths of an order (11.D steps 3 and 4: CV-01 to 03, 06 to 08
       expect(matching(/\b(INSERT\s+INTO|UPDATE|DELETE\s+FROM|MERGE\s+INTO)\s+"?\$\{/gi)).toEqual({ 'modules/keys/infrastructure/pg-sealed-columns.repository.ts': 1 });
       expect(matching(/\.(insertOrder|updateOrder|confirmDrafts|bumpVersion|addItem|updateItem|setAllocation|ensureLiveDraft)\(/g)).toEqual({
         'modules/exports/application/approvals.ts': 1, // an approval: confirmDrafts
-        'modules/live/application/comment-processor.ts': 3, // a comment, a review, an AI proposal: ensureLiveDraft, addItem, bumpVersion
+        'modules/live/application/comment-processor.ts': 3, // a comment, a review (also with a new order), an AI proposal: ensureLiveDraft, addItem, bumpVersion
         'modules/live/application/consolidation.ts': 2, // the stock shared again: setAllocation, bumpVersion
         'modules/orders/application/apply-change.ts': 3, // an approved change of an order that a carrier has: updateItem 2 (a line taken out, its discount), updateOrder 1
         'modules/orders/application/cancel.ts': 1, // the end of an order, by staff or by an approved request: updateOrder
-        'modules/orders/application/order-service.ts': 9, // the shared parts: insertOrder 2, addItem 1, updateItem 5 (quantity 2, allocation 2, a line put back 1), updateOrder 1 (bumpVersion)
+        'modules/orders/application/order-service.ts': 10, // the shared parts: insertOrder 3, addItem 1, updateItem 5 (quantity 2, allocation 2, a line put back 1), updateOrder 1 (bumpVersion)
         'modules/orders/application/use-cases.ts': 10, // staff: create 2, update 1, add a line 2, change a line 2, remove a line 2, confirm 1
       });
     });
@@ -404,10 +419,10 @@ describe('the write paths of an order (11.D steps 3 and 4: CV-01 to 03, 06 to 08
         'modules/orders/application/cancel.ts': 1, // the end of an order
         'modules/orders/application/use-cases.ts': 2, // staff: change a line, remove a line
       });
-      expect(matching(/\.orderLine\(/g)).toEqual({
+      expect(matching(/\.(orderLine|laterOrderLine)\(/g)).toEqual({
         'modules/live/application/apply-ai-review.ts': 1, // a proposal of the AI that a person has accepted
         'modules/live/application/comment-processor.ts': 2, // a comment that the rules read, or the AI
-        'modules/live/application/use-cases.ts': 1, // a review
+        'modules/live/application/use-cases.ts': 2, // a review: into an order that is there, or into a new one
       });
     });
 
@@ -459,6 +474,7 @@ describe('the write paths of an order (11.D steps 3 and 4: CV-01 to 03, 06 to 08
         'order.item_added, review.resolved_by_ai_proposal',
         'order.item_removed',
         'order.item_updated',
+        'order.opened_later, review.resolved', // a person opens one more order for a buyer whose orders take nothing any more
       ]);
     });
 
@@ -496,6 +512,7 @@ describe('the write paths of an order (11.D steps 3 and 4: CV-01 to 03, 06 to 08
         'order.cancelled, order.change_ended', // a second person has approved it, and nothing is at the carrier any more
         'order.change_applied, order.change_approved', // a second person has approved it: the one way to change an order that a carrier has
         'order.created', // nobody can have it yet
+        'order.opened_later, review.resolved', // the same: one more order of a buyer. It asks about the orders that were there before
         'privacy.customer_erased', // refused while an order or a request is open. What stays of an order that a carrier had: 11.I (LCK-14)
       ]);
     });
@@ -503,7 +520,7 @@ describe('the write paths of an order (11.D steps 3 and 4: CV-01 to 03, 06 to 08
     it('CV-16 nothing that freezes or compares a snapshot also changes the content of an order', () => {
       const freezes = matching(/\b(builder|snapshots|gate|versions)\.(build|buildLocked|buildOrder|freeze|stillFresh|liveHash|nextItems)\(/g);
       // Without confirmDrafts: an approval compares the orders and confirms them, which is no change of their content.
-      const changes = matching(/\.(insertOrder|updateOrder|bumpVersion|addItem|updateItem|setAllocation|ensureLiveDraft|orderLine|processPending|erase)\(/g);
+      const changes = matching(/\.(insertOrder|updateOrder|bumpVersion|addItem|updateItem|setAllocation|ensureLiveDraft|openLater|orderLine|laterOrderLine|processPending|erase)\(/g);
       expect(Object.keys(freezes).length).toBeGreaterThan(2);
       expect(Object.keys(changes).length).toBeGreaterThan(4);
       expect(Object.keys(freezes).filter((f) => f in changes)).toEqual([]);

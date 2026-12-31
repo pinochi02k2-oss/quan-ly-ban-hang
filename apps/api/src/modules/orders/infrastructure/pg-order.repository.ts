@@ -7,7 +7,7 @@ import { contentLockedSql } from '../../../shared/infrastructure/db/carrier-lock
 import { endedByCarrier } from '../../../shared/infrastructure/db/secondary-shipment';
 import { execute, queryMany, queryOne } from '../../../shared/infrastructure/db/sql';
 import type { FinancialSummary, LedgerTransaction } from '../../payments/application/order-financials';
-import { OrderRepository, type CancelLock, type ItemRow, type ItemStatus, type NewItemRow, type NewOrderRow, type OrderRow, type OrderSource, type OrderStatus, type ShipAddressSnapshot } from '../application/ports';
+import { OrderRepository, type CancelLock, type ItemRow, type ItemStatus, type LaterOrderRow, type NewItemRow, type NewLaterOrder, type NewOrderRow, type OrderRow, type OrderSource, type OrderStatus, type ShipAddressSnapshot } from '../application/ports';
 
 const orderRow = z
   .object({
@@ -61,6 +61,16 @@ const ledgerRow = z
     occurredAt: z.date(),
   })
   .transform((r): LedgerTransaction & { orderId: string } => ({ ...r, amount: Money.parse(r.amount) }));
+
+const laterOrderRow = z.object({
+  orderId: z.string(),
+  originalOrderId: z.string(),
+  no: z.number().int(),
+  status: z.enum(['DRAFT', 'CONFIRMED', 'CANCELLED']),
+  reason: z.string().nullable(),
+  createdBy: z.string(),
+  createdAt: z.date(),
+});
 
 const ORDER_SELECT = `SELECT id, customer_id AS "customerId", livestream_id AS "livestreamId", source, source_ref AS "sourceRef", status,
   ship_address_id AS "shipAddressId", ship_address_enc AS "shipAddressEnc", shipping_fee::text AS "shippingFee",
@@ -177,6 +187,42 @@ export class PgOrderRepository extends OrderRepository {
     if (customerIds?.length === 0) return;
     const those = customerIds ? ' AND customer_id = ANY($2::uuid[])' : '';
     await execute(tx, `SELECT 1 FROM orders WHERE livestream_id = $1${those} ORDER BY id FOR UPDATE`, customerIds ? [livestreamId, customerIds] : [livestreamId]);
+  }
+
+  ordersOfBuyer(tx: Tx, livestreamId: string, customerId: string): Promise<OrderRow[]> {
+    return queryMany(
+      tx,
+      orderRow,
+      `${ORDER_SELECT} WHERE livestream_id = $1 AND customer_id = $2
+        ORDER BY (SELECT l.no FROM later_orders l WHERE l.tenant_id = orders.tenant_id AND l.order_id = orders.id) DESC NULLS LAST, id`,
+      [livestreamId, customerId],
+    );
+  }
+
+  async addLaterOrder(tx: Tx, p: NewLaterOrder): Promise<number> {
+    const r = await queryOne(
+      tx,
+      z.object({ no: z.number().int() }),
+      `INSERT INTO later_orders (tenant_id, order_id, original_order_id, original_content_version, original_was, livestream_id, review_item_id, created_by, no)
+       SELECT $1, $2, $3, $4, $5, $6, $7, $8, coalesce(max(l.no), 1) + 1 FROM later_orders l WHERE l.original_order_id = $3
+       RETURNING no`,
+      [p.tenantId, p.orderId, p.original.id, p.original.contentVersion, p.original.was, p.livestreamId, p.reviewItemId, p.createdBy],
+    );
+    if (!r) throw new Error('the record of a later order returned no number');
+    return r.no;
+  }
+
+  laterOrders(tx: Tx, orderId: string): Promise<LaterOrderRow[]> {
+    return queryMany(
+      tx,
+      laterOrderRow,
+      `SELECT l.order_id AS "orderId", l.original_order_id AS "originalOrderId", l.no, o.status, r.resolution->>'note' AS reason, l.created_by AS "createdBy", l.created_at AS "createdAt"
+         FROM later_orders l
+         JOIN orders o ON o.tenant_id = l.tenant_id AND o.id = l.order_id
+         JOIN review_queue_items r ON r.tenant_id = l.tenant_id AND r.id = l.review_item_id
+        WHERE l.order_id = $1 OR l.original_order_id = $1 ORDER BY l.no`,
+      [orderId],
+    );
   }
 
   listOrders(tx: Tx, p: { status?: OrderStatus; customerId?: string; limit: number }): Promise<OrderRow[]> {

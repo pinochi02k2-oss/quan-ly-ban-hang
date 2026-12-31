@@ -114,7 +114,7 @@ describe('review items accept only allowed variants (11.F part 1)', () => {
     for (const v of [live.c1v, world.bEntities.variant[0]!, randomUUID()]) expect(refusal(await choose(item.id, v)), v).toEqual(refusedBy('LINEUP'));
     expect(await footprint()).toEqual(before);
     await archive(live.b7v); // in the lineup, but no longer for sale (D-2)
-    expect((await choose(item.id, live.b7v)).body.code).toBe('VARIANT_NOT_SELLABLE');
+    expect(await choose(item.id, live.b7v)).toMatchObject({ status: 409, body: { code: 'VARIANT_NOT_SELLABLE' } });
     expect((await choose(item.id, live.blueM)).body.status).toBe('RESOLVED');
   });
 
@@ -155,9 +155,9 @@ describe('review items accept only allowed variants (11.F part 1)', () => {
     await start(live.id);
     const item = await review(live.id, 'A12 đỏ');
     await archive(live.redM);
-    expect((await choose(item.id, live.redM)).body.code).toBe('VARIANT_NOT_SELLABLE');
+    expect(await choose(item.id, live.redM)).toMatchObject({ status: 409, body: { code: 'VARIANT_NOT_SELLABLE' } });
     await archive(live.redL);
-    expect((await choose(item.id, live.redL)).body.code).toBe('VARIANT_NOT_SELLABLE');
+    expect(await choose(item.id, live.redL)).toMatchObject({ status: 409, body: { code: 'VARIANT_NOT_SELLABLE' } });
     for (const v of [live.blueM, live.b7v]) expect(refusal(await choose(item.id, v))).toEqual(refusedBy('CANDIDATES'));
     expect((await send(item.id, { action: 'DISMISS' })).body.status).toBe('DISMISSED');
   });

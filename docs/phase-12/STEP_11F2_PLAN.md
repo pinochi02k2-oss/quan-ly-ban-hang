@@ -1,6 +1,6 @@
 # Phase 12 — 11.F part 2: a second order for goods that come after the sending (step plan)
 
-**Status:** decided. The founder said yes to all three questions of §1 on 2026-12-29; question and answer are in Part 17 of the [appendix of ADR-016](../ARCHITECTURE_DECISION_RECORDS/appendix/ADR-016-history.md). Drafted 2026-12-27 and reviewed by a second agent (§9). Nothing is built yet, and no test was run for it. The code was read on the branch of step E4 of 11.E.
+**Status:** decided. The founder said yes to all three questions of §1 on 2026-12-29; question and answer are in Part 17 of the [appendix of ADR-016](../ARCHITECTURE_DECISION_RECORDS/appendix/ADR-016-history.md). Drafted 2026-12-27 and reviewed by a second agent (§9). **Built on 2026-12-31**; what was built, the tests and the limits are in the [Task Record](../tasks/2026-12-31-phase-12-11f2-later-orders.md). §2 describes the code before this step.
 
 **Governing text:** [ADR-016](../ARCHITECTURE_DECISION_RECORDS/ADR-016-order-confirmation-post-submission-lock.md): T-11 (§2), §3.3 point 7 and "Review item after submission (T-11)", X-2 (the lock order), 11.E-B9 (a change request never adds goods). [PHASE_12_PLAN_PROPOSAL.md](PHASE_12_PLAN_PROPOSAL.md) §1, 11.F part 2.
 
@@ -20,7 +20,7 @@ Points 1 and 2 changed the text of ADR-016 (§4). Point 3 adds a step to Phase 1
 
 ---
 
-## 2. How it is today
+## 2. How it was before this step
 
 | Subject | Fact | Code |
 |---|---|---|
@@ -42,7 +42,7 @@ Points 1 and 2 changed the text of ADR-016 (§4). Point 3 adds a step to Phase 1
 - **A version that was approved but not sent yet is replaced** when a second order comes, and has to be approved again, as after every change of an order.
 - **It counts as an order** in the usage of the plan.
 - **The orders name each other** on their pages.
-- **What the buyer writes later** goes into the second order as long as that is open.
+- **What the buyer writes later** goes into the second order as long as that is open. After the end of the livestream a person puts it there, because every comment that arrives then waits for a person.
 - **Somebody has to make a new version** when the version of the livestream was sent already (question 3).
 
 ---
@@ -61,11 +61,12 @@ They stand in ADR-016 since 2026-12-29. F-1 and F-2 are the founder's answers. F
 
 ## 5. What will be built
 
-### 5.1 Migration: `order_follow_ups`
-The number is the next free one: `0067`, or `0068` if PR #154 comes first.
+### 5.1 Migration `0067_later_orders`
+The first draft called the table `order_follow_ups`. That word is taken: a follow-up is a person asking about a parcel (`shipment_followups`).
 
-- One row for each second order: `order_id` (the new one), `original_order_id` (always the buyer's **first** order of this livestream, also for a third one), `original_content_version`, `original_was` (`WITH_CARRIER` or `CANCELLED`), `livestream_id`, `review_item_id`, `created_by`, `created_at`.
-- `UNIQUE (tenant_id, order_id)` and `UNIQUE (tenant_id, review_item_id)`: one second order for one review item. Composite foreign keys, RLS, grants for reading and adding only, and the trigger that refuses a change (as for `order_change_request_events`).
+- One row for each later order: `order_id` (the new one), `original_order_id` (always the buyer's **first** order of this livestream, also for a third one), `original_content_version`, `original_was` (`SUBMITTED` or `CANCELLED`), `no` (2 for the second order of the buyer, 3 for the third), `livestream_id`, `review_item_id`, `created_by`, `created_at`.
+- One row for each order, for each review item and for each number. Composite foreign keys, RLS, grants for reading and adding only, and the triggers that refuse a change (as for `order_change_request_events`).
+- A trigger checks what foreign keys cannot say: both orders and the review item are of one buyer and one livestream, the new order was made for this item and the original for none, the row says of the original what that is at this moment, and its person is the one who acts.
 - No text at all. The reason is the `note` of the review item, where the note of a dismissal is today. An erasure of the buyer already empties it there. The audit entry names the review item and never the text, as today for a dismissal.
 
 ### 5.2 The API
@@ -74,7 +75,7 @@ The number is the next free one: `0067`, or `0068` if PR #154 comes first.
   - One of the buyer's orders of this livestream takes the goods after all (it is open, or it became free again), or there is no order yet: `409 ORDER_TAKES_GOODS`, and nothing is written. Two parcels where one is enough would be a mistake.
   - The orders were all cancelled: possible (question 2).
   - Not enough stock: `409 INSUFFICIENT_STOCK`. An order that holds nothing but a waiting line helps nobody. The item stays open.
-  - An edited comment (`COMMENT_EDITED`): possible too. The quantity is what goes into the new order, so only the pieces on top. The new line names no comment, because the database allows one line for each comment (`order_items_source_comment_uq`); the record names the item.
+  - An edited comment (`COMMENT_EDITED`): possible too. The quantity is what goes into the new order, so only the pieces on top. The new line names no comment, because the database allows one line for each comment (`order_items_source_comment_uq`); the record names the item. While one of the buyer's orders takes goods, staff change that one by hand, as before.
 - **Without `newOrder`** everything stays as it is. `409 REVIEW_AFTER_SUBMISSION` then means: say `newOrder`, or dismiss.
 - The answer names the order of the line (`order: {id, isNew}`). It still holds nothing about the buyer (RVW-06).
 - `GET /orders/{id}` of a later order says `follows`: the first order, the reason, who and when. That of the first order says `followedBy`: all the later ones.
@@ -83,14 +84,15 @@ The number is the next free one: `0067`, or `0068` if PR #154 comes first.
 ### 5.3 The order that takes the goods
 - **The target** is the newest order of the buyer in this livestream that takes the line. The rules for that stay the same: a draft takes a line from a comment, a confirmed order only from a person, and none when there is or may be a parcel. So the first order gets it when it became free again and the second one was sent. When there is no order yet, the first one is made, as today.
 - **When none takes it,** the answer is that of the newest order that is not cancelled, or `ORDER_NOT_DRAFT` when all are cancelled.
-- "Newest" goes by the time in the record, which is taken under the lock of the livestream.
+- "Newest" goes by the number in the record, which is given under the lock of the livestream.
 - So an automatic comment, a person without `newOrder` and an accepted AI proposal can add to an open second order. **Only a person can open one.**
 - **The new order:** source `REVIEW`, reference `review:<review item>`, same buyer, same livestream. The address is the one that the first order names, with the text that it has today, if the buyer still uses it; else the default one; else none, and then it cannot be approved until it has one.
-- The line, the stock, the audit entry (`order.followed_up`) and the event `order.changed` are those of every other line. The event brings the order into the version by itself when that was not sent yet.
+- The line, the stock and the event `order.changed` are those of every other line. The event brings the order into the version by itself when that was not sent yet. The audit entry of the new order is `order.opened_later`: which number it has, beside which order, what that one was, from which review item and comment, and the goods. The first line has no `order.item_added` of its own.
 
 ### 5.4 Locks
 - The review item and its comment, as today. Then the livestream, the payment policies, the buyer, and then **all** orders of the buyer in this livestream by ascending id (X-2). Today a review item locks one order, because there is only one.
 - The other orders are only read under their locks, never written.
+- **A known deadlock stays** (CONS-1e, ADR-023 §6; LO-3 is not decided): a review item locks its comment before the livestream, comment processing the other way round. When the platform sends an edit of the same comment at the very moment in which somebody resolves it, PostgreSQL ends one of the two after a second. Nothing is written then: the person gets an error and tries again, or the queue does. New is only that it can also happen with an edited comment. Turning the order round for `newOrder` alone would let two people with the same item block each other.
 
 ### 5.5 The web
 The page of a later order names the first one, with the reason. The page of the first one names all the later ones. The screen for the review queue is the step after this one (question 3).

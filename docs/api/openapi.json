@@ -14232,7 +14232,8 @@
                     "nullable": true,
                     "type": "string",
                     "minLength": 1,
-                    "maxLength": 200
+                    "maxLength": 200,
+                    "pattern": "^(?!(live|review):)"
                   },
                   "items": {
                     "default": [],
@@ -28056,6 +28057,17 @@
                         "type": "integer",
                         "minimum": 1,
                         "maximum": 10000
+                      },
+                      "newOrder": {
+                        "default": false,
+                        "type": "boolean"
+                      },
+                      "note": {
+                        "default": null,
+                        "nullable": true,
+                        "type": "string",
+                        "minLength": 1,
+                        "maxLength": 500
                       }
                     },
                     "required": [

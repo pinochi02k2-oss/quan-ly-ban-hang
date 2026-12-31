@@ -3,11 +3,12 @@ import { fillPath, formatVnd, label, PAYMENT_STATUS_LABEL, vnTime } from '../../
 import { HOLD_EVENT_LABEL, holdEvidenceHref, holdSummary, ORDER_STATUS_LABEL } from '../../../../lib/holds';
 import type { OrderContent, OrderOptions, RequestSummary } from '../../../../lib/order-changes';
 import { api, type Me } from '../../../../lib/session';
+import { OrderLinks, type OtherOrders } from '../order-links';
 import { ReportLateWaybillForm } from '../report-late-waybill-form';
 import { ChangePanel } from './change-panel';
 import { HoldResolutionForm } from './hold-resolution-form';
 
-interface OrderBody extends OrderContent {
+interface OrderBody extends OrderContent, OtherOrders {
   id: string;
   status: string;
   warnings: string[];
@@ -63,6 +64,7 @@ export default async function OrderPage({ params }: { params: Promise<{ id: stri
           {o.warnings.map((w) => label(WARNING_LABEL, w)).join(' · ')}
         </p>
       )}
+      <OrderLinks follows={o.follows} followedBy={o.followedBy} />
 
       <h2>Dòng hàng</h2>
       <div className="table-wrap">

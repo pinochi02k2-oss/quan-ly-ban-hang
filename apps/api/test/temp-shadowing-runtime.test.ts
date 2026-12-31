@@ -1000,6 +1000,9 @@ describe('temporary-table shadowing of database functions (migration 0040)', () 
       'late_waybill_adoptions_commit_check', // 0055
       'late_waybill_adoptions_guard', // 0055
       'late_waybill_adoptions_no_truncate', // 0055
+      'later_orders_append_only', // 0067
+      'later_orders_guard', // 0067
+      'later_orders_no_truncate', // 0067
       'live_comment_edits_redaction', // 0057
       'live_comments_redacted_final', // 0057
       'messages_customer_not_erased', // 0060

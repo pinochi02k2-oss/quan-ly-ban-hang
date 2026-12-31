@@ -55,7 +55,7 @@ Secrets: secret manager + KMS · Observability: OTel collector → logs/metrics/
    - **Tell the shops before.** From this release on nobody can change or cancel an order directly any more once a carrier has it, or may have it (`ORDER_APPROVAL_WORKFLOW.md` §8f). It takes a request, and a second person with the role of step E1 (point 9). So the owner gives this role before the release. What else they have to know:
      - A shop with one person cannot change such an order at all, because a request needs two people.
      - Without step E4 (point 12) there are no screens for requests: they are made and decided through the API. So bring both into use together.
-     - A comment that comes after the sending adds nothing to the order any more, and neither does a review item. For these goods somebody makes a new order by hand.
+     - A comment that comes after the sending adds nothing to the order any more, and neither does a review item. For these goods somebody opens one more order (point 13).
      - An open hold locks its order too, also one that was never sent, until somebody has decided about the hold.
      - A File B that was uploaded to the portal by hand locks nothing until its results are imported (as long as R-13 is off). So import them right after the upload.
    - **Into use:** an ordinary deployment. While both builds run side by side, the older one still accepts what the newer one refuses.
@@ -66,6 +66,11 @@ Secrets: secret manager + KMS · Observability: OTel collector → logs/metrics/
    - **Into use:** the API and the worker first, then the web. The pages ask the new route `GET /orders/{id}/change-options`. As long as the API does not have it, the page of an order says that the part about changing and cancelling could not be loaded, and the page of a request says only that the data could not be loaded. So nobody can ask, decide or record anything in the web then; the list of the requests works. The other way round, once the API and the worker are there and the web is not, new messages already lead to a page that the older web does not have. So bring the web right after them.
    - **What people see:** a new entry in the menu ("Yêu cầu đổi/huỷ đơn") and a new part on the page of every order. A message about a request opens the request from now on. Older messages open the order, which lists its requests.
    - **Back to the build before:** the web first, then the API and the worker. Messages that were written meanwhile lead to a page that the older web does not have; the requests themselves are not touched.
+13. **Part 2 of 11.F (one more order for goods that come after the sending), into use and back:** migration `0067`.
+   - **Into use:** migrate, then start the new build, which cannot work without the new table. The migration changes no row and no right of a member. It comes together with step E3 or after it.
+   - **What people see:** nothing by itself. Whoever resolves a waiting comment through the API can say `newOrder` (`ORDER_APPROVAL_WORKFLOW.md` §8h). The screen for it is the next step. A program that makes orders with `POST /orders` and a `sourceRef` that begins with `live:` or `review:` gets `400` from now on.
+   - **Both builds side by side for a moment:** no harm. The older one knows only the first order of a buyer: it sends a comment of somebody whose first order is at the carrier to a person, also when a second order is open. To a call with `newOrder` it answers as if that word were not there.
+   - **Back to the build before:** nothing to do. The later orders stay, and go their way like every order; only the links between them are not shown. The migration stays.
 
 **Current state:**
 - Steps 2–4 are not built: there is no staging environment and no deployment.

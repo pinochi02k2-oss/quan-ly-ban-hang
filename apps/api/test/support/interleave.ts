@@ -11,7 +11,7 @@ import { TokenIssuer } from '../../src/modules/identity/application/ports';
 import { GrantMemberRole, RevokeMemberRole } from '../../src/modules/identity/application/use-cases/dedicated-roles';
 import { StepUpVerifier } from '../../src/modules/identity/application/use-cases/step-up';
 import { ConsolidateLivestream } from '../../src/modules/live/application/consolidation';
-import { ProcessWebhookEvent } from '../../src/modules/live/application/use-cases';
+import { ProcessWebhookEvent, ResolveReviewItem } from '../../src/modules/live/application/use-cases';
 import { FinishCancellation, RecordCancellationOutcome, RequestCancellation } from '../../src/modules/order-changes/application/cancellation-use-cases';
 import { DecideOrderChange, RecordChangeOutcome, RequestOrderChange, WithdrawOrderChange, type AskInput } from '../../src/modules/order-changes/application/use-cases';
 import type { Outcome } from '../../src/modules/order-changes/domain/change';
@@ -347,6 +347,23 @@ export function bench(label: string, lanes = 6) {
     };
   };
 
+  /** A comment of the buyer of `deposit` that waits for a person: it came after the end of the livestream. */
+  const wish = async (x: Shop) =>
+    (
+      await one<{ id: string }>(
+        `WITH c AS (INSERT INTO live_comments (tenant_id, livestream_id, platform, platform_comment_id, author_platform_id, author_name, raw_text, ordering_source, received_at, parse_status)
+           SELECT c.tenant_id, c.livestream_id, c.platform, gen_random_uuid()::text, c.author_platform_id, 'khách', 'A12 nữa', 'ARRIVAL', now(), 'NEEDS_REVIEW'
+             FROM live_comments c JOIN order_items i ON i.id = c.order_item_id WHERE i.order_id = $1 LIMIT 1 RETURNING tenant_id, id)
+         INSERT INTO review_queue_items (tenant_id, kind, comment_id, reasons) SELECT tenant_id, 'COMMENT_PARSE', id, '{LIVESTREAM_NOT_LIVE}' FROM c RETURNING id`,
+        [x.orders.deposit],
+      )
+    ).id;
+  const sameWish = once(wish);
+  const later = async (x: Shop, reviewItemId: string) => {
+    const { variant } = await lineOf(x.orders.deposit);
+    return () => h.app.get(ResolveReviewItem).execute(x.staff, reviewItemId, { action: 'CREATE_ITEM', variantId: variant, quantity: 1, newOrder: true, note: 'khách nhắn thêm một cái' });
+  };
+
   /** The flows. Each makes what its call needs, and gives the call. */
   const flows = {
     decide: async (x: Shop): Promise<Call> => {
@@ -560,6 +577,20 @@ export function bench(label: string, lanes = 6) {
       const csv = `Ma don hang,Ma van don\n${orderRef(x.orders.deposit)},VTP${randomUUID().slice(0, 8)}`;
       return () => h.app.get(ImportCarrierResults).execute(x.owner, versionId, { carrierCode: 'VTP', filename: 'ket-qua.csv', csv });
     },
+    /** The buyer wants one piece more, after the livestream. A person opens a new order for it, as the one that they have takes nothing any more. */
+    later: async (x: Shop, there: There = shipped): Promise<Call> => {
+      await there(x);
+      return later(x, await wish(x));
+    },
+    /** The same item, by two people. */
+    laterSame: async (x: Shop): Promise<Call> => {
+      await shipped(x);
+      return later(x, await sameWish(x));
+    },
+    laterAfterFailure: (x: Shop): Promise<Call> => flows.later(x, failed),
+    laterOnHold: (x: Shop): Promise<Call> => flows.later(x, async () => (await flows.hold(x))()),
+    /** Their order still takes goods when this person looks at the comment. */
+    laterTooEarly: (x: Shop): Promise<Call> => flows.later(x, async () => undefined),
     /** Somebody with the role for it starts a File B. The R-13 switch has to be on. The code from their phone is not asked for here. */
     startFileB: async (x: Shop): Promise<Call> => {
       const { versionId, accountId } = await sending(x);
@@ -594,13 +625,17 @@ export function bench(label: string, lanes = 6) {
       reports: 'SELECT source, normalized_status, outcome FROM shipment_events WHERE tenant_id = $1',
       alarms: "SELECT kind, detail - 'occurredAt' AS detail FROM shipment_exceptions WHERE tenant_id = $1",
       holds: 'SELECT order_id, state, case_no FROM order_holds WHERE tenant_id = $1',
+      later: 'SELECT order_id, original_order_id, original_content_version, original_was, no FROM later_orders WHERE tenant_id = $1',
       events: 'SELECT topic, count(*) FROM outbox_events WHERE tenant_id = $1 GROUP BY topic',
       audit: 'SELECT action, count(*) FROM audit_logs WHERE tenant_id = $1 GROUP BY action',
       chain: 'SELECT ok, reason FROM audit_verify_chain($1)',
     };
     const columns = Object.entries(tables).map(([name, sql]) => `(SELECT json_agg(t::text) FROM (${sql}) t) AS ${name}`);
     const rows = await one<Record<string, string[] | null>>(`SELECT ${columns.join(', ')}`, [x.tenantId]);
-    const named = (row: string) => Object.entries(x.orders).reduce((text, [name, id]) => text.replaceAll(id, name), row);
+    const later = (await db.query<{ id: string; of: string; no: number }>('SELECT order_id AS id, original_order_id AS of, no FROM later_orders WHERE tenant_id = $1', [x.tenantId])).rows;
+    const names = new Map(Object.entries(x.orders).map(([name, id]) => [id, name]));
+    for (const o of later) names.set(o.id, `${names.get(o.of)} ${o.no}`);
+    const named = (row: string) => [...names].reduce((text, [id, name]) => text.replaceAll(id, name), row);
     return { results: results.map((r) => r.split(' ')[0]), ...Object.fromEntries(Object.entries(rows).map(([name, r]) => [name, (r ?? []).map(named).sort()])) };
   };
 

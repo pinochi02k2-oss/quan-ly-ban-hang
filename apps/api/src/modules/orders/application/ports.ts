@@ -77,6 +77,28 @@ export interface NewItemRow {
   status: ItemStatus;
 }
 
+/** The record of one more order that a person opened for a buyer beside their first one in a livestream (ADR-016 T-11). Written once. */
+export interface NewLaterOrder {
+  tenantId: string;
+  orderId: string;
+  original: { id: string; contentVersion: number; was: 'SUBMITTED' | 'CANCELLED' };
+  livestreamId: string;
+  reviewItemId: string;
+  createdBy: string;
+}
+
+export interface LaterOrderRow {
+  orderId: string;
+  originalOrderId: string;
+  /** 2 for the second order of the buyer in the livestream, and so on. */
+  no: number;
+  status: OrderStatus;
+  /** The note of the review item, where an erasure of the buyer reaches it. */
+  reason: string | null;
+  createdBy: string;
+  createdAt: Date;
+}
+
 export interface CancelLock {
   /** An open request about the order. */
   requestId: string | null;
@@ -122,6 +144,12 @@ export abstract class OrderRepository {
   abstract livestreamOrders(tx: Tx, livestreamId: string, lock?: boolean): Promise<OrderRow[]>;
   /** Locks orders of a livestream for change, whatever their status, by ascending id (R-05): all of them, or those of these customers. */
   abstract lockLivestreamOrders(tx: Tx, livestreamId: string, customerIds?: readonly string[]): Promise<void>;
+  /** The orders of one buyer in a livestream, whatever their status, the newest first; so the first of all is the last one here. */
+  abstract ordersOfBuyer(tx: Tx, livestreamId: string, customerId: string): Promise<OrderRow[]>;
+  /** Returns the number of the new order. The caller holds the livestream, so two of them never take the same one. */
+  abstract addLaterOrder(tx: Tx, p: NewLaterOrder): Promise<number>;
+  /** The records that name this order: its own when it is a later one, or those of the orders beside it. By number. */
+  abstract laterOrders(tx: Tx, orderId: string): Promise<LaterOrderRow[]>;
   abstract listOrders(tx: Tx, p: { status?: OrderStatus; customerId?: string; limit: number }): Promise<OrderRow[]>;
   /** Returns false on a version mismatch. Always bumps the version. */
   abstract updateOrder(

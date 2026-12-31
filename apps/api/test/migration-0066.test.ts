@@ -40,7 +40,8 @@ describe('migration 0066 on a shop with sent orders', { timeout: 120_000 }, () =
     expect((await migrateWithRunLock(adminUrl, { stopBeforeHeld: true, extraHeld: HOLD })).at(-1)).toBe('0065_order_change_requests.sql');
     await loadAdminUnits(adminUrl);
     db = new pg.Pool({ connectionString: adminUrl, max: 4 });
-    // The application of today names two columns that come with 0066. Until then they are empty.
+    // The application of today names two columns that come with 0066, and a table that comes with 0067. Until then they are empty.
+    await db.query('CREATE TABLE later_orders (tenant_id uuid, order_id uuid, original_order_id uuid, no int, review_item_id uuid, created_by uuid, created_at timestamptz); GRANT SELECT ON later_orders TO lsc_app');
     await db.query('ALTER TABLE shipments ADD COLUMN end_unconfirmed_since timestamptz; GRANT UPDATE (end_unconfirmed_since) ON shipments TO lsc_app; ALTER TABLE order_change_request_events ADD COLUMN parcel_end text');
     h = await createHarness({ databaseUrl: appUrl });
     x = await openChangeShop(h, db, 'm66');
@@ -52,7 +53,7 @@ describe('migration 0066 on a shop with sent orders', { timeout: 120_000 }, () =
     cancelledByCarrier = await x.sent('CREATED', 'unpaid');
     await x.carrierSays((await x.parcelOf(cancelledByCarrier.id)).id, ['cancelled']);
     for (const o of [onItsWay, waiting, cancelledByCarrier]) await x.work(o.id);
-    await db.query('ALTER TABLE shipments DROP COLUMN end_unconfirmed_since; ALTER TABLE order_change_request_events DROP COLUMN parcel_end');
+    await db.query('ALTER TABLE shipments DROP COLUMN end_unconfirmed_since; ALTER TABLE order_change_request_events DROP COLUMN parcel_end; DROP TABLE later_orders');
   }, 300_000);
   afterAll(async () => {
     await h?.close();
@@ -72,8 +73,8 @@ describe('migration 0066 on a shop with sent orders', { timeout: 120_000 }, () =
   it('no row changes, and no end from before is marked: it was the carrier who reported it', async () => {
     const before = await rows();
     for (const table of ['shipments', 'shipment_events', 'shipment_exceptions', 'order_change_requests', 'order_change_request_events', 'notifications']) expect(before[table], table).toMatch(/^[1-9]/);
-    expect(await migrateWithRunLock(adminUrl, { stopBeforeHeld: false })).toEqual([NAME]);
-    expect(await rows()).toEqual(before);
+    expect((await migrateWithRunLock(adminUrl, { stopBeforeHeld: false }))[0]).toBe(NAME);
+    expect(await rows()).toMatchObject(before); // later migrations bring new tables
     expect((await db.query('SELECT 1 FROM shipments WHERE end_unconfirmed_since IS NOT NULL UNION ALL SELECT 1 FROM order_change_request_events WHERE parcel_end IS NOT NULL')).rowCount).toBe(0);
     expect(await migrateWithRunLock(adminUrl, { stopBeforeHeld: false })).toEqual([]);
   });

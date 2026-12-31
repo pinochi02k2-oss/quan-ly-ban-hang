@@ -278,7 +278,8 @@ Confirmed by code inspection on 2026-11-29, not by tests. CV-07 keeps this table
 | `ConfirmOrder` (`use-cases.ts:251`) | status CONFIRMED | yes | +1 | 0 |
 | `CancelOrder` (`use-cases.ts:279`) | status CANCELLED, stock released | yes | +1 | +1 |
 | `CreateOrder` (`use-cases.ts:88`) | insert | — | starts at 1 | starts at 1 |
-| `CommentProcessor.orderLine` (`comment-processor.ts:92–93`) | new line | yes, `ensureLiveDraft` | +1 | +1; an order that the same transaction creates keeps 1 (11.D-A3) |
+| `CommentProcessor.orderLine` (`comment-processor.ts:92–93`) | new line | yes, `ensureLiveDraft`; since 11.F part 2 (2026-12-31) all orders of the buyer in the livestream | +1 | +1; an order that the same transaction creates keeps 1 (11.D-A3) |
+| `CommentProcessor.laterOrderLine` (added 2026-12-31, 11.F part 2) | insert with one line, as one more order of the buyer | yes, all orders of the buyer in the livestream; it writes only the new one | 2, after its line | keeps 1, as the same transaction creates it |
 | consolidation `reallocate` (`consolidation.ts:100–123`) | allocation | yes, sorted by id | +1 per order | +1 per order |
 | new: confirmation in `DecideApproval` (D1.5) | status CONFIRMED | yes | +1 | 0 |
 | new: applying a change request (D2.6) | locked fields | yes | +1 | +1 |
@@ -531,7 +532,7 @@ Staff cancel on the carrier portal (OPEN-6). LSC calls no adapter; `CarrierAdapt
 - The added goods form a new, independent order, linked to the original order, the livestream and the source review item. It needs its own approval and dispatch; nothing is approved or sent automatically.
 - The same is possible when the buyer's order of this livestream was **cancelled** (Founder Decision of 2026-12-29).
 - **Later comments** of the buyer go into their newest order of this livestream that takes them by point 7. Only a person can open one more order, and only when none of the buyer's orders takes the goods. (A technical choice for 11.F, not part of the Founder Decision: [STEP_11F2_PLAN](../phase-12/STEP_11F2_PLAN.md) §5.3.)
-- **Work needed in 11.F (the current flow cannot do this):** `ResolveReviewItem` offers only `CREATE_ITEM` and `DISMISS`; `CREATE_ITEM` goes through `CommentProcessor.orderLine`, which adds to the one order of (customer, livestream), here the shipped one (`live/application/use-cases.ts:323–360`). Needed: creation of a second order for the same customer and livestream with its own source reference; stored links to the original order and the review item; the target of later comments (above), which today also reach the locked order; stock reservation and idempotency for the new path; the lock order of X-2.
+- **Built on 2026-12-31 in part 2 of 11.F** (migration 0067, table `later_orders`; `newOrder` with `CREATE_ITEM` in `ResolveReviewItem`). What it does in detail: [ORDER_APPROVAL_WORKFLOW](../ORDER_APPROVAL_WORKFLOW.md) §8h. Tests: CHG-13, CHG-35 to CHG-39, LCK-20 and LCK-21.
 
 #### UNKNOWN rows (X-6, Y-1, Y-2)
 - A row in UNKNOWN_NEEDS_RECONCILIATION only queries the carrier by client code. It is never resent.
