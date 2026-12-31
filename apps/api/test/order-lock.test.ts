@@ -46,6 +46,7 @@ describe('the lock on orders that a carrier has or may have (LCK-01 to 12, RVW-0
   /** Everything that staff can do with what an order says. The confirmation is not one of them, and is locked like them. */
   const DEEDS: [string, (o: string) => Promise<Deed>][] = [
     ['LCK-01 another address', async (o) => ['patch', `/orders/${o}`, { addressId: await x.otherAddress(o) }]],
+    ['LCK-01 an address typed for it', async (o) => ['post', `/orders/${o}/address`, { recipientName: 'Chị Hoa', phone: '0912345678', provinceCode: '01', wardCode: '00004', line: `${randomUUID().slice(0, 4)} Hàng Bài` }]],
     ['LCK-02 one product more', async (o) => ['post', `/orders/${o}/items`, { variantId: x.hat, quantity: 1 }]],
     ['LCK-02 one product less', async (o) => ['post', `/order-items/${(await x.linesOf(o)).hat}/remove`]],
     ['LCK-03 the quantity of a product', async (o) => ['patch', `/order-items/${(await x.linesOf(o)).shirt}`, { quantity: 2 }]],

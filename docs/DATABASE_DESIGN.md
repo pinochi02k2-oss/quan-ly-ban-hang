@@ -169,7 +169,7 @@ Status: ✅ exists (Phase 0) · 🔁 rename (ADR-004) · 🆕 to create (phase n
 ## 4. Indexing strategy (initial)
 - Every FK is indexed, prefixed with `tenant_id`.
 - `live_comments (tenant_id, livestream_id, platform_created_at, platform_comment_id)` supports ordered replay.
-- `orders (tenant_id, livestream_id, status)`.
+- `orders (tenant_id, livestream_id, status)`; since 0068 `(tenant_id, created_at DESC, id DESC)` for the lists of orders, page by page, and the same for the few that wait for an address (`WHERE ship_address_enc IS NULL AND status <> 'CANCELLED' AND livestream_id IS NOT NULL`). Measured in [STEP_ORDER_EDIT_PLAN](phase-12/STEP_ORDER_EDIT_PLAN.md) §1.
 - `payment_transactions (tenant_id, order_id)`, `(tenant_id, status) WHERE status <> 'VERIFIED'`.
 - `shipments (tenant_id, status)`; `followup_tasks (status, due_at)` for schedulers.
 - `customers (tenant_id, phone_hmac)`.

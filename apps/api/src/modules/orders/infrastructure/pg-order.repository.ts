@@ -2,12 +2,15 @@ import { Injectable } from '@nestjs/common';
 import { z } from 'zod';
 import { Money } from '../../../shared/domain/money';
 import { conflict } from '../../../shared/application/errors';
+import type { KeysetPage, KeysetPosition } from '../../../shared/application/keyset';
 import type { Tx } from '../../../shared/application/transaction';
 import { contentLockedSql } from '../../../shared/infrastructure/db/carrier-locked';
+import { keysetAtSql } from '../../../shared/infrastructure/db/keyset';
 import { endedByCarrier } from '../../../shared/infrastructure/db/secondary-shipment';
 import { execute, queryMany, queryOne } from '../../../shared/infrastructure/db/sql';
+import { hasWordsSql } from '../../../shared/infrastructure/db/unaccented';
 import type { FinancialSummary, LedgerTransaction } from '../../payments/application/order-financials';
-import { OrderRepository, type CancelLock, type ItemRow, type ItemStatus, type LaterOrderRow, type NewItemRow, type NewLaterOrder, type NewOrderRow, type OrderRow, type OrderSource, type OrderStatus, type ShipAddressSnapshot } from '../application/ports';
+import { OrderRepository, type CancelLock, type ItemRow, type ItemStatus, type LaterOrderRow, type NewItemRow, type NewLaterOrder, type NewOrderRow, type OrderRow, type OrderSource, type OrderStatus, type ShipAddressSnapshot, type WorklistQuery, type WorklistRow } from '../application/ports';
 
 const orderRow = z
   .object({
@@ -71,6 +74,8 @@ const laterOrderRow = z.object({
   createdBy: z.string(),
   createdAt: z.date(),
 });
+
+const worklistRow = z.object({ id: z.string(), name: z.string(), platforms: z.array(z.string()), livestreamTitle: z.string().nullable() });
 
 const ORDER_SELECT = `SELECT id, customer_id AS "customerId", livestream_id AS "livestreamId", source, source_ref AS "sourceRef", status,
   ship_address_id AS "shipAddressId", ship_address_enc AS "shipAddressEnc", shipping_fee::text AS "shippingFee",
@@ -225,13 +230,72 @@ export class PgOrderRepository extends OrderRepository {
     );
   }
 
-  listOrders(tx: Tx, p: { status?: OrderStatus; customerId?: string; limit: number }): Promise<OrderRow[]> {
-    return queryMany(
+  async listOrders(tx: Tx, p: { status?: OrderStatus; customerId?: string; after: KeysetPosition | null; limit: number }): Promise<KeysetPage<OrderRow>> {
+    const rows = await queryMany(
       tx,
       orderRow,
-      `${ORDER_SELECT} WHERE ($1::text IS NULL OR status = $1) AND ($2::uuid IS NULL OR customer_id = $2) ORDER BY created_at DESC, id LIMIT $3`,
-      [p.status ?? null, p.customerId ?? null, p.limit],
+      `${ORDER_SELECT} WHERE ($1::text IS NULL OR status = $1) AND ($2::uuid IS NULL OR customer_id = $2)
+          AND ($3::timestamptz IS NULL OR (created_at, id) < ($3::timestamptz, $4::uuid))
+        ORDER BY created_at DESC, id DESC LIMIT $5`,
+      [p.status ?? null, p.customerId ?? null, p.after?.at ?? null, p.after?.id ?? null, p.limit + 1],
     );
+    return this.page(tx, rows, p.limit, (o) => o.id);
+  }
+
+  async worklist(tx: Tx, q: WorklistQuery): Promise<KeysetPage<WorklistRow>> {
+    const { buyer, after } = q;
+    const rows = await queryMany(
+      tx,
+      worklistRow,
+      `SELECT o.id, c.display_name AS name, l.title AS "livestreamTitle",
+              ARRAY(SELECT DISTINCT i.platform FROM customer_identities i WHERE i.tenant_id = c.tenant_id AND i.customer_id = c.id ORDER BY i.platform) AS platforms
+         FROM orders o
+         JOIN customers c ON c.tenant_id = o.tenant_id AND c.id = o.customer_id
+         LEFT JOIN livestreams l ON l.tenant_id = o.tenant_id AND l.id = o.livestream_id
+        WHERE ($1::timestamptz IS NULL OR (o.created_at, o.id) < ($1::timestamptz, $2::uuid))
+          AND (NOT $3::boolean OR (o.ship_address_enc IS NULL AND o.status <> 'CANCELLED' AND o.livestream_id IS NOT NULL
+                                   AND EXISTS (SELECT 1 FROM order_items i WHERE i.tenant_id = o.tenant_id AND i.order_id = o.id AND i.status <> 'REMOVED')))
+          AND ($4::text IS NULL
+               OR o.id IN (SELECT id FROM orders WHERE ship_phone_hmac = $4
+                           UNION SELECT theirs.id FROM orders theirs
+                                   JOIN (SELECT id FROM customers WHERE phone_hmac = $4 UNION SELECT customer_id FROM customer_addresses WHERE phone_hmac = $4) b ON b.id = theirs.customer_id))
+          AND ($5::text[] IS NULL
+               OR o.customer_id IN (SELECT id FROM customers WHERE ${hasWordsSql('display_name', '$5')}
+                                    UNION SELECT customer_id FROM customer_addresses WHERE ${hasWordsSql('recipient_name', '$5')}))
+          AND ($6::uuid IS NULL OR o.customer_id = $6)
+        ORDER BY o.created_at DESC, o.id DESC LIMIT $7`,
+      [after?.at ?? null, after?.id ?? null, q.withoutAddress, buyer && 'phoneHmac' in buyer ? buyer.phoneHmac : null, buyer && 'words' in buyer ? buyer.words : null, q.customerId, q.limit + 1],
+    );
+    const { items, next } = await this.page(tx, rows, q.limit, (r) => r.id);
+    const orders = new Map((await this.getOrders(tx, items.map((r) => r.id))).map((o) => [o.id, o]));
+    return { items: items.map(({ id, name, platforms, livestreamTitle }) => ({ order: orders.get(id)!, buyer: { name, platforms }, livestreamTitle })), next };
+  }
+
+  positionOf(tx: Tx, id: string): Promise<KeysetPosition | undefined> {
+    return queryOne(tx, z.object({ at: z.string(), id: z.string() }), `SELECT ${keysetAtSql('created_at')} AS at, id FROM orders WHERE id = $1`, [id]);
+  }
+
+  /** The page of what a query read with one row more than its limit. */
+  private async page<R>(tx: Tx, rows: R[], limit: number, idOf: (r: R) => string): Promise<KeysetPage<R>> {
+    const items = rows.slice(0, limit);
+    const last = items.at(-1);
+    return { items, next: (rows.length > limit && last && (await this.positionOf(tx, idOf(last)))) || null };
+  }
+
+  async liveCodesOf(tx: Tx, orderIds: string[]): Promise<Map<string, string[]>> {
+    if (orderIds.length === 0) return new Map();
+    const rows = await queryMany(
+      tx,
+      z.object({ id: z.string(), codes: z.array(z.string()) }),
+      `SELECT i.id, array_agg(li.live_code ORDER BY li.live_code) AS codes
+         FROM order_items i
+         JOIN orders o ON o.tenant_id = i.tenant_id AND o.id = i.order_id
+         JOIN product_variants v ON v.tenant_id = i.tenant_id AND v.id = i.variant_id
+         JOIN livestream_items li ON li.tenant_id = i.tenant_id AND li.livestream_id = o.livestream_id AND li.product_id = v.product_id
+        WHERE i.order_id = ANY($1::uuid[]) GROUP BY i.id`,
+      [orderIds],
+    );
+    return new Map(rows.map((r) => [r.id, r.codes]));
   }
 
   async updateOrder(

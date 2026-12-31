@@ -55,8 +55,8 @@ button:disabled, button[aria-disabled='true'] { opacity: 0.5; cursor: not-allowe
 .filters .badge.active { border-color: var(--accent); color: var(--accent); }
 .totals { display: grid; grid-template-columns: repeat(auto-fit, minmax(160px, 1fr)); gap: 12px; margin: 16px 0; }
 .totals div { background: var(--surface); border: 1px solid var(--border); border-radius: var(--radius); padding: 12px; }
-.totals span { display: block; color: var(--muted); font-size: 0.85rem; }
-.totals strong { font-size: 1.2rem; }
+.totals span, .totals dt { display: block; color: var(--muted); font-size: 0.85rem; }
+.totals strong, .totals dd { font-size: 1.2rem; font-weight: bold; margin: 0; }
 tr.blocked td { background: color-mix(in srgb, var(--danger) 8%, transparent); }
 .status-pending_approval { border-color: var(--accent); color: var(--accent); }
 .status-stale, .status-rejected { border-color: var(--danger); color: var(--danger); }
@@ -82,5 +82,5 @@ fieldset { border: 1px solid var(--border); border-radius: var(--radius); margin
 legend { font-weight: 600; padding: 0 6px; }
 label.check { display: flex; gap: 8px; align-items: baseline; color: var(--text); }
 .beside { display: grid; grid-template-columns: repeat(auto-fit, minmax(220px, 1fr)); gap: 16px; }
-.buttons { display: flex; gap: 12px; }
+.buttons { display: flex; flex-wrap: wrap; align-items: flex-end; gap: 12px; }
 .card + .card { margin-top: 16px; }

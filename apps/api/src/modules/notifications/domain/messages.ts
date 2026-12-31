@@ -7,9 +7,10 @@ export const NOTIFICATION_KINDS = ['APPROVAL_REQUIRED', 'APPROVAL_DECIDED', 'APP
 export type NotificationKind = (typeof NOTIFICATION_KINDS)[number];
 
 export interface VersionFacts {
+  /** It waits for a decision. */
+  pending: boolean;
   batchId: string;
   versionNo: number;
-  orderCount: number;
   livestreamTitle: string;
 }
 
@@ -42,8 +43,9 @@ const clip = (s: string, n: number) => (s.length > n ? `${s.slice(0, n - 1)}…`
 const where = (v: VersionFacts) => `Livestream "${clip(v.livestreamTitle, 80)}" — phiên bản v${v.versionNo}`;
 const linkTo = (v: VersionFacts) => `/app/batches/${v.batchId}`;
 
+/** It stands for the versions that follow as well, so it does not name this one or count its orders. */
 export function approvalRequired(v: VersionFacts): PermissionMessage {
-  return { kind: 'APPROVAL_REQUIRED', title: 'Có lô đơn cần duyệt', body: `${where(v)}: ${v.orderCount} đơn đang chờ duyệt.`, link: linkTo(v), recipientsWith: 'batches.approve' };
+  return { kind: 'APPROVAL_REQUIRED', title: 'Có lô đơn cần duyệt', body: `Livestream "${clip(v.livestreamTitle, 80)}" có đơn đang chờ duyệt.`, link: linkTo(v), recipientsWith: 'batches.approve' };
 }
 
 const DECIDED_TITLE: Record<string, string> = { APPROVED: 'Lô đơn đã được duyệt', PARTIALLY_APPROVED: 'Lô đơn được duyệt một phần', REJECTED: 'Lô đơn bị từ chối' };
@@ -58,11 +60,12 @@ export function approvalDecided(v: VersionFacts, d: { resultingStatus: string; a
   };
 }
 
-export function approvalInvalidated(v: VersionFacts, cause: string): PermissionMessage {
+/** Without the cause: that is an English note for the audit log. */
+export function approvalInvalidated(v: VersionFacts): PermissionMessage {
   return {
     kind: 'APPROVAL_INVALIDATED',
     title: 'Quyết định duyệt đã bị vô hiệu',
-    body: `${where(v)} đã thay đổi sau khi duyệt (${clip(cause, 120)}). Phiên bản mới cần được duyệt lại.`,
+    body: `${where(v)} đã thay đổi sau khi duyệt. Phiên bản mới cần được duyệt lại.`,
     link: linkTo(v),
     recipientsWith: 'batches.approve',
   };

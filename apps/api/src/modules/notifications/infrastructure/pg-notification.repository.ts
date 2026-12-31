@@ -38,8 +38,8 @@ export class PgNotificationRepository extends NotificationRepository {
   versionFacts(tx: Tx, versionId: string): Promise<VersionFacts | undefined> {
     return queryOne(
       tx,
-      z.object({ batchId: z.string(), versionNo: z.number().int(), orderCount: z.number().int(), livestreamTitle: z.string() }),
-      `SELECT v.batch_id AS "batchId", v.version_no AS "versionNo", v.order_count AS "orderCount", l.title AS "livestreamTitle"
+      z.object({ pending: z.boolean(), batchId: z.string(), versionNo: z.number().int(), livestreamTitle: z.string() }),
+      `SELECT v.status = 'PENDING_APPROVAL' AS pending, v.batch_id AS "batchId", v.version_no AS "versionNo", l.title AS "livestreamTitle"
          FROM order_export_versions v
          JOIN order_export_batches b ON b.tenant_id = v.tenant_id AND b.id = v.batch_id
          JOIN livestreams l ON l.tenant_id = b.tenant_id AND l.id = b.livestream_id
@@ -48,15 +48,31 @@ export class PgNotificationRepository extends NotificationRepository {
     );
   }
 
+  async alreadyAsked(tx: Tx, versionId: string): Promise<string[]> {
+    const rows = await queryMany(
+      tx,
+      z.object({ userId: z.string() }),
+      `SELECT DISTINCT n.recipient_user_id AS "userId"
+         FROM order_export_versions v
+         JOIN order_export_versions told ON told.tenant_id = v.tenant_id AND told.batch_id = v.batch_id AND told.version_no <= v.version_no
+         JOIN notifications n ON n.tenant_id = told.tenant_id AND n.entity_id = told.id
+        WHERE v.id = $1 AND n.kind = 'APPROVAL_REQUIRED' AND n.read_at IS NULL
+          AND NOT EXISTS (SELECT 1 FROM approval_decisions d JOIN order_export_versions decided ON decided.tenant_id = d.tenant_id AND decided.id = d.export_version_id
+                           WHERE decided.tenant_id = v.tenant_id AND decided.batch_id = v.batch_id AND decided.version_no >= told.version_no)`,
+      [versionId],
+    );
+    return rows.map((r) => r.userId);
+  }
+
   decisionFacts(tx: Tx, decisionId: string) {
     return queryOne(
       tx,
-      z.object({ versionId: z.string(), resultingStatus: z.string(), approvedCount: z.number().int(), rejectedCount: z.number().int(), approvedBy: z.string(), cause: z.string().nullable() }),
+      z.object({ versionId: z.string(), resultingStatus: z.string(), approvedCount: z.number().int(), rejectedCount: z.number().int(), approvedBy: z.string() }),
       `SELECT d.export_version_id AS "versionId", d.resulting_status AS "resultingStatus",
               (SELECT count(*)::int FROM approval_items a WHERE a.tenant_id = d.tenant_id AND a.decision_id = d.id AND a.outcome = 'APPROVED') AS "approvedCount",
               (SELECT count(*)::int FROM approval_items a WHERE a.tenant_id = d.tenant_id AND a.decision_id = d.id AND a.outcome = 'REJECTED') AS "rejectedCount",
-              d.approved_by AS "approvedBy", i.cause
-         FROM approval_decisions d LEFT JOIN approval_invalidations i ON i.tenant_id = d.tenant_id AND i.decision_id = d.id
+              d.approved_by AS "approvedBy"
+         FROM approval_decisions d
         WHERE d.id = $1`,
       [decisionId],
     );

@@ -1,3 +1,4 @@
+import type { Money } from '../../../shared/domain/money';
 import type { KeysetPage, KeysetPosition } from '../../../shared/application/keyset';
 import type { Tx } from '../../../shared/application/transaction';
 import type { SocialPlatform } from '../../integrations/application/ports';
@@ -23,6 +24,17 @@ export interface LineupRow {
   id: string;
   liveCode: string;
   productId: string;
+}
+
+/** A variant that can be sold now, with the codes under which a livestream shows its product. */
+export interface SellableGoods {
+  variantId: string;
+  liveCodes: string[];
+  productName: string;
+  sku: string;
+  attributes: Readonly<Record<string, string>>;
+  price: Money;
+  stock: number;
 }
 
 export interface CommentRow {
@@ -128,6 +140,12 @@ export abstract class LiveRepository {
   /** Throws a conflict when the code is already used in this livestream. */
   abstract addLineup(tx: Tx, p: { tenantId: string; livestreamId: string; productId: string; liveCode: string }): Promise<string>;
   abstract lineup(tx: Tx, livestreamId: string): Promise<LineupRow[]>;
+  /**
+   * Goods that can be sold. Without words: those that the livestream shows, by live code. With words: those of the shop that have all of them
+   * somewhere in live code, name, SKU or attributes, accents ignored. First come those that have them as whole words, then those of the
+   * livestream, then by name.
+   */
+  abstract sellableGoods(tx: Tx, p: { livestreamId: string | null; words: string[] | null; limit: number }): Promise<SellableGoods[]>;
 
   /** Undefined when the platform comment is already stored. */
   abstract insertComment(tx: Tx, c: NewComment): Promise<string | undefined>;

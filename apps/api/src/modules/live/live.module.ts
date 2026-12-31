@@ -9,6 +9,7 @@ import { OutboxModule } from '../outbox/outbox.module';
 import { ApplyAiReview } from './application/apply-ai-review';
 import { CommentProcessor } from './application/comment-processor';
 import { ConsolidateLivestream, ListConsolidationRuns } from './application/consolidation';
+import { ListGoodsForOrder } from './application/goods-for-order';
 import { LiveRepository } from './application/ports';
 import { ListReviewQueue, ReadReviewItem } from './application/review-queue';
 import {
@@ -46,6 +47,7 @@ import { LiveController } from './interface/http/live.controller';
     ResolveReviewItem,
     ConsolidateLivestream,
     ListConsolidationRuns,
+    ListGoodsForOrder,
   ],
   exports: [ApplyAiReview, ProcessWebhookEvent, ConsolidateLivestream],
 })

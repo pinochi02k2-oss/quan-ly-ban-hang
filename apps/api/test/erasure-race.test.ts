@@ -261,6 +261,8 @@ describe('an erasure and new data of the same customer', { timeout: 60_000 }, ()
     const policy = await idOf(api.post('/policies/messaging/versions', { value: { autoSendTemplates: [templateKey] }, reason: 'báo đơn tự động' }));
     await ok(api.post(`/policy-versions/${policy}/approve`));
     const b = await newBuyer();
+    const old = await idOf(order(b));
+    await cancel(old);
     expect(await erase(b)).toMatchObject(COMPLETED);
     const before = await rowsOf(b);
     const customer = `/customers/${b.id}`;
@@ -268,6 +270,7 @@ describe('an erasure and new data of the same customer', { timeout: 60_000 }, ()
     const calls: [string, () => Promise<Answer>][] = [
       ['an order', () => order(b)],
       ['an address', () => api.post(`${customer}/addresses`, { ...PLACE, phone: newPhone() })],
+      ['an address for their old order', async () => api.post(`/orders/${old}/address`, { ...PLACE, phone: newPhone() }, await versionOf('orders', old))],
       ['the old address filled again', async () => api.patch(`/addresses/${b.addressId}`, { ...PLACE, phone: newPhone(), status: 'active' }, await versionOf('customer_addresses', b.addressId))],
       ['a name', async () => api.patch(customer, { displayName: NAME }, await versionOf('customers', b.id))],
       ['the customer made active', async () => api.patch(customer, { status: 'active' }, await versionOf('customers', b.id))],

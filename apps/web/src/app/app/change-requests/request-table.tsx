@@ -1,6 +1,6 @@
 import Link from 'next/link';
 import { label, vnTime } from '../../../lib/format';
-import { shortId } from '../../../lib/holds';
+import { orderCode } from '../../../lib/holds';
 import { KIND_LABEL, PART_LABEL, statusLabel, WAITS_FOR_LABEL, type RequestSummary } from '../../../lib/order-changes';
 
 /** Requests, one per line, without anything about the buyer. The page of an order leaves the order out. */
@@ -28,7 +28,7 @@ export function RequestTable({ items, ofOrder = false }: { items: RequestSummary
               {!ofOrder && (
                 <td>
                   <Link href={`/app/orders/${r.orderId}`} title={r.orderId}>
-                    <code>{shortId(r.orderId)}</code>
+                    <code>{orderCode(r.orderId)}</code>
                   </Link>
                 </td>
               )}

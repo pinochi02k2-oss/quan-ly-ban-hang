@@ -6,9 +6,11 @@ import { OutboxModule } from '../outbox/outbox.module';
 import { PoliciesModule } from '../policies/policies.module';
 import { ApplyOrderChange } from './application/apply-change';
 import { OrderCancellation } from './application/cancel';
+import { EnterOrderAddress } from './application/enter-address';
 import { OrderService } from './application/order-service';
 import { OrderRepository } from './application/ports';
 import { AddOrderItem, CancelOrder, ConfirmOrder, CreateOrder, GetOrder, ListOrders, RefreshOrderSummaries, RemoveOrderItem, UpdateOrder, UpdateOrderItem } from './application/use-cases';
+import { ReadOrderWorklist } from './application/worklist';
 import { PgOrderRepository } from './infrastructure/pg-order.repository';
 import { OrdersController } from './interface/http/orders.controller';
 import { AddressesController } from './interface/http/addresses.controller';
@@ -25,8 +27,10 @@ import { PgAddressRepository } from './infrastructure/pg-address.repository';
     OrderCancellation,
     CreateOrder,
     ListOrders,
+    ReadOrderWorklist,
     GetOrder,
     UpdateOrder,
+    EnterOrderAddress,
     AddOrderItem,
     UpdateOrderItem,
     RemoveOrderItem,

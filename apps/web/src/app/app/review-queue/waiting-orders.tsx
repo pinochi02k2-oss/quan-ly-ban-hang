@@ -1,13 +1,13 @@
 import Link from 'next/link';
 import type { ReactNode } from 'react';
 import { label, vnTime } from '../../../lib/format';
-import { shortId } from '../../../lib/holds';
+import { orderCode } from '../../../lib/holds';
 import { MISSING_LABEL, nextStep, type WaitingLivestream } from '../../../lib/review-queue';
 import { NextVersionButton } from './next-version-button';
 
 const OrderLink = ({ id }: { id: string }) => (
   <Link href={`/app/orders/${id}`} title={id}>
-    <code>{shortId(id)}</code>
+    <code>{orderCode(id)}</code>
   </Link>
 );
 const more = (count: number, named: number): ReactNode => count > named && <li>và {count - named} đơn khác</li>;

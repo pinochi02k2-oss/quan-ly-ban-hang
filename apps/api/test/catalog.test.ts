@@ -49,6 +49,14 @@ describe('catalog: products and variants (FR-PRD-1)', () => {
     }
   });
 
+  it('PRD-02 refuses a text with a zero byte, which PostgreSQL cannot store: in a name, and in the JSON of the attributes', async () => {
+    for (const [name, size] of [['Áo\u0000', 'M'], ['Áo', 'M\u0000']]) {
+      const res = await create(owner, { name, variants: [{ sku: 'ZERO-1', price: '1000', attributes: { size } }] });
+      expect([res.status, res.body.code]).toEqual([400, 'VALIDATION_FAILED']);
+    }
+    expect((await admin.query("SELECT 1 FROM product_variants WHERE sku = 'ZERO-1'")).rowCount).toBe(0);
+  });
+
   it('PRD-03 SKUs are unique per shop, and the whole create rolls back', async () => {
     const res = await create(owner, { name: 'Dup', variants: [{ sku: 'DUP-1', price: '1000' }, { sku: 'DUP-1', price: '1000' }] });
     expect(res.status).toBe(409);

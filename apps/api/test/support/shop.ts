@@ -93,6 +93,7 @@ export async function openShop(h: Harness, admin: pg.Pool, label: string) {
                   (SELECT string_agg(parse_status, ', ' ORDER BY id) FROM live_comments WHERE tenant_id = $1) AS comments,
                   (SELECT sum(sellable_qty)::int FROM product_variants WHERE tenant_id = $1) AS stock,
                   (SELECT count(*)::int FROM customers WHERE tenant_id = $1) AS customers,
+                  (SELECT string_agg(status || ' ' || version || ' ' || is_default, ', ' ORDER BY id) FROM customer_addresses WHERE tenant_id = $1) AS addresses,
                   (SELECT string_agg(status, ', ' ORDER BY id) FROM review_queue_items WHERE tenant_id = $1) AS reviews,
                   (SELECT string_agg(status, ', ' ORDER BY id) FROM order_approval_requests WHERE tenant_id = $1) AS requests,
                   (SELECT count(*)::int FROM approval_decisions WHERE tenant_id = $1) AS decisions,

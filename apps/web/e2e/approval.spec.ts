@@ -232,7 +232,7 @@ test('E2E-04 a shop manager reviews the frozen snapshot, downloads File A with i
   const note = page.getByTestId('notification-APPROVAL_REQUIRED');
   await expect(note).toContainText('Có lô đơn cần duyệt');
   await expect(note).toContainText(live.title);
-  await expect(note).toContainText('3 đơn đang chờ duyệt');
+  await expect(note).toContainText('có đơn đang chờ duyệt');
   await note.getByRole('link', { name: 'Mở' }).click();
   await expect(page).toHaveURL(new RegExp(`/app/batches/${live.batchId}$`));
   await expect(page.getByTestId('unread-count')).toHaveCount(0);
@@ -248,7 +248,8 @@ test('E2E-04 a shop manager reviews the frozen snapshot, downloads File A with i
   const blocked = table.locator('tr.blocked');
   await expect(blocked).toHaveCount(1);
   await expect(blocked.getByRole('checkbox')).toBeDisabled();
-  await expect(blocked).toContainText('ADDRESS_INVALID');
+  await expect(blocked).toContainText('Thiếu địa chỉ, hoặc địa chỉ không giao được');
+  await expect(page.getByTestId('without-address')).toContainText('Còn 1 đơn thiếu địa chỉ');
 
   // File A: the bytes served equal the checksum shown.
   const sha = (await page.getByTestId('sha-SHOP_SUMMARY').innerText()).trim();
@@ -263,7 +264,7 @@ test('E2E-04 a shop manager reviews the frozen snapshot, downloads File A with i
   await expect(page.getByTestId('version-status')).toHaveText('Duyệt một phần');
   await expect(page.getByTestId('decision-form')).toHaveCount(0);
   const outcomes = (await table.getByTestId('outcome').allInnerTexts()).sort();
-  expect(outcomes).toEqual(['Từ chối (NOT_ELIGIBLE: ADDRESS_INVALID)', 'Đã duyệt', 'Đã duyệt']);
+  expect(outcomes).toEqual(['Từ chối (Thiếu địa chỉ, hoặc địa chỉ không giao được)', 'Đã duyệt', 'Đã duyệt']);
 
   // The inbox lists the batch under "approved".
   await page.getByTestId('main-nav').getByRole('link', { name: 'Duyệt đơn xuất' }).click();
@@ -507,5 +508,73 @@ test('E2E-08 (11.F) a buyer whose order was sent orders more: staff open one mor
   }).toPass({ timeout: 30_000 });
   const outcomes = await approver.getByTestId('review-table').getByTestId('outcome').allInnerTexts();
   expect(outcomes.filter((o) => o === 'Đã duyệt'), 'the later order and no other').toHaveLength(1);
+  await context.close();
+});
+
+test('E2E-09 (edit screen) the order without an address: staff find it by its buyer, type the address, take one more piece, and the manager approves it in the next version', async ({ page, browser }) => {
+  test.setTimeout(180_000);
+  await staffLogin(page);
+  await page.getByTestId('main-nav').getByRole('link', { name: 'Đơn hàng' }).click();
+  const search = page.getByTestId('buyer-search');
+  const find = search.getByRole('button', { name: 'Tìm đơn', exact: true, disabled: false });
+  await enter(() => type(search.getByLabel('Tìm đơn theo tên khách'), 'UNPAID'), find);
+  await find.click();
+  await expect(search.getByTestId('buyer-found')).toHaveText('1 đơn của “UNPAID”, mới nhất trước.');
+  await search.getByRole('button', { name: 'Bỏ tìm, xem lại danh sách' }).click();
+  await page.getByTestId('order-lists').getByRole('link', { name: 'Thiếu địa chỉ' }).click();
+  await expect(page).toHaveURL(/\/app\/orders\?missing=ADDRESS$/);
+  await page.getByTestId('orders-table').getByRole('link', { name: /^Nhập địa chỉ, đơn \w+ của unpaid$/ }).click();
+  await expect(page.getByTestId('edit-state')).toContainText('Chưa gửi được: Thiếu địa chỉ.');
+
+  // The later order of E2E-08 is approved and was not sent, so the page warns before the first change.
+  const first = page.getByTestId('approved-first');
+  await expect(first).toContainText('có 1 đơn đã duyệt mà chưa gửi hãng');
+  const form = page.getByTestId('address-form');
+  await enter(async () => {
+    if (!(await form.isVisible())) await first.getByRole('button', { name: 'Vẫn sửa' }).click({ timeout: 2000 });
+  }, form);
+  await form.getByLabel('Người nhận').fill('Chị Bưởi');
+  await form.getByLabel('Số điện thoại').fill('0987 654 321');
+  for (const [list, typed, code] of [
+    ['Tỉnh, thành phố', 'ha noi', '01'],
+    ['Phường, xã', 'ba dinh', '00004'],
+  ] as const) {
+    const box = form.getByLabel(`Tìm ${list.toLowerCase()}`);
+    await box.fill(typed); // waits until the list is there
+    await box.press('Enter');
+    await expect(form.getByLabel(list, { exact: true })).toHaveValue(code);
+  }
+  await form.getByLabel('Số nhà, tên đường').fill('7 Hàng Bài');
+  await form.getByRole('button', { name: 'Lưu địa chỉ', exact: true }).click();
+  await expect(page.getByTestId('address-saved')).toContainText('Không còn đơn nào thiếu địa chỉ.', { timeout: 20_000 });
+  await expect(page.getByTestId('address-now')).toContainText('7 Hàng Bài');
+  await expect(page.getByTestId('edit-state')).toContainText('Đơn đã đủ để gửi.');
+
+  const goods = page.getByTestId('goods');
+  await goods.getByLabel('Số lượng').first().fill('2');
+  await goods.getByRole('button', { name: 'Lưu dòng này' }).click();
+  await expect(page.getByTestId('edit-cod')).toHaveText(/1\.000\.000/, { timeout: 20_000 });
+
+  // Each change makes a new version. The manager approves the one that has both.
+  const context = await browser.newContext({ baseURL: 'http://localhost:3001', locale: 'vi-VN' });
+  const approver = await context.newPage();
+  await enrollOrLogin(approver, env('E2E_MANAGER_EMAIL'), env('E2E_MANAGER_PASSWORD'));
+  const row = approver.getByTestId('review-table').getByRole('row').filter({ hasText: 'Chị Bưởi' });
+  const newest = async () => {
+    await approver.goto('/app/batches?status=PENDING_APPROVAL');
+    const link = approver.getByTestId('batches-table').getByRole('link', { name: live.title });
+    if ((await link.count()) !== 1) return 'no version';
+    await link.click();
+    await expect(approver.getByTestId('version-status')).toBeVisible();
+    return (await row.count()) === 1 && (await approver.getByTestId('version-status').innerText()) === 'Chờ duyệt' ? row.getByTestId('cod').innerText() : 'not yet';
+  };
+  await expect.poll(newest, { timeout: 60_000, intervals: [1000] }).toMatch(/1\.000\.000/);
+  await expect(approver.getByTestId('without-address')).toHaveCount(0);
+  const result = approver.getByTestId('decision-result');
+  await expect(async () => {
+    if ((await result.count()) === 0) await approver.getByRole('button', { name: 'Duyệt tất cả đơn hợp lệ' }).click({ timeout: 2000 });
+    await expect(result).toHaveText('Duyệt một phần', { timeout: 5000 });
+  }).toPass({ timeout: 30_000 });
+  await expect(row.getByTestId('outcome')).toHaveText('Đã duyệt');
   await context.close();
 });

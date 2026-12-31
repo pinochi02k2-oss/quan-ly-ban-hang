@@ -108,7 +108,7 @@ Deliberate faults and a review by other agents as in the steps before.
 ---
 
 ## 6. Not in this step
-- **The other fields of an order that no carrier has** on the web: its address, notes, fee and discount, and its lines without a waiting comment. An order without an address cannot be sent, and today only the API can give it one. It is the most useful step after this one.
+- **The other fields of an order that no carrier has** on the web: its address, notes, fee and discount, and its lines without a waiting comment. An order without an address cannot be sent, and today only the API can give it one. It is the most useful step after this one. *Built as the next step: [STEP_ORDER_EDIT_PLAN](STEP_ORDER_EDIT_PLAN.md).*
 - **Better reading of comments during a livestream.** While checking what the form may fill in, mistakes of the parser turned up. They were there before, and they concern what LSC orders by itself:
   - too few pieces: "chốt 2 B7", "B7 2" and "B7 hai cái" give one;
   - an order that nobody meant: a question ("B7 còn không ạ?") gives one, and so does "không mua B7 nữa". "đổi ý" and "bớt" are not seen as a cancellation either;

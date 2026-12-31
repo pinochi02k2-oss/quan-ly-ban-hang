@@ -2,7 +2,7 @@ import Link from 'next/link';
 import { CHANGE_CHOICES, cancellationChoices } from '../../../../lib/change-form';
 import { changeLines, contentOf, heldContent, partLines } from '../../../../lib/change-view';
 import { fillPath, formatVnd, label, vnTime } from '../../../../lib/format';
-import { isUuid, shortId } from '../../../../lib/holds';
+import { isUuid, orderCode } from '../../../../lib/holds';
 import {
   changeEvidenceHref,
   codSentLabel,
@@ -73,7 +73,7 @@ export default async function ChangeRequestPage({ params }: { params: Promise<{ 
         <Link href="/app/change-requests">← Yêu cầu đổi hoặc huỷ đơn</Link>
       </p>
       <h1>
-        {KIND_LABEL[r.kind]} <code>{shortId(r.orderId)}</code>
+        {KIND_LABEL[r.kind]} <code>{orderCode(r.orderId)}</code>
       </h1>
       <p>
         <span className="badge" data-testid="request-status">

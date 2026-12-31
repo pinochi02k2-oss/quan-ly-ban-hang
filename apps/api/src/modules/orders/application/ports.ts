@@ -1,4 +1,5 @@
 import type { Money } from '../../../shared/domain/money';
+import type { KeysetPage, KeysetPosition } from '../../../shared/application/keyset';
 import type { Tx } from '../../../shared/application/transaction';
 import type { FinancialSummary, LedgerTransaction } from '../../payments/application/order-financials';
 
@@ -40,6 +41,22 @@ export interface ItemRow {
   lineDiscount: Money;
   sourceCommentId: string | null;
   status: ItemStatus;
+}
+
+/** Which orders the list with the names of the buyers shows, the newest first. */
+export interface WorklistQuery {
+  /** Only orders of a livestream that are not cancelled, have goods and no address. */
+  withoutAddress: boolean;
+  customerId: string | null;
+  /** Only orders of buyers with this phone number, or with all these words in their name or in the name of one of their recipients. */
+  buyer: { phoneHmac: string } | { words: string[] } | null;
+  after: KeysetPosition | null;
+  limit: number;
+}
+export interface WorklistRow {
+  order: OrderRow;
+  buyer: { name: string; platforms: string[] };
+  livestreamTitle: string | null;
 }
 
 /** Frozen delivery address: encrypted as a whole; codes and phone hash kept clear for routing/search. */
@@ -150,7 +167,13 @@ export abstract class OrderRepository {
   abstract addLaterOrder(tx: Tx, p: NewLaterOrder): Promise<number>;
   /** The records that name this order: its own when it is a later one, or those of the orders beside it. By number. */
   abstract laterOrders(tx: Tx, orderId: string): Promise<LaterOrderRow[]>;
-  abstract listOrders(tx: Tx, p: { status?: OrderStatus; customerId?: string; limit: number }): Promise<OrderRow[]>;
+  /** The newest first. */
+  abstract listOrders(tx: Tx, p: { status?: OrderStatus; customerId?: string; after: KeysetPosition | null; limit: number }): Promise<KeysetPage<OrderRow>>;
+  abstract worklist(tx: Tx, q: WorklistQuery): Promise<KeysetPage<WorklistRow>>;
+  /** Where an order stands in these lists. */
+  abstract positionOf(tx: Tx, id: string): Promise<KeysetPosition | undefined>;
+  /** The live codes under which the goods of these orders were shown in their livestream, by line. A line without one is absent. */
+  abstract liveCodesOf(tx: Tx, orderIds: string[]): Promise<Map<string, string[]>>;
   /** Returns false on a version mismatch. Always bumps the version. */
   abstract updateOrder(
     tx: Tx,

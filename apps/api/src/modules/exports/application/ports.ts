@@ -139,6 +139,13 @@ export abstract class ExportRepository {
   abstract carrierLockedOrders(tx: Tx, orderIds: string[], exceptVersionId: string | null): Promise<Set<string>>;
   /** The orders of the last 60 days that wait for a next version, of all livestreams or of this one, the newest first. */
   abstract waitingOrders(tx: Tx, livestreamId?: string): Promise<WaitingOrder[]>;
+  /**
+   * Where a livestream stands: how many current versions it has, whether one of them is open (a change of an order renews it), how many
+   * orders are approved in the open ones and not sent with another one (none in a version of which an order has changed since: it is about to
+   * be renewed), whether a version was asked for and is not there yet, and whether this order, as it is now, is approved in one that is being
+   * sent and has not had its turn.
+   */
+  abstract versionsNow(tx: Tx, livestreamId: string, orderId: string): Promise<{ ended: boolean; versions: number; open: boolean; approved: number; inTheMaking: boolean; beingSent: boolean }>;
   /** RLS-scoped existence check: another shop's livestream does not exist here. */
   abstract livestreamExists(tx: Tx, livestreamId: string): Promise<boolean>;
   abstract livestreamIsSimulated(tx: Tx, livestreamId: string): Promise<boolean>;

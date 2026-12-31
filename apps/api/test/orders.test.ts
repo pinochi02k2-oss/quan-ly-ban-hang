@@ -228,6 +228,64 @@ describe('orders and stock reservation (FR-ORD-1..4, FR-PRD-2)', () => {
     expect(await stock(v)).toBe(4);
   });
 
+  describe('ORD-12 a line that waits for goods, when somebody tries the stock again by naming the quantity that it has', () => {
+    const change = (orderItemId: string, version: number, body: object) => h.http().patch(`/order-items/${orderItemId}`).set(bearer(owner)).set('If-Match', `"${version}"`).send(body).then((r) => r);
+    const setStock = (variantId: string, q: number) => admin.query('UPDATE product_variants SET sellable_qty = $2 WHERE id = $1', [variantId, q]);
+    const entries = async (orderId: string) => (await admin.query("SELECT 1 FROM audit_logs WHERE tenant_id = $1 AND entity_id = $2", [world.a.id, orderId])).rowCount;
+
+    it('still short: 409, and nothing changes; there again: it gets them; a new discount alone tries nothing', async () => {
+      const v = await variant(1);
+      const o = (await createOrder({ items: [{ variantId: v, quantity: 2 }] })).body as OrderBody;
+      const { id, sku } = o.items[0]!;
+      const before = await entries(o.id);
+      const short = await change(id, 1, { quantity: 2, lineDiscount: '10000' });
+      expect([short.status, short.body.code, short.body.meta]).toEqual([409, 'INSUFFICIENT_STOCK', { sku, requested: 2 }]);
+      expect((await h.http().get(`/orders/${o.id}`).set(bearer(owner))).body).toMatchObject({ version: 1, items: [{ status: 'WAITLISTED', quantity: 2, lineDiscount: '0' }] });
+      expect([await stock(v), await entries(o.id)]).toEqual([1, before]);
+
+      await setStock(v, 5);
+      expect((await change(id, 1, { lineDiscount: '10000' })).body).toMatchObject({ version: 2, items: [{ status: 'WAITLISTED', quantity: 2 }], financial: { merchandiseTotal: '0' } });
+      expect(await stock(v)).toBe(5);
+      const got = await change(id, 2, { quantity: 2, lineDiscount: '20000' });
+      expect(got.status, JSON.stringify(got.body)).toBe(200);
+      expect(got.body).toMatchObject({ version: 3, items: [{ status: 'ACTIVE', quantity: 2 }], financial: { merchandiseTotal: '280000' }, warnings: [] });
+      expect(await stock(v)).toBe(3);
+      expect((await change(id, 3, { quantity: 2 })).body, 'a line that has its goods takes no more').toMatchObject({ items: [{ status: 'ACTIVE', quantity: 2 }] });
+      expect(await stock(v)).toBe(3);
+    });
+
+    it('the last piece, for two orders at once: one gets it, and the other one is told', async () => {
+      const v = await variant(0);
+      const waiting = await Promise.all([1, 2].map(async () => ((await createOrder({ items: [{ variantId: v, quantity: 1 }] })).body as OrderBody).items[0]!.id));
+      await setStock(v, 1);
+      const answers = await Promise.all(waiting.map((id) => change(id, 1, { quantity: 1 })));
+      expect(answers.map((r) => r.status).sort()).toEqual([200, 409]);
+      expect(await stock(v)).toBe(0);
+      expect((await admin.query("SELECT 1 FROM stock_reservations WHERE variant_id = $1 AND status = 'RESERVED'", [v])).rowCount).toBe(1);
+    });
+  });
+
+  it('ORD-12 one line more than the stock has: it waits in a draft, and an order that is confirmed does not take it', async () => {
+    const [plenty, scarce] = [await variant(10), await variant(1)];
+    const o = (await createOrder({ items: [{ variantId: plenty, quantity: 1 }] })).body as OrderBody;
+    const add = (version: number, quantity: number) => h.http().post(`/orders/${o.id}/items`).set(bearer(owner)).set('If-Match', `"${version}"`).send({ variantId: scarce, quantity });
+    const written = async () => (await admin.query('SELECT (SELECT count(*) FROM audit_logs WHERE tenant_id = $1)::int AS entries, (SELECT count(*) FROM outbox_events WHERE tenant_id = $1)::int AS events', [world.a.id])).rows;
+    const waits = await add(1, 2);
+    expect([waits.status, waits.body]).toMatchObject([201, { version: 2, warnings: ['STOCK_SHORTAGE'] }]);
+    expect((await h.http().post(`/order-items/${(waits.body as OrderBody).items.find((i) => i.status === 'WAITLISTED')!.id}/remove`).set(bearer(owner)).set('If-Match', '"2"')).status).toBeLessThan(300);
+    await admin.query("UPDATE orders SET status = 'CONFIRMED', version = version + 1 WHERE id = $1", [o.id]);
+
+    const before = await written();
+    const short = await add(4, 2);
+    expect([short.status, short.body.code, short.body.meta]).toEqual([409, 'INSUFFICIENT_STOCK', { variantId: scarce, requested: 2 }]);
+    expect(await written(), 'nothing was written').toEqual(before);
+    expect((await h.http().get(`/orders/${o.id}`).set(bearer(owner))).body).toMatchObject({ version: 4, items: [{ variantId: plenty }, { status: 'REMOVED' }] });
+    expect(await stock(scarce)).toBe(1);
+    const fits = await add(4, 1);
+    expect([fits.status, (fits.body as OrderBody).items.at(-1)]).toMatchObject([201, { variantId: scarce, status: 'ACTIVE' }]);
+    expect(await stock(scarce)).toBe(0);
+  });
+
   it("ORD-07 another shop's variant or customer cannot be ordered", async () => {
     const bVariant = world.bEntities.variant[0]!;
     const res = await createOrder({ items: [{ variantId: bVariant, quantity: 1 }] });

@@ -247,8 +247,11 @@ describe('the page of the comments that wait for a person', { timeout: 60_000 },
 
       if (way === 'BY_HAND') {
         expect(answer(await decide(false))).toBe('409 REVIEW_NOT_ORDERABLE');
-        await x.act(orderId!, 'post', `/orders/${orderId}/items`, { variantId, quantity: stock + 1 }, x.staff);
-        expect((await show(orderId!)).items.find((i) => i.quantity === stock + 1)?.status).toBe('WAITLISTED');
+        const tooMany = page.orders.find((o) => o.id === orderId)!.status === 'DRAFT';
+        const line = x.act(orderId!, 'post', `/orders/${orderId}/items`, { variantId, quantity: stock + 1 }, x.staff);
+        if (tooMany) await line;
+        else await expect(line, 'only a draft waits for goods').rejects.toThrow('INSUFFICIENT_STOCK');
+        expect((await show(orderId!)).items.find((i) => i.quantity === stock + 1)?.status).toBe(tooMany ? 'WAITLISTED' : undefined);
       } else {
         const tooMany = await decide(way === 'NEW_ORDER', stock + 1);
         expect(answer(tooMany), 'more than there is').toBe(waitsForStock ? '200' : '409 INSUFFICIENT_STOCK');
