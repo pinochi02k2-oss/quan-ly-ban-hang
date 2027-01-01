@@ -4,6 +4,7 @@
 #
 # CodeBuild builds the same Dockerfile, from one commit of the public repository. A build runs only when a person or
 # the agent starts it: there is no webhook, no schedule and no GitHub credential, so GitHub gets no access to AWS.
+# It runs the Dockerfile of that commit with the right to push images, so never name a commit of a stranger's pull request.
 
 resource "aws_cloudwatch_log_group" "images_build" {
   name              = "/${var.name}/images-build"

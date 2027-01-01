@@ -8,7 +8,7 @@ import { isSameOrigin } from './same-origin';
 
 const PUBLIC = 'shop.example.com';
 
-describe('requests that change something come from a page of this address (WEB-ORIGIN)', () => {
+describe('requests that change something come from a page of this address (SR-08)', () => {
   it('takes a page of the same address, whatever address the server itself runs on', () => {
     // Staging, 2027-01-01: behind a load balancer the server knows itself as 0.0.0.0:3001, and every login was refused.
     const request = new NextRequest('http://0.0.0.0:3001/bff/login', { method: 'POST', headers: { origin: `https://${PUBLIC}`, host: PUBLIC } });
