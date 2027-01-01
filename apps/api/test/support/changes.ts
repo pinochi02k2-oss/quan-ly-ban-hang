@@ -86,7 +86,9 @@ export async function openChangeShop(h: Harness, admin: pg.Pool, label: string) 
   const approved = async (buyer?: Buyer, source: 'API' | 'MANUAL_IMPORT' = 'API'): Promise<Approved> => {
     for (const o of ready.filter((r) => !buyer || r.buyer === buyer)) {
       if (!(await usable(o.versionId, source))) continue;
-      ready.splice(ready.indexOf(o), 1);
+      const at = ready.indexOf(o);
+      if (at === -1) continue; // Another call took it while this one was asking the database.
+      ready.splice(at, 1);
       return o;
     }
     const s = await approvedScenario(h, admin, { ...x.seller, beforeEnd });
