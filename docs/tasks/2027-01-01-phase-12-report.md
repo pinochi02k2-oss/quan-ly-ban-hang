@@ -20,7 +20,7 @@ It is written on top of PR #154 (`phase-12/11h4-routing` at `dd4688b`), because 
 ## Found while writing
 - **Two runs on `main` were red on 2026-12-23** (#613 after PR #137, #624 after PR #144), and nobody noticed. The logs show why: all tests passed (1,061 and 1,103), and one error came on top, `terminating connection due to administrator command` (`57P01`), while `outbox.test.ts` ran. This is the clean-up fault that PR #166 repaired on 2026-12-26.
 - **One test file still had the old clean-up:** `migration-0069.test.ts` of PR #154, written before the repair on a branch of its own. Now every test file uses the shared helper.
-- **The exception in `.trivyignore` ends on 2027-01-21.** From that day on the job `images` fails until the base images are renewed.
+- **The exception in `.trivyignore` ends on 2027-01-21.** From that day on the job `images` fails until the base images are renewed. PR #174, a change of its own, does that.
 - **The eight open rows of the gate** all belong to step I2 of 11.I. The plan allows no code for it in this phase, so the gate cannot be met to the letter. The report asks the founder about it (question 3).
 - QUE-05 has its three green runs in a row (D6 of `FOUNDER_DECISIONS_NON_CODE.md`): the last six runs on `main` are green.
 

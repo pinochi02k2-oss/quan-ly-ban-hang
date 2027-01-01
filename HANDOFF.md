@@ -692,7 +692,7 @@ Merged into `main` through PR #7 (`phase-11/counsel-round2`, 10 commits, +2117 l
      4. The D2 jobs host.
      5. Phase 12, PR #154 (11.H.3 and 11.H.4, migration `0069`): a person has to add two settings to the example environment file on its branch, because the guard hook lets no agent touch it. Until then DOC-01 fails, and so does CI.
      6. **The founder's acceptance of Phase 12:** seven questions in §8 of `docs/phase-12/PHASE_12_REPORT.md`. Until then nothing of a next phase starts.
-     7. Before 2027-01-21: renew the two base images, or decide about the exception in `.trivyignore` again. From that day on the job `images` fails on CI.
+     7. Before 2027-01-21: PR #174 (both base images on Debian 13). Without it the exception in `.trivyignore` ends on that day, and the job `images` fails on CI.
      8. Phase 12: 11.D, 11.E, 11.F and two extra steps, the screen for the comments that wait and the screen to edit an order that no carrier has, are merged (2026-12-26 and 2026-12-31, PRs #159 to #172, `main` at `7f1808c`). Proposed and not chosen on 2026-12-31: better reading of comments during a livestream (its known mistakes are in §6 of `docs/phase-12/STEP_REVIEW_SCREEN_PLAN.md`), screens for payments, livestreams and goods. 11.I is a design only and waits for ten answers of the founder and for counsel.
    - **Still to plan:**
      - RT-1, which waits for a real carrier (B1/B2);

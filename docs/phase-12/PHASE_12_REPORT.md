@@ -286,7 +286,7 @@ None of them stops the acceptance of the phase.
 - `AI_AGENT_BLUEPRINT.md` still says "four jobs"; CI has five.
 
 ### 7.7 Carried over from Phase 11
-- **With a date: 2027-01-21.** On this day the exception in `.trivyignore` ends, and the scan of the images fails on CI until the base images are renewed.
+- **With a date: 2027-01-21.** On this day the exception in `.trivyignore` ends, and the scan of the images fails on CI until the base images are renewed. PR #174 does that: it moves both to Debian 13, because the Debian 12 image in use gets no updates any more.
 - **R-13 is off.** ONE-06 on staging comes first (D1), then the founder decides.
 - **AWS:** nothing is applied. When an agent last looked, on 2026-12-25, AWS was still verifying the account.
 - The founder's list in [FOUNDER_DECISIONS_NON_CODE.md](../FOUNDER_DECISIONS_NON_CODE.md): hosting, counsel, penetration test, review of `0040`, first carrier and sandbox, sample bank statements.
