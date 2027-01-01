@@ -46,11 +46,13 @@ export class ConsolidateLivestream {
     private readonly addresses: AddressValidator,
   ) {}
 
-  execute(actor: Actor, livestreamId: string, trigger: 'LIVESTREAM_ENDED' | 'MANUAL'): Promise<ConsolidationRunRow> {
+  /** `assertWanted` may refuse the run. It is asked while the livestream is locked, so of two calls at the same moment the second one sees the run of the first. */
+  execute(actor: Actor, livestreamId: string, trigger: 'LIVESTREAM_ENDED' | 'MANUAL', assertWanted?: (t: Tx) => Promise<void>): Promise<ConsolidationRunRow> {
     return this.tx.inTenant({ tenantId: actor.tenantId, userId: actor.userId }, async (t) => {
-      const live = await this.live.getLivestream(t, livestreamId, true);
+      const live = await this.processor.lockLive(t, livestreamId);
       if (!live) throw notFound();
       if (live.status !== 'ENDED') throw conflict('LIVESTREAM_NOT_ENDED', { status: live.status });
+      await assertWanted?.(t);
       const runId = await this.live.createRun(t, { tenantId: actor.tenantId, livestreamId, trigger, startedBy: actor.userId });
       if (!runId) {
         const existing = await this.live.autoRun(t, livestreamId);
@@ -77,14 +79,16 @@ export class ConsolidateLivestream {
   private async reallocate(t: Tx, actor: Actor, livestreamId: string): Promise<ReallocationStats> {
     const stats: ReallocationStats = { promoted: 0, demoted: 0, shortfalls: 0, ordersChanged: 0 };
     const all = await this.live.liveOrderItems(t, livestreamId); // already in first-come order
+    const drafts = all.filter((i) => i.orderStatus === 'DRAFT');
+    // An order that a carrier has keeps what it holds and gets nothing more (LCK-07).
+    const locked = await this.orders.lockedOrders(t, [...new Set(drafts.map((i) => i.orderId))]);
     const byVariant = new Map<string, LiveOrderItem[]>();
-    for (const i of all) byVariant.set(i.variantId, [...(byVariant.get(i.variantId) ?? []), i]);
+    for (const i of drafts.filter((d) => !locked.has(d.orderId))) byVariant.set(i.variantId, [...(byVariant.get(i.variantId) ?? []), i]);
 
     const changes: { item: LiveOrderItem; want: 'ACTIVE' | 'WAITLISTED' }[] = [];
-    for (const [variantId, items] of byVariant) {
+    for (const [variantId, draft] of byVariant) {
       const variant = await this.catalog.getVariant(t, variantId);
       if (!variant) continue;
-      const draft = items.filter((i) => i.orderStatus === 'DRAFT');
       let pool = variant.sellableQty + draft.filter((i) => i.status === 'ACTIVE').reduce((n, i) => n + i.quantity, 0);
       for (const i of draft) {
         const want = pool >= i.quantity ? 'ACTIVE' : 'WAITLISTED';

@@ -5,6 +5,7 @@ import { OperationsModule } from '../operations/operations.module';
 import { OutboxModule } from '../outbox/outbox.module';
 import { CredentialCrypto, IdentityRepository, MembersRepository, SessionRepository, StepUpRepository, TokenIssuer } from './application/ports';
 import { ResolveActorRights } from './application/actor-rights';
+import { CurrentRoles } from './application/current-roles';
 import { SessionIssuer } from './application/session-issuer';
 import { TotpChecker } from './application/totp-checker';
 import { AuthenticateRequest } from './application/use-cases/authenticate-request';
@@ -40,6 +41,7 @@ import { MembersController, RolesController } from './interface/http/members.con
     { provide: CredentialCrypto, useClass: NodeCredentialCrypto },
     SessionIssuer,
     ResolveActorRights,
+    CurrentRoles,
     TotpChecker,
     AuthenticateRequest,
     Login,
@@ -61,6 +63,7 @@ import { MembersController, RolesController } from './interface/http/members.con
   ],
   // The step-up of the protected actions that live in other modules (the File B start, 11.B.6b).
   // The rights of a named actor, for the replay command (11.H.2b).
-  exports: [StepUpVerifier, ResolveActorRights],
+  // The roles of the moment, for the decision about a change of a sent order (step E1 of 11.E).
+  exports: [StepUpVerifier, ResolveActorRights, CurrentRoles],
 })
 export class IdentityModule {}

@@ -44,7 +44,10 @@ export class PoliciesController {
     return this.proposePolicy.execute(auth, parseInput(keyParam, key), b.value, b.reason);
   }
 
-  /** Shop owner only (403 SHOP_OWNER_REQUIRED). Activates the version and supersedes the previous one. */
+  /**
+   * Shop owner only (403 SHOP_OWNER_REQUIRED). Activates the version and supersedes the previous one. 409 POLICY_BUSY when decisions,
+   * submissions, new orders or batches of comments keep using this policy for more than 3 seconds: nothing was changed, the same call can be made again.
+   */
   @Post('policy-versions/:id/approve')
   @HttpCode(200)
   @TenantResource('policy_version')

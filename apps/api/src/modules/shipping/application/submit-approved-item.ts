@@ -76,12 +76,15 @@ export class SubmitApprovedItem {
       const g = await this.gate.load(t, actor.tenantId, p.approvalItemId);
       const known = g.ok ? g.facts : g.facts;
       if (!known) return { kind: 'done', out: await this.refuse(t, actor, p.approvalItemId, 'NOT_FOUND') };
-      // R-10 S1 (Round 27: orders before carrier rows): held until the commit, so a payment, an edit or a statement
-      // import on this order waits until the REQUESTING row is written.
+      // R-10 S1 (Round 27: policies, orders, then carrier rows): held until the commit, so the approval of a policy that
+      // decides on the COD, a payment, an edit or a statement import on this order waits until the REQUESTING row is written.
+      await this.gate.lockMoneyPolicies(t);
       await this.gate.lockOrderShared(t, known.orderId);
       // 12b (HD-3): the hold row is read right after the order lock (order, hold, then carrier rows: design §7); it is acted on
       // only where something could be created or resent, below. A lookup is never blocked.
       const hold = await this.holds.get(t, known.orderId);
+      // 11.E-B8: likewise for an open request to change the order.
+      const request = await this.results.openChangeRequest(t, known.orderId);
       const account = await this.accounts.get(t, p.shippingAccountId);
       if (!account || account.status !== 'active') return { kind: 'done', out: await this.refuse(t, actor, p.approvalItemId, 'SHIPPING_ACCOUNT_UNAVAILABLE') };
       const adapter = this.adapters.for(account);
@@ -109,7 +112,7 @@ export class SubmitApprovedItem {
       // Layer 1: anything new needs a valid approval.
       if (!g.ok) {
         // O-08: an item that can no longer be sent (its approval was invalidated, or its version is no longer current or submittable) closes its own failed row (founder decision 2026-12-17 added APPROVAL_INVALIDATED, the common case after a recheck).
-        if ((g.refusal === 'APPROVAL_INVALIDATED' || g.refusal === 'VERSION_NOT_CURRENT' || g.refusal === 'VERSION_NOT_SUBMITTABLE') && hold?.state !== 'OPEN' && (await this.closeFailedRetry(t, actor, existing, adapter.capabilities.preSendErrors, p.approvalItemId, g.refusal)))
+        if ((g.refusal === 'APPROVAL_INVALIDATED' || g.refusal === 'VERSION_NOT_CURRENT' || g.refusal === 'VERSION_NOT_SUBMITTABLE') && hold?.state !== 'OPEN' && !request && (await this.closeFailedRetry(t, actor, existing, adapter.capabilities.preSendErrors, p.approvalItemId, g.refusal)))
           markStale(known.orderId); // the current version still lists the order as already submitted: recheck it after the commit
         return { kind: 'done', out: await this.refuse(t, actor, p.approvalItemId, g.refusal) };
       }
@@ -127,11 +130,12 @@ export class SubmitApprovedItem {
       // 12b (HD-3): while the order's hold is OPEN nothing that could create a waybill runs, for any version and any
       // carrier. Read at the top, after the order lock; the lookup branch above is not blocked.
       if (hold?.state === 'OPEN') return { kind: 'done', out: await this.refuse(t, actor, p.approvalItemId, 'ORDER_HOLD_OPEN', { orderId: f.orderId, holdId: hold.id, caseNo: String(hold.caseNo) }) };
+      if (request) return { kind: 'done', out: await this.refuse(t, actor, p.approvalItemId, 'CHANGE_REQUEST_OPEN', { orderId: f.orderId, changeRequestId: request.id }) };
       const draft = toDraft(actor.tenantId, f, account);
       // Layer 2: nothing is created at the carrier for an order that changed after approval.
       if (!(await this.gate.stillFresh(t, actor, f))) {
         markStale(f.orderId);
-        await this.closeFailedRetry(t, actor, existing, adapter.capabilities.preSendErrors, p.approvalItemId, 'STALE_ITEM'); // the hold was checked above
+        await this.closeFailedRetry(t, actor, existing, adapter.capabilities.preSendErrors, p.approvalItemId, 'STALE_ITEM'); // the hold and the request were checked above
         return { kind: 'done', out: await this.refuse(t, actor, p.approvalItemId, 'STALE_ITEM') };
       }
       let id: string;
@@ -345,9 +349,8 @@ export class SubmitApprovedItem {
    * O-08 for a whole version: "retry failed" was refused before any item was looked at, because the version is no longer the
    * current one or its approval was invalidated (neither can change back). Its failed rows are closed here by the same rules
    * (C-1, C-2); otherwise their orders could be neither sent nor approved again. Nothing is sent. Locks as in Round 27: all
-   * orders by ascending id, then all rows by ascending id, and only then the first audit entry (DL-1). The recheck makes a new
-   * version where the current one has not been sent yet. It runs even when nothing was closed: that makes good one that was
-   * lost when an earlier call died after its commit.
+   * orders by ascending id, then all rows by ascending id. The recheck makes a new version where the current one has not been
+   * sent yet. It runs even when nothing was closed: that makes good one that was lost when an earlier call died after its commit.
    */
   async closeFailedOf(actor: Actor, versionId: string, reason: 'VERSION_NOT_CURRENT' | 'APPROVAL_INVALIDATED'): Promise<void> {
     const orderId = await this.tx.inTenant(actor, async (t) => {
@@ -357,6 +360,7 @@ export class SubmitApprovedItem {
       const locked: CarrierResultRow[] = [];
       for (const r of failed.sort((a, b) => (a.id < b.id ? -1 : 1))) {
         if ((await this.holds.get(t, r.orderId))?.state === 'OPEN') continue; // the hold decides first
+        if (await this.results.openChangeRequest(t, r.orderId)) continue; // 11.E-B8: the order stays locked while a request about it is open
         const row = await this.results.get(t, r.id, true);
         if (row) locked.push(row);
       }
@@ -364,6 +368,16 @@ export class SubmitApprovedItem {
       return rows[0]?.orderId; // every order of a version is of the same livestream, so one recheck covers them all
     });
     if (orderId) await this.recheck(actor, orderId, 'checked again after a refused retry of an older version');
+  }
+
+  /**
+   * 11.E-B3: an approved change of an order whose last sending failed ends that failed row, by the same rules (C-1, C-2). False when it is
+   * not certain (any more) that nothing is at the carrier. Part of the approval: the caller holds the lock of the order and has read its
+   * hold. The version that comes next needs its own approval.
+   */
+  async closeForChange(t: Tx, actor: Actor, resultId: string): Promise<boolean> {
+    const row = await this.results.get(t, resultId, true);
+    return row !== undefined && this.closeFailedRetry(t, actor, row, await preSendErrorsOf(t, row, this.accounts, this.adapters), row.approvalItemId, 'CHANGE_REQUEST_APPROVED');
   }
 
   /** A version made by this is the system's: whoever sent or retried may still approve it (SoD-2). */

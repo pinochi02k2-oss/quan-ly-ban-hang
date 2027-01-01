@@ -197,6 +197,32 @@ describe('an erasure and new data of the same customer', { timeout: 60_000 }, ()
     expect((await comment(earlier.platformCommentId))!.raw_text).toBe(COMMENT_MARK);
   });
 
+  it.each<[string, (said: ReturnType<typeof say>) => ReturnType<typeof say>]>([
+    ['wrote once more', (said) => say(said.authorPlatformId, 'C8')],
+    ['changed what they had written', (said) => ({ ...said, text: 'C8' })],
+  ])('DSR-12 an erasure waits for a person who is opening a later order for this customer, who %s (11.F part 2), and is then refused', async (_, next) => {
+    const b = await newBuyer();
+    const said = say(b.author, 'B7');
+    await ok(importing(said));
+    const first = (await one('SELECT id FROM orders WHERE customer_id = $1', b.id))!.id as string;
+    await cancel(first);
+    const more = next(said);
+    expect(await importing(more)).toMatchObject({ status: 200, body: { ordered: 0 } });
+    const review = (await one('SELECT id FROM review_queue_items WHERE comment_id = $1', (await comment(more.platformCommentId))!.id))!.id as string;
+    let [opening, erasing]: Promise<Answer>[] = [];
+    // Stopped at the first order, when it has written nothing yet.
+    await holding('SELECT 1 FROM orders WHERE id', first, async (holder) => {
+      opening = api.post(`/review-queue/${review}/resolve`, { action: 'CREATE_ITEM', variantId: c8, quantity: 1, newOrder: true, note: 'đặt lại sau khi huỷ' });
+      const opener = await waitsFor(holder);
+      erasing = erase(b);
+      expect(await answersOrWaits(erasing, opener)).toBe('waits');
+    });
+    const opened = await opening;
+    expect(opened, JSON.stringify(opened)).toMatchObject({ status: 200, body: { order: { isNew: true } } });
+    expect(await erasing).toMatchObject(OPEN_ORDERS);
+    expect(await phoneIn(b)).toEqual(expect.arrayContaining(['customers', 'customer_addresses', 'orders']));
+  });
+
   const ALREADY_ERASED = { status: 200, body: { status: 'REFUSED', refusalReason: 'ALREADY_ERASED' } };
   it.each<[string, (b: Buyer) => Promise<unknown>, object]>([
     ['a new order', (b) => order(b), CUSTOMER_ERASED],
@@ -235,6 +261,8 @@ describe('an erasure and new data of the same customer', { timeout: 60_000 }, ()
     const policy = await idOf(api.post('/policies/messaging/versions', { value: { autoSendTemplates: [templateKey] }, reason: 'báo đơn tự động' }));
     await ok(api.post(`/policy-versions/${policy}/approve`));
     const b = await newBuyer();
+    const old = await idOf(order(b));
+    await cancel(old);
     expect(await erase(b)).toMatchObject(COMPLETED);
     const before = await rowsOf(b);
     const customer = `/customers/${b.id}`;
@@ -242,6 +270,7 @@ describe('an erasure and new data of the same customer', { timeout: 60_000 }, ()
     const calls: [string, () => Promise<Answer>][] = [
       ['an order', () => order(b)],
       ['an address', () => api.post(`${customer}/addresses`, { ...PLACE, phone: newPhone() })],
+      ['an address for their old order', async () => api.post(`/orders/${old}/address`, { ...PLACE, phone: newPhone() }, await versionOf('orders', old))],
       ['the old address filled again', async () => api.patch(`/addresses/${b.addressId}`, { ...PLACE, phone: newPhone(), status: 'active' }, await versionOf('customer_addresses', b.addressId))],
       ['a name', async () => api.patch(customer, { displayName: NAME }, await versionOf('customers', b.id))],
       ['the customer made active', async () => api.patch(customer, { status: 'active' }, await versionOf('customers', b.id))],
@@ -335,13 +364,13 @@ describe('an erasure and new data of the same customer', { timeout: 60_000 }, ()
     expect(await erase(b)).toMatchObject(COMPLETED);
   });
 
-  it('DSR-16 an import that has already written an audit entry for another buyer, and an erasure, both finish', async () => {
+  it('DSR-16 an import that has already recorded an audit entry for another buyer, and an erasure, both finish', async () => {
     const [first, stops, last] = [await newBuyer(), await newBuyer(), await newBuyer()];
     let [imported, erasing]: Promise<Answer>[] = [];
     await holding(VARIANT, c8, async (holder) => {
       imported = importing(say(first.author, 'B7'), say(stops.author, 'C8'), say(last.author, 'B7'));
       const importer = await waitsFor(holder);
-      expect(await auditLocks(importer)).toBe(1);
+      expect(await auditLocks(importer)).toBe(0); // since LO-1 the entries wait for the commit; what the erasure waits for is the buyer
       erasing = erase(last);
       expect(await answersOrWaits(erasing, importer)).toBe('waits');
     });

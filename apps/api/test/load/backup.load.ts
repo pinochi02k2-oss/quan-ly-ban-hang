@@ -7,6 +7,7 @@ import type { ShippingAccountRow } from '../../src/modules/shipping/application/
 import { execIn } from '../../../../packages/db/src/docker-provider';
 import { deliver, shippedScenario } from '../support/flows';
 import { adminPool, bearer, createHarness, login, type Harness } from '../support/harness';
+import { clearTransactionNumbers } from '../support/operations-sql';
 import { createWorld, type World } from '../support/world';
 
 /**
@@ -15,7 +16,9 @@ import { createWorld, type World } from '../support/world';
  * of this run, so client and server versions match; its identity comes from the global setup through vitest
  * `provide`, not from the environment, and is checked before every command: ADR-018 D8.1). The restored copy must be the same system:
  * migrations, every table's row count, every shop's audit chain, RLS, and — through the application running on
- * the restored copy — every order's money recomputed by the calculator equal to what was stored.
+ * the restored copy — every order's money recomputed by the calculator equal to what was stored. Before the application starts, the
+ * step for a dump in another server is done (§5: the transaction numbers of the orders, 0063). The copy is on the same server, where
+ * it is not needed, but does no harm.
  * PITR / WAL archiving (RPO ≤ 5 min) belongs to the hosting and is not provable here.
  */
 const container = inject('pgToolsContainer');
@@ -126,7 +129,15 @@ describe.skipIf(!container)('BKP-01 backup and restore drill', () => {
       expect(v, `audit chain of tenant ${id}`).toMatchObject({ ok: true });
     }
 
-    // 4. RLS still isolates on the restored copy (the app role sees nothing without a tenant).
+    // 4. The transaction numbers of the old server are cleared, and nothing else of the orders changes.
+    const numbers = async () =>
+      (await restoredAdmin!.query<{ stored: number; rest: string }>("SELECT count(content_tx)::int AS stored, md5(string_agg((to_jsonb(o) - 'content_tx')::text, ',' ORDER BY o.id)) AS rest FROM orders o")).rows[0]!;
+    const before = await numbers();
+    expect(before.stored).toBeGreaterThan(0);
+    await restoredAdmin.query(clearTransactionNumbers());
+    expect(await numbers()).toEqual({ ...before, stored: 0 });
+
+    // 5. RLS still isolates on the restored copy (the app role sees nothing without a tenant).
     const appUrl = new URL(inject('appUrl'));
     appUrl.pathname = `/${restoredDb}`;
     const app = new pg.Client({ connectionString: appUrl.toString() });
@@ -137,7 +148,7 @@ describe.skipIf(!container)('BKP-01 backup and restore drill', () => {
       await app.end();
     }
 
-    // 5. The application on the restored copy: every order of the shop recomputes to its stored summary, and
+    // 6. The application on the restored copy: every order of the shop recomputes to its stored summary, and
     //    sealed personal data still opens (the order view decrypts its ship-to address).
     restoredHarness = await createHarness({ databaseUrl: appUrl.toString() });
     const orders = (

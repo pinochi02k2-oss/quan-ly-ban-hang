@@ -5,6 +5,7 @@ import { containsContactData } from '../../../shared/domain/contact-data';
 import { conflict, forbidden, invalid, notFound } from '../../../shared/application/errors';
 import { TransactionRunner, type Tx } from '../../../shared/application/transaction';
 import { AuditLog } from '../../audit/application/audit-log.port';
+import { RefundRule } from '../../order-changes/application/refund-rule';
 import { Outbox } from '../../outbox/application/outbox.port';
 import { OrderService, type FinancialView } from '../../orders/application/order-service';
 import { OrderRepository } from '../../orders/application/ports';
@@ -112,6 +113,7 @@ export class VerifyPayment {
     private readonly orders: OrderRepository,
     private readonly payments: PaymentRepository,
     private readonly service: OrderService,
+    private readonly refunds: RefundRule,
     private readonly audit: AuditLog,
     private readonly outbox: Outbox,
   ) {}
@@ -125,6 +127,7 @@ export class VerifyPayment {
       if (!current) throw notFound();
       if (current.status !== 'PENDING' && current.status !== 'DISPUTED') throw conflict('PAYMENT_NOT_PENDING', { status: current.status });
       if (current.recordedBy === auth.userId) throw forbidden('SEPARATION_OF_DUTIES');
+      if (current.type !== 'PAYMENT') await this.refunds.assertAllowed(t, current.orderId);
       await this.payments.setStatus(t, id, { status: 'VERIFIED', reconciliationStatus: 'MANUALLY_CONFIRMED', verifiedBy: auth.userId, evidenceRef: p.evidenceRef });
       await this.payments.addEvent(t, {
         tenantId: auth.tenantId,
@@ -184,7 +187,8 @@ export class RejectPayment {
 
 /**
  * L-7: a refund or reversal is a new PENDING row linked to a counted payment; it never exceeds what is
- * left of that payment, and it counts only after its own verification (SoD applies again).
+ * left of that payment, and it counts only after its own verification (SoD applies again). Neither is possible while the cancellation of
+ * an order is open whose parcel can still reach the buyer (`RefundRule`); rejecting stays possible.
  */
 @Injectable()
 export class RecordRefund {
@@ -193,6 +197,7 @@ export class RecordRefund {
     private readonly orders: OrderRepository,
     private readonly payments: PaymentRepository,
     private readonly service: OrderService,
+    private readonly refunds: RefundRule,
     private readonly audit: AuditLog,
     private readonly outbox: Outbox,
   ) {}
@@ -209,6 +214,7 @@ export class RecordRefund {
       const original = await this.payments.get(t, originalId, true);
       if (!original) throw notFound();
       if (original.type !== 'PAYMENT' || !isCounted(original)) throw conflict('PAYMENT_NOT_COUNTED', { status: original.status, reconciliationStatus: original.reconciliationStatus });
+      await this.refunds.assertAllowed(t, original.orderId);
       const remaining = original.amount.subtract(await this.payments.undoneAmount(t, originalId));
       if (p.amount.compare(remaining) > 0) throw conflict('REFUND_EXCEEDS_PAYMENT', { remaining: remaining.toString() });
       const id = await this.payments.insert(t, {

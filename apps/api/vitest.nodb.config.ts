@@ -12,11 +12,14 @@ export default defineConfig({
   test: {
     include: [
       'test/bootstrap-tenant-args.test.ts',
+      'test/cancellation-rules-unit.test.ts',
+      'test/change-request-rules-unit.test.ts',
       'test/ci-hygiene.test.ts',
       'test/disposable-identity.test.ts',
       'test/disposable-policy.test.ts',
       'test/e2e-env-contract.test.ts',
       'test/e2e-guard.test.ts',
+      'test/evidence-unit.test.ts',
       'test/held-barrier-child.test.ts',
       'test/idempotency-params-unit.test.ts',
       'test/job-schedules-unit.test.ts',
@@ -29,6 +32,7 @@ export default defineConfig({
       'test/migration-plan.test.ts',
       'test/request-log.test.ts',
       'test/review-candidates-unit.test.ts',
+      'test/review-suggestion-unit.test.ts',
       'test/simulated-import-unit.test.ts',
       'test/statement-matching-unit.test.ts',
       'test/temp-shadowing.test.ts',

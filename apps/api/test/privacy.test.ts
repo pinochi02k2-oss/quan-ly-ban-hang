@@ -104,8 +104,10 @@ describe('data-subject requests and retention (10.5)', () => {
   });
 
   it('DSR-03 erase pseudonymises the customer once and for good; money, payments and the audit chain stay intact', async () => {
-    const before = (await h.http().get(`/orders/${paid.orderId}`).set(bearer(owner))).body as { financial: { finalCod: string; paymentStatus: string } };
+    const before = (await h.http().get(`/orders/${paid.orderId}`).set(bearer(owner))).body as { version: number; financial: { finalCod: string; paymentStatus: string } };
     const payments = (await admin.query<{ n: number }>('SELECT count(*)::int AS n FROM payment_transactions WHERE customer_id = $1', [paid.customerId])).rows[0]!.n;
+    const content = async () => (await admin.query<{ c: number }>('SELECT content_version AS c FROM orders WHERE id = $1', [paid.orderId])).rows[0]!.c;
+    const contentBefore = await content();
     const r = await erase(paid.customerId);
     expect(r.body).toMatchObject({ status: 'COMPLETED', summary: { customer: 1, addresses: 1, orderAddresses: 1, messages: 1 } });
     expect((r.body as { summary: { comments: number } }).summary.comments).toBeGreaterThanOrEqual(1);
@@ -115,11 +117,14 @@ describe('data-subject requests and retention (10.5)', () => {
     for (const i of (await admin.query<{ p: string }>('SELECT platform_user_id AS p FROM customer_identities WHERE customer_id = $1', [paid.customerId])).rows) expect(i.p).toMatch(/^erased:/);
     expect((await admin.query("SELECT count(*)::int AS n FROM live_comments WHERE customer_id = $1 AND raw_text <> '[đã xoá]'", [paid.customerId])).rows[0].n).toBe(0);
     const after = (await h.http().get(`/orders/${paid.orderId}`).set(bearer(owner))).body as {
+      version: number;
       financial: { finalCod: string; paymentStatus: string };
       shipTo: { line: string; recipientName: string; provinceCode: string };
     };
     expect(after.financial).toMatchObject(before.financial); // the money is not touched
     expect(after.shipTo).toMatchObject({ line: '[đã xoá]', recipientName: '[đã xoá]', provinceCode: '01' });
+    expect(after.version).toBe(before.version + 1); // CV-08 (R-03): its content changed, and whoever compares a snapshot sees it
+    expect(await content()).toBe(contentBefore + 1);
     expect((await admin.query<{ n: number }>('SELECT count(*)::int AS n FROM payment_transactions WHERE customer_id = $1', [paid.customerId])).rows[0]!.n).toBe(payments);
     const pkg = (await exportOf(paid.customerId)).body as { addresses: { phone: string; line: string }[]; comments: { rawText: string }[]; messages: { text: string }[] };
     expect(JSON.stringify(pkg)).not.toMatch(/0912345678|5 Hàng Bài|"A12"/);

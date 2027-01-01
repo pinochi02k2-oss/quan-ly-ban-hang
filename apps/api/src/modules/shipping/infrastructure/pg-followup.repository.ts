@@ -32,6 +32,9 @@ const attemptRow: z.ZodType<FollowUpAttemptRow> = z.object({
   createdAt: z.date(),
 });
 
+/** Of a shipment `s`. A follow-up asks the carrier to deliver, which nobody wants for a cancelled order (ADR-016 11.E-B4). */
+const ORDER_NOT_CANCELLED = "NOT EXISTS (SELECT 1 FROM orders o WHERE o.id = s.order_id AND o.status = 'CANCELLED')";
+
 @Injectable()
 export class PgFollowUpRepository extends FollowUpRepository {
   candidates(
@@ -44,7 +47,7 @@ export class PgFollowUpRepository extends FollowUpRepository {
       `SELECT s.id, s.status, s.last_event_at AS "lastEventAt", s.created_at AS "createdAt" FROM shipments s
         WHERE s.status = ANY($1) AND coalesce(s.last_event_at, s.created_at) <= $2
           -- ADR-016 K-7: a secondary shipment of an order whose late waybill was kept is not followed up.
-          AND ${notSecondaryShipment('s')}
+          AND ${notSecondaryShipment('s')} AND ${ORDER_NOT_CANCELLED}
           -- Open follow-up: skip. Closed one: a new follow-up only after new carrier activity (a resolved or
           -- withdrawn shipment is not contacted again on the next tick).
           AND NOT EXISTS (SELECT 1 FROM shipment_followups f WHERE f.shipment_id = s.id AND (f.status <> 'STOPPED' OR f.started_at >= coalesce(s.last_event_at, s.created_at)))
@@ -67,7 +70,8 @@ export class PgFollowUpRepository extends FollowUpRepository {
     const rows = await queryMany(
       tx,
       z.object({ id: z.string() }),
-      "SELECT id FROM shipment_followups WHERE status = 'ACTIVE' AND (next_due_at IS NULL OR next_due_at <= $1) ORDER BY next_due_at, id LIMIT $2",
+      `SELECT f.id FROM shipment_followups f JOIN shipments s ON s.id = f.shipment_id
+        WHERE f.status = 'ACTIVE' AND (f.next_due_at IS NULL OR f.next_due_at <= $1) AND ${ORDER_NOT_CANCELLED} ORDER BY f.next_due_at, f.id LIMIT $2`,
       [now, limit],
     );
     return rows.map((r) => r.id);

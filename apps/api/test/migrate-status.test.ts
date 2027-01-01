@@ -10,6 +10,7 @@ import pg from 'pg';
 import { afterAll, describe, expect, inject, it } from 'vitest';
 import { migrationStatus } from '@lsc/db';
 import { planRepositoryMigrations } from '../../../packages/db/src/plan';
+import { dropDatabase } from './support/drop-database';
 import { migrateWithRunLock } from './support/migrate-with-lock';
 
 const MIGRATIONS = join(__dirname, '../../../packages/db/migrations');
@@ -79,7 +80,7 @@ const footprint = (url: string) =>
 
 describe('migration status (db:migrate:status)', () => {
   afterAll(async () => {
-    for (const name of created) await onDatabase(inject('adminUrl'), (c) => c.query(`DROP DATABASE IF EXISTS ${name} WITH (FORCE)`));
+    for (const name of created) await dropDatabase(name);
   });
 
   it('MIG-12 an empty database: every file is pending, and nothing is created', async () => {

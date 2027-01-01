@@ -55,3 +55,11 @@ A read-only review by a subagent (Sonnet) traced the database tests by hand agai
 4. The runbook now names the worker's schedule in §8.1, and says that a worker with a stuck call may have to be killed. The health report already had this limit; the code is unchanged.
 
 The corrections were not reviewed again by that subagent. The coordinating session read the whole change (migration, command, worker, tests, documents) and found no fault.
+
+## Brought up to date on 2026-12-31
+`main` with the pull requests #159 to #172 was merged into the branch of PR #154. For this step that means:
+- **The migration is `0069` now,** because `0061` to `0068` were merged first. The file is the same (same SHA-256), and only test databases ever had it. Its test is `migration-0069.test.ts`.
+- **Its rule in `DATABASE_DESIGN.md` is DB-25,** because DB-21 to DB-24 were taken meanwhile.
+- `DEPLOYMENT_AND_OPERATIONS.md` §3 has a point 16: how both steps go into use and back.
+- The function, the command and the timer did not change; two comments name the new number.
+- Tests: in the Task Record of 11.H.4, which has the same branch.

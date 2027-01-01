@@ -1,3 +1,5 @@
+import type { Money } from '../../../shared/domain/money';
+import type { KeysetPage, KeysetPosition } from '../../../shared/application/keyset';
 import type { Tx } from '../../../shared/application/transaction';
 import type { SocialPlatform } from '../../integrations/application/ports';
 
@@ -22,6 +24,17 @@ export interface LineupRow {
   id: string;
   liveCode: string;
   productId: string;
+}
+
+/** A variant that can be sold now, with the codes under which a livestream shows its product. */
+export interface SellableGoods {
+  variantId: string;
+  liveCodes: string[];
+  productName: string;
+  sku: string;
+  attributes: Readonly<Record<string, string>>;
+  price: Money;
+  stock: number;
 }
 
 export interface CommentRow {
@@ -69,6 +82,22 @@ export interface ReviewItemRow {
   createdAt: Date;
 }
 
+/** An item with its comment and livestream, for the list. */
+export type ReviewRow = ReviewItemRow & { comment: CommentRow; livestream: Pick<LivestreamRow, 'id' | 'title' | 'status'> };
+
+/** How an item ends. `resolvedBy` is null when nobody decided about it. */
+export interface ReviewEnd {
+  status: 'RESOLVED' | 'DISMISSED';
+  resolution: unknown;
+  resolvedBy: string | null;
+}
+
+/** What a comment said before the buyer changed it. */
+export interface CommentEdit {
+  previousText: string;
+  editedAt: Date;
+}
+
 export interface WebhookEventRow {
   id: string;
   socialAccountId: string;
@@ -111,6 +140,12 @@ export abstract class LiveRepository {
   /** Throws a conflict when the code is already used in this livestream. */
   abstract addLineup(tx: Tx, p: { tenantId: string; livestreamId: string; productId: string; liveCode: string }): Promise<string>;
   abstract lineup(tx: Tx, livestreamId: string): Promise<LineupRow[]>;
+  /**
+   * Goods that can be sold. Without words: those that the livestream shows, by live code. With words: those of the shop that have all of them
+   * somewhere in live code, name, SKU or attributes, accents ignored. First come those that have them as whole words, then those of the
+   * livestream, then by name.
+   */
+  abstract sellableGoods(tx: Tx, p: { livestreamId: string | null; words: string[] | null; limit: number }): Promise<SellableGoods[]>;
 
   /** Undefined when the platform comment is already stored. */
   abstract insertComment(tx: Tx, c: NewComment): Promise<string | undefined>;
@@ -120,6 +155,8 @@ export abstract class LiveRepository {
   abstract isRedacted(tx: Tx, commentId: string): Promise<boolean>;
   /** Appends to live_comment_edits and updates the text; `reparse` puts the comment back to PENDING. */
   abstract applyEdit(tx: Tx, p: { tenantId: string; comment: CommentRow; newText: string; editedAt: Date; reparse: boolean }): Promise<void>;
+  /** Oldest first. */
+  abstract editsOf(tx: Tx, commentId: string): Promise<CommentEdit[]>;
   /** PENDING comments in replay order: platform time (or flagged arrival time), then platform id. */
   abstract pendingComments(tx: Tx, livestreamId: string): Promise<CommentRow[]>;
   abstract setParse(tx: Tx, id: string, p: { status: ParseStatus; result: unknown; customerId?: string | null; orderItemId?: string | null }): Promise<void>;
@@ -127,10 +164,11 @@ export abstract class LiveRepository {
 
   /** No-op when an OPEN item of that kind already exists for the comment. */
   abstract openReview(tx: Tx, p: { tenantId: string; kind: ReviewKind; commentId: string; reasons: string[] }): Promise<void>;
-  abstract listReview(tx: Tx, p: { status: ReviewStatus; limit: number }): Promise<ReviewItemRow[]>;
+  /** Waiting items with the oldest first; closed ones with the last decision first. */
+  abstract reviewPage(tx: Tx, status: ReviewStatus, after: KeysetPosition | null, limit: number): Promise<KeysetPage<ReviewRow>>;
   abstract getReview(tx: Tx, id: string, lock?: boolean): Promise<ReviewItemRow | undefined>;
-  abstract closeReview(tx: Tx, id: string, p: { status: 'RESOLVED' | 'DISMISSED'; resolution: unknown; resolvedBy: string | null }): Promise<void>;
-  abstract closeOpenReviewsFor(tx: Tx, commentId: string, kind: ReviewKind, resolution: unknown): Promise<void>;
+  abstract closeReview(tx: Tx, id: string, end: ReviewEnd): Promise<void>;
+  abstract closeOpenReviewsFor(tx: Tx, commentId: string, kind: ReviewKind, end: ReviewEnd): Promise<void>;
 
   /** For LIVESTREAM_ENDED, returns undefined when that automatic run already exists (idempotent). */
   abstract createRun(tx: Tx, p: { tenantId: string; livestreamId: string; trigger: 'LIVESTREAM_ENDED' | 'MANUAL'; startedBy: string | null }): Promise<string | undefined>;

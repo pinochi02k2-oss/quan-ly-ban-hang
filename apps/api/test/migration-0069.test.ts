@@ -6,11 +6,11 @@ import { insertScheduledEvents } from '../src/modules/worker-operations/infrastr
 import { migrateWithRunLock } from './support/migrate-with-lock';
 
 /**
- * WRK-08 (ADR-022 §4): an API and a worker from 11.H.2b keep working after 0061. Their statements are kept here as
+ * WRK-08 (ADR-022 §4): an API and a worker from 11.H.2b keep working after 0069. Their statements are kept here as
  * they were, and run on connections that were already open, and had already used them, before the migration.
  */
-const NAME = '0061_job_schedules.sql';
-/** The reviewed file. If 0061 changes, this hash (and the review) must change with it. */
+const NAME = '0069_job_schedules.sql';
+/** The reviewed file. If 0069 changes, this hash (and the review) must change with it. */
 const sha256 = 'cbe81eaed0970200701a5ad668323e5964bd5e7271ce8d2f10462d00f2b1784c';
 const OLD = {
   context: "SELECT set_config('app.tenant_id', $1, true), set_config('app.user_id', $2, true)",
@@ -23,8 +23,8 @@ const OLD = {
   health: 'SELECT dead_events AS dead, lookups_late AS late FROM worker_health()',
 };
 
-describe('migration 0061: code from before it still works', () => {
-  const name = `lsc_test_m0061_${randomBytes(6).toString('hex')}`;
+describe('migration 0069: code from before it still works', () => {
+  const name = `lsc_test_m0069_${randomBytes(6).toString('hex')}`;
   let url: string;
   let admin: pg.Pool;
   let worker: pg.Client;
@@ -47,11 +47,11 @@ describe('migration 0061: code from before it still works', () => {
   beforeAll(async () => {
     await onShared(`CREATE DATABASE ${name}`);
     url = at(inject('adminUrl'));
-    const applied = await migrateWithRunLock(url, { stopBeforeHeld: true, extraHeld: [{ name: NAME, sha256, reason: 'WRK-08: stop before 0061' }] });
-    expect(applied.at(-1)).toBe('0060_erased_customer_guard.sql');
+    const applied = await migrateWithRunLock(url, { stopBeforeHeld: true, extraHeld: [{ name: NAME, sha256, reason: 'WRK-08: stop before 0069' }] });
+    expect(applied.at(-1)).toBe('0068_order_lists.sql');
     admin = new pg.Pool({ connectionString: url, max: 2 });
     const ownerUserId = await createUser(admin, { email: `o.${name}@example.test`, displayName: 'o', password: 'Pw-x-123456' });
-    tenantId = await provisionTenant(admin, { slug: `m61-${name.slice(-6)}`, name: 'm61', ownerUserId });
+    tenantId = await provisionTenant(admin, { slug: `m69-${name.slice(-6)}`, name: 'm69', ownerUserId });
     worker = new pg.Client({ connectionString: at(inject('appUrl')) });
     await worker.connect();
   }, 180_000);
@@ -86,7 +86,7 @@ describe('migration 0061: code from before it still works', () => {
     for (const id of [failed, dead]) await worker.query(OLD.complete, [id]);
   };
 
-  it('WRK-08 the same open connection enqueues, claims, completes, fails, kills, replays and counts before and after 0061', async () => {
+  it('WRK-08 the same open connection enqueues, claims, completes, fails, kills, replays and counts before and after 0069', async () => {
     await lifecycle();
     const old = await enqueue(); // waits across the migration
     expect(await migrateWithRunLock(url, { stopBeforeHeld: false }).then((x) => x[0])).toBe(NAME);

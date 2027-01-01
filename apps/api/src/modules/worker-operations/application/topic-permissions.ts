@@ -10,6 +10,10 @@ export const TOPIC_PERMISSIONS: Readonly<Record<string, Permission>> = {
   'order.changed': 'orders.manage',
   'order.confirmed': 'orders.manage',
   'order.cancelled': 'orders.manage',
+  'order.change_requested': 'orders.manage',
+  // Held by a dedicated role only (0065), as `order.hold_resolved` below.
+  'order.change_decided': 'orders.change_request.approve',
+  'order.change_ended': 'orders.manage',
   'ai.review_decided': 'orders.manage',
   'payment.recorded': 'payments.record',
   'payment.verified': 'payments.verify',

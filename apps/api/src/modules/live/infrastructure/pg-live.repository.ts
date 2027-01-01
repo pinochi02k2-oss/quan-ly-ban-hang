@@ -1,12 +1,17 @@
 import { Injectable } from '@nestjs/common';
 import { z } from 'zod';
+import { Money } from '../../../shared/domain/money';
 import { conflict } from '../../../shared/application/errors';
+import type { KeysetPage, KeysetPosition } from '../../../shared/application/keyset';
 import type { Tx } from '../../../shared/application/transaction';
+import { keysetAtSql, toKeysetPage } from '../../../shared/infrastructure/db/keyset';
 import { isSimulationGuardRefusal } from '../../../shared/infrastructure/db/simulation-guard';
 import { execute, queryMany, queryOne } from '../../../shared/infrastructure/db/sql';
+import { hasWholeWordsSql, hasWordsSql } from '../../../shared/infrastructure/db/unaccented';
 import type { SocialPlatform } from '../../integrations/application/ports';
 import {
   LiveRepository,
+  type CommentEdit,
   type CommentRow,
   type ConsolidationRunRow,
   type LiveOrderItem,
@@ -15,9 +20,12 @@ import {
   type LivestreamStatus,
   type NewComment,
   type ParseStatus,
+  type ReviewEnd,
   type ReviewItemRow,
   type ReviewKind,
+  type ReviewRow,
   type ReviewStatus,
+  type SellableGoods,
   type WebhookEventRow,
 } from '../application/ports';
 
@@ -52,7 +60,18 @@ const commentRow: z.ZodType<CommentRow> = z.object({
   orderItemId: z.string().nullable(),
   isSimulated: z.boolean(),
 });
-const reviewRow: z.ZodType<ReviewItemRow> = z.object({
+const goodsRow = z
+  .object({
+    variantId: z.string(),
+    liveCodes: z.array(z.string()),
+    productName: z.string(),
+    sku: z.string(),
+    attributes: z.record(z.string(), z.string()),
+    price: z.string(),
+    stock: z.number().int(),
+  })
+  .transform((r): SellableGoods => ({ ...r, price: Money.parse(r.price) }));
+const reviewShape = z.object({
   id: z.string(),
   kind: z.enum(['COMMENT_PARSE', 'COMMENT_EDITED']),
   commentId: z.string(),
@@ -63,6 +82,8 @@ const reviewRow: z.ZodType<ReviewItemRow> = z.object({
   resolvedAt: z.date().nullable(),
   createdAt: z.date(),
 });
+const reviewRow: z.ZodType<ReviewItemRow> = reviewShape;
+const reviewListRow = reviewShape.extend({ keysetAt: z.string(), livestreamId: z.string(), livestreamTitle: z.string(), livestreamStatus: z.enum(['SCHEDULED', 'LIVE', 'ENDED']) });
 
 const webhookRow: z.ZodType<WebhookEventRow> = z.object({
   id: z.string(),
@@ -103,8 +124,8 @@ const COMMENT_SELECT = `SELECT id, livestream_id AS "livestreamId", platform, pl
   received_at AS "receivedAt", ordering_source AS "orderingSource", order_key AS "orderKey", edit_seq AS "editSeq",
   parse_status AS "parseStatus", parse_result AS "parseResult", customer_id AS "customerId", order_item_id AS "orderItemId",
   is_simulated AS "isSimulated" FROM live_comments`;
-const REVIEW_SELECT = `SELECT id, kind, comment_id AS "commentId", reasons, status, resolution, resolved_by AS "resolvedBy",
-  resolved_at AS "resolvedAt", created_at AS "createdAt" FROM review_queue_items`;
+const REVIEW_COLUMNS = `r.id, r.kind, r.comment_id AS "commentId", r.reasons, r.status, r.resolution, r.resolved_by AS "resolvedBy",
+  r.resolved_at AS "resolvedAt", r.created_at AS "createdAt"`;
 const idRow = z.object({ id: z.string() });
 
 function pgCode(err: unknown): string | undefined {
@@ -174,6 +195,25 @@ export class PgLiveRepository extends LiveRepository {
     ]);
   }
 
+  sellableGoods(tx: Tx, p: { livestreamId: string | null; words: string[] | null; limit: number }): Promise<SellableGoods[]> {
+    return queryMany(
+      tx,
+      goodsRow,
+      `SELECT v.id AS "variantId", coalesce(shown.codes, '{}') AS "liveCodes", p.name AS "productName", v.sku, v.attributes, v.price::text AS price, v.sellable_qty AS stock
+         FROM product_variants v
+         JOIN products p ON p.tenant_id = v.tenant_id AND p.id = v.product_id
+         LEFT JOIN LATERAL (SELECT array_agg(i.live_code ORDER BY i.live_code) AS codes FROM livestream_items i
+                             WHERE i.tenant_id = p.tenant_id AND i.livestream_id = $1 AND i.product_id = p.id) shown ON true
+        CROSS JOIN LATERAL (SELECT concat_ws(' ', array_to_string(shown.codes, ' '), p.name, v.sku,
+                                             (SELECT string_agg(a.key || ' ' || a.value, ' ') FROM jsonb_each_text(v.attributes) a)) AS words) said
+        WHERE v.status = 'active' AND p.status = 'active'
+          AND CASE WHEN $2::text[] IS NULL THEN shown.codes IS NOT NULL ELSE ${hasWordsSql('said.words', '$2')} END
+        ORDER BY ($2::text[] IS NOT NULL AND ${hasWholeWordsSql('said.words', '$2')}) DESC, shown.codes, lower(p.name), v.sku
+        LIMIT $3`,
+      [p.livestreamId, p.words, p.limit],
+    );
+  }
+
   async insertComment(tx: Tx, c: NewComment): Promise<string | undefined> {
     try {
       const r = await queryOne(
@@ -224,6 +264,10 @@ export class PgLiveRepository extends LiveRepository {
     );
   }
 
+  editsOf(tx: Tx, commentId: string): Promise<CommentEdit[]> {
+    return queryMany(tx, z.object({ previousText: z.string(), editedAt: z.date() }), 'SELECT previous_text AS "previousText", edited_at AS "editedAt" FROM live_comment_edits WHERE comment_id = $1 ORDER BY edit_seq', [commentId]);
+  }
+
   pendingComments(tx: Tx, livestreamId: string): Promise<CommentRow[]> {
     return queryMany(tx, commentRow, `${COMMENT_SELECT} WHERE livestream_id = $1 AND parse_status = 'PENDING' ORDER BY order_key, platform_comment_id FOR UPDATE`, [livestreamId]);
   }
@@ -257,15 +301,32 @@ export class PgLiveRepository extends LiveRepository {
     );
   }
 
-  listReview(tx: Tx, p: { status: ReviewStatus; limit: number }): Promise<ReviewItemRow[]> {
-    return queryMany(tx, reviewRow, `${REVIEW_SELECT} WHERE status = $1 ORDER BY created_at, id LIMIT $2`, [p.status, p.limit]);
+  async reviewPage(tx: Tx, status: ReviewStatus, after: KeysetPosition | null, limit: number): Promise<KeysetPage<ReviewRow>> {
+    const [by, further, order] = status === 'OPEN' ? ['r.created_at', '>', 'ASC'] : ['r.resolved_at', '<', 'DESC'];
+    const rows = await queryMany(
+      tx,
+      reviewListRow,
+      `SELECT ${REVIEW_COLUMNS}, ${keysetAtSql(by)} AS "keysetAt", l.id AS "livestreamId", l.title AS "livestreamTitle", l.status AS "livestreamStatus"
+         FROM review_queue_items r
+         JOIN live_comments c ON c.tenant_id = r.tenant_id AND c.id = r.comment_id
+         JOIN livestreams l ON l.tenant_id = c.tenant_id AND l.id = c.livestream_id
+        WHERE r.status = $1 AND ($2::timestamptz IS NULL OR (${by}, r.id) ${further} ($2::timestamptz, $3::uuid))
+        ORDER BY ${by} ${order}, r.id ${order} LIMIT $4`,
+      [status, after?.at ?? null, after?.id ?? null, limit + 1],
+    );
+    const comments = new Map((await queryMany(tx, commentRow, `${COMMENT_SELECT} WHERE id = ANY($1::uuid[])`, [rows.map((r) => r.commentId)])).map((c) => [c.id, c]));
+    return toKeysetPage(rows, limit, ({ keysetAt: _keysetAt, livestreamId, livestreamTitle, livestreamStatus, ...item }) => ({
+      ...item,
+      comment: comments.get(item.commentId)!,
+      livestream: { id: livestreamId, title: livestreamTitle, status: livestreamStatus },
+    }));
   }
 
   getReview(tx: Tx, id: string, lock = false): Promise<ReviewItemRow | undefined> {
-    return queryOne(tx, reviewRow, `${REVIEW_SELECT} WHERE id = $1${lock ? ' FOR UPDATE' : ''}`, [id]);
+    return queryOne(tx, reviewRow, `SELECT ${REVIEW_COLUMNS} FROM review_queue_items r WHERE r.id = $1${lock ? ' FOR UPDATE' : ''}`, [id]);
   }
 
-  async closeReview(tx: Tx, id: string, p: { status: 'RESOLVED' | 'DISMISSED'; resolution: unknown; resolvedBy: string | null }): Promise<void> {
+  async closeReview(tx: Tx, id: string, p: ReviewEnd): Promise<void> {
     await execute(tx, "UPDATE review_queue_items SET status = $2, resolution = $3::jsonb, resolved_by = $4, resolved_at = now() WHERE id = $1 AND status = 'OPEN'", [
       id,
       p.status,
@@ -274,12 +335,14 @@ export class PgLiveRepository extends LiveRepository {
     ]);
   }
 
-  async closeOpenReviewsFor(tx: Tx, commentId: string, kind: ReviewKind, resolution: unknown): Promise<void> {
-    await execute(
-      tx,
-      "UPDATE review_queue_items SET status = 'DISMISSED', resolution = $3::jsonb, resolved_at = now() WHERE comment_id = $1 AND kind = $2 AND status = 'OPEN'",
-      [commentId, kind, JSON.stringify(resolution)],
-    );
+  async closeOpenReviewsFor(tx: Tx, commentId: string, kind: ReviewKind, p: ReviewEnd): Promise<void> {
+    await execute(tx, "UPDATE review_queue_items SET status = $3, resolution = $4::jsonb, resolved_by = $5, resolved_at = now() WHERE comment_id = $1 AND kind = $2 AND status = 'OPEN'", [
+      commentId,
+      kind,
+      p.status,
+      JSON.stringify(p.resolution),
+      p.resolvedBy,
+    ]);
   }
 
   async createRun(tx: Tx, p: { tenantId: string; livestreamId: string; trigger: 'LIVESTREAM_ENDED' | 'MANUAL'; startedBy: string | null }): Promise<string | undefined> {

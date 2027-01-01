@@ -5,12 +5,11 @@ import type pg from 'pg';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { GrantMemberRole } from '../src/modules/identity/application/use-cases/dedicated-roles';
 import { DEDICATED_ROLES } from '../src/modules/identity/domain/dedicated-roles';
-import { addMember, createUser } from '../src/modules/tenancy/infrastructure/provisioning';
 import type { AuthContext } from '../src/shared/domain/auth-context';
 import { FROM_REQUEST } from './support/audit-trace';
 import { sampleOverlap } from './support/concurrency';
 import { adminPool, bearer, createHarness, login, type Harness } from './support/harness';
-import { createWorld, type TestUser, type World } from './support/world';
+import { addShopMember, createWorld, type TestUser, type World } from './support/world';
 
 /**
  * Phase 11 step 11.B.2 (ADR-016 §3.6 O-20 and the amendment of 2026-12-07; migration 0042): the three dedicated
@@ -29,14 +28,7 @@ describe('dedicated carrier roles (11.B.2: ROL-01..19, 21..27, 29, 35)', () => {
   const tokens: Record<string, string> = {};
   const people: Record<string, TestUser> = {};
 
-  const member = async (name: string, roleCodes: string[]): Promise<TestUser> => {
-    const sfx = randomBytes(3).toString('hex');
-    const email = `${name}.${sfx}@example.test`;
-    const password = `Pw-${randomBytes(9).toString('base64url')}`;
-    const id = await createUser(admin, { email, displayName: `${name} ${sfx}`, password });
-    const membershipId = await addMember(admin, { tenantId: world.a.id, userId: id, roleCodes });
-    return { id, email, password, membershipId };
-  };
+  const member = (name: string, roleCodes: string[]) => addShopMember(admin, world.a.id, name, roleCodes);
 
   beforeAll(async () => {
     admin = adminPool();

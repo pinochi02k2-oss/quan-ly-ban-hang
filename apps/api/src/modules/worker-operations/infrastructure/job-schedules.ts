@@ -7,7 +7,7 @@ const MIDNIGHT_UTC = '1970-01-01T00:00:00Z';
 
 /**
  * The topics that the command `job-schedules` inserts from the D2 host (ADR-022 WO-4). `carrier.lookups_due` is not one of
- * them: the worker schedules it through `outbox_schedule_lookups()` (0061), which follows the same rules.
+ * them: the worker schedules it through `outbox_schedule_lookups()` (0069), which follows the same rules.
  * Slots lie on a fixed grid from `origin`, so a timer that fires a second early never skips one.
  */
 const SCHEDULES = {

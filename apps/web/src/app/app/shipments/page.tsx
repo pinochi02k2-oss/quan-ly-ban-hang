@@ -1,4 +1,4 @@
-import { formatVnd, label, vnTime } from '../../../lib/format';
+import { formatVnd, label, SHIPMENT_STATUS_LABEL, vnTime } from '../../../lib/format';
 import { api } from '../../../lib/session';
 
 interface ShipmentsBody {
@@ -10,19 +10,6 @@ interface ExceptionsBody {
 
 export const dynamic = 'force-dynamic';
 
-const SHIPMENT_STATUS_LABEL: Readonly<Record<string, string>> = {
-  CREATED: 'Đã tạo vận đơn',
-  PICKUP_PENDING: 'Chờ lấy hàng',
-  PICKED_UP: 'Đã lấy hàng',
-  IN_TRANSIT: 'Đang vận chuyển',
-  AT_DELIVERY_HUB: 'Tại kho giao',
-  OUT_FOR_DELIVERY: 'Đang giao',
-  DELIVERED: 'Đã giao',
-  DELIVERY_FAILED: 'Giao thất bại',
-  RETURNING: 'Đang hoàn',
-  RETURNED: 'Đã hoàn',
-  CANCELLED: 'Đã huỷ',
-};
 const EXCEPTION_LABEL: Readonly<Record<string, string>> = {
   INVALID_TRANSITION: 'Trạng thái bất thường',
   UNKNOWN_CARRIER_STATUS: 'Trạng thái lạ từ hãng',
@@ -30,6 +17,8 @@ const EXCEPTION_LABEL: Readonly<Record<string, string>> = {
   POST_SUBMISSION_FINANCIAL_CHANGE: 'Tiền thay đổi sau khi đã gửi hãng',
   // ADR-016 K-7: a parcel that is not the kept late waybill moved; a person decides what to do with it.
   SECONDARY_SHIPMENT_MOVED: 'Kiện phụ (không phải vận đơn được giữ) đổi trạng thái',
+  // ADR-016 11.E-B4: somebody recorded that the parcel was cancelled, but the carrier has it.
+  MOVED_AFTER_CANCELLATION: 'Kiện đã ghi là huỷ nhưng hãng vẫn báo đang đi',
 };
 
 /** Shipments and the exceptions that need a person (FR-TRK-1/2). Read-only here; the API owns every rule. */

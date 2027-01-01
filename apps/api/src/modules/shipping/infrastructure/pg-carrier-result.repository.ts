@@ -2,7 +2,7 @@ import { Injectable } from '@nestjs/common';
 import { z } from 'zod';
 import type { Tx } from '../../../shared/application/transaction';
 import { execute, queryMany, queryOne } from '../../../shared/infrastructure/db/sql';
-import { CarrierResultRepository, OrderAlreadySubmittedError, OrderHoldOpenError, type CarrierResultRow, type RecordOutcome } from '../application/ports';
+import { CarrierResultRepository, ChangeRequestOpenError, OrderAlreadySubmittedError, OrderHoldOpenError, type CarrierResultRow, type KeptWaybill, type RecordOutcome } from '../application/ports';
 
 /** How long a REQUESTING row is protected from a concurrent reconciliation (one carrier call's worth). */
 const LEASE = "interval '2 minutes'";
@@ -15,26 +15,22 @@ function isOneLivePerOrder(err: unknown): boolean {
   return typeof err === 'object' && err !== null && 'code' in err && err.code === '23505' && 'constraint' in err && err.constraint === ONE_LIVE_PER_ORDER;
 }
 
-/** The trigger of migration 0052: no carrier row is created or restarted while the hold of the order is OPEN (HD-3). */
-function isOrderHoldOpen(err: unknown): boolean {
-  return typeof err === 'object' && err !== null && 'code' in err && err.code === '23000' && 'message' in err && typeof err.message === 'string' && err.message.startsWith('HD-3:');
-}
-
-/** The widened hold trigger of migration 0055 (ADR-016 K-2): the order has an adoption of a late waybill, so it is carrier-locked. */
-function isOrderAdopted(err: unknown): boolean {
-  return typeof err === 'object' && err !== null && 'code' in err && err.code === '23000' && 'message' in err && typeof err.message === 'string' && err.message.startsWith('K-2:');
-}
-
 /**
- * Runs an insert and turns a violation of the one-live-per-order index, or the adoption branch of the hold trigger (K-2), into
- * OrderAlreadySubmittedError, and the hold trigger into OrderHoldOpenError.
+ * The trigger that lets no carrier row be created or restarted, by the rule that its message begins with: the hold of the order is OPEN
+ * (HD-3, 0052), its late waybill was kept (K-2, 0055), or a request to change it is open (B-8, 0065).
  */
+function refusedBy(err: unknown, rule: 'HD-3' | 'K-2' | 'B-8'): boolean {
+  return typeof err === 'object' && err !== null && 'code' in err && err.code === '23000' && 'message' in err && typeof err.message === 'string' && err.message.startsWith(`${rule}:`);
+}
+
+/** Runs an insert and turns a refusal of the one-live-per-order index or of that trigger into its error. */
 async function guardOneLive<T>(orderId: string, work: () => Promise<T>): Promise<T> {
   try {
     return await work();
   } catch (err) {
-    if (isOneLivePerOrder(err) || isOrderAdopted(err)) throw new OrderAlreadySubmittedError(orderId);
-    if (isOrderHoldOpen(err)) throw new OrderHoldOpenError(orderId);
+    if (isOneLivePerOrder(err) || refusedBy(err, 'K-2')) throw new OrderAlreadySubmittedError(orderId);
+    if (refusedBy(err, 'HD-3')) throw new OrderHoldOpenError(orderId);
+    if (refusedBy(err, 'B-8')) throw new ChangeRequestOpenError(orderId);
     throw err;
   }
 }
@@ -80,12 +76,21 @@ export class PgCarrierResultRepository extends CarrierResultRepository {
     return queryOne(tx, row, `${SELECT} WHERE export_item_id = $1${lock ? ' FOR UPDATE' : ''}`, [exportItemId]);
   }
 
-  liveForOrder(tx: Tx, orderId: string, exceptExportItemId: string): Promise<CarrierResultRow | undefined> {
-    return queryOne(tx, row, `${SELECT} WHERE order_id = $1 AND export_item_id <> $2 AND status <> 'FAILED_FINAL' LIMIT 1`, [orderId, exceptExportItemId]);
+  liveForOrder(tx: Tx, orderId: string, exceptExportItemId?: string): Promise<CarrierResultRow | undefined> {
+    return queryOne(tx, row, `${SELECT} WHERE order_id = $1 AND export_item_id IS DISTINCT FROM $2 AND status <> 'FAILED_FINAL' LIMIT 1`, [orderId, exceptExportItemId ?? null]);
   }
 
-  async adoptionOfOrder(tx: Tx, orderId: string): Promise<{ id: string } | undefined> {
-    return queryOne(tx, z.object({ id: z.string() }), 'SELECT id FROM late_waybill_adoptions WHERE order_id = $1', [orderId]);
+  adoptionOfOrder(tx: Tx, orderId: string): Promise<KeptWaybill | undefined> {
+    return queryOne(
+      tx,
+      z.object({ id: z.string(), exportItemId: z.string(), carrierCode: z.string(), waybill: z.string(), codSent: z.string() }),
+      'SELECT id, export_item_id AS "exportItemId", carrier_code AS "carrierCode", waybill, cod_sent::text AS "codSent" FROM late_waybill_adoptions WHERE order_id = $1',
+      [orderId],
+    );
+  }
+
+  openChangeRequest(tx: Tx, orderId: string): Promise<{ id: string } | undefined> {
+    return queryOne(tx, z.object({ id: z.string() }), "SELECT id FROM order_change_requests WHERE order_id = $1 AND status IN ('REQUESTED', 'APPROVED')", [orderId]);
   }
 
   forOrderLocked(tx: Tx, orderId: string): Promise<CarrierResultRow[]> {

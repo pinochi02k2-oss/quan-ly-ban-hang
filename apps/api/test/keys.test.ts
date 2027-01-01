@@ -1,10 +1,11 @@
-import type pg from 'pg';
-import { afterAll, beforeAll, describe, expect, it } from 'vitest';
-import { ReencryptTenant } from '../src/modules/keys/application/reencrypt';
+import { randomUUID } from 'node:crypto';
+import pg from 'pg';
+import { afterAll, beforeAll, describe, expect, inject, it } from 'vitest';
+import { ReencryptTenant, SealedColumnRepository } from '../src/modules/keys/application/reencrypt';
 import { loadConfig } from '../src/config';
 import { KeyManagement, KeyProvider } from '../src/shared/application/keys';
 import { PiiCipher } from '../src/shared/application/pii';
-import { TransactionRunner } from '../src/shared/application/transaction';
+import { TransactionRunner, type Tx } from '../src/shared/application/transaction';
 import type { SimulatedKms } from '../src/shared/infrastructure/security/key-providers';
 import { LocalKeyProvider } from '../src/shared/infrastructure/security/key-providers';
 import { NodePiiCipher } from '../src/shared/infrastructure/security/pii-cipher';
@@ -101,6 +102,60 @@ describe('envelope encryption with per-tenant data keys (10.6, ADR-014)', () => 
     await expect(admin.query("UPDATE tenant_data_keys SET status = 'ACTIVE' WHERE tenant_id = $1 AND version = 1", [world.a.id])).rejects.toBeDefined();
     await expect(admin.query('UPDATE tenant_data_keys SET version = 9 WHERE tenant_id = $1 AND version = 2', [world.a.id])).rejects.toMatchObject({ code: '23000' });
     expect((await admin.query("SELECT 1 FROM audit_logs WHERE tenant_id = $1 AND action = 'keys.reencrypted'", [world.a.id])).rowCount).toBeGreaterThan(0);
+  });
+
+  /** Two orders with a ship-to, one of them cancelled, as GET /orders/:id shows them. */
+  const ordersWithAddress = async (phone: string) => {
+    const customerId = await newCustomer(phone);
+    const address = (await h.http().post(`/customers/${customerId}/addresses`).set(bearer(owner)).send({ recipientName: 'Chị Mai', phone, provinceCode: '01', wardCode: '00004', line: '5 Hàng Bài' })).body as { id: string };
+    const ids: string[] = [];
+    for (let i = 0; i < 2; i++) {
+      const r = await h.http().post('/orders').set(bearer(owner)).set('Idempotency-Key', randomUUID()).send({ customerId, addressId: address.id, items: [] });
+      expect(r.status, JSON.stringify(r.body)).toBe(201);
+      ids.push((r.body as { id: string }).id);
+    }
+    expect((await h.http().post(`/orders/${ids[1]}/cancel`).set(bearer(owner)).set('If-Match', '"1"').send({ reason: 'khách đổi ý' })).status).toBe(200);
+    return { ids, shown: () => Promise.all(ids.map(async (id) => (await h.http().get(`/orders/${id}`).set(bearer(owner))).body as { version: number; shipTo: { phone: string; line: string } })) };
+  };
+  const addressEnc = async (ids: string[]) => (await admin.query<{ a: string }>('SELECT ship_address_enc AS a FROM orders WHERE id = ANY($1::uuid[]) ORDER BY id', [ids])).rows.map((r) => r.a);
+
+  it('KMS-05 a re-encryption reaches the ship-to of every order, also of a cancelled one, and is no change of the order: address and version stay', async () => {
+    const o = await ordersWithAddress('0944444444');
+    const before = await o.shown();
+    expect(before.map((b) => b.shipTo.line)).toEqual(['5 Hàng Bài', '5 Hàng Bài']);
+    const { keyId } = await keys().rotateDataKey(world.a.id);
+    expect((await h.app.get(ReencryptTenant).execute(world.a.id))['orders.ship_address_enc']).toBe(2);
+    for (const sealed of await addressEnc(o.ids)) expect(sealed).toMatch(new RegExp(`^v2\\.${keyId}\\.`));
+    expect(await o.shown()).toEqual(before);
+  });
+
+  it('KMS-06 the ship-to is sealed again only through orders_reseal_address (0061): where the row still holds the text that was read, in the own shop, and without leaving its mark', async () => {
+    const sent: string[] = [];
+    const recorder = { query: (text: string) => (sent.push(text), Promise.resolve({ rows: [{ done: true }], rowCount: 1 })) } as unknown as Tx;
+    expect(await h.app.get(SealedColumnRepository).rewrite(recorder, 'orders.ship_address_enc', { id: randomUUID(), sealed: 'a' }, 'b')).toBe(true);
+    expect(sent).toEqual([expect.stringContaining('orders_reseal_address(')]);
+
+    const id = (await ordersWithAddress('0955555555')).ids[0]!;
+    const [was] = await addressEnc([id]);
+    const app = new pg.Client({ connectionString: inject('appUrl') });
+    await app.connect();
+    try {
+      /** As the application of a shop, in a transaction that is rolled back. */
+      const reseal = async (tenantId: string, read: string) => {
+        await app.query('BEGIN');
+        await app.query("SELECT set_config('app.tenant_id', $1, true)", [tenantId]);
+        const done = (await app.query<{ done: boolean }>("SELECT orders_reseal_address($1, $2, 'v2.new') AS done", [id, read])).rows[0]!.done;
+        const mark = (await app.query<{ m: string }>("SELECT current_setting('app.reseal_order', true) AS m")).rows[0]!.m;
+        const now = (await app.query<{ a: string; version: number }>('SELECT ship_address_enc AS a, version FROM orders WHERE id = $1', [id])).rows[0];
+        await app.query('ROLLBACK');
+        return { done, mark, now };
+      };
+      expect(await reseal(world.a.id, was!)).toEqual({ done: true, mark: '', now: { a: 'v2.new', version: 1 } });
+      expect(await reseal(world.a.id, 'v2.old')).toEqual({ done: false, mark: '', now: { a: was, version: 1 } });
+      expect(await reseal(world.b.id, was!)).toEqual({ done: false, mark: '', now: undefined });
+    } finally {
+      await app.end();
+    }
   });
 
   it('KMS-04 configuration: production needs its own KEK (not derived) and refuses the KMS simulator; KEKs are validated', () => {

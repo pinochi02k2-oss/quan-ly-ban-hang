@@ -7,7 +7,7 @@ import { Money } from '../../../shared/domain/money';
  */
 
 /** V-6: an item carrying any of these may not be approved. Hard-coded, not configurable. */
-export const CRITICAL_EXCEPTIONS: readonly string[] = ['ALREADY_SUBMITTED', 'ADDRESS_INVALID', 'PAYMENT_REVIEW_REQUIRED', 'REFUND_PENDING', 'DEPOSIT_REQUIRED_MISSING', 'STOCK_CONFLICT', 'DUPLICATE_ORDER_SUSPECTED'];
+export const CRITICAL_EXCEPTIONS: readonly string[] = ['ALREADY_SUBMITTED', 'ADDRESS_INVALID', 'PAYMENT_REVIEW_REQUIRED', 'REFUND_PENDING', 'DEPOSIT_REQUIRED_MISSING', 'STOCK_CONFLICT', 'NO_ITEMS', 'DUPLICATE_ORDER_SUSPECTED'];
 
 export interface DecisionItem {
   id: string;
@@ -35,14 +35,14 @@ export type DecisionRequest =
   | { decision: 'APPROVE_SELECTED'; approveItemIds: readonly string[]; rejectItems: readonly { itemId: string; reason: string }[] }
   | { decision: 'REJECT_VERSION'; reason: string };
 
-export interface ItemOutcome {
-  item: DecisionItem;
+export interface ItemOutcome<T extends DecisionItem = DecisionItem> {
+  item: T;
   outcome: 'APPROVED' | 'REJECTED';
   reason: string | null;
 }
 
-export type DecisionPlan =
-  | { ok: true; status: 'APPROVED' | 'PARTIALLY_APPROVED' | 'REJECTED'; outcomes: ItemOutcome[] }
+export type DecisionPlan<T extends DecisionItem = DecisionItem> =
+  | { ok: true; status: 'APPROVED' | 'PARTIALLY_APPROVED' | 'REJECTED'; outcomes: ItemOutcome<T>[] }
   | { ok: false; code: 'UNKNOWN_ITEM'; itemIds: string[] }
   | { ok: false; code: 'ITEM_NOT_ELIGIBLE'; items: { itemId: string; orderRef: string; reasons: string[] }[] }
   | { ok: false; code: 'NOTHING_TO_APPROVE' }
@@ -55,9 +55,9 @@ export type DecisionPlan =
  *   reason, every other item REJECTED as NOT_SELECTED;
  * - REJECT_VERSION: all REJECTED with the version reason.
  */
-export function planDecision(items: readonly DecisionItem[], req: DecisionRequest): DecisionPlan {
+export function planDecision<T extends DecisionItem>(items: readonly T[], req: DecisionRequest): DecisionPlan<T> {
   if (req.decision === 'REJECT_VERSION') return { ok: true, status: 'REJECTED', outcomes: items.map((item) => ({ item, outcome: 'REJECTED', reason: req.reason })) };
-  let outcomes: ItemOutcome[];
+  let outcomes: ItemOutcome<T>[];
   if (req.decision === 'APPROVE_ALL') {
     outcomes = items.map((item) => {
       const why = ineligibility(item);

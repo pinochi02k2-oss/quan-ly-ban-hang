@@ -4,6 +4,7 @@ import { AppError, invalid, notFound } from '../../../shared/application/errors'
 import { PiiCipher } from '../../../shared/application/pii';
 import { TransactionRunner, type Tx } from '../../../shared/application/transaction';
 import { AuditLog } from '../../audit/application/audit-log.port';
+import { nameWords } from '../domain/buyer-search';
 import { maskPhone, normalizeVnPhone } from '../domain/phone';
 import { holdCustomer } from './hold-customer';
 import {
@@ -75,6 +76,8 @@ export interface NewAddressInput {
   isDefault: boolean;
 }
 
+export type AddressPatch = Partial<NewAddressInput> & { status?: CustomerStatus };
+
 /** Encryption, hashing and decryption of customer PII in one place, so use cases stay readable. */
 @Injectable()
 export class CustomerPii {
@@ -95,6 +98,12 @@ export class CustomerPii {
     return this.pii.lookupHash(tenantId, 'phone', this.normalizeOrReject(phone));
   }
 
+  /** Reads what staff typed to find a buyer. Only a whole phone number can be looked up (400 INVALID_PHONE otherwise). */
+  buyerSearch(tenantId: string, text: string): { phoneHmac: string } | { words: string[] } {
+    const words = nameWords(text);
+    return words ? { words } : { phoneHmac: this.phoneLookup(tenantId, text) };
+  }
+
   sealLine(tenantId: string, line: string): string {
     return this.pii.seal(tenantId, 'address.line', line);
   }
@@ -106,6 +115,80 @@ export class CustomerPii {
   address(tenantId: string, a: AddressRow): AddressView {
     const { phoneEnc, lineEnc, ...rest } = a;
     return { ...rest, phone: this.pii.open(tenantId, 'address.phone', phoneEnc), line: this.pii.open(tenantId, 'address.line', lineEnc) };
+  }
+}
+
+/**
+ * Writes addresses of a customer inside the transaction of the caller, who holds the customer first, `alone`: a customer has one default
+ * address at most, so two people who write addresses of the same customer have to come one after the other.
+ */
+@Injectable()
+export class AddressBook {
+  constructor(
+    private readonly repo: CustomerRepository,
+    private readonly pii: CustomerPii,
+    private readonly audit: AuditLog,
+  ) {}
+
+  async add(t: Tx, auth: AuthContext, customerId: string, a: NewAddressInput): Promise<AddressView> {
+    const phone = this.pii.sealPhone(auth.tenantId, 'address.phone', a.phone);
+    // The first address becomes the default automatically.
+    const isDefault = a.isDefault || (await this.repo.addressesFor(t, customerId)).every((x) => x.status === 'archived');
+    if (isDefault) await this.repo.clearDefaultAddress(t, customerId);
+    const id = await this.repo.addAddress(t, {
+      tenantId: auth.tenantId,
+      customerId,
+      recipientName: a.recipientName,
+      phone,
+      provinceCode: a.provinceCode,
+      districtCode: a.districtCode,
+      wardCode: a.wardCode,
+      lineEnc: this.pii.sealLine(auth.tenantId, a.line),
+      isDefault,
+    });
+    await this.audit.record(t, {
+      tenantId: auth.tenantId,
+      actorUserId: auth.userId,
+      action: 'customer.address_added',
+      entityType: 'customer_address',
+      entityId: id,
+      data: { customerId, provinceCode: a.provinceCode, wardCode: a.wardCode, isDefault },
+    });
+    return this.stored(t, auth, id);
+  }
+
+  async update(t: Tx, auth: AuthContext, id: string, expectedVersion: number, patch: AddressPatch): Promise<AddressView> {
+    const { phone, line, ...plain } = patch;
+    const before = await this.repo.getAddress(t, id);
+    if (!before) throw notFound();
+    const status = patch.status ?? before.status;
+    // Archiving drops the default flag; an archived address cannot become the default.
+    if (status === 'archived' && patch.isDefault) throw invalid('ARCHIVED_ADDRESS_CANNOT_BE_DEFAULT');
+    const isDefault = status === 'archived' ? false : patch.isDefault;
+    if (before.version !== expectedVersion) throw versionConflict();
+    if (isDefault) await this.repo.clearDefaultAddress(t, before.customerId, id);
+    const ok = await this.repo.updateAddress(t, id, expectedVersion, {
+      ...plain,
+      ...(isDefault === undefined ? {} : { isDefault }),
+      ...(phone === undefined ? {} : { phone: this.pii.sealPhone(auth.tenantId, 'address.phone', phone) }),
+      ...(line === undefined ? {} : { lineEnc: this.pii.sealLine(auth.tenantId, line) }),
+    });
+    if (!ok) throw versionConflict();
+    await this.audit.record(t, {
+      tenantId: auth.tenantId,
+      actorUserId: auth.userId,
+      action: 'customer.address_updated',
+      entityType: 'customer_address',
+      entityId: id,
+      data: { customerId: before.customerId, fields: Object.keys(patch) },
+    });
+    return this.stored(t, auth, id);
+  }
+
+  private async stored(t: Tx, auth: AuthContext, id: string): Promise<AddressView> {
+    const a = await this.repo.getAddress(t, id);
+    if (!a) throw notFound();
+    return this.pii.address(auth.tenantId, a);
   }
 }
 
@@ -269,40 +352,13 @@ export class AddCustomerAddress {
   constructor(
     private readonly tx: TransactionRunner,
     private readonly repo: CustomerRepository,
-    private readonly pii: CustomerPii,
-    private readonly audit: AuditLog,
+    private readonly book: AddressBook,
   ) {}
 
   execute(auth: AuthContext, customerId: string, a: NewAddressInput): Promise<AddressView> {
-    const phone = this.pii.sealPhone(auth.tenantId, 'address.phone', a.phone);
-    const lineEnc = this.pii.sealLine(auth.tenantId, a.line);
     return this.tx.inTenant(auth, async (t) => {
-      await holdCustomer(this.repo, t, customerId);
-      // The first address becomes the default automatically.
-      const isDefault = a.isDefault || (await this.repo.addressesFor(t, customerId)).every((x) => x.status === 'archived');
-      if (isDefault) await this.repo.clearDefaultAddress(t, customerId);
-      const id = await this.repo.addAddress(t, {
-        tenantId: auth.tenantId,
-        customerId,
-        recipientName: a.recipientName,
-        phone,
-        provinceCode: a.provinceCode,
-        districtCode: a.districtCode,
-        wardCode: a.wardCode,
-        lineEnc,
-        isDefault,
-      });
-      await this.audit.record(t, {
-        tenantId: auth.tenantId,
-        actorUserId: auth.userId,
-        action: 'customer.address_added',
-        entityType: 'customer_address',
-        entityId: id,
-        data: { customerId, provinceCode: a.provinceCode, wardCode: a.wardCode, isDefault },
-      });
-      const created = await this.repo.getAddress(t, id);
-      if (!created) throw notFound();
-      return this.pii.address(auth.tenantId, created);
+      await holdCustomer(this.repo, t, customerId, { alone: true });
+      return this.book.add(t, auth, customerId, a);
     });
   }
 }
@@ -312,42 +368,15 @@ export class UpdateCustomerAddress {
   constructor(
     private readonly tx: TransactionRunner,
     private readonly repo: CustomerRepository,
-    private readonly pii: CustomerPii,
-    private readonly audit: AuditLog,
+    private readonly book: AddressBook,
   ) {}
 
-  execute(auth: AuthContext, id: string, expectedVersion: number, patch: Partial<NewAddressInput> & { status?: CustomerStatus }): Promise<AddressView> {
-    const { phone, line, ...plain } = patch;
-    const sealedPhone = phone === undefined ? undefined : this.pii.sealPhone(auth.tenantId, 'address.phone', phone);
-    const lineEnc = line === undefined ? undefined : this.pii.sealLine(auth.tenantId, line);
+  execute(auth: AuthContext, id: string, expectedVersion: number, patch: AddressPatch): Promise<AddressView> {
     return this.tx.inTenant(auth, async (t) => {
-      const before = await this.repo.getAddress(t, id);
-      if (!before) throw notFound();
-      await holdCustomer(this.repo, t, before.customerId);
-      const status = patch.status ?? before.status;
-      // Archiving drops the default flag; an archived address cannot become the default.
-      if (status === 'archived' && patch.isDefault) throw invalid('ARCHIVED_ADDRESS_CANNOT_BE_DEFAULT');
-      const isDefault = status === 'archived' ? false : patch.isDefault;
-      if (before.version !== expectedVersion) throw versionConflict();
-      if (isDefault) await this.repo.clearDefaultAddress(t, before.customerId, id);
-      const ok = await this.repo.updateAddress(t, id, expectedVersion, {
-        ...plain,
-        ...(isDefault === undefined ? {} : { isDefault }),
-        ...(sealedPhone ? { phone: sealedPhone } : {}),
-        ...(lineEnc ? { lineEnc } : {}),
-      });
-      if (!ok) throw versionConflict();
-      await this.audit.record(t, {
-        tenantId: auth.tenantId,
-        actorUserId: auth.userId,
-        action: 'customer.address_updated',
-        entityType: 'customer_address',
-        entityId: id,
-        data: { customerId: before.customerId, fields: Object.keys(patch) },
-      });
-      const after = await this.repo.getAddress(t, id);
-      if (!after) throw notFound();
-      return this.pii.address(auth.tenantId, after);
+      const seen = await this.repo.getAddress(t, id);
+      if (!seen) throw notFound();
+      await holdCustomer(this.repo, t, seen.customerId, { alone: true });
+      return this.book.update(t, auth, id, expectedVersion, patch);
     });
   }
 }
@@ -385,7 +414,8 @@ export class RecordConsent {
     p: { purpose: ConsentPurpose; channel: ConsentChannel; action: 'GRANTED' | 'WITHDRAWN'; noticeVersion: string; evidenceRef: string | null },
   ): Promise<ConsentState> {
     return this.tx.inTenant(auth, async (t) => {
-      await holdCustomer(this.repo, t, customerId);
+      // Alone: a message that is being sent is stored first, and one that comes later sees this consent (LOR-06).
+      await holdCustomer(this.repo, t, customerId, { alone: true });
       const id = await this.repo.addConsent(t, { ...p, tenantId: auth.tenantId, customerId, recordedBy: auth.userId });
       await this.audit.record(t, {
         tenantId: auth.tenantId,

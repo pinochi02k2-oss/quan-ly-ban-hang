@@ -58,6 +58,26 @@ export async function pendingScenario(h: Harness, admin: pg.Pool, p: ScenarioSho
   return { live, versionId, batchId: batch.id, orders: { paid: paid.id, deposit: deposit.id, unpaid: unpaid.id }, pay };
 }
 
+/** The owner gives a member the role for confirming orders by hand (step 5 of 11.D). Without it nobody can, not even the owner. */
+export async function letConfirm(h: Harness, owner: string, membershipId: string): Promise<void> {
+  const r = await h.http().post(`/members/${membershipId}/dedicated-roles/grant`).set(bearer(owner)).send({ role: 'order_confirmer', reason: 'phụ trách xác nhận đơn' });
+  expect(r.status, JSON.stringify(r.body)).toBe(200);
+}
+
+/** For `beforeEnd`: 30,000 on every order of the livestream. Who pays it is up to the policy `shipping_fee`, so a policy can then change a COD. */
+export const shippingFeeOnEveryOrder = (h: Harness, admin: pg.Pool, owner: string) => async (live: string) => {
+  for (const o of (await admin.query<{ id: string; version: number }>('SELECT id, version FROM orders WHERE livestream_id = $1', [live])).rows)
+    expect((await h.http().patch(`/orders/${o.id}`).set(bearer(owner)).set('If-Match', `"${o.version}"`).send({ shippingFee: '30000' })).status).toBe(200);
+};
+
+/** For `beforeEnd`: an address for every order of the livestream that has none, so that all three can be approved. */
+export const addressOnEveryOrder = (h: Harness, admin: pg.Pool, owner: string) => async (live: string) => {
+  for (const o of (await admin.query<{ id: string; customer: string; version: number }>('SELECT id, customer_id AS customer, version FROM orders WHERE livestream_id = $1 AND ship_address_enc IS NULL', [live])).rows) {
+    const address = await h.http().post(`/customers/${o.customer}/addresses`).set(bearer(owner)).send({ recipientName: 'Người nhận', phone: '0912345678', provinceCode: '01', wardCode: '00004', line: '5 Hàng Bài' });
+    expect((await h.http().patch(`/orders/${o.id}`).set(bearer(owner)).set('If-Match', `"${o.version}"`).send({ addressId: (address.body as { id: string }).id })).status).toBe(200);
+  }
+};
+
 /** The owner's decision on a version as it is now, through the API. */
 export async function approveAll(h: Harness, owner: string, versionId: string) {
   const hash = ((await h.http().get(`/export-versions/${versionId}`).set(bearer(owner))).body as { contentHash: string }).contentHash;
@@ -74,27 +94,34 @@ export async function approvedScenario(h: Harness, admin: pg.Pool, p: ScenarioSh
   return { ...s, decisionId: d.body.decision.id as string, paid: by(s.orders.paid), deposit: by(s.orders.deposit), unpaid: by(s.orders.unpaid) };
 }
 
+/** Dispatches an approved version to a (simulated) shipping account. The result runs its jobs as the worker would, each until the carrier has answered. */
+export async function startDispatch(h: Harness, admin: pg.Pool, p: { tenantId: string; owner: string; shippingAccountId: string }, versionId: string): Promise<() => Promise<void>> {
+  const { MAX_TRIES, ProcessDispatchItem, RetryLaterError } = await import('../../src/modules/shipping/application/dispatch');
+  const d = await h.http().post(`/export-versions/${versionId}/dispatch`).set(bearer(p.owner)).set('Idempotency-Key', randomUUID()).send({ shippingAccountId: p.shippingAccountId });
+  expect(d.status, JSON.stringify(d.body)).toBe(202);
+  const jobs = (await admin.query<{ payload: { dispatchItemId: string } }>("SELECT payload FROM outbox_events WHERE tenant_id = $1 AND topic = 'carrier.submit_item' AND payload->>'dispatchId' = $2", [p.tenantId, d.body.dispatchId])).rows;
+  return async () => {
+    for (const j of jobs) {
+      for (let i = 0; i <= MAX_TRIES; i++) {
+        try {
+          await h.app.get(ProcessDispatchItem).execute(p.tenantId, j.payload.dispatchItemId);
+          break;
+        } catch (e) {
+          if (!(e instanceof RetryLaterError)) throw e;
+        }
+      }
+    }
+  };
+}
+
 /**
  * approvedScenario, then dispatched to a (simulated) shipping account and the jobs drained as the worker
  * would, then shipments created by the carrier.item_succeeded consumer. Returns the two shipment ids.
  */
 export async function shippedScenario(h: Harness, admin: pg.Pool, p: { tenantId: string; owner: string; staff: string; socialAccountId: string; shippingAccountId: string }) {
-  const { MAX_TRIES, ProcessDispatchItem, RetryLaterError } = await import('../../src/modules/shipping/application/dispatch');
   const { CreateShipment } = await import('../../src/modules/shipping/application/tracking');
   const s = await approvedScenario(h, admin, p);
-  const d = await h.http().post(`/export-versions/${s.versionId}/dispatch`).set(bearer(p.owner)).set('Idempotency-Key', randomUUID()).send({ shippingAccountId: p.shippingAccountId });
-  expect(d.status, JSON.stringify(d.body)).toBe(202);
-  const jobs = (await admin.query<{ payload: { dispatchItemId: string } }>("SELECT payload FROM outbox_events WHERE tenant_id = $1 AND topic = 'carrier.submit_item' AND payload->>'dispatchId' = $2", [p.tenantId, d.body.dispatchId])).rows;
-  for (const j of jobs) {
-    for (let i = 0; i <= MAX_TRIES; i++) {
-      try {
-        await h.app.get(ProcessDispatchItem).execute(p.tenantId, j.payload.dispatchItemId);
-        break;
-      } catch (e) {
-        if (!(e instanceof RetryLaterError)) throw e;
-      }
-    }
-  }
+  await (await startDispatch(h, admin, p, s.versionId))();
   const results = (await admin.query<{ id: string; approval_item_id: string }>('SELECT id, approval_item_id FROM carrier_batch_results WHERE version_id = $1', [s.versionId])).rows;
   for (const r of results) await h.app.get(CreateShipment).execute({ tenantId: p.tenantId, userId: null }, r.id);
   const shipmentOf = async (approvalItemId: string) => {

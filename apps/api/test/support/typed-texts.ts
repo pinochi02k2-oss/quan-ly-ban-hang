@@ -13,6 +13,10 @@ const COLUMN = {
   'review_queue_items.resolution': "SELECT resolution->>'note' AS text FROM review_queue_items WHERE tenant_id = $1",
   'carrier_result_resolutions.reason': 'SELECT reason AS text FROM carrier_result_resolutions WHERE tenant_id = $1',
   'order_hold_events.reason': 'SELECT reason AS text FROM order_hold_events WHERE tenant_id = $1 AND actor_user_id IS NOT NULL',
+  'order_change_requests.reason': 'SELECT reason AS text FROM order_change_requests WHERE tenant_id = $1',
+  'order_change_requests.decision_note': 'SELECT decision_note AS text FROM order_change_requests WHERE tenant_id = $1',
+  'order_change_requests.withdraw_reason': 'SELECT withdraw_reason AS text FROM order_change_requests WHERE tenant_id = $1',
+  'order_change_request_events.note': 'SELECT note AS text FROM order_change_request_events WHERE tenant_id = $1',
 } as const;
 export type TypedColumn = keyof typeof COLUMN;
 

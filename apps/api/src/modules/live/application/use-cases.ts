@@ -2,6 +2,7 @@ import { randomUUID } from 'node:crypto';
 import { Injectable } from '@nestjs/common';
 import { z } from 'zod';
 import type { AuthContext } from '../../../shared/domain/auth-context';
+import { containsContactData } from '../../../shared/domain/contact-data';
 import { Clock } from '../../../shared/application/clock';
 import { conflict, invalid, notFound } from '../../../shared/application/errors';
 import { TransactionRunner, type Tx } from '../../../shared/application/transaction';
@@ -178,7 +179,6 @@ export function parseCommentsCsv(csv: string): ImportedComment[] {
 export class ImportComments {
   constructor(
     private readonly tx: TransactionRunner,
-    private readonly live: LiveRepository,
     private readonly accounts: SocialAccountRepository,
     private readonly processor: CommentProcessor,
     private readonly clock: Clock,
@@ -186,7 +186,7 @@ export class ImportComments {
 
   execute(auth: AuthContext, livestreamId: string, comments: ImportedComment[]): Promise<{ outcomes: IntakeOutcome[]; ordered: number; review: number; noIntent: number }> {
     return this.tx.inTenant(auth, async (t) => {
-      const row = await this.live.getLivestream(t, livestreamId, true);
+      const row = await this.processor.lockLive(t, livestreamId);
       if (!row) throw notFound();
       if (row.status !== 'LIVE') throw conflict(row.status === 'SCHEDULED' ? 'LIVESTREAM_NOT_STARTED' : 'LIVESTREAM_ENDED');
       const account = await this.accounts.get(t, row.socialAccountId);
@@ -253,7 +253,7 @@ export class ProcessWebhookEvent {
       // Lock the livestream before inserting the comment (as the import path does). Inserting first takes a
       // KEY SHARE lock on the livestream through the foreign key; two webhooks doing that and then asking
       // FOR UPDATE deadlock each other (found by LOAD-01 with 4 concurrent consumers).
-      await this.live.getLivestream(t, row.id, true);
+      await this.processor.lockLive(t, row.id);
       const { redacted } = await this.processor.intake(
         t,
         actor,
@@ -293,28 +293,6 @@ export class ListComments {
   }
 }
 
-export type ReviewView = ReviewItemRow & { comment: CommentRow };
-
-@Injectable()
-export class ListReviewQueue {
-  constructor(
-    private readonly tx: TransactionRunner,
-    private readonly live: LiveRepository,
-  ) {}
-
-  execute(auth: AuthContext, p: { status: 'OPEN' | 'RESOLVED' | 'DISMISSED'; limit: number }): Promise<ReviewView[]> {
-    return this.tx.inTenant(auth, async (t) => {
-      const items = await this.live.listReview(t, p);
-      const out: ReviewView[] = [];
-      for (const i of items) {
-        const comment = await this.live.getComment(t, i.commentId);
-        if (comment) out.push({ ...i, comment });
-      }
-      return out;
-    });
-  }
-}
-
 /**
  * The answer of a resolution. It is kept with the Idempotency-Key, where an erasure does not reach, so it holds ids and
  * states only: never the buyer's name, the comment, the parse result or the note.
@@ -326,11 +304,24 @@ export interface ReviewResolution {
   createdAt: Date;
   resolvedAt: Date | null;
   comment: Pick<CommentRow, 'id' | 'parseStatus' | 'customerId' | 'orderItemId'>;
+  /** The order that took the goods; null after a dismissal. */
+  order: { id: string; isNew: boolean } | null;
 }
+
+/**
+ * `newOrder`: the goods go into one more order of the buyer, because none of those that they have takes them. The note says why, and only then.
+ * `editSeq`: which text of the comment the person has read. They decide again when the buyer has changed it since.
+ */
+export type ReviewDecision = { editSeq?: number } & (
+  | { action: 'CREATE_ITEM'; variantId: string; quantity: number; newOrder?: boolean; note?: string | null }
+  | { action: 'DISMISS'; note: string | null }
+);
 
 /**
  * A person decides: create the order line the parser could not, or dismiss. AI never resolves (ADR-009). The variant
  * must be one of the parser's candidates, or in the livestream's lineup when there are none (ADR-016 §3.3 point 7).
+ * An edited comment has its line already. What the edit adds can only go into a new order from here; as long as one of the buyer's orders
+ * takes goods, staff change that one by hand.
  */
 @Injectable()
 export class ResolveReviewItem {
@@ -342,22 +333,28 @@ export class ResolveReviewItem {
     private readonly catalog: CatalogRepository,
   ) {}
 
-  execute(auth: AuthContext, id: string, decision: { action: 'CREATE_ITEM'; variantId: string; quantity: number } | { action: 'DISMISS'; note: string | null }): Promise<ReviewResolution> {
+  execute(auth: AuthContext, id: string, decision: ReviewDecision): Promise<ReviewResolution> {
+    const newOrder = decision.action === 'CREATE_ITEM' && decision.newOrder;
+    if (newOrder && decision.note && containsContactData(decision.note)) throw invalid('CONTACT_DATA_IN_NOTE');
     return this.tx.inTenant(auth, async (t) => {
       const item = await this.live.getReview(t, id, true);
       if (!item) throw notFound();
       if (item.status !== 'OPEN') throw conflict('REVIEW_ALREADY_CLOSED', { status: item.status });
       const comment = await this.live.getComment(t, item.commentId, true);
       if (!comment) throw notFound();
-      const actor: Actor = { tenantId: auth.tenantId, userId: auth.userId };
+      if (decision.editSeq !== undefined && decision.editSeq !== comment.editSeq) throw conflict('COMMENT_CHANGED');
+      const actor = { tenantId: auth.tenantId, userId: auth.userId };
+      let order: ReviewResolution['order'] = null;
       if (decision.action === 'CREATE_ITEM') {
-        if (item.kind !== 'COMMENT_PARSE' || comment.parseStatus === 'ORDERED') throw conflict('REVIEW_NOT_ORDERABLE');
-        const live = await this.live.getLivestream(t, comment.livestreamId, true);
+        if (item.kind === 'COMMENT_PARSE' ? comment.parseStatus === 'ORDERED' : !newOrder) throw conflict('REVIEW_NOT_ORDERABLE');
+        const live = await this.processor.lockLive(t, comment.livestreamId);
         if (!live) throw notFound();
         await this.assertAllowed(t, live.id, comment.parseResult, decision.variantId);
-        const done = await this.processor.orderLine(t, actor, live, comment, { variantId: decision.variantId, quantity: decision.quantity }, 'review');
+        const line = { variantId: decision.variantId, quantity: decision.quantity };
+        const done = newOrder ? await this.processor.laterOrderLine(t, actor, live, comment, item.id, line) : await this.processor.orderLine(t, actor, live, comment, line, 'review');
         if (!done.ok) throw conflict(done.reason);
-        await this.live.closeReview(t, id, { status: 'RESOLVED', resolution: decision, resolvedBy: auth.userId });
+        order = done.order;
+        await this.live.closeReview(t, id, { status: 'RESOLVED', resolution: { ...decision, orderId: order.id, itemId: done.item.id }, resolvedBy: auth.userId });
       } else {
         await this.live.closeReview(t, id, { status: 'DISMISSED', resolution: decision, resolvedBy: auth.userId });
         if (comment.parseStatus === 'NEEDS_REVIEW') await this.live.setParse(t, comment.id, { status: 'DISMISSED', result: comment.parseResult });
@@ -368,7 +365,7 @@ export class ResolveReviewItem {
         action: decision.action === 'CREATE_ITEM' ? 'review.resolved' : 'review.dismissed',
         entityType: 'review_item',
         entityId: id,
-        data: { kind: item.kind, commentId: comment.id, ...(decision.action === 'CREATE_ITEM' ? { variantId: decision.variantId, quantity: decision.quantity } : {}) },
+        data: { kind: item.kind, commentId: comment.id, ...(decision.action === 'CREATE_ITEM' ? { variantId: decision.variantId, quantity: decision.quantity, orderId: order?.id, newOrder } : {}) },
       });
       const after = await this.live.getReview(t, id);
       const c = await this.live.getComment(t, item.commentId);
@@ -380,6 +377,7 @@ export class ResolveReviewItem {
         createdAt: after.createdAt,
         resolvedAt: after.resolvedAt,
         comment: { id: c.id, parseStatus: c.parseStatus, customerId: c.customerId, orderItemId: c.orderItemId },
+        order,
       };
     });
   }

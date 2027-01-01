@@ -31,6 +31,7 @@ npm run audit:verify -- --tenant demo-a   # chain + anchors (ADR-015)
 ```sh
 npm run audit:anchor -- [--tenant <slug>]                     # anchor the audit head (ADR-015)
 npm run keys -- rotate|rewrap|reencrypt --tenant <slug>      # data keys (ADR-014)
+npm run exports:recheck -- [--tenant <slug>]                  # compare every version that is not sent yet with the live data again
 npm run queue:dead -- --tenant <shop id>                      # list the dead events of a shop
 npm run queue:replay -- --tenant <shop id> --event <id> --actor <user id> --reason "<text>"   # replay one (audited)
 ```

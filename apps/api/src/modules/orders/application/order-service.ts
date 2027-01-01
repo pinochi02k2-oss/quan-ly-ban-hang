@@ -8,9 +8,9 @@ import type { Tx } from '../../../shared/application/transaction';
 import { CatalogRepository } from '../../catalog/application/ports';
 import { CustomerRepository } from '../../customers/application/ports';
 import { CustomerPii } from '../../customers/application/use-cases';
-import { PolicyReader } from '../../policies/application/policies';
+import { MONEY_POLICIES, PolicyReader } from '../../policies/application/policies';
 import { computeOrderFinancials, type FinancialPolicy, type FinancialSummary, type LedgerTransaction, type PaymentStatus, type ReasonCode } from '../../payments/application/order-financials';
-import { OrderRepository, type ItemRow, type ItemStatus, type OrderRow, type OrderSource, type OrderStatus, type ShipAddressSnapshot } from './ports';
+import { OrderRepository, type ItemRow, type ItemStatus, type NewLaterOrder, type NewOrderRow, type OrderRow, type OrderSource, type OrderStatus, type ShipAddressSnapshot } from './ports';
 
 export interface ShipTo {
   addressId: string;
@@ -93,6 +93,8 @@ const shipToSnapshot = z.object({
 /** Order mechanics need only the tenant, so system processing (webhooks) can use them without a user. */
 export type TenantRef = Pick<AuthContext, 'tenantId'>;
 
+const LOCKED = 'ORDER_LOCKED_AFTER_SUBMISSION';
+
 export const versionConflict = () => new AppError('PRECONDITION_FAILED', 'VERSION_CONFLICT', 'The resource was changed by someone else');
 
 /**
@@ -114,8 +116,30 @@ export class OrderService {
     if (o.status === 'CANCELLED') throw conflict('ORDER_CANCELLED');
   }
 
-  /** Locks the order, checks it can change and that the caller saw the current version. */
+  /**
+   * Locks the order, checks it can change and that the caller saw the current version. When a carrier has it or may have it, it can only be
+   * changed by a request that a second person approves (ADR-016 D2.4, §3.3 point 6).
+   */
   async lockForChange(tx: Tx, id: string, expectedVersion: number): Promise<OrderRow | undefined> {
+    const o = await this.lockAsSeen(tx, id, expectedVersion);
+    if (o && (await this.orders.lockedOrders(tx, [id])).size > 0) throw conflict(LOCKED);
+    return o;
+  }
+
+  /**
+   * The same before a cancellation. It stays possible once the carrier itself has reported that the parcel was cancelled or came back
+   * (11.E-B5); before that it takes a request, too.
+   */
+  async lockToCancel(tx: Tx, id: string, expectedVersion: number): Promise<OrderRow | undefined> {
+    const o = await this.lockAsSeen(tx, id, expectedVersion);
+    if (!o) return undefined;
+    const { requestId, locked } = await this.orders.cancelLock(tx, id);
+    if (requestId) throw conflict('CHANGE_REQUEST_OPEN', { changeRequestId: requestId });
+    if (locked) throw conflict(LOCKED);
+    return o;
+  }
+
+  private async lockAsSeen(tx: Tx, id: string, expectedVersion: number): Promise<OrderRow | undefined> {
     const o = await this.orders.getOrder(tx, id, true);
     if (!o) return undefined;
     this.assertMutable(o);
@@ -127,29 +151,45 @@ export class OrderService {
     if (!(await this.orders.updateOrder(tx, o.id, o.version, {}))) throw versionConflict();
   }
 
-  async snapshotAddress(tx: Tx, auth: TenantRef, customerId: string, addressId: string): Promise<ShipAddressSnapshot> {
+  /** One of the buyer's addresses that is in use, opened (personal data). */
+  async addressOf(tx: Tx, auth: TenantRef, customerId: string, addressId: string): Promise<ShipTo> {
     const a = await this.customers.getAddress(tx, addressId);
     if (!a || a.customerId !== customerId || a.status !== 'active') throw invalid('ADDRESS_NOT_USABLE', { addressId });
-    const v = this.customerPii.address(auth.tenantId, a);
-    const snapshot: Omit<ShipTo, 'addressId'> = {
-      recipientName: v.recipientName,
-      phone: v.phone,
-      provinceCode: v.provinceCode,
-      districtCode: v.districtCode,
-      wardCode: v.wardCode,
-      line: v.line,
-    };
+    const { recipientName, phone, provinceCode, districtCode, wardCode, line } = this.customerPii.address(auth.tenantId, a);
+    return { addressId, recipientName, phone, provinceCode, districtCode, wardCode, line };
+  }
+
+  sealAddress(auth: TenantRef, { addressId, ...to }: ShipTo): ShipAddressSnapshot {
     return {
       addressId,
-      enc: this.pii.seal(auth.tenantId, 'order.ship_address', JSON.stringify(snapshot)),
-      provinceCode: v.provinceCode,
-      wardCode: v.wardCode,
-      phoneHmac: this.pii.lookupHash(auth.tenantId, 'phone', v.phone),
+      enc: this.pii.seal(auth.tenantId, 'order.ship_address', JSON.stringify(to)),
+      provinceCode: to.provinceCode,
+      wardCode: to.wardCode,
+      phoneHmac: this.pii.lookupHash(auth.tenantId, 'phone', to.phone),
     };
   }
 
+  async snapshotAddress(tx: Tx, auth: TenantRef, customerId: string, addressId: string): Promise<ShipAddressSnapshot> {
+    return this.sealAddress(auth, await this.addressOf(tx, auth, customerId, addressId));
+  }
+
   /**
-   * The one draft order per (customer, livestream) that comment items go into (AUTOMATION_WORKFLOWS §1).
+   * A transaction that can create an order calls this before it touches a customer, an order or the stock (ADR-023 §2). A policy is then
+   * approved before it or after its commit, so the refresh that follows the approval finds the new order.
+   */
+  lockPaymentPolicies(tx: Tx): Promise<void> {
+    return this.policies.lock(tx, MONEY_POLICIES);
+  }
+
+  /** The one place that stores a new order. Undefined when there is one with this source already. */
+  async insertOrder(tx: Tx, p: NewOrderRow): Promise<string | undefined> {
+    if (!this.policies.isLocked(tx, MONEY_POLICIES)) throw new Error('a new order needs the lock on the payment policies first (lockPaymentPolicies)');
+    return this.orders.insertOrder(tx, p);
+  }
+
+  /**
+   * The first order of a customer in a livestream, which their comments go into (AUTOMATION_WORKFLOWS §1), made as a draft when there is
+   * none. It may be confirmed by now, or cancelled: the caller looks whether it still takes a line. Later ones: `openLater`.
    * Idempotent through (source COMMENT, sourceRef live:<livestream>:<customer>). Returned locked.
    */
   async ensureLiveDraft(tx: Tx, auth: TenantRef & { userId: string | null }, customerId: string, livestreamId: string): Promise<OrderRow> {
@@ -158,7 +198,7 @@ export class OrderService {
     if (!found) {
       const addressId = await this.defaultAddressId(tx, customerId);
       const shipAddress = addressId ? await this.snapshotAddress(tx, auth, customerId, addressId) : null;
-      await this.orders.insertOrder(tx, {
+      await this.insertOrder(tx, {
         tenantId: auth.tenantId,
         customerId,
         livestreamId,
@@ -179,11 +219,56 @@ export class OrderService {
   }
 
   /**
-   * X-2 (ADR-016 §3.1): a flow that writes several orders of a livestream locks them here first, before it writes any order, stock
-   * or audit entry. The caller holds the livestream, so nobody adds an order to it meanwhile.
+   * X-2 (ADR-016 §3.1): a flow that writes several orders of a livestream locks them here first, before it writes any order or
+   * stock. The caller holds the livestream, so nobody adds an order to it meanwhile.
    */
   lockLiveOrders(tx: Tx, livestreamId: string, customerIds?: readonly string[]): Promise<void> {
     return this.orders.lockLivestreamOrders(tx, livestreamId, customerIds);
+  }
+
+  /** The orders of one buyer in a livestream, locked as above, the newest first. The last one is their first one. */
+  async lockOrdersOfBuyer(tx: Tx, livestreamId: string, customerId: string): Promise<OrderRow[]> {
+    await this.lockLiveOrders(tx, livestreamId, [customerId]);
+    return this.ordersOfBuyer(tx, livestreamId, customerId);
+  }
+
+  /** The same without the locks, to show them. */
+  ordersOfBuyer(tx: Tx, livestreamId: string, customerId: string): Promise<OrderRow[]> {
+    return this.orders.ordersOfBuyer(tx, livestreamId, customerId);
+  }
+
+  /**
+   * One more order of a buyer in a livestream, for goods that none of their orders there takes, with the record of who opened it beside
+   * which one (ADR-016 §3.3, T-11). It goes to the address that the first order names, as the buyer has it today, or else to their default
+   * one. Fee, discount, notes and money stay with the first order.
+   */
+  async openLater(tx: Tx, auth: TenantRef & { userId: string }, p: { first: OrderRow; livestreamId: string; reviewItemId: string }): Promise<{ order: OrderRow; original: NewLaterOrder['original']; no: number }> {
+    const { id: firstId, customerId, contentVersion, status, shipAddressId } = p.first;
+    const addresses = (await this.customers.addressesFor(tx, customerId)).filter((a) => a.status === 'active');
+    const address = addresses.find((a) => a.id === shipAddressId) ?? addresses.find((a) => a.isDefault);
+    const id = await this.insertOrder(tx, {
+      tenantId: auth.tenantId,
+      customerId,
+      livestreamId: p.livestreamId,
+      source: 'REVIEW',
+      sourceRef: `review:${p.reviewItemId}`,
+      shipAddress: address ? await this.snapshotAddress(tx, auth, customerId, address.id) : null,
+      shippingFee: Money.zero(),
+      orderDiscount: Money.zero(),
+      notes: null,
+      createdBy: auth.userId,
+    });
+    if (!id) throw new Error(`review item ${p.reviewItemId} has an order already`);
+    const original = { id: firstId, contentVersion, was: status === 'CANCELLED' ? ('CANCELLED' as const) : ('SUBMITTED' as const) };
+    const no = await this.orders.addLaterOrder(tx, { tenantId: auth.tenantId, orderId: id, original, livestreamId: p.livestreamId, reviewItemId: p.reviewItemId, createdBy: auth.userId });
+    const order = await this.orders.getOrder(tx, id);
+    if (!order) throw new Error('later order vanished after insert');
+    return { order, original, no };
+  }
+
+  /** Whether there is a parcel for this order, or may be one now or in a moment. The caller holds the lock of the order. */
+  mayHaveParcel(tx: Tx, orderId: string): Promise<boolean> {
+    return this.orders.mayHaveParcel(tx, orderId);
   }
 
   async defaultAddressId(tx: Tx, customerId: string): Promise<string | undefined> {
@@ -193,13 +278,17 @@ export class OrderService {
   /**
    * Adds an item at the variant's current price and reserves its full quantity. When the stock is
    * short the item is WAITLISTED with no reservation (FR-PRD-2); partial reservations are not made.
+   * With `waitlist` false a short stock adds nothing: the result is then undefined.
    */
-  async addItem(tx: Tx, auth: TenantRef, orderId: string, input: NewItemInput): Promise<{ id: string; status: ItemStatus }> {
+  addItem(tx: Tx, auth: TenantRef, orderId: string, input: NewItemInput): Promise<{ id: string; status: ItemStatus }>;
+  addItem(tx: Tx, auth: TenantRef, orderId: string, input: NewItemInput, waitlist: boolean): Promise<{ id: string; status: ItemStatus } | undefined>;
+  async addItem(tx: Tx, auth: TenantRef, orderId: string, input: NewItemInput, waitlist = true): Promise<{ id: string; status: ItemStatus } | undefined> {
     const variant = await this.catalog.getVariant(tx, input.variantId);
     const product = variant ? await this.catalog.getProduct(tx, variant.productId) : undefined;
     if (!variant || !product || variant.status !== 'active' || product.status !== 'active') throw invalid('VARIANT_NOT_SELLABLE', { variantId: input.variantId });
     if (input.lineDiscount.compare(variant.price.times(input.quantity)) > 0) throw invalid('LINE_DISCOUNT_TOO_LARGE', { variantId: input.variantId });
     const reserved = await this.catalog.takeStock(tx, variant.id, input.quantity);
+    if (!reserved && !waitlist) return undefined;
     const status: ItemStatus = reserved ? 'ACTIVE' : 'WAITLISTED';
     const id = await this.orders.addItem(tx, {
       tenantId: auth.tenantId,
@@ -217,12 +306,15 @@ export class OrderService {
     return { id, status };
   }
 
-  /** Changes an item's quantity and its reservation together. A short stock refuses the increase (409). */
-  async changeQuantity(tx: Tx, auth: TenantRef, item: ItemRow, quantity: number): Promise<ItemStatus> {
+  /**
+   * Changes an item's quantity and its reservation together. A new discount goes with them, because the table refuses one that is above
+   * the value of the line. A short stock refuses the increase (409).
+   */
+  async changeQuantity(tx: Tx, auth: TenantRef, item: ItemRow, quantity: number, lineDiscount?: Money): Promise<ItemStatus> {
     if (item.status === 'WAITLISTED') {
       // A waitlisted item tries again with the new quantity.
       const reserved = await this.catalog.takeStock(tx, item.variantId, quantity);
-      await this.orders.updateItem(tx, item.id, { quantity, status: reserved ? 'ACTIVE' : 'WAITLISTED' });
+      await this.orders.updateItem(tx, item.id, { quantity, lineDiscount, status: reserved ? 'ACTIVE' : 'WAITLISTED' });
       if (reserved) await this.orders.createReservation(tx, { tenantId: auth.tenantId, variantId: item.variantId, itemId: item.id, quantity });
       return reserved ? 'ACTIVE' : 'WAITLISTED';
     }
@@ -232,7 +324,7 @@ export class OrderService {
     if (delta > 0 && !(await this.catalog.takeStock(tx, item.variantId, delta))) throw conflict('INSUFFICIENT_STOCK', { sku: item.sku, requested: delta });
     if (delta < 0) await this.catalog.returnStock(tx, item.variantId, -delta);
     await this.orders.setReservationQuantity(tx, r.id, quantity);
-    await this.orders.updateItem(tx, item.id, { quantity });
+    await this.orders.updateItem(tx, item.id, { quantity, lineDiscount });
     return 'ACTIVE';
   }
 
@@ -251,6 +343,13 @@ export class OrderService {
     await this.orders.createReservation(tx, { tenantId: auth.tenantId, variantId: item.variantId, itemId: item.id, quantity: item.quantity });
     await this.orders.updateItem(tx, item.id, { status: 'ACTIVE' });
     return true;
+  }
+
+  /** Puts a removed line back with this quantity, at the price it had. A short stock refuses it (409); it never goes on the waiting list. */
+  async restoreLine(tx: Tx, auth: TenantRef, item: ItemRow, quantity: number, lineDiscount?: Money): Promise<void> {
+    if (!(await this.catalog.takeStock(tx, item.variantId, quantity))) throw conflict('INSUFFICIENT_STOCK', { sku: item.sku, requested: quantity });
+    await this.orders.updateItem(tx, item.id, { quantity, lineDiscount, status: 'ACTIVE' });
+    await this.orders.createReservation(tx, { tenantId: auth.tenantId, variantId: item.variantId, itemId: item.id, quantity });
   }
 
   /** Gives an item's reserved units back to sellable stock. */

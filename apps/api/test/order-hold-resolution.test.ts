@@ -6,6 +6,7 @@ import { AuditLog } from '../src/modules/audit/application/audit-log.port';
 import { ExportRepository, FileStore } from '../src/modules/exports/application/ports';
 import { SubmissionGate } from '../src/modules/exports/application/submission-gate';
 import { IdentityRepository, MembersRepository, StepUpRepository } from '../src/modules/identity/application/ports';
+import { PolicyReader } from '../src/modules/policies/application/policies';
 import { FileBStartRepository } from '../src/modules/shipping/application/file-b-start-ports';
 import { OrderHoldRepository } from '../src/modules/shipping/application/order-hold-ports';
 import { type ShippingAccountRow } from '../src/modules/shipping/application/ports';
@@ -374,7 +375,8 @@ describe('POST /orders/:id/hold-resolution and GET /orders/:id/hold (12d)', () =
     spy(h.app.get(FileBStartRepository), 'lockRolesShared', 'role-lock-shared');
     spy(h.app.get(MembersRepository), 'lockRoleChanges', 'role-lock-exclusive');
     spy(h.app.get(MembersRepository), 'lockMembership', 'tenant-members-row');
-    spy(h.app.get(ExportRepository), 'lockFreshnessInputs', 'policy-head-and-orders');
+    spy(h.app.get(PolicyReader), 'lock', 'policy-heads');
+    spy(h.app.get(ExportRepository), 'lockOrders', 'orders');
     spy(h.app.get(SubmissionGate), 'lockOrderExclusive', 'order');
     spy(h.app.get(OrderHoldRepository), 'get', 'hold-row', (a) => a[2] === 'UPDATE');
     spy(h.app.get(OrderHoldRepository), 'sodRefusal', 'sod');
@@ -392,7 +394,8 @@ describe('POST /orders/:id/hold-resolution and GET /orders/:id/hold (12d)', () =
     expect(seen.filter((n) => n === 'role-lock-shared')).toHaveLength(1);
     expect(seen).not.toContain('role-lock-exclusive'); // no upgrade of the shared role lock
     expect(seen).not.toContain('tenant-members-row'); // BP rank 4 (role changes only)
-    expect(seen).not.toContain('policy-head-and-orders'); // the policy head belongs to the File B start only
+    expect(seen).not.toContain('policy-heads'); // for who computes with a policy: the decision, the submission and the File B start
+    expect(seen).not.toContain('orders');
     expect(first('audit')).toBeGreaterThan(first('totp-step'));
     expect(first('audit')).toBeGreaterThan(seen.lastIndexOf('hold-row'));
   });

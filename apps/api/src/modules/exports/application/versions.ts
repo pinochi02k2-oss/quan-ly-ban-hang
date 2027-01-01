@@ -60,10 +60,7 @@ export class VersionService {
     return contentHash(await this.builder.build(tx, actor, livestreamId, versionId));
   }
 
-  /**
-   * What the next version of a locked batch holds. It locks the orders, so it comes before the transaction's first audit
-   * record: the shop's audit lock is always the last one taken, or two transactions can wait for each other (ADR-016 §6, DL-1).
-   */
+  /** What the next version of a locked batch holds. It locks the orders of the livestream. */
   nextItems(tx: Tx, actor: Actor, batch: BatchRow): Promise<FrozenItem[]> {
     return this.builder.buildLocked(tx, actor, batch.livestreamId);
   }

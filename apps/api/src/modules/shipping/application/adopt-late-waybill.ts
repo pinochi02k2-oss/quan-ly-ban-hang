@@ -1,7 +1,7 @@
-import { createHash } from 'node:crypto';
 import { Injectable } from '@nestjs/common';
 import type { AuthContext } from '../../../shared/domain/auth-context';
-import { conflict, forbidden, invalid, notFound } from '../../../shared/application/errors';
+import { conflict, forbidden, notFound } from '../../../shared/application/errors';
+import { receiveEvidence, type EvidenceInput } from '../../../shared/application/evidence';
 import { TransactionRunner } from '../../../shared/application/transaction';
 import { AuditLog } from '../../audit/application/audit-log.port';
 import { FileStore } from '../../exports/application/ports';
@@ -10,8 +10,9 @@ import { StepUpVerifier } from '../../identity/application/use-cases/step-up';
 import { Outbox } from '../../outbox/application/outbox.port';
 import { clientOrderCode, type CarrierLookupResult } from '../domain/carrier';
 import { HOLD_RESOLVER_ROLE, holdResolverRoleRefusal } from '../domain/hold-resolution';
-import { KEEP_LATE_WAYBILL, NOT_MOVING, codNeedsAcknowledgement, sameWaybill, unsettled, type CodAcceptedSource, type EvidenceGrade, type KeepRefusal } from '../domain/late-waybill';
-import { EVIDENCE_MAX_BYTES, EVIDENCE_TYPES, evidenceMatchesType, type EvidenceType, type ResolverRefusal } from '../domain/resolution';
+import { KEEP_LATE_WAYBILL, codNeedsAcknowledgement, sameWaybill, unsettled, type CodAcceptedSource, type EvidenceGrade, type KeepRefusal } from '../domain/late-waybill';
+import type { ResolverRefusal } from '../domain/resolution';
+import { pickedUp } from '../domain/tracking';
 import { FileBStartRepository } from './file-b-start-ports';
 import { AdoptionRefusedByDatabase, LateWaybillRepository } from './late-waybill-ports';
 import { OrderHoldRepository } from './order-hold-ports';
@@ -27,7 +28,7 @@ export interface AdoptLateWaybillInput {
   carrierCode: string;
   waybill: string;
   reason: string;
-  evidence: { contentType: EvidenceType; base64: string };
+  evidence: EvidenceInput;
   /** The COD the carrier shows it accepted for W1, as a decimal string of whole đồng; taken only without a carrier lookup (K-6). */
   codAccepted?: string;
   /** K-4.4: every other waybill of the order, attested cancelled at the carrier (the evidence file shows it). */
@@ -129,10 +130,7 @@ export class AdoptLateWaybill {
     if (!(await this.tx.inTenant(auth, (t) => this.holds.orderExists(t, orderId)))) throw notFound();
     if (!auth.permissions.has('shipments.reconciliation.resolve')) throw forbidden();
     if (auth.actor.kind === 'operator') return this.refuse(auth, orderId, new KeepRefused('OPERATOR_NOT_ALLOWED'));
-    const bytes = Buffer.from(input.evidence.base64, 'base64');
-    if (bytes.length === 0 || bytes.length > EVIDENCE_MAX_BYTES) throw invalid('EVIDENCE_SIZE', { maxBytes: EVIDENCE_MAX_BYTES });
-    if (!evidenceMatchesType(bytes, input.evidence.contentType)) throw invalid('EVIDENCE_TYPE_MISMATCH', { contentType: input.evidence.contentType });
-    const sha = createHash('sha256').update(bytes).digest('hex');
+    const { bytes, sha256: sha, extension } = receiveEvidence(input.evidence);
     const w1 = { carrierCode: input.carrierCode, waybill: input.waybill };
     const lookup = await this.lookUp(auth, orderId, input.sourceResultId);
     try {
@@ -178,7 +176,7 @@ export class AdoptLateWaybill {
         if (notAttested.length > 0) throw new KeepRefused('OTHER_WAYBILL_NOT_ATTESTED', { waybills: notAttested });
         const pending = others.filter((r) => r.status === 'SUCCEEDED' && !shipments.some((s) => s.resultId === r.id));
         if (pending.length > 0) throw new KeepRefused('SHIPMENT_PENDING', { resultIds: pending.map((r) => r.id) });
-        const moving = shipments.filter((s) => !NOT_MOVING.includes(s.status));
+        const moving = shipments.filter((s) => pickedUp(s.status));
         if (moving.length > 0) throw new KeepRefused('OTHER_PARCEL_MOVING', { shipments: moving.map((s) => ({ shipmentId: s.id, status: s.status })) });
 
         // K-6: the live COD against the frozen snapshot, a string comparison only; the ledger is never written.
@@ -191,7 +189,7 @@ export class AdoptLateWaybill {
         const mismatch = codAccepted !== source.codSent;
         const incident = source.absenceVerifiedAt !== null;
 
-        const key = `t/${auth.tenantId}/order-holds/${hold.id}/${hold.caseNo}-${sha}.${EVIDENCE_TYPES[input.evidence.contentType]}`;
+        const key = `t/${auth.tenantId}/order-holds/${hold.id}/${hold.caseNo}-${sha}.${extension}`;
         await this.files.put(t, auth.tenantId, key, bytes);
         const eventId = await this.holds.addEvent(t, {
           tenantId: auth.tenantId,

@@ -66,6 +66,9 @@ export interface IngestSummary {
  * Applies tracking events to a shipment (FR-TRK-1/2, AUTOMATION_WORKFLOWS §4): each carrier event is stored
  * once (dedupe by carrier event id), events are applied in time order, the status moves only along an
  * allowed edge, older events are kept as history, and anything that does not fit opens an exception.
+ *
+ * An end that a person recorded stands until the carrier reports (ADR-016 11.E-B4): the same end confirms it, and a parcel that was
+ * cancelled and picked up after all takes that state and opens an exception.
  */
 @Injectable()
 export class IngestTrackingEvents {
@@ -80,6 +83,7 @@ export class IngestTrackingEvents {
 
   execute(actor: Actor, shipmentId: string, source: ShipmentEventRow['source'], raw: RawTrackingEvent[]): Promise<IngestSummary> {
     return this.tx.inTenant(actor, async (t) => {
+      await this.shipments.holdOrder(t, shipmentId);
       const s = await this.shipments.get(t, shipmentId, true);
       if (!s) throw notFound();
       const account = s.shippingAccountId ? await this.accounts.get(t, s.shippingAccountId) : undefined;
@@ -88,10 +92,11 @@ export class IngestTrackingEvents {
       const outcomes: Record<EventOutcome, number> = { APPLIED: 0, NO_CHANGE: 0, OUT_OF_ORDER: 0, INVALID_TRANSITION: 0, UNKNOWN_STATUS: 0 };
       let current = s.status;
       let lastAt = s.lastEventAt;
+      let endRecordedAt = s.endUnconfirmedSince;
       let duplicates = 0;
       for (const e of [...raw].sort((a, b) => a.occurredAt.getTime() - b.occurredAt.getTime())) {
         const normalized = await this.shipments.mapStatus(t, adapter.statusProfile, e.rawStatus);
-        const outcome = classifyEvent(current, lastAt, normalized, e.occurredAt);
+        const outcome = classifyEvent(current, lastAt, normalized, e.occurredAt, endRecordedAt);
         const stored = await this.shipments.insertEvent(t, { tenantId: actor.tenantId, shipmentId: s.id, source, carrierEventId: e.carrierEventId, carrierStatusRaw: e.rawStatus, normalizedStatus: normalized, occurredAt: e.occurredAt, outcome });
         if (!stored) {
           duplicates++;
@@ -101,15 +106,20 @@ export class IngestTrackingEvents {
         if (outcome === 'APPLIED' && normalized) {
           await this.shipments.setStatus(t, s.id, normalized, e.occurredAt);
           await this.audit.record(t, { tenantId: actor.tenantId, actorUserId: actor.userId, action: 'shipment.status_changed', entityType: 'shipment', entityId: s.id, data: { from: current, to: normalized, occurredAt: e.occurredAt.toISOString(), source } });
-          await this.outbox.enqueue(t, actor.tenantId, 'shipment.status_changed', { shipmentId: s.id, from: current, to: normalized });
-          // ADR-016 K-7: a secondary parcel still moves as evidence; every status move of it opens an exception for a person.
-          if (s.secondary && (await this.shipments.openException(t, { tenantId: actor.tenantId, shipmentId: s.id, kind: 'SECONDARY_SHIPMENT_MOVED', detail: { from: current, to: normalized, raw: e.rawStatus, occurredAt: e.occurredAt.toISOString() }, dedupeKey: `SECONDARY:${current}->${normalized}` })))
-            await this.outbox.enqueue(t, actor.tenantId, 'shipment.exception_opened', { shipmentId: s.id, kind: 'SECONDARY_SHIPMENT_MOVED' });
+          await this.outbox.enqueue(t, actor.tenantId, 'shipment.status_changed', { shipmentId: s.id, orderId: s.orderId, from: current, to: normalized });
+          // ADR-016 K-7: a secondary parcel still moves as evidence; every status move of it opens an exception for a person. So does a
+          // parcel that was picked up although a person recorded its cancellation (11.E-B4).
+          const alarm = s.secondary ? ({ kind: 'SECONDARY_SHIPMENT_MOVED', key: 'SECONDARY' } as const) : endRecordedAt ? ({ kind: 'MOVED_AFTER_CANCELLATION', key: 'MOVED' } as const) : null;
+          if (alarm && (await this.shipments.openException(t, { tenantId: actor.tenantId, shipmentId: s.id, kind: alarm.kind, detail: { from: current, to: normalized, raw: e.rawStatus, occurredAt: e.occurredAt.toISOString() }, dedupeKey: `${alarm.key}:${current}->${normalized}` })))
+            await this.outbox.enqueue(t, actor.tenantId, 'shipment.exception_opened', { shipmentId: s.id, kind: alarm.kind });
           current = normalized;
           lastAt = e.occurredAt;
+          endRecordedAt = null;
         } else if (outcome === 'NO_CHANGE') {
           await this.shipments.touch(t, s.id, e.occurredAt);
           if (!lastAt || e.occurredAt > lastAt) lastAt = e.occurredAt;
+          if (endRecordedAt) await this.audit.record(t, { tenantId: actor.tenantId, actorUserId: actor.userId, action: 'shipment.end_confirmed', entityType: 'shipment', entityId: s.id, data: { status: current, occurredAt: e.occurredAt.toISOString(), source } });
+          endRecordedAt = null;
         } else if (outcome === 'INVALID_TRANSITION') {
           await this.shipments.openException(t, { tenantId: actor.tenantId, shipmentId: s.id, kind: 'INVALID_TRANSITION', detail: { from: current, to: normalized, raw: e.rawStatus, occurredAt: e.occurredAt.toISOString() }, dedupeKey: `INVALID:${current}->${normalized}` });
         } else if (outcome === 'UNKNOWN_STATUS') {
@@ -146,7 +156,7 @@ export class RefreshShipment {
   }
 }
 
-/** Polls every non-terminal shipment of the shop (the scheduled tracking job; AUTOMATION_WORKFLOWS §4). */
+/** Polls every shipment of the shop that the carrier may still report about (the scheduled tracking job; AUTOMATION_WORKFLOWS §4). */
 @Injectable()
 export class PollActiveShipments {
   constructor(

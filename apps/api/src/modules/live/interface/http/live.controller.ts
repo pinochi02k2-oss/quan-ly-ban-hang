@@ -4,6 +4,7 @@ import { z } from 'zod';
 import type { AuthContext } from '../../../../shared/domain/auth-context';
 import { Auth, RequirePermission, TenantCollection, TenantCreate, TenantResource } from '../../../../shared/interface/decorators';
 import { Idempotent } from '../../../../shared/interface/idempotency.interceptor';
+import { cursorParam, encodeCursor } from '../../../../shared/interface/keyset-cursor';
 import { ApiProblems, ApiZodBody } from '../../../../shared/interface/openapi';
 import { parseInput } from '../../../../shared/interface/validation';
 import {
@@ -14,11 +15,12 @@ import {
   ImportComments,
   ListComments,
   ListLivestreams,
-  ListReviewQueue,
   parseCommentsCsv,
   ResolveReviewItem,
 } from '../../application/use-cases';
 import { ConsolidateLivestream, ListConsolidationRuns } from '../../application/consolidation';
+import { ListGoodsForOrder } from '../../application/goods-for-order';
+import { ListReviewQueue, ReadReviewItem } from '../../application/review-queue';
 
 const createBody = z.object({
   socialAccountId: z.uuid(),
@@ -45,10 +47,23 @@ const importBody = z.union([
 ]);
 const listQuery = z.object({ status: z.enum(['SCHEDULED', 'LIVE', 'ENDED']).optional(), limit: z.coerce.number().int().min(1).max(200).default(50) });
 const commentsQuery = z.object({ status: z.enum(['PENDING', 'NO_INTENT', 'NEEDS_REVIEW', 'ORDERED', 'DISMISSED']).optional(), limit: z.coerce.number().int().min(1).max(500).default(200) });
-const reviewQuery = z.object({ status: z.enum(['OPEN', 'RESOLVED', 'DISMISSED']).default('OPEN'), limit: z.coerce.number().int().min(1).max(200).default(100) });
+const reviewQuery = z.object({ status: z.enum(['OPEN', 'RESOLVED', 'DISMISSED']).default('OPEN'), cursor: cursorParam.optional(), limit: z.coerce.number().int().min(1).max(200).default(100) });
+const goodsQuery = z.object({ q: z.string().trim().min(1).max(100).optional() });
+/** The `editSeq` of the comment that the person has read: 409 COMMENT_CHANGED when it says something else by now. */
+const editSeq = z.number().int().min(0).optional();
 const resolveBody = z.discriminatedUnion('action', [
-  z.object({ action: z.literal('CREATE_ITEM'), variantId: z.uuid(), quantity: z.number().int().min(1).max(10_000) }),
-  z.object({ action: z.literal('DISMISS'), note: z.string().max(500).nullable().default(null) }),
+  z
+    .object({
+      action: z.literal('CREATE_ITEM'),
+      variantId: z.uuid(),
+      quantity: z.number().int().min(1).max(10_000),
+      /** One more order for these goods, when none of the buyer's orders of the livestream takes them; the note says why. */
+      newOrder: z.boolean().default(false),
+      note: z.string().trim().min(1).max(500).nullable().default(null),
+      editSeq,
+    })
+    .refine((d) => d.newOrder === (d.note !== null), { message: 'a reason, for a new order and only then', path: ['note'] }),
+  z.object({ action: z.literal('DISMISS'), note: z.string().max(500).nullable().default(null), editSeq }),
 ]);
 
 @ApiTags('live')
@@ -64,9 +79,11 @@ export class LiveController {
     private readonly importComments: ImportComments,
     private readonly listComments: ListComments,
     private readonly listReview: ListReviewQueue,
+    private readonly readReview: ReadReviewItem,
     private readonly resolveReview: ResolveReviewItem,
     private readonly consolidate: ConsolidateLivestream,
     private readonly listRuns: ListConsolidationRuns,
+    private readonly listGoods: ListGoodsForOrder,
   ) {}
 
   @Get('livestreams')
@@ -151,14 +168,42 @@ export class LiveController {
     return { items: await this.listRuns.execute(auth, id) };
   }
 
+  /**
+   * The goods that can be added to an order, 50 at most (`more`: there are others): those that its livestream shows, or with `q` those of
+   * the shop that have all these words in live code, name, SKU or attributes, accents ignored.
+   */
+  @Get('orders/:id/goods')
+  @TenantResource('order')
+  @RequirePermission('orders.manage')
+  goods(@Auth() auth: AuthContext, @Param('id', ParseUUIDPipe) id: string, @Query() query: unknown) {
+    return this.listGoods.execute(auth, id, parseInput(goodsQuery, query).q ?? null);
+  }
+
+  /** Comments that wait for a person, the oldest first; or closed ones, the last decision first. */
   @Get('review-queue')
   @TenantCollection()
   @RequirePermission('orders.manage')
   async review(@Auth() auth: AuthContext, @Query() query: unknown) {
-    return { items: await this.listReview.execute(auth, parseInput(reviewQuery, query)) };
+    const { status, cursor, limit } = parseInput(reviewQuery, query);
+    const page = await this.listReview.execute(auth, { status, after: cursor ?? null, limit });
+    return { items: page.items, nextCursor: encodeCursor(page.next) };
   }
 
-  /** CREATE_ITEM takes a candidate of the parser, or a variant of the lineup when there are none (409 REVIEW_VARIANT_NOT_ALLOWED). */
+  /** One comment with what a person needs to decide about it: the orders of the buyer, the goods, and what `resolve` would do now. */
+  @Get('review-queue/:id')
+  @TenantResource('review_item')
+  @RequirePermission('orders.manage')
+  reviewItem(@Auth() auth: AuthContext, @Param('id', ParseUUIDPipe) id: string) {
+    return this.readReview.execute(auth, id);
+  }
+
+  /**
+   * CREATE_ITEM takes a candidate of the parser, or a variant of the lineup when there are none (409 REVIEW_VARIANT_NOT_ALLOWED). The goods go
+   * into the buyer's newest order of the livestream that takes them. When none does, because a carrier has it or may have it (409
+   * REVIEW_AFTER_SUBMISSION) or all are cancelled (409 ORDER_NOT_DRAFT), `newOrder` with a note opens one more; it needs an approval of its own
+   * like every order. 409 ORDER_TAKES_GOODS: one of them does take them, or the buyer has none yet. 409 INSUFFICIENT_STOCK: a new order never
+   * waits for stock. An edited comment (its line exists) takes `newOrder` only: 409 REVIEW_NOT_ORDERABLE without it.
+   */
   @Post('review-queue/:id/resolve')
   @HttpCode(200)
   @Idempotent()

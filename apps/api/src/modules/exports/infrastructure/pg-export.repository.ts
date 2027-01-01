@@ -1,8 +1,9 @@
 import { Injectable } from '@nestjs/common';
 import { z } from 'zod';
 import type { Tx } from '../../../shared/application/transaction';
+import { carrierLockedSql, contentLockedSql } from '../../../shared/infrastructure/db/carrier-locked';
 import { execute, queryMany, queryOne } from '../../../shared/infrastructure/db/sql';
-import { ExportRepository, LIVE_STATUSES, type BatchRow, type BatchSummary, type ExportFileRow, type StoredItem, type VersionEventRow, type VersionRow, type VersionStatus } from '../application/ports';
+import { ExportRepository, LIVE_STATUSES, type BatchRow, type BatchSummary, type ExportFileRow, type StoredItem, type VersionEventRow, type VersionRow, type VersionStatus, type WaitingOrder } from '../application/ports';
 import type { CarrierTemplate, ExportContext } from '../domain/workbooks';
 
 const status = z.enum(['GENERATED', 'PENDING_APPROVAL', 'APPROVED', 'PARTIALLY_APPROVED', 'REJECTED', 'SUBMITTING', 'SUBMITTED', 'PARTIALLY_SUBMITTED', 'STALE', 'SUPERSEDED']);
@@ -41,6 +42,14 @@ const itemRow: z.ZodType<StoredItem> = z.object({
   rowEnc: z.string(),
   itemHash: z.string(),
 });
+const waitingRow: z.ZodType<WaitingOrder> = z.object({
+  livestreamId: z.string(),
+  livestreamTitle: z.string(),
+  endedAt: z.date(),
+  inTheMaking: z.boolean(),
+  orderId: z.string(),
+  missing: z.array(z.enum(['ADDRESS', 'GOODS', 'STOCK', 'MONEY'])),
+});
 const eventRow: z.ZodType<VersionEventRow> = z.object({ fromStatus: z.string().nullable(), toStatus: z.string(), reason: z.string(), actorUserId: z.string().nullable(), createdAt: z.date() });
 
 const BATCH_SELECT = 'SELECT id, livestream_id AS "livestreamId", run_id AS "runId", current_version_id AS "currentVersionId", created_at AS "createdAt" FROM order_export_batches';
@@ -78,6 +87,12 @@ const fileRow: z.ZodType<ExportFileRow> = z.object({
 });
 const FILE_SELECT = `SELECT id, version_id AS "versionId", kind, carrier_code AS "carrierCode", template_id AS "templateId", template_version AS "templateVersion",
   storage_key AS "storageKey", sha256, byte_size AS "byteSize", row_count AS "rowCount", excluded_count AS "excludedCount", generated_at AS "generatedAt" FROM export_files`;
+
+/** Whether a version of this livestream was asked for less than an hour ago and is not there yet. */
+const inTheMakingSql = (tenant: string, livestream: string) => `EXISTS (
+  SELECT 1 FROM consolidation_runs r
+   WHERE r.tenant_id = ${tenant} AND r.livestream_id = ${livestream} AND r.status = 'COMPLETED' AND r.completed_at > now() - interval '1 hour'
+     AND NOT EXISTS (SELECT 1 FROM order_export_batches made WHERE made.tenant_id = r.tenant_id AND made.run_id = r.id))`;
 
 @Injectable()
 export class PgExportRepository extends ExportRepository {
@@ -193,6 +208,10 @@ export class PgExportRepository extends ExportRepository {
     return queryMany(tx, itemRow, `${ITEM_SELECT} WHERE version_id = $1 ORDER BY position`, [versionId]);
   }
 
+  getItem(tx: Tx, id: string): Promise<StoredItem | undefined> {
+    return queryOne(tx, itemRow, `${ITEM_SELECT} WHERE id = $1`, [id]);
+  }
+
   async setSubmissionChannel(tx: Tx, versionId: string, channel: 'API' | 'FILE_B'): Promise<void> {
     await execute(tx, 'UPDATE order_export_versions SET submission_channel = $2 WHERE id = $1 AND submission_channel IS NULL', [versionId, channel]);
   }
@@ -201,11 +220,7 @@ export class PgExportRepository extends ExportRepository {
     return (await queryOne(tx, z.object({ ok: z.boolean() }), 'SELECT EXISTS (SELECT 1 FROM carrier_batch_results WHERE version_id = $1 AND source = $2) AS ok', [versionId, source]))?.ok ?? false;
   }
 
-  async lockFreshnessInputs(tx: Tx, orderIds: readonly string[]): Promise<void> {
-    // ACTIVE and PROPOSED: an activation updates both (the proposal and the row it supersedes), so it waits for the
-    // start, also the first activation of a key that has no active row yet. A proposal created and activated entirely
-    // after this lock is not covered (recorded residual, Task Record 11.B.6b).
-    await execute(tx, "SELECT 1 FROM automation_policies WHERE status IN ('ACTIVE', 'PROPOSED') AND key IN ('shipping_fee', 'payment_rules') ORDER BY id FOR SHARE");
+  async lockOrders(tx: Tx, orderIds: readonly string[]): Promise<void> {
     await execute(tx, 'SELECT 1 FROM orders WHERE id = ANY($1::uuid[]) ORDER BY id FOR UPDATE', [[...orderIds]]);
   }
 
@@ -262,11 +277,82 @@ export class PgExportRepository extends ExportRepository {
     const rows = await queryMany(
       tx,
       z.object({ id: z.string() }),
-      `SELECT order_id AS id FROM carrier_batch_results WHERE order_id = ANY($1::uuid[]) AND status <> 'FAILED_FINAL' AND ($2::uuid IS NULL OR version_id <> $2)
-       UNION SELECT order_id FROM late_waybill_adoptions WHERE order_id = ANY($1::uuid[])`,
+      carrierLockedSql('$1::uuid[]', '($2::uuid IS NULL OR version_id <> $2)'),
       [orderIds, exceptVersionId],
     );
     return new Set(rows.map((r) => r.id));
+  }
+
+  /**
+   * One statement, because the worker makes a version without the lock on the livestream: between two reads a run could get its version.
+   * The next consolidation fills the waiting lines of drafts only, so a confirmed order keeps on lacking its stock.
+   */
+  waitingOrders(tx: Tx, livestreamId?: string): Promise<WaitingOrder[]> {
+    return queryMany(
+      tx,
+      waitingRow,
+      `WITH live AS (
+         SELECT l.* FROM livestreams l
+          WHERE l.status = 'ENDED' AND ($1::uuid IS NULL OR l.id = $1)
+            AND EXISTS (SELECT 1 FROM order_export_batches b WHERE b.tenant_id = l.tenant_id AND b.livestream_id = l.id)
+            AND NOT EXISTS (SELECT 1 FROM order_export_batches b JOIN order_export_versions v ON v.tenant_id = b.tenant_id AND v.id = b.current_version_id
+                             WHERE b.tenant_id = l.tenant_id AND b.livestream_id = l.id AND v.status = ANY($2::text[]))
+       ), open_orders AS (
+         SELECT o.*, live.title, live.ended_at FROM orders o JOIN live ON live.tenant_id = o.tenant_id AND live.id = o.livestream_id
+          WHERE o.status IN ('DRAFT', 'CONFIRMED') AND o.created_at > now() - interval '60 days'
+       )
+       SELECT o.livestream_id AS "livestreamId", o.title AS "livestreamTitle", o.ended_at AS "endedAt", o.id AS "orderId", m.missing,
+              ${inTheMakingSql('o.tenant_id', 'o.livestream_id')} AS "inTheMaking"
+         FROM open_orders o
+         LEFT JOIN order_payment_summaries s ON s.tenant_id = o.tenant_id AND s.order_id = o.id
+        CROSS JOIN LATERAL (
+          SELECT coalesce(sum(i.lines), 0) AS lines, count(*) FILTER (WHERE i.waiting > 0 AND (o.status <> 'DRAFT' OR v.sellable_qty < i.waiting)) AS short
+            FROM (SELECT variant_id, count(*) AS lines, sum(quantity) FILTER (WHERE status = 'WAITLISTED') AS waiting
+                    FROM order_items WHERE tenant_id = o.tenant_id AND order_id = o.id AND status <> 'REMOVED' GROUP BY variant_id) i
+            JOIN product_variants v ON v.tenant_id = o.tenant_id AND v.id = i.variant_id
+        ) l
+        CROSS JOIN LATERAL (
+          SELECT array_remove(ARRAY[CASE WHEN o.ship_address_enc IS NULL THEN 'ADDRESS' END, CASE WHEN l.lines = 0 THEN 'GOODS' END,
+                                    CASE WHEN l.short > 0 THEN 'STOCK' END, CASE WHEN s.blocks_submission THEN 'MONEY' END], NULL) AS missing
+        ) m
+        WHERE o.id NOT IN (${contentLockedSql('ARRAY(SELECT id FROM open_orders)')})
+          AND (cardinality(m.missing) = 0
+               OR NOT EXISTS (SELECT 1 FROM order_export_batches b JOIN order_export_versions v ON v.tenant_id = b.tenant_id AND v.batch_id = b.id
+                               WHERE b.tenant_id = o.tenant_id AND b.livestream_id = o.livestream_id AND o.id = ANY(v.order_ids)))
+        ORDER BY o.ended_at DESC, o.livestream_id, o.created_at DESC, o.id`,
+      [livestreamId ?? null, [...LIVE_STATUSES, 'SUBMITTING']],
+    );
+  }
+
+  async versionsNow(tx: Tx, livestreamId: string, orderId: string): Promise<{ ended: boolean; versions: number; open: boolean; approved: number; inTheMaking: boolean; beingSent: boolean }> {
+    const r = await queryOne(
+      tx,
+      z.object({ ended: z.boolean(), versions: z.number().int(), open: z.boolean(), approved: z.number().int(), inTheMaking: z.boolean(), beingSent: z.boolean() }),
+      `WITH current AS (
+         SELECT v.tenant_id, v.id, v.status = ANY($3::text[]) AS open, v.status = 'SUBMITTING' AS sending,
+                EXISTS (SELECT 1 FROM order_export_items e JOIN orders o ON o.tenant_id = e.tenant_id AND o.id = e.order_id
+                         WHERE e.tenant_id = v.tenant_id AND e.version_id = v.id AND o.content_version <> e.order_version) AS outdated
+           FROM order_export_batches b JOIN order_export_versions v ON v.tenant_id = b.tenant_id AND v.id = b.current_version_id
+          WHERE b.livestream_id = $1
+       ), approved AS (
+         SELECT c.open AND NOT c.outdated AS open, c.sending, i.tenant_id, i.order_id, i.export_item_id
+           FROM current c JOIN approval_decisions d ON d.tenant_id = c.tenant_id AND d.export_version_id = c.id
+           JOIN approval_items i ON i.tenant_id = d.tenant_id AND i.decision_id = d.id
+          WHERE (c.open OR c.sending) AND i.outcome = 'APPROVED'
+       )
+       SELECT l.status = 'ENDED' AS ended, (SELECT count(*) FROM current)::int AS versions, EXISTS (SELECT 1 FROM current WHERE open) AS open,
+              (SELECT count(DISTINCT order_id) FROM approved WHERE open AND order_id NOT IN (${carrierLockedSql('ARRAY(SELECT order_id FROM approved WHERE open)')}))::int AS approved,
+              ${inTheMakingSql('l.tenant_id', 'l.id')} AS "inTheMaking",
+              EXISTS (SELECT 1 FROM approved a
+                        JOIN order_export_items e ON e.tenant_id = a.tenant_id AND e.id = a.export_item_id
+                        JOIN orders o ON o.tenant_id = e.tenant_id AND o.id = e.order_id AND o.content_version = e.order_version
+                       WHERE a.sending AND a.order_id = $2
+                         AND NOT EXISTS (SELECT 1 FROM carrier_batch_results r WHERE r.tenant_id = e.tenant_id AND r.export_item_id = e.id)) AS "beingSent"
+         FROM livestreams l WHERE l.id = $1`,
+      [livestreamId, orderId, LIVE_STATUSES],
+    );
+    if (!r) throw new Error('livestream not found for its versions');
+    return r;
   }
 
   async livestreamExists(tx: Tx, livestreamId: string): Promise<boolean> {

@@ -66,7 +66,7 @@ export class PgOutboxOperations extends OutboxOperations {
   }
 
   async scheduleLookups(tx: Tx): Promise<number> {
-    // The function limits its waits for locks itself (0061); this limits the whole call.
+    // The function limits its waits for locks itself (0069); this limits the whole call.
     await execute(tx, "SELECT set_config('statement_timeout', '8000', true)");
     const r = await queryOne(tx, z.object({ inserted: int }), 'SELECT outbox_schedule_lookups() AS inserted');
     if (!r) throw new Error('outbox_schedule_lookups returned no row');

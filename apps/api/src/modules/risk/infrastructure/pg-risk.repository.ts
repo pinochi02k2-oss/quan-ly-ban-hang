@@ -66,7 +66,9 @@ export class PgRiskRepository extends RiskRepository {
          FROM shipments s JOIN orders o ON o.id = s.order_id
          LEFT JOIN LATERAL (SELECT carrier_status_raw, occurred_at FROM shipment_events
                              WHERE shipment_id = s.id AND normalized_status = $2 AND outcome = 'APPLIED' ORDER BY occurred_at DESC LIMIT 1) e ON true
-        WHERE s.id = $1 AND ${notSecondaryShipment('s')}`, // ADR-016 K-7: a secondary parcel is no customer risk event
+        WHERE s.id = $1
+          -- No customer risk event: a secondary parcel (ADR-016 K-7), and one that moved although its cancellation was recorded (11.E-B4).
+          AND ${notSecondaryShipment('s')} AND NOT EXISTS (SELECT 1 FROM shipment_exceptions x WHERE x.shipment_id = s.id AND x.kind = 'MOVED_AFTER_CANCELLATION')`,
       [shipmentId, status],
     );
   }

@@ -6,7 +6,7 @@ import { api } from '../../../lib/session';
 
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
-/** Grants or revokes one dedicated carrier role of a member. The API decides who may (the shop owner only) and for whom. */
+/** Grants or revokes one dedicated role of a member. The API decides who may (the shop owner only) and for whom. */
 export async function POST(req: NextRequest) {
   if (!sameOrigin(req)) return forbiddenOrigin();
   const b = (await req.json().catch(() => null)) as { membershipId?: unknown; role?: unknown; action?: unknown; reason?: unknown } | null;

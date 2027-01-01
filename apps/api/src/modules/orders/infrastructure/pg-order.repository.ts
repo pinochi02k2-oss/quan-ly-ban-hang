@@ -2,10 +2,15 @@ import { Injectable } from '@nestjs/common';
 import { z } from 'zod';
 import { Money } from '../../../shared/domain/money';
 import { conflict } from '../../../shared/application/errors';
+import type { KeysetPage, KeysetPosition } from '../../../shared/application/keyset';
 import type { Tx } from '../../../shared/application/transaction';
+import { contentLockedSql } from '../../../shared/infrastructure/db/carrier-locked';
+import { keysetAtSql } from '../../../shared/infrastructure/db/keyset';
+import { endedByCarrier } from '../../../shared/infrastructure/db/secondary-shipment';
 import { execute, queryMany, queryOne } from '../../../shared/infrastructure/db/sql';
+import { hasWordsSql } from '../../../shared/infrastructure/db/unaccented';
 import type { FinancialSummary, LedgerTransaction } from '../../payments/application/order-financials';
-import { OrderRepository, type ItemRow, type ItemStatus, type NewItemRow, type NewOrderRow, type OrderRow, type OrderSource, type OrderStatus, type ShipAddressSnapshot } from '../application/ports';
+import { OrderRepository, type CancelLock, type ItemRow, type ItemStatus, type LaterOrderRow, type NewItemRow, type NewLaterOrder, type NewOrderRow, type OrderRow, type OrderSource, type OrderStatus, type ShipAddressSnapshot, type WorklistQuery, type WorklistRow } from '../application/ports';
 
 const orderRow = z
   .object({
@@ -24,6 +29,7 @@ const orderRow = z
     cancelReason: z.string().nullable(),
     cancelledAt: z.date().nullable(),
     version: z.number().int(),
+    contentVersion: z.number().int(),
     createdAt: z.date(),
     updatedAt: z.date(),
   })
@@ -59,10 +65,22 @@ const ledgerRow = z
   })
   .transform((r): LedgerTransaction & { orderId: string } => ({ ...r, amount: Money.parse(r.amount) }));
 
+const laterOrderRow = z.object({
+  orderId: z.string(),
+  originalOrderId: z.string(),
+  no: z.number().int(),
+  status: z.enum(['DRAFT', 'CONFIRMED', 'CANCELLED']),
+  reason: z.string().nullable(),
+  createdBy: z.string(),
+  createdAt: z.date(),
+});
+
+const worklistRow = z.object({ id: z.string(), name: z.string(), platforms: z.array(z.string()), livestreamTitle: z.string().nullable() });
+
 const ORDER_SELECT = `SELECT id, customer_id AS "customerId", livestream_id AS "livestreamId", source, source_ref AS "sourceRef", status,
   ship_address_id AS "shipAddressId", ship_address_enc AS "shipAddressEnc", shipping_fee::text AS "shippingFee",
   order_discount::text AS "orderDiscount", notes, exception_codes AS "exceptionCodes", cancel_reason AS "cancelReason",
-  cancelled_at AS "cancelledAt", version, created_at AS "createdAt", updated_at AS "updatedAt" FROM orders`;
+  cancelled_at AS "cancelledAt", version, content_version AS "contentVersion", created_at AS "createdAt", updated_at AS "updatedAt" FROM orders`;
 const ITEM_SELECT = `SELECT id, order_id AS "orderId", variant_id AS "variantId", sku, product_name AS "productName", quantity,
   unit_price::text AS "unitPrice", line_discount::text AS "lineDiscount", source_comment_id AS "sourceCommentId", status FROM order_items`;
 
@@ -117,6 +135,49 @@ export class PgOrderRepository extends OrderRepository {
     return queryMany(tx, orderRow, `${ORDER_SELECT} WHERE id = ANY($1::uuid[]) ORDER BY id${lock ? ' FOR UPDATE' : ''}`, [ids]);
   }
 
+  async lockForDecision(tx: Tx, ids: readonly string[]): Promise<OrderRow[]> {
+    if (ids.length === 0) return [];
+    return queryMany(tx, orderRow, `${ORDER_SELECT} WHERE id = ANY($1::uuid[]) AND status <> 'CANCELLED' ORDER BY id FOR NO KEY UPDATE`, [ids]);
+  }
+
+  async confirmDrafts(tx: Tx, ids: readonly string[]): Promise<number> {
+    if (ids.length === 0) return 0;
+    return execute(tx, "UPDATE orders SET status = 'CONFIRMED', version = version + 1, updated_at = now() WHERE id = ANY($1::uuid[]) AND status = 'DRAFT'", [ids]);
+  }
+
+  async lockedOrders(tx: Tx, ids: readonly string[]): Promise<ReadonlySet<string>> {
+    if (ids.length === 0) return new Set();
+    return new Set((await queryMany(tx, z.object({ id: z.string() }), contentLockedSql('$1::uuid[]'), [ids])).map((r) => r.id));
+  }
+
+  async cancelLock(tx: Tx, id: string): Promise<CancelLock> {
+    const r = await queryOne(
+      tx,
+      z.object({ requestId: z.string().nullable(), locked: z.boolean() }),
+      `SELECT (SELECT q.id FROM order_change_requests q WHERE q.order_id = $1 AND q.status IN ('REQUESTED', 'APPROVED')) AS "requestId",
+              EXISTS (${contentLockedSql('ARRAY[$1::uuid]')})
+                AND (EXISTS (SELECT 1 FROM order_holds h WHERE h.order_id = $1 AND h.state = 'OPEN') OR NOT ${endedByCarrier('$1')}) AS locked`,
+      [id],
+    );
+    return r!;
+  }
+
+  async mayHaveParcel(tx: Tx, id: string): Promise<boolean> {
+    const r = await queryOne(
+      tx,
+      z.object({ may: z.boolean() }),
+      `SELECT EXISTS (${contentLockedSql('ARRAY[$1::uuid]')})
+           OR EXISTS (SELECT 1 FROM orders o
+                        JOIN order_export_batches b ON b.tenant_id = o.tenant_id AND b.livestream_id = o.livestream_id
+                        JOIN order_export_versions v ON v.tenant_id = b.tenant_id AND v.batch_id = b.id AND v.status = 'SUBMITTING'
+                        JOIN approval_decisions d ON d.tenant_id = v.tenant_id AND d.export_version_id = v.id
+                        JOIN approval_items a ON a.tenant_id = d.tenant_id AND a.decision_id = d.id AND a.order_id = o.id AND a.outcome = 'APPROVED'
+                       WHERE o.id = $1 AND NOT EXISTS (SELECT 1 FROM carrier_batch_results r WHERE r.tenant_id = a.tenant_id AND r.approval_item_id = a.id)) AS may`,
+      [id],
+    );
+    return r?.may ?? false;
+  }
+
   async openOrderIds(tx: Tx): Promise<string[]> {
     return (await queryMany(tx, z.object({ id: z.string() }), "SELECT id FROM orders WHERE status IN ('DRAFT', 'CONFIRMED') ORDER BY created_at, id")).map((r) => r.id);
   }
@@ -133,13 +194,108 @@ export class PgOrderRepository extends OrderRepository {
     await execute(tx, `SELECT 1 FROM orders WHERE livestream_id = $1${those} ORDER BY id FOR UPDATE`, customerIds ? [livestreamId, customerIds] : [livestreamId]);
   }
 
-  listOrders(tx: Tx, p: { status?: OrderStatus; customerId?: string; limit: number }): Promise<OrderRow[]> {
+  ordersOfBuyer(tx: Tx, livestreamId: string, customerId: string): Promise<OrderRow[]> {
     return queryMany(
       tx,
       orderRow,
-      `${ORDER_SELECT} WHERE ($1::text IS NULL OR status = $1) AND ($2::uuid IS NULL OR customer_id = $2) ORDER BY created_at DESC, id LIMIT $3`,
-      [p.status ?? null, p.customerId ?? null, p.limit],
+      `${ORDER_SELECT} WHERE livestream_id = $1 AND customer_id = $2
+        ORDER BY (SELECT l.no FROM later_orders l WHERE l.tenant_id = orders.tenant_id AND l.order_id = orders.id) DESC NULLS LAST, id`,
+      [livestreamId, customerId],
     );
+  }
+
+  async addLaterOrder(tx: Tx, p: NewLaterOrder): Promise<number> {
+    const r = await queryOne(
+      tx,
+      z.object({ no: z.number().int() }),
+      `INSERT INTO later_orders (tenant_id, order_id, original_order_id, original_content_version, original_was, livestream_id, review_item_id, created_by, no)
+       SELECT $1, $2, $3, $4, $5, $6, $7, $8, coalesce(max(l.no), 1) + 1 FROM later_orders l WHERE l.original_order_id = $3
+       RETURNING no`,
+      [p.tenantId, p.orderId, p.original.id, p.original.contentVersion, p.original.was, p.livestreamId, p.reviewItemId, p.createdBy],
+    );
+    if (!r) throw new Error('the record of a later order returned no number');
+    return r.no;
+  }
+
+  laterOrders(tx: Tx, orderId: string): Promise<LaterOrderRow[]> {
+    return queryMany(
+      tx,
+      laterOrderRow,
+      `SELECT l.order_id AS "orderId", l.original_order_id AS "originalOrderId", l.no, o.status, r.resolution->>'note' AS reason, l.created_by AS "createdBy", l.created_at AS "createdAt"
+         FROM later_orders l
+         JOIN orders o ON o.tenant_id = l.tenant_id AND o.id = l.order_id
+         JOIN review_queue_items r ON r.tenant_id = l.tenant_id AND r.id = l.review_item_id
+        WHERE l.order_id = $1 OR l.original_order_id = $1 ORDER BY l.no`,
+      [orderId],
+    );
+  }
+
+  async listOrders(tx: Tx, p: { status?: OrderStatus; customerId?: string; after: KeysetPosition | null; limit: number }): Promise<KeysetPage<OrderRow>> {
+    const rows = await queryMany(
+      tx,
+      orderRow,
+      `${ORDER_SELECT} WHERE ($1::text IS NULL OR status = $1) AND ($2::uuid IS NULL OR customer_id = $2)
+          AND ($3::timestamptz IS NULL OR (created_at, id) < ($3::timestamptz, $4::uuid))
+        ORDER BY created_at DESC, id DESC LIMIT $5`,
+      [p.status ?? null, p.customerId ?? null, p.after?.at ?? null, p.after?.id ?? null, p.limit + 1],
+    );
+    return this.page(tx, rows, p.limit, (o) => o.id);
+  }
+
+  async worklist(tx: Tx, q: WorklistQuery): Promise<KeysetPage<WorklistRow>> {
+    const { buyer, after } = q;
+    const rows = await queryMany(
+      tx,
+      worklistRow,
+      `SELECT o.id, c.display_name AS name, l.title AS "livestreamTitle",
+              ARRAY(SELECT DISTINCT i.platform FROM customer_identities i WHERE i.tenant_id = c.tenant_id AND i.customer_id = c.id ORDER BY i.platform) AS platforms
+         FROM orders o
+         JOIN customers c ON c.tenant_id = o.tenant_id AND c.id = o.customer_id
+         LEFT JOIN livestreams l ON l.tenant_id = o.tenant_id AND l.id = o.livestream_id
+        WHERE ($1::timestamptz IS NULL OR (o.created_at, o.id) < ($1::timestamptz, $2::uuid))
+          AND (NOT $3::boolean OR (o.ship_address_enc IS NULL AND o.status <> 'CANCELLED' AND o.livestream_id IS NOT NULL
+                                   AND EXISTS (SELECT 1 FROM order_items i WHERE i.tenant_id = o.tenant_id AND i.order_id = o.id AND i.status <> 'REMOVED')))
+          AND ($4::text IS NULL
+               OR o.id IN (SELECT id FROM orders WHERE ship_phone_hmac = $4
+                           UNION SELECT theirs.id FROM orders theirs
+                                   JOIN (SELECT id FROM customers WHERE phone_hmac = $4 UNION SELECT customer_id FROM customer_addresses WHERE phone_hmac = $4) b ON b.id = theirs.customer_id))
+          AND ($5::text[] IS NULL
+               OR o.customer_id IN (SELECT id FROM customers WHERE ${hasWordsSql('display_name', '$5')}
+                                    UNION SELECT customer_id FROM customer_addresses WHERE ${hasWordsSql('recipient_name', '$5')}))
+          AND ($6::uuid IS NULL OR o.customer_id = $6)
+        ORDER BY o.created_at DESC, o.id DESC LIMIT $7`,
+      [after?.at ?? null, after?.id ?? null, q.withoutAddress, buyer && 'phoneHmac' in buyer ? buyer.phoneHmac : null, buyer && 'words' in buyer ? buyer.words : null, q.customerId, q.limit + 1],
+    );
+    const { items, next } = await this.page(tx, rows, q.limit, (r) => r.id);
+    const orders = new Map((await this.getOrders(tx, items.map((r) => r.id))).map((o) => [o.id, o]));
+    return { items: items.map(({ id, name, platforms, livestreamTitle }) => ({ order: orders.get(id)!, buyer: { name, platforms }, livestreamTitle })), next };
+  }
+
+  positionOf(tx: Tx, id: string): Promise<KeysetPosition | undefined> {
+    return queryOne(tx, z.object({ at: z.string(), id: z.string() }), `SELECT ${keysetAtSql('created_at')} AS at, id FROM orders WHERE id = $1`, [id]);
+  }
+
+  /** The page of what a query read with one row more than its limit. */
+  private async page<R>(tx: Tx, rows: R[], limit: number, idOf: (r: R) => string): Promise<KeysetPage<R>> {
+    const items = rows.slice(0, limit);
+    const last = items.at(-1);
+    return { items, next: (rows.length > limit && last && (await this.positionOf(tx, idOf(last)))) || null };
+  }
+
+  async liveCodesOf(tx: Tx, orderIds: string[]): Promise<Map<string, string[]>> {
+    if (orderIds.length === 0) return new Map();
+    const rows = await queryMany(
+      tx,
+      z.object({ id: z.string(), codes: z.array(z.string()) }),
+      `SELECT i.id, array_agg(li.live_code ORDER BY li.live_code) AS codes
+         FROM order_items i
+         JOIN orders o ON o.tenant_id = i.tenant_id AND o.id = i.order_id
+         JOIN product_variants v ON v.tenant_id = i.tenant_id AND v.id = i.variant_id
+         JOIN livestream_items li ON li.tenant_id = i.tenant_id AND li.livestream_id = o.livestream_id AND li.product_id = v.product_id
+        WHERE i.order_id = ANY($1::uuid[]) GROUP BY i.id`,
+      [orderIds],
+    );
+    return new Map(rows.map((r) => [r.id, r.codes]));
   }
 
   async updateOrder(

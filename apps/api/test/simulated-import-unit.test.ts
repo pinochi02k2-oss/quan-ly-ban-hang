@@ -21,17 +21,17 @@ async function importWith(account: { platform: string; isSimulated: boolean }, c
   const seen: Omit<NewComment, 'tenantId'>[] = [];
   const useCase = new ImportComments(
     { inTenant: (_scope: unknown, fn: (t: unknown) => unknown) => fn({}) } as unknown as Args[0],
-    { getLivestream: async () => ({ id: 'live-1', status: 'LIVE', socialAccountId: 'acc-1' }) } as unknown as Args[1],
-    { get: async () => ({ id: 'acc-1', ...account }) } as unknown as Args[2],
+    { get: async () => ({ id: 'acc-1', ...account }) } as unknown as Args[1],
     {
+      lockLive: async () => ({ id: 'live-1', status: 'LIVE', socialAccountId: 'acc-1' }),
       holdBuyers: async () => [],
       intake: async (_t: unknown, _actor: unknown, c: Omit<NewComment, 'tenantId'>) => {
         seen.push(c);
         return { outcome: 'new', commentId: 'c' };
       },
       processPending: async () => ({ ordered: 0, review: 0, noIntent: 0 }),
-    } as unknown as Args[3],
-    { now: () => 0 } as unknown as Args[4],
+    } as unknown as Args[2],
+    { now: () => 0 } as unknown as Args[3],
   );
   await useCase.execute({ tenantId: 't', userId: 'u' } as unknown as AuthContext, 'live-1', comments);
   return seen;

@@ -26,6 +26,7 @@ import { preflight0041, preflightO08 } from '@lsc/db';
 import { regressionAppFrom, sealerFrom } from '../src/cli/drill/app-bindings';
 import { checkTarget, DrillRefused, expectedCounts, generateDrillData, onDatabase, parseVolumes, regression, regressionTargetProblem, STATUS_BY_SLOT, summarize, type Volumes } from '../src/cli/drill/one06-data';
 import { createUser, provisionTenant } from '../src/modules/tenancy/infrastructure/provisioning';
+import { dropDatabase } from './support/drop-database';
 import { createHarness, type Harness } from './support/harness';
 import { migrateWithRunLock } from './support/migrate-with-lock';
 
@@ -73,7 +74,7 @@ describe('ONE-06 staging kit: drill data generator, summary and regression', () 
   }, 300_000);
 
   afterAll(async () => {
-    for (const db of [copy, foreign, source, empty]) await onShared(`DROP DATABASE IF EXISTS ${db} WITH (FORCE)`);
+    for (const db of [copy, foreign, source, empty]) await dropDatabase(db);
   });
 
   it('DRL-01/02/03: exact counts and every status; a second run and a production label are refused and change nothing', async () => {

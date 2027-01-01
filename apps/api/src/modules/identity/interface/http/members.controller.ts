@@ -46,7 +46,7 @@ export class MembersController {
     return this.setMemberRoles.execute(auth, id, b.roles, b.reason);
   }
 
-  /** Grants one dedicated carrier role (ADR-016 O-20; shop owner only). Idempotent: `changed` is false when it was held. */
+  /** Grants one dedicated role (ADR-016 O-20; shop owner only). Idempotent: `changed` is false when it was held. */
   @Post(':id/dedicated-roles/grant')
   @HttpCode(200)
   @ApiZodBody(dedicatedRoleBody)
@@ -57,7 +57,7 @@ export class MembersController {
     return this.grantMemberRole.execute(auth, id, b.role, b.reason);
   }
 
-  /** Revokes one dedicated carrier role of a member (O-20; shop owner only). Idempotent. */
+  /** Revokes one dedicated role of a member (O-20; shop owner only). Idempotent. */
   @Post(':id/dedicated-roles/revoke')
   @HttpCode(200)
   @ApiZodBody(dedicatedRoleBody)

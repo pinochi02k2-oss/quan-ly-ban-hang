@@ -36,6 +36,14 @@ export interface ProblemDetails {
   meta?: Record<string, unknown>;
 }
 
+/** What PostgreSQL says to a text with a zero byte, in a text column and in JSON. Only the caller can have sent it, and no name or note has one. */
+const ZERO_BYTE = ['22021', '22P05'];
+
+function statusOf(exception: unknown): number | undefined {
+  if (exception instanceof HttpException) return exception.getStatus();
+  return exception instanceof Error && 'code' in exception && ZERO_BYTE.includes(String(exception.code)) ? 400 : undefined;
+}
+
 export function toProblem(exception: unknown): ProblemDetails {
   if (exception instanceof AppError) {
     const { issues, ...meta } = exception.details;
@@ -48,8 +56,8 @@ export function toProblem(exception: unknown): ProblemDetails {
       ...(Object.keys(meta).length ? { meta } : {}),
     };
   }
-  if (exception instanceof HttpException) {
-    const status = exception.getStatus();
+  const status = statusOf(exception);
+  if (status) {
     const code = STATUS_CODE[status] ?? `HTTP_${status}`;
     return { type: `https://errors.lsc.example/${code}`, title: code, status, code };
   }

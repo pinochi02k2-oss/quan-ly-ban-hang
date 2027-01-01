@@ -1,21 +1,16 @@
 import Link from 'next/link';
 import { fillPath, formatVnd, label, PAYMENT_STATUS_LABEL, vnTime } from '../../../../lib/format';
-import { HOLD_EVENT_LABEL, holdEvidenceHref, holdSummary, ORDER_STATUS_LABEL } from '../../../../lib/holds';
+import { HOLD_EVENT_LABEL, holdEvidenceHref, holdSummary, LINE_STATUS_LABEL, orderCode, ORDER_STATUS_LABEL, warningTexts } from '../../../../lib/holds';
+import type { OrderOptions, RequestSummary } from '../../../../lib/order-changes';
+import { editHref, type EditedOrder } from '../../../../lib/order-edit';
 import { api, type Me } from '../../../../lib/session';
+import { OrderLinks, type OtherOrders } from '../order-links';
+import { OrderMoney } from '../order-money';
 import { ReportLateWaybillForm } from '../report-late-waybill-form';
+import { ChangePanel } from './change-panel';
 import { HoldResolutionForm } from './hold-resolution-form';
 
-interface OrderBody {
-  id: string;
-  status: string;
-  shipTo: object | null;
-  shippingFee: string;
-  orderDiscount: string;
-  warnings: string[];
-  items: { id: string; sku: string; productName: string; quantity: number; unitPrice: string; lineDiscount: string; status: string }[];
-  financial: { merchandiseTotal: string; netVerifiedPaid: string; outstandingMerchandise: string; finalCod: string; paymentStatus: string; blocksSubmission: boolean };
-  createdAt: string;
-}
+type OrderBody = EditedOrder & OtherOrders;
 interface HoldBody {
   state: string;
   caseNo: number;
@@ -26,37 +21,50 @@ interface HoldBody {
 
 export const dynamic = 'force-dynamic';
 
-const WARNING_LABEL: Readonly<Record<string, string>> = { STOCK_SHORTAGE: 'Thiếu tồn kho', ADDRESS_MISSING: 'Thiếu địa chỉ', NO_ITEMS: 'Đơn không có dòng hàng' };
-
 /**
- * One order with its hold (11.B, read only). The delivery address is not shown here, only whether there is one. The hold and its
- * events come from the API, which checks `shipments.reconciliation.read_evidence` itself; a refusal is shown as a refusal. An event with a
- * stored file links to the BFF download (the API checks the permission again and audits each read).
+ * One order with what can be changed about it (step E4 of 11.E) and its hold (11.B). The delivery address is not shown here, only whether
+ * there is one. The hold and its events come from the API, which checks `shipments.reconciliation.read_evidence` itself; a refusal is shown
+ * as a refusal. An event with a stored file links to the BFF download (the API checks the permission again and audits each read).
  */
 export default async function OrderPage({ params }: { params: Promise<{ id: string }> }) {
   const { id } = await params;
-  const [order, hold, me] = await Promise.all([api<OrderBody>(fillPath('/api/v1/orders/{id}', { id })), api<HoldBody>(fillPath('/api/v1/orders/{id}/hold', { id })), api<Me>('/api/v1/me')]);
+  const [order, options, requests, hold, me] = await Promise.all([
+    api<OrderBody>(fillPath('/api/v1/orders/{id}', { id })),
+    api<OrderOptions>(fillPath('/api/v1/orders/{id}/change-options', { id })),
+    api<{ items: RequestSummary[] }>(fillPath('/api/v1/orders/{id}/change-requests', { id })),
+    api<HoldBody>(fillPath('/api/v1/orders/{id}/hold', { id })),
+    api<Me>('/api/v1/me'),
+  ]);
   if (order.status === 403) return <p role="alert" data-testid="page-forbidden">Bạn không có quyền xem đơn hàng.</p>;
   if (order.status === 404 || order.status === 400) return <p role="alert" data-testid="order-not-found">Không tìm thấy đơn hàng.</p>;
   if (order.status !== 200) return <p role="alert">Không tải được dữ liệu (mã {order.status}).</p>;
   const o = order.body;
-  const canReportLate = me.status === 200 && me.body.permissions.includes('shipments.reconciliation.report_late_success');
+  const may = (permission: string) => me.status === 200 && me.body.permissions.includes(permission);
+  const edit = o.status !== 'CANCELLED' && options.status === 200 && !options.body.locked && may('orders.manage') ? editHref(o.id) : null;
   return (
     <>
       <p>
         <Link href="/app/orders">← Đơn hàng</Link>
       </p>
       <h1>
-        Đơn <code>{o.id}</code>
+        Đơn <code title={o.id}>{orderCode(o.id)}</code>
       </h1>
       <p>
         <span className="badge">{label(ORDER_STATUS_LABEL, o.status)}</span> · Thanh toán: {label(PAYMENT_STATUS_LABEL, o.financial.paymentStatus)} · Địa chỉ giao: {o.shipTo ? 'đã có' : 'chưa có'} · Tạo lúc {vnTime(o.createdAt)}
       </p>
       {o.warnings.length > 0 && (
         <p role="status" className="blocked" data-testid="order-warnings">
-          {o.warnings.map((w) => label(WARNING_LABEL, w)).join(' · ')}
+          {warningTexts(o.warnings).join(' · ')}
         </p>
       )}
+      {edit && (
+        <p>
+          <Link href={edit} data-testid="edit-order">
+            {o.shipTo || !may('customers.manage') ? 'Sửa đơn này →' : 'Nhập địa chỉ, sửa đơn này →'}
+          </Link>
+        </p>
+      )}
+      <OrderLinks follows={o.follows} followedBy={o.followedBy} />
 
       <h2>Dòng hàng</h2>
       <div className="table-wrap">
@@ -73,7 +81,7 @@ export default async function OrderPage({ params }: { params: Promise<{ id: stri
             {o.items.map((i) => (
               <tr key={i.id}>
                 <td>
-                  {i.productName} <span className="muted">({i.sku})</span>
+                  {i.productName} <span className="muted">({i.sku})</span> {i.status !== 'ACTIVE' && <span className="badge">{label(LINE_STATUS_LABEL, i.status)}</span>}
                 </td>
                 <td>{i.quantity}</td>
                 <td>{formatVnd(i.unitPrice)}</td>
@@ -85,17 +93,13 @@ export default async function OrderPage({ params }: { params: Promise<{ id: stri
       </div>
 
       <h2>Tiền</h2>
-      <dl className="totals" data-testid="order-money">
-        <dt>Tiền hàng</dt>
-        <dd>{formatVnd(o.financial.merchandiseTotal)}</dd>
-        <dt>Đã thanh toán (đã xác minh)</dt>
-        <dd>{formatVnd(o.financial.netVerifiedPaid)}</dd>
-        <dt>Còn thiếu tiền hàng</dt>
-        <dd>{formatVnd(o.financial.outstandingMerchandise)}</dd>
-        <dt>COD cuối</dt>
-        <dd>{formatVnd(o.financial.finalCod)}</dd>
-      </dl>
-      {o.financial.blocksSubmission && <p className="muted">Đơn này đang bị chặn gửi hãng vận chuyển.</p>}
+      <OrderMoney order={o} />
+
+      {options.status === 200 && requests.status === 200 ? (
+        <ChangePanel orderId={o.id} version={o.version} options={options.body} requests={requests.body.items} mayAsk={may('orders.manage')} />
+      ) : (
+        <p role="alert">Không tải được phần đổi hoặc huỷ đơn.</p>
+      )}
 
       <h2>Hold đơn</h2>
       {hold.status !== 403 && (
@@ -138,7 +142,7 @@ export default async function OrderPage({ params }: { params: Promise<{ id: stri
           {hold.body.state === 'OPEN' && <HoldResolutionForm orderId={o.id} />}
         </section>
       )}
-      {canReportLate && <ReportLateWaybillForm orderId={o.id} />}
+      {may('shipments.reconciliation.report_late_success') && <ReportLateWaybillForm orderId={o.id} />}
     </>
   );
 }

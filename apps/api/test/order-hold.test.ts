@@ -15,6 +15,7 @@ import type { Tx } from '../src/shared/application/transaction';
 import { queryOne } from '../src/shared/infrastructure/db/sql';
 import { approvedScenario } from './support/flows';
 import { adminPool, bearer, createHarness, login, type Harness } from './support/harness';
+import { truncateAnswer } from './support/truncate';
 import { createWorld, type World } from './support/world';
 
 /**
@@ -251,7 +252,7 @@ describe('order hold (12b: HD-1 … HD-8)', () => {
     await expect(admin.query("UPDATE order_holds SET state = 'RESOLVED', resolved_at = now(), resolved_by = $2 WHERE id = $1", [opened.holdId, world.a.owner.id])).rejects.toMatchObject({ code: '23000' });
     await expect(admin.query('UPDATE order_holds SET case_no = 2 WHERE id = $1', [opened.holdId])).rejects.toMatchObject({ code: '23000' });
     await expect(admin.query('DELETE FROM order_holds WHERE id = $1', [opened.holdId])).rejects.toMatchObject({ code: '23000' });
-    await expect(admin.query('TRUNCATE order_holds CASCADE')).rejects.toMatchObject({ message: expect.stringMatching(/./) });
+    expect(await truncateAnswer(admin, 'order_holds CASCADE')).toMatch(/^42501 TRUNCATE is not allowed on append-only table order_holds/);
     // A RESOLVED event needs a person, a reason and stored evidence (CHECK).
     await expect(admin.query("INSERT INTO order_hold_events (tenant_id, hold_id, case_no, kind, detail) VALUES ($1, $2, 1, 'RESOLVED', '{}')", [world.a.id, opened.holdId])).rejects.toMatchObject({ code: '23514' });
     await resolveAsAdmin(s.orders.deposit);

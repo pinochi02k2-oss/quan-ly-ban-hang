@@ -1,12 +1,14 @@
 'use client';
 
+import Link from 'next/link';
 import { useRouter } from 'next/navigation';
-import { useMemo, useState } from 'react';
-import { CONTACT_DATA_ERROR_TEXT } from '../../../../lib/contact-data';
+import { useState } from 'react';
+import { approvalErrorText, exceptionsText, isOldVersion, reasonText, withoutAddressText } from '../../../../lib/approval-words';
 import { formatVnd, label, PAYMENT_STATUS_LABEL } from '../../../../lib/format';
 
 export interface ReviewItem {
   id: string;
+  orderId: string;
   orderRef: string;
   merchandiseTotal: string;
   netVerifiedPaid: string;
@@ -33,16 +35,6 @@ const SHIPPING_LABEL: Record<string, string> = {
 };
 
 const ADDRESS_LABEL = { VALID: 'Hợp lệ', NEEDS_REVIEW: 'Cần kiểm tra', INVALID: 'Không hợp lệ' } as const;
-const ERROR_TEXT: Record<string, string> = {
-  STALE_VERSION: 'Dữ liệu đã thay đổi sau khi phiên bản được tạo. Hệ thống sẽ tạo phiên bản mới; hãy duyệt lại phiên bản mới.',
-  VERSION_NOT_CURRENT: 'Phiên bản này không còn chờ duyệt.',
-  SOD_VIOLATION: 'Bạn đã tạo phiên bản này nên không thể tự duyệt (tách biệt nhiệm vụ).',
-  ITEM_NOT_ELIGIBLE: 'Có đơn không đủ điều kiện duyệt.',
-  FILES_MISSING: 'File A/B của phiên bản chưa sẵn sàng.',
-  NOTHING_TO_APPROVE: 'Không có đơn nào để duyệt.',
-  FORBIDDEN: 'Bạn không có quyền duyệt.',
-  ...CONTACT_DATA_ERROR_TEXT,
-};
 
 /**
  * The read-only snapshot as a table, plus the decision controls for an approver. The buttons are a
@@ -50,8 +42,10 @@ const ERROR_TEXT: Record<string, string> = {
  */
 export function ReviewTable({ versionId, contentHash, items, canDecide }: { versionId: string; contentHash: string; items: ReviewItem[]; canDecide: boolean }) {
   const router = useRouter();
-  const eligible = useMemo(() => items.filter((i) => i.ineligibleReasons.length === 0).map((i) => i.id), [items]);
-  const [selected, setSelected] = useState<Set<string>>(() => new Set(eligible));
+  const eligible = items.filter((i) => i.ineligibleReasons.length === 0);
+  // By order, because a next version that the page loads meanwhile has rows of its own: what somebody left out stays out there.
+  const [leftOut, setLeftOut] = useState<ReadonlySet<string>>(new Set());
+  const selected = eligible.filter((i) => !leftOut.has(i.orderId));
   const [reason, setReason] = useState('');
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -67,17 +61,22 @@ export function ReviewTable({ versionId, contentHash, items, canDecide }: { vers
       });
       if (!res.ok) {
         const p = (await res.json().catch(() => ({}))) as { code?: string };
-        setError(ERROR_TEXT[p.code ?? ''] ?? `Không duyệt được (${p.code ?? res.status}).`);
+        setError(approvalErrorText(p.code, res.status));
+        if (isOldVersion(p.code)) router.refresh();
         return;
       }
       router.refresh();
+    } catch {
+      setError(approvalErrorText('NETWORK', 0));
     } finally {
       setBusy(false);
     }
   }
 
+  const lacking = withoutAddressText(items, canDecide);
   return (
     <>
+      {lacking && <p data-testid="without-address">{lacking}</p>}
       <div className="table-wrap">
         <table data-testid="review-table">
           <thead>
@@ -108,17 +107,19 @@ export function ReviewTable({ versionId, contentHash, items, canDecide }: { vers
                         type="checkbox"
                         aria-label={`Chọn ${i.orderRef}`}
                         disabled={blocked}
-                        checked={selected.has(i.id)}
+                        checked={!blocked && !leftOut.has(i.orderId)}
                         onChange={(e) => {
-                          const next = new Set(selected);
-                          if (e.target.checked) next.add(i.id);
-                          else next.delete(i.id);
-                          setSelected(next);
+                          const next = new Set(leftOut);
+                          if (e.target.checked) next.delete(i.orderId);
+                          else next.add(i.orderId);
+                          setLeftOut(next);
                         }}
                       />
                     </td>
                   )}
-                  <td>{i.orderRef}</td>
+                  <td>
+                    <Link href={`/app/orders/${i.orderId}`}>{i.orderRef}</Link>
+                  </td>
                   <td>{i.row.customerName || '—'}</td>
                   <td>{i.row.phone || '—'}</td>
                   <td>
@@ -139,14 +140,10 @@ export function ReviewTable({ versionId, contentHash, items, canDecide }: { vers
                   <td>{formatVnd(i.netVerifiedPaid)}</td>
                   <td data-testid="cod">{formatVnd(i.finalCod)}</td>
                   <td>
-                    {i.exceptionCodes.map((c) => (
-                      <span key={c} className="badge">
-                        {c}
-                      </span>
-                    ))}
+                    {exceptionsText(i.exceptionCodes)}
                     {blocked && <div className="error">Không đủ điều kiện duyệt</div>}
                   </td>
-                  <td data-testid="outcome">{i.outcome === null ? '—' : `${i.outcome === 'APPROVED' ? 'Đã duyệt' : 'Từ chối'}${i.outcomeReason ? ` (${i.outcomeReason})` : ''}`}</td>
+                  <td data-testid="outcome">{i.outcome === null ? '—' : `${i.outcome === 'APPROVED' ? 'Đã duyệt' : 'Từ chối'}${i.outcomeReason ? ` (${reasonText(i.outcomeReason)})` : ''}`}</td>
                   <td data-testid="shipping">
                     {i.shipping === null ? (
                       '—'
@@ -154,7 +151,7 @@ export function ReviewTable({ versionId, contentHash, items, canDecide }: { vers
                       <>
                         <span className="badge">{SHIPPING_LABEL[i.shipping.status] ?? i.shipping.status}</span>
                         {i.shipping.waybill && <code data-testid="waybill">{i.shipping.waybill}</code>}
-                        {i.shipping.errorCode && i.shipping.status !== 'SUCCEEDED' && <div className="muted">{i.shipping.errorCode}</div>}
+                        {i.shipping.errorCode && i.shipping.status !== 'SUCCEEDED' && <div className="muted">Mã lỗi: {i.shipping.errorCode}</div>}
                       </>
                     )}
                   </td>
@@ -176,22 +173,22 @@ export function ReviewTable({ versionId, contentHash, items, canDecide }: { vers
           <button
             type="button"
             className="secondary"
-            disabled={busy || selected.size === 0}
-            onClick={() => submit({ decision: 'APPROVE_SELECTED', approveItemIds: [...selected], rejectItems: [] })}
+            disabled={busy || selected.length === 0}
+            onClick={() => submit({ decision: 'APPROVE_SELECTED', approveItemIds: selected.map((i) => i.id), rejectItems: [] })}
           >
-            Duyệt {selected.size} đơn đã chọn
+            Duyệt {selected.length} đơn đã chọn
           </button>
           <label htmlFor="reject-reason">Lý do từ chối cả phiên bản</label>
           <input id="reject-reason" value={reason} maxLength={500} onChange={(e) => setReason(e.target.value)} />
           <button type="button" className="danger" disabled={busy || reason.trim() === ''} onClick={() => submit({ decision: 'REJECT_VERSION', reason: reason.trim() })}>
             Từ chối phiên bản
           </button>
-          {error && (
-            <p role="alert" className="error" data-testid="decision-error">
-              {error}
-            </p>
-          )}
         </section>
+      )}
+      {error && (
+        <p role="alert" className="error" data-testid="decision-error">
+          {error}
+        </p>
       )}
     </>
   );

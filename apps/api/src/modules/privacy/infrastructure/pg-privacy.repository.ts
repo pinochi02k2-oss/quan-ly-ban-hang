@@ -93,6 +93,24 @@ export class PgPrivacyRepository extends PrivacyRepository {
       'SELECT oi.order_id AS "orderId", oi.sku, oi.quantity, oi.unit_price::text AS "unitPrice", oi.status FROM order_items oi JOIN orders o ON o.id = oi.order_id WHERE o.customer_id = $1 ORDER BY oi.created_at',
       p,
     );
+    const changeRequests = await queryMany(
+      tx,
+      z.object({
+        orderId: z.string(),
+        kind: z.string(),
+        status: z.string(),
+        requestedAt: z.date(),
+        before: z.unknown(),
+        beforeEnc: z.string().nullable(),
+        proposed: z.unknown(),
+        proposedEnc: z.string().nullable(),
+        parts: z.array(z.string()),
+        undoParts: z.array(z.string()),
+      }),
+      `SELECT q.order_id AS "orderId", q.kind, q.status, q.requested_at AS "requestedAt", q.before, q.before_enc AS "beforeEnc", q.proposed, q.proposed_enc AS "proposedEnc", q.parts, q.undo_parts AS "undoParts"
+         FROM order_change_requests q JOIN orders o ON o.id = q.order_id WHERE o.customer_id = $1 ORDER BY q.requested_at, q.id`,
+      p,
+    );
     const payments = await queryMany(
       tx,
       z.object({ orderId: z.string(), amount: z.string(), method: z.string(), status: z.string(), occurredAt: z.date() }),
@@ -130,7 +148,11 @@ export class PgPrivacyRepository extends PrivacyRepository {
       identities,
       addresses,
       consents,
-      orders: orderRows.map((o) => ({ ...o, items: items.filter((i) => i.orderId === o.id).map(({ orderId: _o, ...i }) => i) })),
+      orders: orderRows.map((o) => ({
+        ...o,
+        items: items.filter((i) => i.orderId === o.id).map(({ orderId: _o, ...i }) => i),
+        changeRequests: changeRequests.filter((q) => q.orderId === o.id).map(({ orderId: _o, ...q }) => q),
+      })),
       payments,
       comments: comments.map(({ id, ...c }) => ({ ...c, edits: edits.filter((e) => e.commentId === id).map(({ commentId: _c, ...e }) => e) })),
       messages,
@@ -143,8 +165,9 @@ export class PgPrivacyRepository extends PrivacyRepository {
       tx,
       z.object({ n: z.number() }),
       `SELECT count(*)::int AS n FROM orders o
-        WHERE o.customer_id = $1 AND o.status <> 'CANCELLED'
-          AND NOT EXISTS (SELECT 1 FROM shipments s WHERE s.order_id = o.id AND s.status IN ${FINAL_SHIPMENT} AND ${notSecondaryShipment('s')})`, // ADR-016 K-7
+        WHERE o.customer_id = $1
+          AND (o.status <> 'CANCELLED' AND NOT EXISTS (SELECT 1 FROM shipments s WHERE s.order_id = o.id AND s.status IN ${FINAL_SHIPMENT} AND ${notSecondaryShipment('s')}) -- ADR-016 K-7
+               OR EXISTS (SELECT 1 FROM order_change_requests q WHERE q.order_id = o.id AND q.status IN ('REQUESTED', 'APPROVED')))`,
       [customerId],
     );
     return r?.n ?? 0;
@@ -167,6 +190,7 @@ export class PgPrivacyRepository extends PrivacyRepository {
         'SELECT id AS "orderId", ship_province_code AS "provinceCode", ship_ward_code AS "wardCode" FROM orders WHERE customer_id = $1 FOR UPDATE NOWAIT',
         [customerId],
       );
+      await lock('order_change_requests WHERE redacted_at IS NULL AND order_id IN (SELECT id FROM orders WHERE customer_id = $1)');
       const webhookEventIds = await lock(`webhook_events WHERE redacted_at IS NULL AND ${EVENT_OF_CUSTOMER}`);
       const commentIds = await lock(`live_comments WHERE redacted_at IS NULL AND ${COMMENT_OF_CUSTOMER}`);
       await lock('review_queue_items WHERE comment_id = ANY($1::uuid[])', commentIds);
@@ -202,7 +226,10 @@ export class PgPrivacyRepository extends PrivacyRepository {
       );
     }
     out.orderAddresses = 0;
-    for (const o of p.orders) out.orderAddresses += await count('UPDATE orders SET ship_address_enc = $2, ship_phone_hmac = NULL WHERE id = $1', [o.orderId, o.shipAddressEnc]);
+    // The ship-to is content of the order, so its version rises with it (ADR-016 R-03).
+    for (const o of p.orders) out.orderAddresses += await count('UPDATE orders SET ship_address_enc = $2, ship_phone_hmac = NULL, version = version + 1 WHERE id = $1', [o.orderId, o.shipAddressEnc]);
+    // None of them is open any more, or the erasure would have been refused.
+    out.changeRequests = await count('UPDATE order_change_requests SET before_enc = NULL, proposed_enc = NULL, redacted_at = now() WHERE redacted_at IS NULL AND order_id IN (SELECT id FROM orders WHERE customer_id = $1)', [c]);
     out.webhookPayloads = await count(`UPDATE webhook_events SET payload = '{"redacted": true}'::jsonb, redacted_at = now() WHERE id = ANY($1::uuid[]) AND redacted_at IS NULL`, [p.webhookEventIds]);
     Object.assign(out, await this.redactComments(tx, 'id = ANY($1::uuid[])', p.commentIds));
     out.identities = await count(

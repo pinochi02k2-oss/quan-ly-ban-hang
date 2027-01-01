@@ -5,7 +5,7 @@ import { POLICY_SCHEMAS } from '../src/modules/policies/domain/policies';
 import { RecordShipmentOutcome } from '../src/modules/risk/application/risk';
 import { assess, type RiskEvent, type RiskKind, type RiskPolicy } from '../src/modules/risk/domain/assessment';
 import type { ShippingAccountRow } from '../src/modules/shipping/application/ports';
-import { deliver, shippedScenario } from './support/flows';
+import { deliver, letConfirm, shippedScenario } from './support/flows';
 import { adminPool, bearer, createHarness, login, type Harness } from './support/harness';
 import { createWorld, type World } from './support/world';
 
@@ -75,6 +75,7 @@ describe('customer risk: events, API and the shipment consumer (9.4)', () => {
     h = await createHarness();
     owner = (await login(h, world.a.owner, world.a.slug)).accessToken;
     staff = (await login(h, world.a.staff, world.a.slug)).accessToken;
+    await letConfirm(h, owner, world.a.staff.membershipId);
   });
   afterAll(async () => {
     await h?.close();
@@ -117,7 +118,7 @@ describe('customer risk: events, API and the shipment consumer (9.4)', () => {
       const c = await h
         .http()
         .post(`/orders/${(o.body as { id: string }).id}/confirm`)
-        .set(bearer(owner))
+        .set(bearer(staff))
         .set('If-Match', '"1"');
       expect(c.status, JSON.stringify(c.body)).toBe(200);
       orderIds.push((o.body as { id: string }).id);

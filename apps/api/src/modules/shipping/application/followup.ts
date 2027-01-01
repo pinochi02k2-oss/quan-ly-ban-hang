@@ -37,13 +37,14 @@ export interface FollowUpAttemptRow {
 }
 
 export abstract class FollowUpRepository {
-  /** Shipments at a trigger status, idle since `idleSince`, with no open follow-up and none since their last event. */
+  /** Shipments at a trigger status, idle since `idleSince`, with no open follow-up and none since their last event. None of a cancelled order. */
   abstract candidates(
     tx: Tx,
     p: { statuses: ShipmentStatus[]; idleSince: Date; limit: number },
   ): Promise<{ id: string; status: ShipmentStatus; lastEventAt: Date | null; createdAt: Date }[]>;
   /** Undefined when the shipment already has an open follow-up. */
   abstract start(tx: Tx, tenantId: string, shipmentId: string, dueAt: Date): Promise<string | undefined>;
+  /** Without those of a cancelled order: they rest, because there is no stop reason for that yet. */
   abstract due(tx: Tx, now: Date, limit: number): Promise<string[]>;
   abstract get(tx: Tx, id: string, lock?: boolean): Promise<FollowUpRow | undefined>;
   abstract openFor(tx: Tx, shipmentId: string): Promise<string[]>;

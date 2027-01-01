@@ -1,6 +1,6 @@
 import Link from 'next/link';
 import { vnTime } from '../../../lib/format';
-import { holdSummary, shortId } from '../../../lib/holds';
+import { holdSummary, orderCode } from '../../../lib/holds';
 import { firstPageHref, holdListQuery, nextPageHref } from '../../../lib/reconciliation-lists';
 import { api } from '../../../lib/session';
 
@@ -52,7 +52,7 @@ export default async function OrderHoldsPage({ searchParams }: { searchParams: P
                 <tr key={h.holdId}>
                   <td>
                     <Link href={`/app/orders/${h.orderId}`} title={h.orderId}>
-                      <code>{shortId(h.orderId)}</code>
+                      <code>{orderCode(h.orderId)}</code>
                     </Link>
                   </td>
                   <td>

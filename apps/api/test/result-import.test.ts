@@ -1,14 +1,19 @@
 import { createHash, randomUUID } from 'node:crypto';
 import type pg from 'pg';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
-import type { ShippingAccountRow } from '../src/modules/shipping/application/ports';
+import { OpenApprovalRequest } from '../src/modules/exports/application/approvals';
+import { GenerateExportFiles } from '../src/modules/exports/application/files';
+import { CreateBatchForRun } from '../src/modules/exports/application/versions';
 import { ConsolidateLivestream } from '../src/modules/live/application/consolidation';
+import { OrderRepository } from '../src/modules/orders/application/ports';
+import { CarrierResultRepository, type ShippingAccountRow } from '../src/modules/shipping/application/ports';
 import { SubmitApprovedItem } from '../src/modules/shipping/application/submit-approved-item';
 import { CreateShipment } from '../src/modules/shipping/application/tracking';
 import { parseResultCsv, ResultFileError } from '../src/modules/shipping/domain/result-import';
-import { approvedScenario } from './support/flows';
+import { insertRequestWithoutParcel } from './support/change-request-rows';
+import { approveAll, approvedScenario } from './support/flows';
 import { adminPool, bearer, createHarness, login, type Harness } from './support/harness';
-import { lockProbe } from './support/locks';
+import { holdNext, lockProbe } from './support/locks';
 import { createWorld, type World } from './support/world';
 
 describe('carrier result file parsing (EXCEL §7, pure)', () => {
@@ -144,6 +149,15 @@ describe('manual import of carrier results (8.5, EXP-12)', () => {
     expect(await status(s.versionId)).toBe('PARTIALLY_APPROVED');
   });
 
+  it('B-8 (11.E) a file with a line for an order with an open request is refused as a whole (CHANGE_REQUEST_OPEN); nothing is recorded', async () => {
+    const s = await scenario();
+    await insertRequestWithoutParcel(admin, { exportItemId: s.paid.exportItemId, requestedBy: world.a.staff.id });
+    const refused = await importCsv(s.versionId, `Ma don hang,Ma van don\n${s.refs.paid},VTPC${randomUUID().replace(/-/g, '').slice(0, 10)}`);
+    expect([refused.status, refused.body.code, refused.body.meta]).toEqual([409, 'CHANGE_REQUEST_OPEN', { orderId: s.orders.paid }]);
+    expect((await admin.query('SELECT 1 FROM carrier_batch_results WHERE version_id = $1', [s.versionId])).rowCount).toBe(0);
+    expect(await status(s.versionId)).toBe('PARTIALLY_APPROVED');
+  });
+
   /** Two approved orders, and a file that names the one with the higher id first. */
   const twoOrders = async () => {
     const s = await scenario();
@@ -184,6 +198,57 @@ describe('manual import of carrier results (8.5, EXP-12)', () => {
       await waitsFor(first);
     });
     expect([await consolidating, (await importing).status]).toEqual(['done', 201]);
+  });
+
+  describe('EXP-21 a file about an approved version, while a later batch with the same orders is decided; neither waits for the other', () => {
+    /** The two orders, and a second batch of their livestream that waits for its decision. */
+    const twoBatches = async () => {
+      const s = await twoOrders();
+      const actor = { tenantId: world.a.id, userId: null };
+      const run = await h.app.get(ConsolidateLivestream).execute(actor, s.live, 'MANUAL');
+      const later = (await h.app.get(CreateBatchForRun).execute(actor, { runId: run.id, livestreamId: s.live })).batch.currentVersionId!;
+      await h.app.get(GenerateExportFiles).execute(actor, later);
+      await h.app.get(OpenApprovalRequest).execute(actor, later);
+      const decide = async () => {
+        const r = await approveAll(h, owner, later);
+        return { status: r.status, body: r.body as { code: string; meta: { reason: string; orderId: string }; items: { id: string; orderId: string; outcome: string }[] } };
+      };
+      return { ...s, decide };
+    };
+
+    it('the file is stored after the decision has compared its version: the decision looks at its orders again and refuses (STALE_VERSION)', async () => {
+      const { low, high, send, decide } = await twoBatches();
+      const held = holdNext(h.app.get(OrderRepository), 'lockForDecision');
+      const deciding = decide();
+      try {
+        await held.pid;
+        expect((await send()).status).toBe(201);
+      } finally {
+        held.release();
+      }
+      const { status, body } = await deciding;
+      expect([status, body.code, body.meta.reason]).toEqual([409, 'STALE_VERSION', 'ORDER_CHANGED']);
+      expect([low, high]).toContain(body.meta.orderId);
+    });
+
+    it('the decision ends while the rows of the file are being stored: it stands, and the orders are not sent a second time', async () => {
+      const { low, high, send, decide } = await twoBatches();
+      const held = holdNext(h.app.get(CarrierResultRepository), 'insertImported');
+      const importing = send();
+      let decided!: Awaited<ReturnType<typeof decide>>;
+      try {
+        await held.pid;
+        decided = await decide();
+      } finally {
+        held.release();
+      }
+      expect([decided.status, (await importing).status]).toEqual([201, 201]);
+      for (const orderId of [low, high]) {
+        const item = decided.body.items.find((i) => i.orderId === orderId)!;
+        expect(item.outcome).toBe('APPROVED');
+        expect(await h.app.get(SubmitApprovedItem).execute({ tenantId: world.a.id, userId: null }, { approvalItemId: item.id, shippingAccountId: account.id })).toEqual({ outcome: 'REFUSED', reason: 'ORDER_ALREADY_SUBMITTED' });
+      }
+    });
   });
 
   it('a version that is not approved, or whose approval was invalidated, accepts no portal results', async () => {

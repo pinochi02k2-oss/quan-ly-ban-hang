@@ -1,6 +1,7 @@
 import { Injectable } from '@nestjs/common';
 import { z } from 'zod';
 import type { Tx } from '../../../shared/application/transaction';
+import { parcelAtCarrier } from '../../../shared/infrastructure/db/secondary-shipment';
 import { execute, queryMany, queryOne } from '../../../shared/infrastructure/db/sql';
 import { NotificationRepository, type NotificationRow } from '../application/notifications';
 import { NOTIFICATION_KINDS, type Message, type VersionFacts } from '../domain/messages';
@@ -37,8 +38,8 @@ export class PgNotificationRepository extends NotificationRepository {
   versionFacts(tx: Tx, versionId: string): Promise<VersionFacts | undefined> {
     return queryOne(
       tx,
-      z.object({ batchId: z.string(), versionNo: z.number().int(), orderCount: z.number().int(), livestreamTitle: z.string() }),
-      `SELECT v.batch_id AS "batchId", v.version_no AS "versionNo", v.order_count AS "orderCount", l.title AS "livestreamTitle"
+      z.object({ pending: z.boolean(), batchId: z.string(), versionNo: z.number().int(), livestreamTitle: z.string() }),
+      `SELECT v.status = 'PENDING_APPROVAL' AS pending, v.batch_id AS "batchId", v.version_no AS "versionNo", l.title AS "livestreamTitle"
          FROM order_export_versions v
          JOIN order_export_batches b ON b.tenant_id = v.tenant_id AND b.id = v.batch_id
          JOIN livestreams l ON l.tenant_id = b.tenant_id AND l.id = b.livestream_id
@@ -47,18 +48,72 @@ export class PgNotificationRepository extends NotificationRepository {
     );
   }
 
+  async alreadyAsked(tx: Tx, versionId: string): Promise<string[]> {
+    const rows = await queryMany(
+      tx,
+      z.object({ userId: z.string() }),
+      `SELECT DISTINCT n.recipient_user_id AS "userId"
+         FROM order_export_versions v
+         JOIN order_export_versions told ON told.tenant_id = v.tenant_id AND told.batch_id = v.batch_id AND told.version_no <= v.version_no
+         JOIN notifications n ON n.tenant_id = told.tenant_id AND n.entity_id = told.id
+        WHERE v.id = $1 AND n.kind = 'APPROVAL_REQUIRED' AND n.read_at IS NULL
+          AND NOT EXISTS (SELECT 1 FROM approval_decisions d JOIN order_export_versions decided ON decided.tenant_id = d.tenant_id AND decided.id = d.export_version_id
+                           WHERE decided.tenant_id = v.tenant_id AND decided.batch_id = v.batch_id AND decided.version_no >= told.version_no)`,
+      [versionId],
+    );
+    return rows.map((r) => r.userId);
+  }
+
   decisionFacts(tx: Tx, decisionId: string) {
     return queryOne(
       tx,
-      z.object({ versionId: z.string(), resultingStatus: z.string(), approvedCount: z.number().int(), rejectedCount: z.number().int(), approvedBy: z.string(), cause: z.string().nullable() }),
+      z.object({ versionId: z.string(), resultingStatus: z.string(), approvedCount: z.number().int(), rejectedCount: z.number().int(), approvedBy: z.string() }),
       `SELECT d.export_version_id AS "versionId", d.resulting_status AS "resultingStatus",
               (SELECT count(*)::int FROM approval_items a WHERE a.tenant_id = d.tenant_id AND a.decision_id = d.id AND a.outcome = 'APPROVED') AS "approvedCount",
               (SELECT count(*)::int FROM approval_items a WHERE a.tenant_id = d.tenant_id AND a.decision_id = d.id AND a.outcome = 'REJECTED') AS "rejectedCount",
-              d.approved_by AS "approvedBy", i.cause
-         FROM approval_decisions d LEFT JOIN approval_invalidations i ON i.tenant_id = d.tenant_id AND i.decision_id = d.id
+              d.approved_by AS "approvedBy"
+         FROM approval_decisions d
         WHERE d.id = $1`,
       [decisionId],
     );
+  }
+
+  changeRequestFacts(tx: Tx, id: string) {
+    return queryOne(
+      tx,
+      z.object({ id: z.string(), cancel: z.boolean(), status: z.string(), requestedBy: z.string(), onPortal: z.boolean() }),
+      `SELECT q.id, q.kind = 'CANCEL_AFTER_SUBMISSION' AS cancel, q.status, q.requested_by AS "requestedBy",
+              CASE q.kind WHEN 'CHANGE' THEN cardinality(q.parts) > 0 AND q.parcel_state <> 'SENDING_FAILED' ELSE ${parcelAtCarrier('q.order_id')} END AS "onPortal"
+         FROM order_change_requests q WHERE q.id = $1`,
+      [id],
+    );
+  }
+
+  changeApprovers(tx: Tx): Promise<string[]> {
+    return this.activeMembers(tx, "bool_or(r.code = 'order_change_approver') AND bool_or(r.code IN ('shop_owner', 'shop_manager')) AND u.totp_enabled");
+  }
+
+  owners(tx: Tx): Promise<string[]> {
+    return this.activeMembers(tx, "bool_or(r.code = 'shop_owner')");
+  }
+
+  async isActiveMember(tx: Tx, userId: string): Promise<boolean> {
+    return (await this.activeMembers(tx, 'true')).includes(userId);
+  }
+
+  /** The users of the active members whose roles meet this condition. */
+  private async activeMembers(tx: Tx, having: string): Promise<string[]> {
+    const rows = await queryMany(
+      tx,
+      z.object({ userId: z.string() }),
+      `SELECT m.user_id AS "userId"
+         FROM tenant_members m JOIN users u ON u.id = m.user_id
+         LEFT JOIN tenant_member_roles mr ON mr.tenant_id = m.tenant_id AND mr.membership_id = m.id
+         LEFT JOIN roles r ON r.tenant_id = mr.tenant_id AND r.id = mr.role_id
+        WHERE m.status = 'active' AND u.status = 'active'
+        GROUP BY m.user_id, u.totp_enabled HAVING ${having} ORDER BY 1`,
+    );
+    return rows.map((r) => r.userId);
   }
 
   async insert(tx: Tx, p: { tenantId: string; recipients: string[]; message: Message; entityType: string; entityId: string; sourceEventId: string }): Promise<number> {

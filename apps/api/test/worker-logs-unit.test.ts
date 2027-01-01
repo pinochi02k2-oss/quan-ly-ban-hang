@@ -3,6 +3,7 @@ import { DelayedError, UnrecoverableError, WaitingChildrenError, WaitingError, W
 import pg from 'pg';
 import { beforeEach, describe, expect, it } from 'vitest';
 import { runLookups } from '../src/cli/lookups-loop';
+import { recheckVersions, tenantArg } from '../src/cli/shops-loop';
 import { OutboxDispatcher, type OutboxEvent } from '../src/modules/outbox/application/outbox-dispatcher.port';
 import { JobFailure } from '../src/modules/outbox/infrastructure/bullmq';
 import { InlineDispatcher, OutboxRelay, relayTurn } from '../src/modules/outbox/infrastructure/outbox-relay';
@@ -157,5 +158,28 @@ describe('worker logs without personal data (ADR-022 WO-1)', async () => {
     expect(failed).toBe(1);
     expect(out.map((l) => (JSON.parse(l) as { tenantId: string }).tenantId)).toEqual(['t-1', 't-3']);
     expect(err.map((l) => JSON.parse(l) as unknown)).toEqual([{ tenantId: 't-2', errorClass: 'DatabaseError', errorCode: '40P01' }]);
+  });
+
+  it('EXP-20 the recheck command works as the system through every version of each shop; a failing shop prints its id, class and code, and the others still run', async () => {
+    const out: string[] = [];
+    const err: string[] = [];
+    const asked: unknown[] = [];
+    const versions = {
+      execute: (...call: unknown[]) => {
+        asked.push(call);
+        return asked.length === 1 ? Promise.reject(databaseError()) : Promise.resolve({ stale: 2, regenerated: 2 });
+      },
+    };
+    expect(await recheckVersions(['t-1', 't-2'], versions, { log: (l) => out.push(l), error: (l) => err.push(l) })).toBe(1);
+    expect(asked).toEqual(['t-1', 't-2'].map((tenantId) => [{ tenantId, userId: null }, { all: true }, 'versions rechecked']));
+    expect(out).toEqual(['{"tenantId":"t-2","stale":2,"regenerated":2}']);
+    expect(err).toEqual(['{"tenantId":"t-1","errorClass":"DatabaseError","errorCode":"40P01"}']);
+  });
+
+  it('EXP-20 a slip in --tenant is refused, never read as "every shop"', () => {
+    expect([tenantArg([], 'c'), tenantArg(['--tenant', 'demo-a'], 'c'), tenantArg(['--tenant=demo-a'], 'c')]).toEqual([null, 'demo-a', 'demo-a']);
+    for (const slip of [['--tenant'], ['--tenant', ''], ['--tenant='], ['demo-a'], ['--tenat', 'demo-a'], ['--tenant', '--all']]) {
+      expect(() => tenantArg(slip, 'c'), slip.join(' ')).toThrow('usage: c [--tenant <slug>]');
+    }
   });
 });

@@ -11,7 +11,8 @@ import { createWorld } from './support/world';
 
 /**
  * ADR-016 §6, DL-1 and DL-2: the recheck of export versions took the shop's audit lock, which is held to the commit, and then
- * waited for an order or for the next batch, while whoever held that order or batch waited for the audit lock.
+ * waited for an order or for the next batch, while whoever held that order or batch waited for the audit lock. Since ADR-023 (LO-1)
+ * no transaction takes that lock before its end (LOR-01). These tests stay for the order of the other locks.
  */
 describe('the locks of a new export version (EXP-15…EXP-18)', { timeout: 60_000 }, () => {
   const admin: pg.Pool = adminPool();

@@ -2,6 +2,8 @@
 
 **Status:** D-1 to D-11 decided by the coordinating session on 2026-12-23, all as recommended. FQ-1 is with the founder and blocks nothing; the founder is also told about D-11 and can overrule it. Code was read at `ffab0bb` (11.H.2b with 11.H.2a and `main`). A read-only review (Sonnet) checked the plan against the code and the ADR; its findings are worked in, and the corrected text was not reviewed again. What was built, and what differs from this plan: [Task Record](../tasks/2026-12-23-phase-12-11h3-schedules.md).
 
+**Since 2026-12-31 the migration is `0069`,** because `0061` to `0068` were merged first. The file is the same. Where this plan says `0061`, it means `0069_job_schedules.sql`.
+
 **Governing text:** [ADR-022](../ARCHITECTURE_DECISION_RECORDS/ADR-022-worker-operations.md) (accepted 2026-12-22): WO-4 option S3, WO-0, §4 row 11.H.3, WR-1, WR-6, WR-7, and tests WRK-14 to 18, 23, 26. Founder decision D2 (2026-12-18): no database function lists the shops for the application role.
 
 **In scope**

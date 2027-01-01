@@ -324,7 +324,7 @@ export const read = {
   drift: (a: pg.Pool, t: string, versionIds: string[]) =>
     rows(
       a,
-      'SELECT i.version_id, i.order_id, i.order_version AS snapshot_version, o.version AS live_version FROM order_export_items i JOIN orders o ON o.tenant_id = i.tenant_id AND o.id = i.order_id WHERE i.tenant_id = $1 AND i.version_id = ANY($2) ORDER BY 1, 2',
+      'SELECT i.version_id, i.order_id, i.order_version AS snapshot_version, o.content_version AS live_version FROM order_export_items i JOIN orders o ON o.tenant_id = i.tenant_id AND o.id = i.order_id WHERE i.tenant_id = $1 AND i.version_id = ANY($2) ORDER BY 1, 2',
       [t, versionIds],
     ),
   requests: (a: pg.Pool, t: string, versionIds: string[]) =>

@@ -4,6 +4,7 @@ import { cpus, totalmem } from 'node:os';
 import { performance } from 'node:perf_hooks';
 import type pg from 'pg';
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
+import { OpenApprovalRequest } from '../../src/modules/exports/application/approvals';
 import { GenerateExportFiles } from '../../src/modules/exports/application/files';
 import { SnapshotBuilder } from '../../src/modules/exports/application/snapshot-builder';
 import { CreateBatchForRun, MarkStaleVersions } from '../../src/modules/exports/application/versions';
@@ -234,6 +235,28 @@ describe('load: NFR-2 comment ingestion, NFR-3 Excel files and bank statements',
     expect(rebuilt[0]!.length, 'of the whole livestream').toBeGreaterThanOrEqual(2000);
     expect(outcome, 'nothing changed: the version stays').toEqual({ stale: 0, regenerated: 0 });
     expect(seconds, 'one re-check').toBeLessThan(3);
+  });
+
+  it('LOAD-05 a decision approves a version of 2,000+ orders and confirms them in < 5 s', async () => {
+    const version = (
+      await admin.query<{ id: string; hash: string }>('SELECT v.id, v.content_hash AS hash FROM order_export_batches b JOIN order_export_versions v ON v.id = b.current_version_id WHERE b.livestream_id = $1', [liveId])
+    ).rows[0]!;
+    await h.app.get(OpenApprovalRequest).execute({ tenantId: world.a.id, userId: null }, version.id);
+    const t0 = performance.now();
+    const decided = await h
+      .http()
+      .post(`/export-versions/${version.id}/approval-decisions`)
+      .set(bearer(owner))
+      .set('Idempotency-Key', randomUUID())
+      .send({ decision: 'APPROVE_ALL', contentHashSeen: version.hash });
+    const seconds = (performance.now() - t0) / 1000;
+    expect(decided.status, JSON.stringify(decided.body).slice(0, 300)).toBe(201);
+    const approved = (decided.body as { items: { outcome: string }[] }).items.filter((i) => i.outcome === 'APPROVED').length;
+    const confirmed = (await admin.query<{ n: number }>("SELECT count(*)::int AS n FROM orders WHERE livestream_id = $1 AND status = 'CONFIRMED'", [liveId])).rows[0]!.n;
+    Object.assign(results, { load05: { approved, confirmed, decisionSeconds: +seconds.toFixed(2) } });
+    expect(approved).toBeGreaterThanOrEqual(2000);
+    expect(confirmed).toBe(approved);
+    expect(seconds, 'one decision').toBeLessThan(5);
   });
 
   it('LOAD-04 a bank statement of 10,000 lines in a shop of 20,000 orders: < 15 s when the lines name orders, < 5 s when they do not', async () => {

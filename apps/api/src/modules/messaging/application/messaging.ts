@@ -192,7 +192,8 @@ export class MessageComposer {
 
   /**
    * Checks consent at the moment of sending (the latest record for the purpose and channel wins) and either
-   * refuses — recorded, not thrown, so the refusal stays on file — or sends.
+   * refuses — recorded, not thrown, so the refusal stays on file — or sends. The caller holds the customer `alone`, so the consent stays
+   * as it is read until the message is stored (LOR-06).
    */
   async send(t: Tx, tenantId: string, m: MessageRow, by: { userId: string } | 'automatic'): Promise<void> {
     if (m.status !== 'DRAFT') throw conflict('MESSAGE_ALREADY_DECIDED', { status: m.status });
@@ -392,10 +393,14 @@ export class SendMessage {
     private readonly repo: MessagingRepository,
     private readonly composer: MessageComposer,
     private readonly reader: MessageReader,
+    private readonly customers: CustomerRepository,
   ) {}
 
   execute(auth: AuthContext, id: string): Promise<MessageView> {
     return this.tx.inTenant(auth, async (t) => {
+      // The customer comes before the message, as in an erasure. A message never changes its customer.
+      const found = await this.repo.getMessage(t, id);
+      if (found) await this.customers.hold(t, found.customerId, true);
       const m = await this.repo.getMessage(t, id, true);
       if (!m) throw notFound();
       await this.composer.send(t, auth.tenantId, m, { userId: auth.userId });
@@ -489,7 +494,7 @@ export class AutoSendMessage {
       if (!template) return { outcome: 'NOT_ALLOWED', reason: 'TEMPLATE_NOT_FOUND' };
       if (template.risk !== 'LOW' || template.purpose !== 'ORDER_UPDATES') return { outcome: 'NOT_ALLOWED', reason: 'TEMPLATE_NOT_LOW_RISK' };
       if (!this.channels.forDelivery('SIMULATED')) return { outcome: 'NOT_ALLOWED', reason: 'NO_AUTOMATIC_CHANNEL' };
-      if ((await this.customers.hold(t, p.customerId))?.erased) return { outcome: 'NOT_ALLOWED', reason: 'CUSTOMER_ERASED' };
+      if ((await this.customers.hold(t, p.customerId, true))?.erased) return { outcome: 'NOT_ALLOWED', reason: 'CUSTOMER_ERASED' };
       const id = await this.composer.draft(t, tenantId, {
         template,
         body: template.body,

@@ -2,6 +2,8 @@
 
 **Status:** decided on 2026-12-23 by the coordinating session: option (a) for D-1 to D-8. It read the plan against ADR-022 and the code. Code was read at `8d4edea`; BullMQ is 6.7.6 and pg-pool 3.14.0. What was built, and what differs from this plan: [Task Record](../tasks/2026-12-23-phase-12-11h4-routing.md).
 
+**Since 2026-12-31 there are 43 topics:** `order.change_requested`, `order.change_decided` and `order.change_ended` came with 11.E and go to `events`, which has 36 of them. This plan still counts 40 and 33.
+
 **Governing text:** [ADR-022](../ARCHITECTURE_DECISION_RECORDS/ADR-022-worker-operations.md) (accepted 2026-12-22): WO-3 points 2 and 3, WO-0, §4 row 11.H.4, WR-1 to WR-4, tests WRK-10 to 13. WO-3 point 1 (one connection per job) and WRK-09 were built in 11.H.1.
 
 **In scope**

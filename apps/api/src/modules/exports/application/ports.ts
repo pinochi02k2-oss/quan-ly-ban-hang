@@ -69,6 +69,20 @@ export interface StoredItem {
   itemHash: string;
 }
 
+/** What an order lacks before it can be sent. */
+export type Missing = 'ADDRESS' | 'GOODS' | 'STOCK' | 'MONEY';
+
+/** An order of an ended livestream that has no open version. With nothing missing it could be sent; one that lacks something has never been in a version. */
+export interface WaitingOrder {
+  livestreamId: string;
+  livestreamTitle: string;
+  endedAt: Date;
+  /** The livestream was consolidated in the last hour, and the version of that run is not there yet. */
+  inTheMaking: boolean;
+  orderId: string;
+  missing: Missing[];
+}
+
 export interface VersionEventRow {
   fromStatus: string | null;
   toStatus: string;
@@ -92,17 +106,16 @@ export abstract class ExportRepository {
   abstract getVersion(tx: Tx, id: string, lock?: boolean): Promise<VersionRow | undefined>;
   abstract versionsOf(tx: Tx, batchId: string): Promise<VersionRow[]>;
   abstract itemsOf(tx: Tx, versionId: string): Promise<StoredItem[]>;
+  abstract getItem(tx: Tx, id: string): Promise<StoredItem | undefined>;
   abstract setStatus(tx: Tx, versionId: string, status: VersionStatus): Promise<void>;
   /** R-13: sets the channel once (NULL → value); the 0044 trigger refuses a change or a mixed version. */
   abstract setSubmissionChannel(tx: Tx, versionId: string, channel: 'API' | 'FILE_B'): Promise<void>;
   abstract versionHasResultsOfSource(tx: Tx, versionId: string, source: 'API' | 'MANUAL_IMPORT'): Promise<boolean>;
   /**
-   * NR-5 (11.B.6b): the inputs of the order money, locked in the rank order of Round 27 for the File B start. First the
-   * active and proposed `shipping_fee` and `payment_rules` policy rows (FOR SHARE: an activation waits for the start, or
-   * the start waits for it and then sees the new policy), then the orders by id (FOR UPDATE; payment verification and
-   * ledger writes lock the order row first). Held until the commit only.
+   * NR-5 (11.B.6b): the orders of a File B start, by id, FOR UPDATE until its commit (payment verification and ledger
+   * writes lock the order row first). The policies come before them: `SubmissionGate.lockMoneyPolicies`.
    */
-  abstract lockFreshnessInputs(tx: Tx, orderIds: readonly string[]): Promise<void>;
+  abstract lockOrders(tx: Tx, orderIds: readonly string[]): Promise<void>;
   /**
    * R-10 S1 (11.B.10): the API submission holds its order FOR SHARE until the REQUESTING row is committed. Every order
    * writer (payment verification, order edit, statement import) takes FOR UPDATE, which conflicts with it, so none of
@@ -124,6 +137,15 @@ export abstract class ExportRepository {
    * (ADR-016 K-2, 0055) always counts, whatever version is rebuilt.
    */
   abstract carrierLockedOrders(tx: Tx, orderIds: string[], exceptVersionId: string | null): Promise<Set<string>>;
+  /** The orders of the last 60 days that wait for a next version, of all livestreams or of this one, the newest first. */
+  abstract waitingOrders(tx: Tx, livestreamId?: string): Promise<WaitingOrder[]>;
+  /**
+   * Where a livestream stands: how many current versions it has, whether one of them is open (a change of an order renews it), how many
+   * orders are approved in the open ones and not sent with another one (none in a version of which an order has changed since: it is about to
+   * be renewed), whether a version was asked for and is not there yet, and whether this order, as it is now, is approved in one that is being
+   * sent and has not had its turn.
+   */
+  abstract versionsNow(tx: Tx, livestreamId: string, orderId: string): Promise<{ ended: boolean; versions: number; open: boolean; approved: number; inTheMaking: boolean; beingSent: boolean }>;
   /** RLS-scoped existence check: another shop's livestream does not exist here. */
   abstract livestreamExists(tx: Tx, livestreamId: string): Promise<boolean>;
   abstract livestreamIsSimulated(tx: Tx, livestreamId: string): Promise<boolean>;
