@@ -1,12 +1,10 @@
 import 'server-only';
 import { NextResponse, type NextRequest } from 'next/server';
+import { isSameOrigin } from './same-origin';
 import { API_URL, COOKIE, cookieOptions } from './session';
 
 /** CSRF defence for cookie-authenticated BFF routes: same-origin only (plus SameSite=Strict cookies). */
-export function sameOrigin(req: NextRequest): boolean {
-  const origin = req.headers.get('origin');
-  return origin !== null && origin === req.nextUrl.origin;
-}
+export const sameOrigin = (req: NextRequest): boolean => isSameOrigin(req.headers.get('origin'), req.headers.get('host'));
 
 export const forbiddenOrigin = () => NextResponse.json({ code: 'FORBIDDEN_ORIGIN' }, { status: 403 });
 

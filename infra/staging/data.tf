@@ -231,6 +231,19 @@ resource "aws_elasticache_subnet_group" "main" {
   subnet_ids = aws_subnet.private[*].id
 }
 
+# The queues (BullMQ) need every key to stay. With Redis' usual rule (volatile-lru) a full server drops keys that have an
+# end, among them the lock of a running job; the worker warns about it at every start (first run, 2027-01-01).
+resource "aws_elasticache_parameter_group" "main" {
+  name        = "${var.name}-redis7"
+  family      = "redis7"
+  description = "LSC staging: no key is dropped when the memory is full"
+
+  parameter {
+    name  = "maxmemory-policy"
+    value = "noeviction"
+  }
+}
+
 resource "aws_elasticache_replication_group" "main" {
   replication_group_id = var.name
   description          = "LSC staging queues and rate limits"
@@ -239,6 +252,9 @@ resource "aws_elasticache_replication_group" "main" {
   node_type            = var.redis_node_type
   num_cache_clusters   = 1
   port                 = 6379
+
+  parameter_group_name = aws_elasticache_parameter_group.main.name
+  apply_immediately    = true # staging: no maintenance window to wait for
 
   subnet_group_name  = aws_elasticache_subnet_group.main.name
   security_group_ids = [aws_security_group.data.id]
