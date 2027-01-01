@@ -303,6 +303,16 @@ export class SubmitApprovedItem {
     return out.outcome === 'REFUSED' || out.outcome === 'IN_PROGRESS' ? null : { outcome: out.outcome, versionId };
   }
 
+  /** The lookup of a claimed row failed inside LSC (step 13.F). In a transaction of its own; a claim that has passed to another run does nothing. */
+  lookupFailed(actor: Actor, resultId: string, claim: Date): Promise<{ outcome: ResultStatus; versionId: string } | null> {
+    return this.tx.inTenant(actor, async (t) => {
+      const r = await this.results.get(t, resultId, true);
+      if (!r || r.status !== 'UNKNOWN_NEEDS_RECONCILIATION' || r.lookupLeaseUntil?.getTime() !== claim.getTime()) return null;
+      await this.results.deferLookup(t, r.id, new Date(this.clock.now() + LOOKUP_DEFER_MS));
+      return null;
+    });
+  }
+
   private async finish(t: Tx, actor: Actor, id: string, r: RecordOutcome): Promise<void> {
     await this.results.record(t, id, r);
     const row = await this.results.get(t, id);

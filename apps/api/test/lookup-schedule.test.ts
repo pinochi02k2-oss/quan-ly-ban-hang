@@ -4,7 +4,7 @@ import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { RunDueLookups } from '../src/modules/shipping/application/lookups';
 import { CarrierAdapters, type ShippingAccountRow } from '../src/modules/shipping/application/ports';
 import { SubmitApprovedItem } from '../src/modules/shipping/application/submit-approved-item';
-import { LOOKUP_THRESHOLD_MS, nextLookupAt, thresholdReached } from '../src/modules/shipping/domain/lookup-schedule';
+import { LOOKUP_THRESHOLD_MS, nextLookupAt, thresholdReached, undecidedThresholdReached } from '../src/modules/shipping/domain/lookup-schedule';
 import type { SimulatedCarrier } from '../src/modules/shipping/infrastructure/simulated-carrier';
 import { approvedScenario as scenarioFlow } from './support/flows';
 import { adminPool, bearer, createHarness, login, type Harness } from './support/harness';
@@ -37,6 +37,14 @@ describe('the lookup schedule of UNKNOWN rows (pure rules)', () => {
     expect(thresholdReached({ uncertainAt: u, lookupsSinceSend: 9, now: at(LOOKUP_THRESHOLD_MS - 1) })).toBe(false);
     expect(thresholdReached({ uncertainAt: u, lookupsSinceSend: 1, now: at(LOOKUP_THRESHOLD_MS + H) })).toBe(false); // first lookup of this send
     expect(thresholdReached({ uncertainAt: u, lookupsSinceSend: 2, now: at(LOOKUP_THRESHOLD_MS + H) })).toBe(true);
+  });
+
+  it('13.F: an attempt that could not look the row up at all moves it past the 24 hours only if an earlier attempt could not decide either', () => {
+    const reached = (ms: number, lookupsSinceSend: number, attemptedBefore: boolean) => undecidedThresholdReached({ uncertainAt: u, lookupsSinceSend, attemptedBefore, now: at(ms) });
+    expect(reached(LOOKUP_THRESHOLD_MS - 1, 9, true)).toBe(false);
+    expect(reached(LOOKUP_THRESHOLD_MS, 0, false)).toBe(false); // the first attempt after a long interruption: one more slot
+    expect(reached(LOOKUP_THRESHOLD_MS, 0, true)).toBe(true);
+    expect(reached(LOOKUP_THRESHOLD_MS, 1, false)).toBe(true); // it was looked up before the account went away
   });
 });
 
@@ -202,6 +210,127 @@ describe('RunDueLookups (11.B.8b)', () => {
     const r = await row(s.paid.id);
     expect(r).toMatchObject({ status: 'UNKNOWN_NEEDS_RECONCILIATION', lookup_lease_until: null });
     expect(r.next_lookup_at.getTime()).toBe(h.clock.now() + H);
+  });
+
+  const audits = async (resultId: string) =>
+    (await admin.query<{ action: string; data: Record<string, unknown> }>("SELECT action, data FROM audit_logs WHERE tenant_id = $1 AND entity_id = $2 AND action IN ('shipping.submission_result', 'carrier.reconciliation_requested') ORDER BY seq", [world.a.id, resultId])).rows;
+  const openRequests = async (resultId: string) => (await admin.query<{ requested_by: string | null; reason: string }>("SELECT requested_by, reason FROM carrier_reconciliation_requests WHERE result_id = $1 AND status = 'OPEN'", [resultId])).rows;
+  /** An account of its own, so that switching it off touches no other test. */
+  const ownAccount = async () =>
+    (
+      await h
+        .http()
+        .post('/shipping-accounts')
+        .set(bearer(owner))
+        .send({ carrierCode: 'GHTK', displayName: `GHTK ${randomUUID().slice(0, 6)}`, simulated: true, pickup: { name: 'Kho', phone: '0901234567', addressLine: '12 Lê Lợi, kho 2', provinceCode: '01', wardCode: '00004' } })
+    ).body as ShippingAccountRow;
+  const unknownOn = async (a: ShippingAccountRow, approvalItemId: string, faultList: string[]) => {
+    await h.http().post(`/shipping-accounts/${a.id}/simulator/faults`).set(bearer(owner)).send({ faults: faultList });
+    expect(await h.app.get(SubmitApprovedItem).execute({ tenantId: world.a.id, userId: null }, { approvalItemId, shippingAccountId: a.id })).toMatchObject({ outcome: 'UNKNOWN_NEEDS_RECONCILIATION' });
+    const id = (await row(approvalItemId)).id as string;
+    await isolate(id);
+    return id;
+  };
+  const disable = async (a: ShippingAccountRow) => expect((await h.http().post(`/shipping-accounts/${a.id}/disable`).set(bearer(owner))).status).toBe(200);
+  const simOf = (a: ShippingAccountRow) => h.app.get(CarrierAdapters).for(a) as SimulatedCarrier;
+
+  it('ONE-75 a row whose account is gone for more than 24 hours becomes a case for a person: one more slot after an interruption, then one request; nothing is called or sent', async () => {
+    const s = await scenario();
+    const other = await ownAccount();
+    const id = await unknownOn(other, s.paid.id, ['TIMEOUT_BEFORE_CREATE']);
+    await disable(other);
+    const c0 = { ...simOf(other).calls };
+    const before = (await audits(id)).length;
+    h.clock.advance(25 * H); // no run for a day: the first impossible attempt leaves one more slot (OD-1)
+    expect(await run()).toMatchObject({ claimed: 1, outcomes: { SKIPPED: 1 } });
+    expect(await row(s.paid.id)).toMatchObject({ status: 'UNKNOWN_NEEDS_RECONCILIATION', last_error_code: 'LOOKUP_NOT_POSSIBLE', lookups_since_send: 0, lookup_lease_until: null });
+    expect(await openRequests(id)).toEqual([]);
+    h.clock.advance(H);
+    expect(await run()).toMatchObject({ claimed: 1, outcomes: { MANUAL_RECONCILIATION: 1 } });
+    expect(await row(s.paid.id)).toMatchObject({ status: 'MANUAL_RECONCILIATION', last_error_code: 'LOOKUP_THRESHOLD_NO_ACCOUNT', lookups_since_send: 0, next_lookup_at: null, lookup_lease_until: null });
+    expect(await openRequests(id)).toEqual([{ requested_by: null, reason: 'LOOKUP_THRESHOLD_NO_ACCOUNT' }]);
+    expect((await audits(id)).slice(before).map((a) => a.action)).toEqual(['shipping.submission_result', 'carrier.reconciliation_requested']);
+    expect(simOf(other).calls).toEqual(c0);
+    // It is no evidence of absence, and the order stays locked: another sending of the same item is refused or changes nothing.
+    expect((await admin.query('SELECT absence_verified_at FROM carrier_batch_results WHERE id = $1', [id])).rows[0].absence_verified_at).toBeNull();
+    await submit(s.paid.id).catch(() => undefined);
+    expect((await row(s.paid.id)).status).toBe('MANUAL_RECONCILIATION');
+    expect(simOf(other).calls.create).toBe(c0.create);
+  });
+
+  it('ONE-75 before the 24 hours the row only waits; an account that works again is looked up, and the lookup decides', async () => {
+    const s = await scenario();
+    const other = await ownAccount();
+    await unknownOn(other, s.paid.id, ['TIMEOUT_AFTER_CREATE']); // the parcel exists at the carrier
+    await disable(other);
+    for (const hours of [1, 1, 20]) {
+      h.clock.advance(hours * H + S);
+      expect(await run()).toMatchObject({ claimed: 1, outcomes: { SKIPPED: 1 } });
+    }
+    expect(await row(s.paid.id)).toMatchObject({ status: 'UNKNOWN_NEEDS_RECONCILIATION', last_error_code: 'LOOKUP_NOT_POSSIBLE' });
+    await admin.query("UPDATE shipping_accounts SET status = 'active' WHERE id = $1", [other.id]);
+    h.clock.advance(3 * H); // past the 24 hours, but the account answers now
+    expect(await run()).toMatchObject({ claimed: 1, outcomes: { SUCCEEDED: 1 } });
+    expect(await row(s.paid.id)).toMatchObject({ status: 'SUCCEEDED', last_error_code: null });
+  });
+
+  it('ONE-75 a lookup that was made before the account went away counts as the earlier attempt', async () => {
+    const s = await scenario();
+    const other = await ownAccount();
+    await unknownOn(other, s.paid.id, ['TIMEOUT_BEFORE_CREATE', 'LOOKUP_UNAVAILABLE']);
+    h.clock.advance(31 * S);
+    expect(await run()).toMatchObject({ claimed: 1, outcomes: { UNKNOWN_NEEDS_RECONCILIATION: 1 } });
+    await disable(other);
+    h.clock.advance(24 * H);
+    expect(await run()).toMatchObject({ claimed: 1, outcomes: { MANUAL_RECONCILIATION: 1 } });
+    expect(await row(s.paid.id)).toMatchObject({ last_error_code: 'LOOKUP_THRESHOLD_NO_ACCOUNT', lookups_since_send: 1 });
+  });
+
+  it('ONE-76 a lookup that fails inside LSC each time (the carrier names a waybill that another row has) ends with a person too; the other rows of the run are handled', async () => {
+    const s = await scenario();
+    expect(await submit(s.paid.id)).toMatchObject({ outcome: 'SUCCEEDED' });
+    const taken = (await admin.query<{ waybill: string }>('SELECT waybill FROM carrier_batch_results WHERE approval_item_id = $1', [s.paid.id])).rows[0]!.waybill;
+    await faults(['TIMEOUT_AFTER_CREATE']);
+    expect(await submit(s.deposit.id)).toMatchObject({ outcome: 'UNKNOWN_NEEDS_RECONCILIATION' });
+    const id = (await row(s.deposit.id)).id as string;
+    await isolate(id);
+    const original = simOf(account).findByClientCode.bind(simOf(account));
+    const adapter = simOf(account);
+    Object.defineProperty(adapter, 'findByClientCode', { value: (ctx: never, code: string) => Promise.resolve({ kind: 'FOUND', ref: { waybill: taken, clientOrderCode: code }, codAccepted: '300000' }), configurable: true });
+    try {
+      h.clock.advance(31 * S);
+      expect(await run()).toMatchObject({ claimed: 1, outcomes: { ERROR: 1 } });
+      expect(await row(s.deposit.id)).toMatchObject({ status: 'UNKNOWN_NEEDS_RECONCILIATION', last_error_code: 'LOOKUP_ERROR', lookups_since_send: 0, lookup_lease_until: null });
+      h.clock.advance(24 * H);
+      const t = await scenario();
+      await faults(['TIMEOUT_BEFORE_CREATE']);
+      expect(await submit(t.paid.id)).toMatchObject({ outcome: 'UNKNOWN_NEEDS_RECONCILIATION' });
+      const second = (await row(t.paid.id)).id as string;
+      await admin.query('UPDATE carrier_batch_results SET next_lookup_at = $2 WHERE id = ANY($1::uuid[])', [[id, second], new Date(h.clock.now() - S)]);
+      // The same failure moves the first row; the second one is still inside its 24 hours and only waits.
+      expect(await run()).toMatchObject({ claimed: 2, outcomes: { MANUAL_RECONCILIATION: 1, ERROR: 1 } });
+      expect(await row(s.deposit.id)).toMatchObject({ status: 'MANUAL_RECONCILIATION', last_error_code: 'LOOKUP_THRESHOLD_ERROR' });
+      expect(await openRequests(id)).toEqual([{ requested_by: null, reason: 'LOOKUP_THRESHOLD_ERROR' }]);
+      expect(await row(t.paid.id)).toMatchObject({ status: 'UNKNOWN_NEEDS_RECONCILIATION', last_error_code: 'LOOKUP_ERROR' });
+      await isolate(randomUUID());
+    } finally {
+      Object.defineProperty(adapter, 'findByClientCode', { value: original, configurable: true });
+    }
+  });
+
+  it('ONE-76 a failure of a run whose claim has passed to another run changes nothing', async () => {
+    const s = await scenario();
+    await faults(['TIMEOUT_BEFORE_CREATE']);
+    expect(await submit(s.paid.id)).toMatchObject({ outcome: 'UNKNOWN_NEEDS_RECONCILIATION' });
+    const id = (await row(s.paid.id)).id as string;
+    await isolate(id);
+    h.clock.advance(25 * H);
+    const theirs = new Date(h.clock.now() + 90 * S);
+    await admin.query('UPDATE carrier_batch_results SET lookup_lease_until = $2, lookups_since_send = 1 WHERE id = $1', [id, theirs]);
+    expect(await h.app.get(SubmitApprovedItem).lookupFailed({ tenantId: world.a.id, userId: null }, id, new Date(h.clock.now()))).toBeNull();
+    expect(await row(s.paid.id)).toMatchObject({ status: 'UNKNOWN_NEEDS_RECONCILIATION', lookup_lease_until: theirs });
+    expect(await openRequests(id)).toEqual([]);
+    await isolate(randomUUID());
   });
 
   it('E-4 with a visibility delay: an ABSENT before the delay has passed since the last send is no evidence; after it, it is', async () => {

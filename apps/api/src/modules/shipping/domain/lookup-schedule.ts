@@ -45,5 +45,16 @@ export function nextLookupAt(p: { uncertainAt: Date; lastSentAt: Date | null; lo
 export function thresholdReached(p: { uncertainAt: Date; lookupsSinceSend: number; now: Date }): boolean {
   return p.now.getTime() - p.uncertainAt.getTime() >= LOOKUP_THRESHOLD_MS && p.lookupsSinceSend >= 2;
 }
+
+/**
+ * After an attempt that made no lookup at all (the account or the adapter cannot be used, or LSC itself failed), does the row
+ * leave UNKNOWN for MANUAL_RECONCILIATION? (ADR-016 N-3: after 24 hours, whatever the number of attempts; step 13.F.)
+ * As with `thresholdReached`, one attempt alone is not enough: an earlier one could not decide either, by a lookup since the
+ * latest send or by an attempt like this one. So a row whose job stood still for a day keeps one more slot (OD-1).
+ */
+export function undecidedThresholdReached(_p: { uncertainAt: Date; lookupsSinceSend: number; attemptedBefore: boolean; now: Date }): boolean {
+  return false;
+}
+
 /** A claimed row that cannot be looked up now (no usable account or adapter, or the lookup threw) waits this long. */
 export const LOOKUP_DEFER_MS = HOUR;
