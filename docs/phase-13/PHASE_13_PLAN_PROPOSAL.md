@@ -1,6 +1,8 @@
 # Phase 13 — Ready for the first shop: plan proposal
 
-**Status: PROPOSAL, written on 2027-01-01. Nothing of it starts before the founder approves it.** The founder asked for it with question 7 of the [report of Phase 12](../phase-12/PHASE_12_REPORT.md) §8. Every step gets a detailed plan of its own before its code, one pull request (or several), a Task Record, a review by a second agent and green CI, as in Phase 12.
+**Status: APPROVED by the founder on 2027-01-01 ("Đồng ý cả 14 câu"): Q1 to Q13 as proposed, and P-1 of [STEP_LO3_PLAN](STEP_LO3_PLAN.md).** Written the same day; the founder had asked for it with question 7 of the [report of Phase 12](../phase-12/PHASE_12_REPORT.md) §8. §6 says what the approval allows and what not. Every step gets a detailed plan of its own before its code, one pull request (or several), a Task Record, a review by a second agent and green CI, as in Phase 12. The coordinating session approves these technical plans (founder, 2026-12-21).
+
+**Pending founder edit:** Q9 extends the standing G-SCHEMA grant to the migrations from `0070` on: on disposable databases, and on the staging database once their pull request is merged. Recording that in ADR-021 is the founder's own edit and has not been made. Until then the answer stands as recorded here.
 
 **Why this phase exists.** Phase 12 ended with two kinds of gaps. Some things have to be there before LSC holds the data of a real buyer: an erasure that does what the accepted design says, and comments that are read correctly. And a shop cannot work without help yet: goods, livestreams, payments, refunds and customers have no screen at all, only the API. At the end of this phase a person can go through the whole day of a shop in the browser, on staging, with the simulated carrier.
 
@@ -115,6 +117,8 @@ Three lines that touch different files can run side by side, each with one sessi
 
 ## 3. Questions for the founder
 
+**Answered on 2027-01-01: yes to all of them, as proposed.**
+
 | # | Question | Proposed answer |
 |---|---|---|
 | Q1 | The parts 13.A to 13.I as the scope of this phase | yes |
@@ -131,7 +135,7 @@ Three lines that touch different files can run side by side, each with one sessi
 | Q12 | May staging use the simulated carrier, comments, messages and AI (13.I)? | yes, until a sandbox exists, with the two conditions of 13.I. Without it LSC can send no parcel on staging, and point 2 of the gate cannot be done. Production refuses them as before. This changes the table of environments in `DEPLOYMENT_AND_OPERATIONS.md` §1, which names only sandboxes for staging |
 | Q13 | Staff have changed the COD of a parcel on the portal (13.G). With which COD does LSC compare the money that the carrier reports for it? | with the number that staff wrote down last; without one, with the COD that was sent, as today. The result shows both numbers |
 
-**P-1** of [STEP_LO3_PLAN](STEP_LO3_PLAN.md) §3 (lock only the products that the comments name) belongs to the plan of 13.A and is asked with it. Proposed: yes.
+**P-1** of [STEP_LO3_PLAN](STEP_LO3_PLAN.md) §3 (lock only the products that the comments name) belongs to the plan of 13.A and was asked with it. Proposed: yes. **Answered on 2027-01-01: yes.**
 
 ---
 
