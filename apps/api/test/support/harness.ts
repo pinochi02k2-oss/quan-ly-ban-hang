@@ -71,7 +71,7 @@ function apiClient(agent: Agent): ApiClient {
 }
 
 export async function createHarness(
-  opts: { controllers?: Type[]; providers?: Provider[]; logDestination?: DestinationStream; logLevel?: string; databaseUrl?: string } = {},
+  opts: { controllers?: Type[]; providers?: Provider[]; logDestination?: DestinationStream; logLevel?: string; databaseUrl?: string; databasePoolMax?: number } = {},
 ): Promise<Harness> {
   const clock = new TestClock();
   const moduleRef = await Test.createTestingModule({
@@ -79,6 +79,7 @@ export async function createHarness(
       AppModule.register({ ...testConfig(), ...(opts.logLevel ? { LOG_LEVEL: opts.logLevel as AppConfig['LOG_LEVEL'] } : {}), ...(opts.databaseUrl ? { DATABASE_URL: opts.databaseUrl } : {}) }, {
         clock: clock.now,
         logDestination: opts.logDestination,
+        databasePoolMax: opts.databasePoolMax,
       }),
       DiscoveryModule,
     ],

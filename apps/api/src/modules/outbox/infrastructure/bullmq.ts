@@ -7,7 +7,7 @@ import { OutboxDispatcher, traceOf, type OutboxEvent, type OutboxHandlers } from
 import { publishedJobId } from './job-id';
 import { OutboxStore } from './outbox-store';
 
-/** Queues per concern (ADR-008). Topics not listed go to "events". */
+/** Queues per concern (ADR-008). Which topic goes where: `worker-queues.ts`. */
 export const QUEUES = ['events', 'consolidation', 'excel', 'carrier-submit', 'tracking', 'followup', 'ai', 'notifications', 'reconciliation', 'retention'] as const;
 export type QueueName = (typeof QUEUES)[number];
 
@@ -25,10 +25,6 @@ export function redisConnection(url: string): ConnectionOptions {
     tls: u.protocol === 'rediss:' ? {} : undefined,
     maxRetriesPerRequest: null,
   };
-}
-
-export function queueForTopic(topic: string, routes: Readonly<Record<string, QueueName>> = {}): QueueName {
-  return routes[topic] ?? 'events';
 }
 
 const jobData = z.object({
@@ -52,7 +48,6 @@ export function traceIdInJob(raw: unknown): string | null {
 export interface QueueSettings {
   connection: ConnectionOptions;
   prefix?: string;
-  routes?: Readonly<Record<string, QueueName>>;
   attempts?: number;
   backoffMs?: number;
   log?: JobLog;
@@ -80,6 +75,8 @@ export class BullmqDispatcher extends OutboxDispatcher {
   constructor(
     private readonly settings: QueueSettings,
     tx: TransactionRunner,
+    /** The queue of a topic; undefined refuses the event (ADR-022 WO-3: no silent default). */
+    private readonly routeOf: (topic: string) => QueueName | undefined,
   ) {
     super();
     this.store = new OutboxStore(tx);
@@ -98,8 +95,10 @@ export class BullmqDispatcher extends OutboxDispatcher {
   }
 
   async dispatch(event: OutboxEvent): Promise<void> {
+    // Only while two versions run side by side: this relay took a topic it does not know. The row goes back to `pending`, for a newer worker.
+    const name = this.routeOf(event.topic);
+    if (!name) throw new SummarisedError({ errorClass: 'Error', errorCode: 'NO_ROUTE' }, `no route for topic ${event.topic}`);
     const data: EventJobData = { eventId: event.id, tenantId: event.tenantId, topic: event.topic, payload: event.payload, ...(event.traceId ? { traceId: event.traceId } : {}), ...(event.replay ? { replay: event.replay } : {}) };
-    const name = queueForTopic(event.topic, this.settings.routes);
     const jobId = publishedJobId(event);
     await this.queue(name).add(event.topic, data, jobOptions(this.settings, jobId));
     if (event.attempts <= 1) return; // a first publish cannot meet an old job

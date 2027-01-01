@@ -14,7 +14,7 @@ export interface DeadEvent extends StoredFailure {
   createdAt: Date;
 }
 
-/** What an operator may see and do with the outbox (ADR-022 WO-5). All but `health` work in the current shop only. */
+/** What an operator may see and do with the outbox (ADR-022 WO-5). `health` and `scheduleLookups` cover every shop, the others the current one only. */
 export abstract class OutboxOperations {
   abstract find(tx: Tx, eventId: string): Promise<(StoredFailure & { topic: string }) | undefined>;
   /** A dead event waits again with all its attempts. Returns its new replay number, or null when it is not dead. */
@@ -23,4 +23,6 @@ export abstract class OutboxOperations {
   abstract listDead(tx: Tx, limit: number): Promise<{ count: number; events: DeadEvent[] }>;
   /** Counts over every shop. */
   abstract health(tx: Tx): Promise<WorkerHealth>;
+  /** One `carrier.lookups_due` event for each shop with a due lookup, at most one per slot (WO-4). Returns how many were inserted. */
+  abstract scheduleLookups(tx: Tx): Promise<number>;
 }

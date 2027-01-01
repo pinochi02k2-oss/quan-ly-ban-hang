@@ -187,7 +187,7 @@ Sources: the AST scan of `audit.record` (88 distinct literal names, including fo
 | `tenant.bootstrapped` | cli/bootstrap/bootstrap-tenant-core.ts (SQL) | none found; `data`: via, principal, ownerUserId; the first shop of an environment | INVENTORY |
 
 ## 6. Event/Message Catalog (outbox topics) (38)
-Sources: the AST scan of `outbox.enqueue` (24 distinct literal names) plus 6 names that reach it through the helpers of the orders and payments modules. The names of later steps are added by hand; on 2026-12-25 the table was compared with the handlers, and the three that were missing are in it now. Consumer = a handler of that name in `apps/api/src/worker-handlers.ts` (split from `worker.ts` in 11.H.1; the table still says "worker.ts handler"). **No schema registry exists**; the payload is an object built at the call site. The trace id of an event is a column (`outbox_events.trace_id`, 0058) and an optional field of the queued job, never part of the payload (ADR-022 WO-2); the same holds for the replay number (`outbox_events.replay_count`, 0059). A new handler topic also needs a line in `modules/worker-operations/application/topic-permissions.ts`, or its dead events cannot be replayed; a test compares the two. In audit `data` the key `_trace` is reserved for the audit writer.
+Sources: the AST scan of `outbox.enqueue` (24 distinct literal names) plus 6 names that reach it through the helpers of the orders and payments modules. The names of later steps are added by hand; on 2026-12-25 the table was compared with the handlers, and the three that were missing are in it now. Consumer = a handler of that name in `apps/api/src/worker-handlers.ts` (split from `worker.ts` in 11.H.1; the table still says "worker.ts handler"). The queue of each topic is in `apps/api/src/worker-queues.ts` (11.H.4); a topic with a handler and without a route stops the start of the worker. **No schema registry exists**; the payload is an object built at the call site. The trace id of an event is a column (`outbox_events.trace_id`, 0058) and an optional field of the queued job, never part of the payload (ADR-022 WO-2); the same holds for the replay number (`outbox_events.replay_count`, 0059). A new handler topic also needs a line in `modules/worker-operations/application/topic-permissions.ts`, or its dead events cannot be replayed; a test compares the two. In audit `data` the key `_trace` is reserved for the audit writer.
 | Topic | Producer files | Consumer | Schema | Status |
 |---|---|---|---|---|
 | `ai.review_decided` | modules/ai/application/ai.ts | worker.ts handler | none found | INVENTORY |
@@ -229,15 +229,16 @@ Sources: the AST scan of `outbox.enqueue` (24 distinct literal names) plus 6 nam
 | `shipping.dispatch_completed` | modules/shipping/application/dispatch.ts | worker.ts handler | none found | INVENTORY |
 | `webhook.received` | modules/integrations/application/use-cases.ts | worker.ts handler | none found | INVENTORY |
 
-### 6.1 Handler keys in `worker.ts` that are not outbox topics as far as I found (5)
+### 6.1 Scheduled topics (5)
+Corrected by 11.H.3 (ADR-022 WO-4): these are outbox topics. A schedule inserts them for each shop with an empty payload and a trace id of its own, straight in SQL and not through `outbox.enqueue`. Every schedule is off, so today nothing inserts them. The scheduling writes no audit record (a named exception, SECURITY_AND_PRIVACY §3.5); the use cases audit what they do.
+
 | Name | Where | Producer | Note |
 |---|---|---|---|
-| `audit.anchor` | worker.ts handler key | no `outbox.enqueue` producer found | not an outbox topic as far as I found |
-| `followup.tick` | worker.ts handler key | no `outbox.enqueue` producer found | not an outbox topic as far as I found |
-| `privacy.retention` | worker.ts handler key | no `outbox.enqueue` producer found | not an outbox topic as far as I found |
-| `tracking.poll` | worker.ts handler key | no `outbox.enqueue` producer found | not an outbox topic as far as I found |
-| `carrier.lookups_due` | worker.ts handler key (11.B.8b) | no `outbox.enqueue` producer; run by a scheduler or by `npm run carrier:lookups` | not an outbox topic as far as I found; `RunDueLookups` |
-I did not confirm how these are scheduled.
+| `audit.anchor` | worker-handlers.ts | the command `job-schedules` | hourly; `AnchorAuditHead` |
+| `followup.tick` | worker-handlers.ts | the command `job-schedules` | every 15 min; `RunFollowUps` |
+| `privacy.retention` | worker-handlers.ts | the command `job-schedules` | daily; `RunRetention` |
+| `tracking.poll` | worker-handlers.ts | the command `job-schedules` | every 30 min; `PollActiveShipments` |
+| `carrier.lookups_due` | worker-handlers.ts (11.B.8b) | `outbox_schedule_lookups()` (0069), called by the worker | every 30 s for shops with a due lookup; `RunDueLookups`. `npm run carrier:lookups` runs the same use case without an event |
 
 ## 7. Domain events
 ### 7.1 Official: external cancellation (decided 2026-12-04, rounds 7, 8, 10 and 11)

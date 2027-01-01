@@ -56,7 +56,7 @@ A migration adds one trigger function, `customer_not_erased()`. It reads `erased
 - So one thing passes: a statement that writes nothing but the two sealed columns of an erased address. No code does that except the re-encryption.
 - **Not on `payment_transactions`:** a late refund must be recorded. **Not on `customer_risk_events`:** a carrier can report a return after the erasure; that row holds the carrier's status, no personal data. **Not on `live_comments`:** a comment gets its customer only after its order is stored.
 - No table, column, policy or privilege changes. No back-fill: no deployed database has such rows.
-- **Number:** 0060. 11.H.3 takes 0061.
+- **Number:** 0060. 11.H.3 takes 0061 (`0069` since 2026-12-31).
 
 ### 2.4 Two smaller repairs
 - **ER-5:** the re-encryption writes a value only if the stored one is still the one it read. Another value is left as it is. If it still has an old key, the next run of the command finds it.

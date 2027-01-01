@@ -84,7 +84,7 @@ describe('F-9, second part: publishing again (WRK-27, with a stub queue)', async
         } as unknown as Queue;
       }
     }
-    return { seen, d: new Stubbed({ connection: {}, log: logs.log }, new Runner()) };
+    return { seen, d: new Stubbed({ connection: {}, log: logs.log }, new Runner(), () => 'events') };
   };
   const event = (over: Partial<OutboxEvent> = {}): OutboxEvent => ({ id: E1, tenantId: 't-1', topic: 'test.topic', payload: {}, attempts: 2, traceId: T1, replay: 0, ...over });
 
