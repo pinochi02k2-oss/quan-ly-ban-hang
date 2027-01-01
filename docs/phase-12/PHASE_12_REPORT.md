@@ -246,7 +246,7 @@ To see whether the tests notice a mistake, about 2,000 small errors were put int
 2. **The founder's answer about the eight open rows of the gate** (question 3 of §8).
 
 ### 7.2 Decisions that nobody has made yet
-None of them stops the acceptance of the phase.
+None of them stops the acceptance of the phase. *(The first two were made later on 2027-01-01, §10.)*
 
 | Point | Recommended |
 |---|---|
@@ -281,7 +281,7 @@ None of them stops the acceptance of the phase.
 - Answers of an AI provider would be awaited while orders are locked. Today none is connected.
 
 ### 7.6 Documents that are out of date
-- ADR-016, as in §7.2.
+- ADR-016, as in §7.2. *(Corrected after the answer to question 6, §10.)*
 - `TEST_STRATEGY.md`: sixty rows of Phase 11 still say "GitHub CI not yet run", although their PRs were merged with green CI. Three row ids (RUN-00, RUN-07, RUN-10) stand twice.
 - `AI_AGENT_BLUEPRINT.md` still says "four jobs"; CI has five.
 
@@ -342,7 +342,7 @@ On 2027-01-01 the founder was asked about the first four questions of §8, which
 | 2 | **Yes** | PR #154 is accepted as built (11.H.3 and 11.H.4, migration 0069). With it: scheduling writes no audit entry of its own (D-11 of [STEP_11H3_PLAN.md](STEP_11H3_PLAN.md)). Every schedule stays off |
 | 3 | **Yes** | LCK-13 to LCK-19 and the last part of CV-08 leave the gate of this phase and belong to step I2 of 11.I. What is left of the gate, 138 rows, is ✅ |
 | 4 | **Yes, all as recommended** | The [design of 11.I](STEP_11I_DESIGN.md) is accepted: its ten answers and C-1 to C-4. ADR-016 has the four text changes as `11.I-C1` to `11.I-C4` (its §3.11). No code follows from it: each step gets its own plan |
-| 5, 6, 7 | Not answered; they can wait | The order of the locks (LO-3) is not decided, ADR-016 is not corrected where it is out of date, and no plan for a next phase is written |
+| 5, 6, 7 | Not answered at that time | See below |
 
 **Phase 12 is accepted:** 11.C to 11.H as built, 11.I as a design. The open items of §7 are carried forward unchanged, apart from §7.1, which is done.
 
@@ -350,6 +350,16 @@ On 2027-01-01 the founder was asked about the first four questions of §8, which
 
 This acceptance allows no deployment, touches neither AWS nor a persistent database, switches on no schedule and does not turn on R-13. The founder decides about each of them separately.
 
+### The questions 5 to 7, answered later the same day
+The founder was asked in Vietnamese whether they agree to all three, and answered: **"Đồng ý cả ba"** (yes to all three).
+
+| Question | Answer | Effect |
+|---|---|---|
+| 5 | **Yes** | LO-3 is accepted and stands in [ADR-023](../ARCHITECTURE_DECISION_RECORDS/ADR-023-audit-entries-last.md) §2. Its step gets a [plan](../phase-13/STEP_LO3_PLAN.md) first; no code before the founder approves it |
+| 6 | **Yes** | ADR-016 is corrected where it was out of date, text only: its new §3.12 says what is built, and Part 19 of its appendix keeps the old words. The founder sees the text before it is merged |
+| 7 | **Yes** | An agent writes a [plan for the next phase](../phase-13/PHASE_13_PLAN_PROPOSAL.md) as a proposal. Nothing of it starts before the founder approves it |
+
 **After the report was written (2027-01-01):**
 - PR #173 was merged as `830c119` and brought PR #154 with it. Run #704 on `main` is green in all five jobs: 2,382 API tests, 286 of the database package and 198 web tests passed, none failed.
 - PR #175 repairs the helper of the tests that made run #698 red (§5.2).
+- **Staging runs on AWS** since the evening of 2027-01-01, and the restore drill ONE-06 ran there ([Task Record](../tasks/2027-01-01-staging-first-run.md)). So the lines of §5.5 and §7.7 about staging and AWS describe the time before. R-13 is still off.

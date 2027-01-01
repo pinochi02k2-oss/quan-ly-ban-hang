@@ -7,6 +7,7 @@ This file is the history of [ADR-016](../ADR-016-order-confirmation-post-submiss
 - Part 16 records the changes of 2026-12-24 for 11.D and 11.E.
 - Part 17 records the changes of 2026-12-29: refunds beside a second parcel, and the second order of a buyer.
 - Part 18 records the changes of 2027-01-01 for 11.I: how buyer data goes.
+- Part 19 records the corrections of 2027-01-01: the text brought up to date, without a new rule.
 - Part 2 is the full text of ADR-016 as it stood on 2026-11-29 before consolidation: every round, every superseded passage, the original design review and all evidence. Only the relative link prefix was changed so that links still resolve from this folder.
 
 ## Part 1 — Replaced content and the reason
@@ -730,6 +731,339 @@ The founder answered: **"1, 2, 3, 4 đồng ý"**.
 > - `OPEN_ORDER`: the open order's delivery snapshot (recipient, phone, address line, codes) and the data its money needs.
 
 > The retention, anonymisation and erasure policy (OPEN-8) is a design deliverable with counsel input (T-10). Erasure pseudonymises; it never deletes money, payments or the audit chain.
+
+## Part 19 — The text brought up to date (2027-01-01)
+
+### Question put and the founder's answer (as given)
+The [Phase 12 report](../../phase-12/PHASE_12_REPORT.md) §8 asked seven questions. Questions 1 to 4 were answered at the acceptance (Part 18). Questions 5 to 7 were put later the same day, in Vietnamese. Question 6 says in the report: "**Correct ADR-016** where it is out of date (§7.2), text only (yes / no). *Recommended: yes.* The founder sees the text before it is merged." Its §7.2 names what is out of date: "that nothing of it is built; that proofs are due which have been made (NR-6, N-1, T-3); how confirming by hand was before (T-1 in its §6); which deadlocks are open; the states in its §8."
+
+The question was worded by the drafter: "Anh đồng ý cả ba câu 5, 6, 7 của báo cáo Phase 12 không?", with this sentence about this ADR: "Câu 6: sửa những chỗ ADR-016 đã cũ. Việc này chỉ sửa chữ, và anh xem trước khi gộp."
+
+The founder answered: **"Đồng ý cả ba"**.
+
+### Replaced content
+| # | Replaced | Replaced by | Reason |
+|---|---|---|---|
+| H-69 | Statements that nothing is built or proven (status, header, §1 to §5) | What is built and tested, and since when; the overview is §3.12 | Phases 11 and 12 built it |
+| H-70 | Proofs with the real code that were still due (NR-6, N-1, N-2, T-3, OD-6, STP-08, OPR-15) | The day on which the tests passed, or what is still missing | They were made between 2026-12-10 and 2026-12-25 |
+| H-71 | "Today" for confirming by hand, `SetMemberRoles`, the import of carrier results, the erasure and the check after the sending | How it is since the change | The code changed |
+| H-72 | DL-1, DL-2, CONS-1 and REC-1 as open findings | Closed, except for CONS-1e and a part of CONS-1b, which LO-3 of ADR-023 will end | Pull requests 140 to 142, and LO-1 |
+| H-73 | The statuses of §8 | Statuses of 2027-01-01 | "No status means tested" was no longer true |
+| H-74 | §9: 242 tests, none written | 311 rows with their state | As H-73 |
+
+Some passages only got an addition, marked *Current effect* or *State on 2027-01-01*; their old words still stand there.
+
+### Replaced text of ADR-016, as it was
+
+**Status**
+
+> **Accepted means the design is fixed; every mechanism marked "mechanism unproven" or "Open: proof" stays unproven until its tests pass, and nothing is implemented by the acceptance**
+
+**Header**
+
+> - Nothing in this ADR is implemented. Phase 11 implementation has not started.
+> - **Nothing here is proven.** Every mechanism is a proposal until its tests pass. No point is marked verified.
+
+**Header, contents**
+
+> - Contents: 1 what you are asked to decide ·
+
+**§1, heading**
+
+> ## 1. What the founder is asked to do before accepting
+
+**§2, *Current effect* of Y-2**
+
+> A proposal and tests are still needed before this is built.
+
+**§2, *Current effect* of N-3**
+
+> The count, intervals, schedule and threshold still need a proposal and tests before they are built.
+
+**§2, *Current effect* of N-1**
+
+> They count as proven only when CNF-26 … CNF-30 pass.
+
+**§2, *Current effect* of NR-3**
+
+> closing, reopening and the use of the portal value. Nothing is built.
+
+**§2, *Current effect* of NR-4**
+
+> **OD-5** has since decided it; the migration it needs is not written.
+
+**§2, *Current effect* of NR-6**
+
+> It is confirmed only when the tests pass with the real code.
+
+**§2, RT-1 and OD-1 … OD-8**
+
+> English rendering of the founder's choices between options worded by the drafter. Nothing here is implemented or proven.
+
+**§2, *Current effect* of OD-5**
+
+> OD-5 needs a migration: today the database allows no PARTIALLY_SUBMITTED → SUBMITTED step.
+
+**§3, first sentence**
+
+> All design text below is a **proposal, unproven**. D1.x
+
+**§3.1, D1.5**
+
+> It passed with a prototype on 2026-12-23, together with LO-2 of ADR-023. Concurrency tests with the real code must still prove the absence of deadlock (NR-6; CNF-10, CNF-14, CNF-17).
+
+> Until LO-1 is built, a deadlock of today (a comment of a new buyer against a change by staff) can end an approval as well.
+
+**§3.1, R-01**
+
+> Confirmed by code inspection on 2026-11-29, not by tests. CV-07 keeps this table.
+
+**§3.1, R-01, table**
+
+> | Path | Writes | Order lock first | `version` today | `content_version` (proposed) |
+
+> | new: confirmation in `DecideApproval` (D1.5) |
+
+> | new: applying a change request (D2.6) |
+
+> | **DSR erasure** (`pg-privacy.repository.ts:162`) | `ship_address_enc`, `ship_phone_hmac` | **no** | **not bumped** | see §3.8 |
+
+**§3.1, O-04**
+
+> - **OPEN until proven** by CV-19, CNF-21 and CNF-22.
+
+**§3.2, criteria**
+
+> **Founder criteria for O-06 and O-07 (both still OPEN):**
+
+>   - Design pending; tests CNF-19 and CNF-23.
+
+>   - Design pending; tests CNF-20 and ONE-25.
+
+**§3.2, R-09**
+
+> Today's check covers only orders with a shipment (O-07).
+
+**§3.2, head row**
+
+> **Head row (N-1; design completed 2026-12-24, 11.D-A6; unproven until its tests pass):**
+
+> It is confirmed when CNF-19, CNF-23 and CNF-26 … CNF-30 pass with the real code.
+
+**§3.2, check after the sending**
+
+> **Post-submission check (N-2; design incomplete, unproven):**
+
+> - Today, found by reading the code, not by a test: the `policy.activated` handler (`worker.ts`) refreshes open-order summaries and marks versions STALE but never calls `CheckPostSubmissionChange`, so a policy change opens no exception even for an order with a shipment. An exception is deduplicated by `COD:<live value>`, resolved ones included (`pg-shipment.repository.ts`, `tracking.ts`), so a value that comes back is ignored.
+
+> The sweep interval is not decided.
+
+> Closing, reopening and the use of the portal value are decided (OD-4).
+
+**§3.2, R-10**
+
+> (comes with 11.D);
+
+**§3.3, lookup schedule**
+
+> **Lookup schedule (N-3; provisional, unproven).**
+
+> it may become SUBMITTED when every row has SUCCEEDED, which needs a migration (OD-5).
+
+> - Not decided: lease length, job interval.
+
+**§3.3, evidence for ABSENT**
+
+> No real carrier has a verified declaration today, and whether the simulator may carry one is part of the design.
+
+**§3.3, retry parameters**
+
+> The lookup schedule and threshold of UNKNOWN are chosen provisionally (N-3) and still need tests before implementation. Immediate retries: at most three resends, at 30 s, 2 min and 10 min (RT-1). Today a dispatch item is retried by the outbox with backoff up to `MAX_TRIES = 5` (`dispatch.ts:15, 125–126`) and then recorded as not submitted while the row stays UNKNOWN; a later "retry failed" dispatch looks it up again. That number is existing code, **not** a founder decision.
+
+**§3.3, after the ABSENT rules**
+
+> **Today's behaviour differs.** The code and tests SHP-01 and SHP-02 resend after any ABSENT answer, resend a retryable 5xx without a lookup, and have no threshold. Both describe the old behaviour; neither is evidence that this design exists. SHP-02 is changed when Phase 11 is implemented. `INTEGRATION_SPECIFICATION` is updated in the same change.
+
+**§3.3, O-11**
+
+> - **Constraints to change.** `CHECK (source = 'API' OR status = 'SUCCEEDED')` (`0030:12`) becomes `source = 'API' OR status IN ('SUCCEEDED', 'MANUAL_SUBMITTING', 'FAILED_FINAL')`. The status list (`0027:16`) gains `MANUAL_SUBMITTING`.
+
+> The warning is described in OD-8.
+
+> - **Late result (OD-7, design unproven):**
+
+> At implementation `EXCEL_EXPORT_SPECIFICATION` §7 (EXP-12) is updated: the item was approved when the placeholder was written. To be reviewed: a file already recorded with no match cannot be imported again (`FILE_ALREADY_IMPORTED`), and whether the web interface can open an old version for import.
+
+**§3.3, R-14**
+
+> That is acceptable at the current size (3 rows). Measure it on the restore-drill copy (ONE-06).
+
+**§3.4, first sentence**
+
+> This is the target design (R-13). It is switched on only as O-30 allows (§3.7).
+
+**§3.4, *Freshness***
+
+> It passed with a prototype; the proof with the real code stays due (OD-6; NR-6; STP-08).
+
+**§3.4, *History***
+
+> a trigger refusing `UPDATE` and `DELETE` on `approval_decisions`, `approval_items` and `approval_invalidations`; today only grants protect them.
+
+**§3.4, step-up**
+
+> the window start decided in Rounds 24 to 26; nothing built).**
+
+> The table is built after `0040` is resolved, so the permission cannot be used before that.
+
+> (Round 19, decided by the founder; nothing built):**
+
+> How the code is split (a second method, a parameter or a separate class) is left to the implementation step.
+
+> - **Proposed additions:**
+
+> STP-08 must prove this order free of deadlock; the shared-mode tenant role lock of O-21 is not built, so its position is design only;
+
+> audit events (names proposed in Round 19; listed as PROPOSED in `docs/EVENT_CATALOG.md` section 5.2, not emitted by any code):
+
+> the challenge rows and the records of failed verifications, built after `0040` is resolved. Columns decided in Rounds 25 and 26 (draft table names; final names are fixed when the migration is written; nothing is created): the challenge table has
+
+**§3.6, first sentence**
+
+> No permission or role has been granted to anyone.
+
+**§3.6, amendment of 2026-12-07**
+
+> Nothing is built; the roles and the trigger wait for `0040` and for `GrantMemberRole`/`RevokeMemberRole` (O-20).
+
+**§3.6, O-20**
+
+> - **Assignment needs a dedicated mechanism (O-20).** Proposal: `GrantMemberRole` and `RevokeMemberRole`.
+
+> - `SetMemberRoles` replaces the whole list today. It must leave the dedicated rows untouched and refuse adding or removing them.
+
+**§3.6, O-34**
+
+> - **Database (proposal).**
+
+> Today it deletes every row of the member and re-inserts the list (`pg-members.repository.ts:77–87`). The O-20 change must leave the two dedicated rows untouched, not only refuse them in the request.
+
+**§3.6, X-1 roles**
+
+> - Today five roles can confirm manually through `orders.manage`. After the change nobody can until a role is assigned.
+
+**§3.6, Y-3**
+
+> - Today `membership.roles_changed` records `before` and `after` but no reason (`members.ts:108–116`).
+
+**§3.7, transition**
+
+> #### What runs during the transition (unchanged code)
+
+> - There is no interface for the import: only the API. The import does not check the actor today.
+
+**§3.7, pause conditions**
+
+> PC-3 applies **now** and is a procedure: nothing in the system enforces it.
+
+**§3.7, PC-3**
+
+> The pause is a written procedure: no code or database rule stops anyone today. It covers every importer of that tenant, shop staff included.
+
+**§3.7, query of PC-3**
+
+> No environment is deployed.
+
+**§3.7, O-42**
+
+> - **Serialisation (proposal, not proven).**
+
+> TR-3 stays open until the block ships.
+
+> - Today there is no renewal operation, no reason on grant or revoke, no lock, and a revoked row can be re-activated at database level.
+
+**§3.7, residual risk**
+
+> The OD-7 path is not built, and none of these cases is written or verified.
+
+**§3.10**
+
+> What of it is built is said step by step in [PROJECT_STATUS](../../../PROJECT_STATUS.md), and no mechanism counts as proven before its tests pass.
+
+**§3.10, 11.D-A8**
+
+> | What the prototype has shown. The statuses in §8 stay until the tests of 11.D pass |
+
+**§4**
+
+> - **Schema (planned, forward-only):**
+
+> - **Specs to update with the implementation:**
+
+> four system roles and their permissions (O-15, X-1)
+
+**§5, RK-1**
+
+> Accepted by O-38; the audit record and a notice to the owner are proposed
+
+**§5, RK-4**
+
+> Addressed by the serialisation design of §3.7; unproven until OPR-15 passes
+
+**§6, heading**
+
+> ### Technical Finding / Open: deadlocks around `MarkStaleVersions` (2026-11-29, no founder decision)
+
+> ### Technical Finding / Open: CONS-1 and REC-1 (2026-11-29, no founder decision)
+
+**§6, CONS-1 and REC-1**
+
+> R-05, X-2 and R-08 are not implemented, and today's code does not guarantee the order they require.
+
+> The stock (variant) locks are covered by no decision; they and the other flows that use stock and audit need further investigation.
+
+**§7, NR-1 … NR-6**
+
+> The proof asked by NR-6 was given with a prototype on 2026-12-23, together with LO-2 (11.D-A8); it stays due with the real code.
+
+**§8, statuses**
+
+> Statuses: *Decided; mechanism unproven* has a Founder Decision; *Open* has none. No status means tested. The full decision text is in the design section named, and every round is in the appendix.
+
+**§9**
+
+> The 242 tests are specified in [TEST_STRATEGY §2.6](../../TEST_STRATEGY.md). All are 📝 (specified, not written, not run). Accepting this ADR accepts the design; it does not mean any mechanism is proven. The tests must pass in CI at the Phase 11 gate, before Phase 11 is accepted.
+>
+> | Group | Area | Tests |
+> |---|---|---|
+> | CV-01 … CV-19 | content version and triggers | 19 |
+> | CNF-01 … CNF-30 | confirmation, locks, policies | 30 |
+> | ONE-01 … ONE-74 | one submission per order, File B, resolution, unknown outcomes, post-submission check, lookup schedule | 74 |
+> | LCK-01 … LCK-19 | carrier lock and DSR | 19 |
+> | CHG-01 … CHG-14 | change requests | 14 |
+> | RVW-01 … RVW-04 | review items | 4 |
+> | SOD-R01 … SOD-R08 | rejection separation of duties | 8 |
+> | ROL-01 … ROL-39 | roles | 39 |
+> | STP-01 … STP-10 | step-up TOTP | 10 |
+> | TRN-01 … TRN-07 | transition | 7 |
+> | OPR-01 … OPR-18 | operators and authorizations | 18 |
+
+> SHP-01 and SHP-02 test the old behaviour, which Y-1, Y-2, Z-6 and W-1 change; their code is not changed now, they are changed at implementation, and they are not evidence of the new design. DSR-02 changes at implementation (X-7).
+
+**§8, statuses of the rows**
+
+> - Open: proof: O-01, O-03, O-14, O-28
+> - Decided; mechanism unproven: O-02, O-04, O-05, O-10, O-11, O-16, O-18, O-19, O-21, O-23, O-25, O-27, O-29, O-30, O-31, O-32, O-33, O-35, O-36, O-37, O-38, O-39, O-40, O-41, O-42, O-43, O-44, O-45
+> - Decided with conditions (N-1); design completed 2026-12-24 (11.D-A6), unproven: O-06
+> - Decided with conditions (N-2); design incomplete, unproven: O-07
+> - Decided 2026-12-17 (amendment C-1 … C-4, §3.3): O-08
+> - Open: proof per carrier: O-09
+> - Open: proof (design set by X-2): O-12
+> - Decided (amended 2026-12-07); mechanism unproven: O-13, O-17
+> - Decided (amended 2026-12-07: three roles); mechanism unproven: O-15, O-34
+> - Open: design and build: O-20, O-22
+> - Decided (amended 2026-12-07: four permissions); mechanism unproven: O-24
+> - Open: counsel: O-26
 
 ## Part 2 — Full record before consolidation
 

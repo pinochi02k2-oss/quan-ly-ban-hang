@@ -31,7 +31,7 @@ Method: a walk-through of the threat model in [SECURITY_AND_PRIVACY.md](../SECUR
   - HS256 JWT verified in constant time; `alg` pinned (no `none`); expiry, audience and type checked; refresh rotation.
 - **Session (web):**
   - tokens only in httpOnly, `SameSite=Strict`, Secure cookies;
-  - every mutating BFF route checks the same origin (CSRF); all 9 routes were checked.
+  - every mutating BFF route checks the same origin (CSRF); all 9 routes were checked. *(Since 2027-01-01 the check compares `Origin` with the `Host` header of the request, SR-08.)*
 - **Authorization:**
   - every route declares a tenant scope and permissions;
   - the cross-tenant suite probes every route against tenant B's entities (NFR-1);

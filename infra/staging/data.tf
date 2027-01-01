@@ -214,12 +214,34 @@ resource "aws_instance" "db" {
     ignore_changes = [ami, user_data]
   }
 
+  # The first boot runs its script once. It downloads packages and writes to S3 and Secrets Manager, so the way out and
+  # the rights must exist before the host starts; otherwise it would stay without a database.
+  depends_on = [
+    aws_route_table_association.public,
+    aws_vpc_endpoint.s3,
+    aws_vpc_security_group_egress_rule.db_host_all,
+    aws_iam_role_policy.db,
+  ]
+
   tags = { Name = "${var.name}-db" }
 }
 
 resource "aws_elasticache_subnet_group" "main" {
   name       = var.name
   subnet_ids = aws_subnet.private[*].id
+}
+
+# The queues (BullMQ) need every key to stay. With Redis' usual rule (volatile-lru) a full server drops keys that have an
+# end, among them the lock of a running job; the worker warns about it at every start (first run, 2027-01-01).
+resource "aws_elasticache_parameter_group" "main" {
+  name        = "${var.name}-redis7"
+  family      = "redis7"
+  description = "LSC staging: no key is dropped when the memory is full"
+
+  parameter {
+    name  = "maxmemory-policy"
+    value = "noeviction"
+  }
 }
 
 resource "aws_elasticache_replication_group" "main" {
@@ -230,6 +252,9 @@ resource "aws_elasticache_replication_group" "main" {
   node_type            = var.redis_node_type
   num_cache_clusters   = 1
   port                 = 6379
+
+  parameter_group_name = aws_elasticache_parameter_group.main.name
+  apply_immediately    = true # staging: no maintenance window to wait for
 
   subnet_group_name  = aws_elasticache_subnet_group.main.name
   security_group_ids = [aws_security_group.data.id]

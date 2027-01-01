@@ -1,6 +1,6 @@
 # Staging on AWS (founder decision 2026-12-18, docs/STAGING_OPTIONS.md option A), region Sydney (ap-southeast-2).
-# Written by the agent and checked with `tofu validate` on CI only. Nothing here has been applied: `tofu apply`, the
-# AWS account and its credentials are the founder's (docs/STAGING_RUNBOOK.md).
+# Checked with `tofu fmt` and `tofu validate` on CI. First applied on 2027-01-01 in AWS CloudShell, with the founder's
+# go-ahead (docs/STAGING_RUNBOOK.md). No access key exists: CloudShell uses the credentials of the console session.
 
 terraform {
   required_version = ">= 1.10"

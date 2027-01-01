@@ -18,7 +18,7 @@ CDN/WAF ─► web (Next.js, ≥2 instances) ─► api (NestJS, ≥2, autoscale
 Secrets: secret manager + KMS · Observability: OTel collector → logs/metrics/traces backend · Alerts → on-call
 ```
 - **Hosting options:** Vietnamese cloud (Viettel IDC / VNG / FPT / CMC) or AWS/GCP Singapore. The choice follows legal advice on localisation and cross-border transfer.
-- **Infrastructure as code:** OpenTofu/Terraform modules per environment (to be written once hosting is decided).
+- **Infrastructure as code:** OpenTofu. Staging: `infra/staging`. Production: to be written once its hosting is decided.
 - **Containers:** distroless Node images, non-root, read-only filesystem, SBOM and image scan in CI.
 
 ## 3. CI/CD (GitHub Actions)
@@ -88,11 +88,12 @@ Secrets: secret manager + KMS · Observability: OTel collector → logs/metrics/
    - **Back to the build before:** turn the schedules off (§8.2) and follow runbook 11 again. The table and the function stay, unused.
 
 **Current state:**
-- Steps 2–4 are not built: there is no staging environment and no deployment.
+- **Step 2 by hand only.** Staging runs on AWS since 2027-01-01 ([STAGING_RUNBOOK](STAGING_RUNBOOK.md)). A merge to `main` changes nothing there: somebody builds the images, migrates and starts them with the runbook.
+- **Steps 3 and 4 are not built.** There is no production.
 - Step 1 runs on every push to GitHub Actions (`.github/workflows/ci.yml`), in five jobs:
   - **verify:** secret scan, dependency audit, lint, architecture rules, typecheck, OpenAPI drift, API and web unit and integration tests, web build;
   - **e2e:** Playwright against the built API and web;
-  - **images** (added 2026-12-18 for staging on AWS Singapore, `docs/STAGING_OPTIONS.md`):
+  - **images** (added 2026-12-18 for staging on AWS, `docs/STAGING_OPTIONS.md`):
     - It builds the two targets of the `Dockerfile`: `api` (API, worker, CLIs and the migration runner) and `web` (the Next.js standalone server). Both are distroless and run as non-root.
     - Smoke checks: the compiled API boots for the OpenAPI drift check. The worker, `carrier-lookups` and the migration runner load every module, then refuse for lack of configuration; `job-schedules` prints its usage. The web server answers `/login`.
     - Image scan and SBOM (added 2026-12-21), with Trivy (`aquasecurity/trivy-action`, pinned by commit SHA, v0.36.0):
@@ -103,7 +104,8 @@ Secrets: secret manager + KMS · Observability: OTel collector → logs/metrics/
     - No push, no registry login, no secret, no database (CIH-12).
   - **load:** NFR-2/3, failure recovery (FAIL-01/02) and the restore drill (BKP-01);
   - **mutation:** Stryker on the financial calculator (≥ 90 %).
-- Not yet: pushing to a registry, which comes with the staging deployment; signing the images and attaching the SBOM to the pushed image come with it.
+- **CI pushes no image.** The images of staging are built and pushed inside AWS, by a CodeBuild project that somebody starts for one commit (runbook §3). So GitHub has no access to AWS. That build does not look at CI: take a commit whose checks are green.
+- Not yet: signing the images, and attaching the SBOM to the pushed image.
 
 ## 4. Observability
 - **Logs:** pino JSON with `requestId`, `tenantId`, `actorId`, `module`, `useCase`. PII is redacted. Retention 30 days hot, 1 year cold.
@@ -259,7 +261,7 @@ Status: the use case (`RunDueLookups`) and the schedule rules are built and test
 
 **Turning it off.** Stop the timer or remove the cron lines. Nothing else changes: rows stay UNKNOWN and no resend happens (Z-6). The R-13 switch (`R13_SWITCHED_ON`) is independent of this job and stays off.
 
-**Before relying on it.** Run `npm run carrier:lookups -- --tenant <slug>` once by hand against a staging shop and read the JSON line; run the timer for a day on staging with the simulator and check the signals above; only then enable it in production. Wiring it in production needs the founder's go-ahead (deployment).
+**Before relying on it.** Run `npm run carrier:lookups -- --tenant <slug>` once by hand against a staging shop and read the JSON line; run the timer for a day on staging and check the signals above; only then enable it in production. Staging offers no simulated carrier today (runbook, step 5), so this day needs a carrier sandbox, or a decision of the founder that staging may use the simulators. Wiring it in production needs the founder's go-ahead (deployment).
 
 ### 8.2 Schedules through the outbox (11.H.3; everything is off)
 A schedule only inserts an event into `outbox_events`. A worker then runs it like every other event, with the same attempts and log lines. `job_schedules` holds one row per shop and topic (migration 0069).
@@ -380,7 +382,7 @@ This needs explicit founder authorization. **None of this is done**, and all of 
   - alerts §4 on a real observability backend;
   - a tenant-provisioning CLI or operator API (§6);
   - feature flags to switch off one route (runbook 1).
-- **Staging:** run the E2E suite and the load, chaos and restore jobs there.
+- **Staging:** run the E2E suite and the load and chaos jobs there. The restore drill ran there on 2027-01-01 (ONE-06).
 - **Data checks before a database with real data is used:** `npm run db:preflight-0041` (ADR-016 R-14) and `npm run db:preflight-o08` (ADR-016 C-4: no FAILED_RETRYABLE row written before migration 0048 (when the application began to write the uncertain marker) without one; each counted row is checked with the carrier first). Both read only, as the table owner.
 - **Buyer data (11.I):** steps I1 and I2 of [STEP_11I_DESIGN](phase-12/STEP_11I_DESIGN.md) §12 are built before the first real buyer is in LSC, and I3 before the first shop that sends parcels without tracking (File B, or by hand). Founder, 2027-01-01, question 9.
 - **Sign-offs:**

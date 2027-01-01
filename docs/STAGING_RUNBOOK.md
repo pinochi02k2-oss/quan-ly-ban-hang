@@ -1,9 +1,17 @@
-# Staging runbook (AWS, region Sydney ap-southeast-2): the founder's steps
+# Staging runbook (AWS, region Sydney ap-southeast-2)
 
-Version 0.2, 2026-12-20 (§8, the ONE-06 drill kit). Written by the agent. **Nothing in this file has been run.** Each step below creates or
-changes something real on AWS or costs money, so each is the founder's, or that of a person the founder names
-(CLAUDE.md: deploying, real accounts and spending need the founder's explicit permission). The infrastructure code
-is `infra/staging` (OpenTofu). The images come from the `Dockerfile`, targets `api` and `web`.
+Version 1.0, 2027-01-01. **Steps 0 to 6 and the drill of §8 were run on 2027-01-01**
+([Task Record](tasks/2027-01-01-staging-first-run.md)), and what did not work as it was written is corrected here.
+**Not run yet:** the first shop (§6.1), a new build that brings a migration (§6), the jobs host (§7), pausing and
+removing, and the restore to a point in time.
+
+Each step creates or changes something real on AWS or costs money, so it needs the founder's permission (CLAUDE.md).
+For staging the founder gave it to the agent on 2026-12-20, within the limit of 150 USD a month. It does not cover
+production, a real carrier, payment or social account, or the R-13 switch.
+
+The infrastructure code is `infra/staging` (OpenTofu). The images come from the `Dockerfile`, targets `api` and `web`.
+This repository is public, so the address of the site, the account number and the ids of the machines are not written
+here; `tofu output` prints what a step needs.
 
 **Where to run it:** AWS CloudShell in `ap-southeast-2` (Sydney), from the AWS console. It has the AWS CLI and the console
 session's credentials, so no access key is ever made or stored. The development PC blocks unsigned programs
@@ -31,15 +39,17 @@ TOFU=1.13.12
 curl -sSLO https://github.com/opentofu/opentofu/releases/download/v$TOFU/tofu_${TOFU}_linux_amd64.zip
 curl -sSLO https://github.com/opentofu/opentofu/releases/download/v$TOFU/tofu_${TOFU}_SHA256SUMS
 grep linux_amd64.zip tofu_${TOFU}_SHA256SUMS | sha256sum -c -      # must print OK
-unzip -o tofu_${TOFU}_linux_amd64.zip tofu -d ~/bin && tofu version
-# Only after the staging PRs are merged into main (the default branch is what is cloned):
+unzip -o tofu_${TOFU}_linux_amd64.zip tofu -d ~/bin && ~/bin/tofu version
 git clone https://github.com/pinochi02k2-oss/quan-ly-ban-hang.git lsc && cd lsc
 ```
 Every CloudShell session (the home folder has 1 GB, and the AWS provider alone is several hundred MB):
 ```sh
+export PATH="$HOME/bin:$PATH"       # CloudShell does not look in ~/bin by itself
 export TF_DATA_DIR=/tmp/tfdata TF_PLUGIN_CACHE_DIR=/tmp/tfplugins; mkdir -p $TF_PLUGIN_CACHE_DIR
 cd ~/lsc/infra/staging && tofu init -input=false
 ```
+To work with a newer state of the repository: `cd ~/lsc && git fetch origin && git checkout --detach origin/main`. The
+state file and `staging.auto.tfvars` are ignored by git and stay where they are.
 
 ## 2. Infrastructure, without the services yet
 No image exists yet, so the three services start at zero tasks. The variables live in one file,
@@ -49,16 +59,19 @@ No image exists yet, so the three services start at zero tasks. The variables li
 cd ~/lsc/infra/staging
 printf 'image_tag = "bootstrap"\napi_desired_count = 0\nweb_desired_count = 0\nworker_desired_count = 0\n' > staging.auto.tfvars
 tofu plan -out staging.plan
-# Read the plan. It should create the VPC, the PostgreSQL host (EC2) and its S3 backup bucket, ElastiCache, ECR,
-# ECS, ALB, CloudFront, the secrets and the logs.
+# Read the plan. It creates about 80 resources: the VPC, the PostgreSQL host (EC2) and its S3 backup bucket,
+# ElastiCache, ECR, CodeBuild, ECS, ALB, CloudFront, the secrets and the logs. It changes and destroys nothing.
 tofu apply staging.plan
 tofu output
 ```
 **The state file** (`terraform.tfstate`) stays in `~/lsc/infra/staging`. CloudShell keeps the home folder, but
-deletes it after 120 days without use. Download a copy after each apply, keep it private, and never commit it
-(`.gitignore` excludes it). The file holds the CloudFront origin marker, but no application secret.
-Keep `staging.auto.tfvars` with it. After the first `tofu init`, commit `infra/staging/.terraform.lock.hcl` through
-a PR (ask the agent), so that every later run uses the same provider builds.
+deletes it after 120 days without use. Keep a copy after each apply (`cp terraform.tfstate ~/tfstate-<n>.json`), keep
+it private, and never commit it (`.gitignore` excludes it). The file holds the CloudFront origin marker, but no
+application secret. Keep `staging.auto.tfvars` with it. The lock file `infra/staging/.terraform.lock.hcl` is in the
+repository since the first run, so every later run uses the same provider builds.
+
+**How long it takes:** the slowest parts were the VPC origin of CloudFront (9 minutes) and Redis (7 minutes). The
+database host is created after its network and its rights, because it needs both at its first boot.
 
 **The PostgreSQL host** (founder decision 2026-12-18) runs PostgreSQL 16 with a real superuser, as ADR-018 requires; RDS
 has none. At first boot, the host:
@@ -73,21 +86,30 @@ Wait about five minutes after the apply, then check that the secret has a value:
 Do not print the value itself.
 
 ## 3. Images
-```sh
-cd ~/lsc
-TAG=$(git rev-parse --short HEAD); echo "image tag: $TAG"   # note it: step 6 puts it in staging.auto.tfvars
-API=$(tofu -chdir=infra/staging output -raw ecr_api); WEB=$(tofu -chdir=infra/staging output -raw ecr_web)
-aws ecr get-login-password | docker login --username AWS --password-stdin "${API%%/*}"
-docker build --target api -t "$API:$TAG" . && docker push "$API:$TAG"
-docker build --target web -t "$WEB:$TAG" . && docker push "$WEB:$TAG"
-```
-If CloudShell has no Docker, or the build runs out of space, stop and tell the agent. The alternative is a GitHub
-Actions job that pushes with a short-lived OIDC role. That job needs a separate decision, because it gives CI write
-access to AWS.
-
-## 4. Secret values (never in a file in the repository, never in chat)
+The CodeBuild project `lsc-staging-images` (`infra/staging/images_build.tf`) builds both images inside AWS, from one
+commit of the public repository, and pushes them to ECR. A build runs only when somebody starts it. There is no
+webhook, and GitHub gets no access to AWS.
 ```sh
 cd ~/lsc/infra/staging
+COMMIT=$(git rev-parse HEAD)          # all 40 characters; which commit it may be: see below
+ID=$(aws codebuild start-build --project-name "$(tofu output -raw images_build_project)" --source-version "$COMMIT" --query build.id --output text)
+# After about two minutes this must say SUCCEEDED:
+aws codebuild batch-get-builds --ids "$ID" --query 'builds[0].[buildStatus,currentPhase]' --output text
+echo "image tag: ${COMMIT:0:12}"      # note it: step 5 puts it in staging.auto.tfvars
+```
+- **Only a commit of our own branches whose checks on GitHub are green.** The build runs the `Dockerfile` of that commit
+  with the right to push images, and it does not look at the checks. The repository is public, so GitHub also holds
+  commits of pull requests that strangers open: never one of those.
+- The tag is the first 12 characters of the commit, so it says what the image holds. Tags are immutable. The log is in
+  `/lsc-staging/images-build`.
+- CloudShell cannot build the images: its Docker keeps a full copy of the file system for every layer and has about
+  9 GB free. That was tried first, on 2027-01-01.
+
+## 4. Secret values (never in a file in the repository, never in chat)
+**Once only.** A second run would replace every key and the password of the application, and nothing that is stored
+could be read any more.
+```sh
+cd ~/lsc/infra/staging; umask 077
 DB=$(tofu output -raw db_endpoint); REDIS=$(tofu output -raw redis_endpoint)
 SUPER_PW=$(aws secretsmanager get-secret-value --secret-id "$(tofu output -raw db_superuser_secret_arn)" --query SecretString --output text | jq -r .password)
 APP_PW=$(openssl rand -base64 30 | tr -d '/+=')
@@ -101,6 +123,7 @@ jq -n --arg admin "postgres://postgres:$SUPER_PW@$DB:5432/lsc?sslmode=no-verify"
   '{DATABASE_ADMIN_URL:$admin, APP_DB_PASSWORD:$app}' > /tmp/admin.json
 aws secretsmanager put-secret-value --secret-id "$(tofu output -raw secret_app_arn)" --secret-string file:///tmp/app.json
 aws secretsmanager put-secret-value --secret-id "$(tofu output -raw secret_admin_arn)" --secret-string file:///tmp/admin.json
+jq -r 'to_entries[] | "\(.key) \(.value | length)"' /tmp/app.json /tmp/admin.json     # the names and the lengths, no value
 shred -u /tmp/app.json /tmp/admin.json; unset SUPER_PW APP_PW
 ```
 - `sslmode=no-verify`: the connection is encrypted, but the server's self-signed certificate is not verified. This is a
@@ -109,45 +132,89 @@ shred -u /tmp/app.json /tmp/admin.json; unset SUPER_PW APP_PW
 - The keys are new and made up. Staging must never hold a production key.
 
 ## 5. Database: role, migrations, address data (one-off tasks)
-Use this helper for each one-off task. It runs the `oneoff` task definition with a command and waits for it to stop:
+**First the image:** in `staging.auto.tfvars` set `image_tag` to the tag of step 3, leave the three counts at 0, then plan
+and apply. A one-off task starts from the same image; with the tag `bootstrap` it finds none.
+
+Put these two helpers into a file (`~/helpers.sh`) and load it in each session with `. ~/helpers.sh`, and again after
+each apply that changes the image, because the task definition is a new one then. `oneoff` runs the `oneoff` task
+definition with a command, waits until it has stopped, and prints its log and its exit code. `onhost` runs a script
+as root on the database host, through Systems Manager, so nobody has to type in a session there.
 ```sh
-cd ~/lsc/infra/staging
+cd ~/lsc/infra/staging || return
 CL=$(tofu output -raw cluster); TD=$(tofu output -raw oneoff_task_definition)
 NET=$(tofu output -json oneoff_network | jq -c '{awsvpcConfiguration:{subnets:.subnets,securityGroups:.security_groups,assignPublicIp:"ENABLED"}}')
 oneoff() {
-  local ov; ov=$(jq -nc --argjson c "$(printf '%s\n' "$@" | jq -R . | jq -sc .)" '{containerOverrides:[{name:"oneoff",command:$c}]}')
-  local arn; arn=$(aws ecs run-task --cluster "$CL" --launch-type FARGATE --task-definition "$TD" --network-configuration "$NET" --overrides "$ov" --query 'tasks[0].taskArn' --output text)
+  local ov arn s
+  ov=$(jq -nc --argjson env "${TASK_ENV:-[]}" --argjson c "$(printf '%s\n' "$@" | jq -R . | jq -sc .)" '{containerOverrides:[{name:"oneoff",command:$c,environment:$env}]}')
+  arn=$(aws ecs run-task --cluster "$CL" --launch-type FARGATE --task-definition "$TD" --network-configuration "$NET" --overrides "$ov" --query 'tasks[0].taskArn' --output text)
   if [ -z "$arn" ] || [ "$arn" = None ]; then echo "run-task started nothing; see its failures"; return 1; fi
-  aws ecs wait tasks-stopped --cluster "$CL" --tasks "$arn"
-  aws ecs describe-tasks --cluster "$CL" --tasks "$arn" --query 'tasks[0].containers[0].exitCode'
+  echo "task ${arn##*/}"; sleep 5
+  until aws ecs wait tasks-stopped --cluster "$CL" --tasks "$arn" 2>/dev/null; do     # it gives up after ten minutes
+    s=$(aws ecs describe-tasks --cluster "$CL" --tasks "$arn" --query 'tasks[0].lastStatus' --output text) || return 1
+    if [ "$s" = None ]; then echo "AWS does not know this task any more"; return 1; fi
+    echo "$s $(date -u +%T)"; sleep 5
+  done
+  aws logs get-log-events --log-group-name /lsc-staging/oneoff --log-stream-name "oneoff/oneoff/${arn##*/}" --start-from-head --query 'events[].message' --output text | tr '\t' '\n' | tail -"${SHOW:-25}"
+  aws ecs describe-tasks --cluster "$CL" --tasks "$arn" --query 'tasks[0].[containers[0].exitCode,stoppedReason]' --output text
+}
+DBHOST=$(aws ec2 describe-instances --filters Name=tag:Name,Values=lsc-staging-db Name=instance-state-name,Values=running --query 'Reservations[0].Instances[0].InstanceId' --output text)
+onhost() {
+  local id s
+  jq -Rs '{commands:[.]}' "$1" > /tmp/onhost.json
+  id=$(aws ssm send-command --instance-ids "$DBHOST" --document-name AWS-RunShellScript --parameters file:///tmp/onhost.json --query Command.CommandId --output text) || return 1
+  while sleep 5; do
+    s=$(aws ssm get-command-invocation --command-id "$id" --instance-id "$DBHOST" --query Status --output text) || return 1
+    case $s in Pending|InProgress|Delayed) ;; *) break ;; esac
+  done
+  aws ssm get-command-invocation --command-id "$id" --instance-id "$DBHOST" --query '[Status,StandardOutputContent,StandardErrorContent]' --output text
 }
 ```
+Neither helper cuts long lines, but `onhost` shows at most the first 24,000 characters. Print no secret with them: AWS
+keeps what a task or a script writes.
+
 Then, in this order:
 1. `oneoff ../../packages/db/src/cli/provision-role.ts`: creates `lsc_app` with `APP_DB_PASSWORD`.
-2. `oneoff ../../packages/db/src/cli/migrate-status.ts`: read-only. Check the log group `/lsc-staging/oneoff`.
+2. `oneoff ../../packages/db/src/cli/migrate-status.ts`: read-only.
 3. `oneoff ../../packages/db/src/cli/migrate.ts`: applies every migration, `0040` included (nothing is held any more).
-   **This is the first persistent database that takes them.**
-   - The agent permission policy gives migrations on a persistent database their own gate (G-SCHEMA). So this step
-     needs the founder's explicit go-ahead for this database; record it in `PROJECT_STATUS.md`.
+   **This was the first persistent database that took them:** 69 migrations, `0001` to `0069`, on 2027-01-01.
+   - The agent permission policy gives migrations on a persistent database their own gate (G-SCHEMA). The founder's
+     go-ahead for this database is recorded in `PROJECT_STATUS.md`.
    - Staging holds made-up data only, so FOUNDER_DECISIONS A5 (a human review of `0040` before *real* data) is not
      reached.
    - `provision-role` and `migrate` connect as the superuser `postgres`, which is what ADR-018 asks for.
 4. `oneoff ../../packages/db/src/cli/load-admin-units.ts`.
-5. Label staging as staging (optional, but required before the ONE-06 drill of §8). Simulators stay allowed, because only `production` refuses them:
-   `oneoff -e "const {Client}=require('pg');const c=new Client({connectionString:process.env.DATABASE_ADMIN_URL});c.connect().then(()=>c.query(\"UPDATE deployment_environment SET environment='staging'\")).then(()=>c.end())"`
+5. Label the database as staging (needed for §6.1 and §8). It prints `[{"environment":"staging"}]`:
+   `oneoff -e "const {Client}=require('pg');const c=new Client({connectionString:process.env.DATABASE_ADMIN_URL});c.connect().then(()=>c.query(\"UPDATE deployment_environment SET environment='staging' RETURNING environment\")).then(r=>console.log(JSON.stringify(r.rows))).then(()=>c.end())"`
 
 Each must print exit code `0`.
+
+**No simulated carrier runs here.** The database takes simulated rows, because only the label `production` refuses them.
+But the images run with `NODE_ENV=production`, and then the application binds no simulator: no carrier, no comments from a
+platform (typing them in needs no simulator), no messages, no AI. A parcel to a simulated account is refused with
+`CARRIER_ADAPTER_UNAVAILABLE`. Whether staging may use the simulators until there is a sandbox is a question for the
+founder.
 
 ## 6. Start the services
 ```sh
 cd ~/lsc/infra/staging
-# In staging.auto.tfvars: image_tag = "<TAG from step 3>", and the three counts = 1.
+# In staging.auto.tfvars: the three counts = 1.
 tofu plan -out staging.plan && tofu apply staging.plan
-tofu output -raw url
+aws ecs wait services-stable --cluster "$CL" --services api web worker
+U=$(tofu output -raw url)
+curl -s -o /dev/null -w '%{http_code}\n' "$U/login"                                                                 # 200
+curl -s -X POST -H 'Content-Type: application/json' -H "Origin: $U" -d '{}' "$U/bff/login"; echo                     # VALIDATION_FAILED: the web reaches the API
+curl -s -X POST -H 'Content-Type: application/json' -H 'Origin: https://evil.example' -d '{}' "$U/bff/login"; echo   # FORBIDDEN_ORIGIN
 ```
-Open the address. The login page should load. There is no user yet: step 6.1 creates the first shop and its owner.
+- `FORBIDDEN_ORIGIN` for the address of the site itself means that nobody can log in. The web compares `Origin` with the
+  `Host` header of the request, so whatever stands in front of it has to pass `Host` on unchanged. CloudFront and the
+  load balancer do.
+- There is no user yet: step 6.1 creates the first shop and its owner.
 
-**A newer build later (not tried yet).** Stop the services for it:
+**A newer build later, without a migration** (done once, on 2027-01-01). Read `DEPLOYMENT_AND_OPERATIONS.md` §3, from
+point 5 on, whether this build asks for more. Build the image (step 3), put its tag into `staging.auto.tfvars`, plan and
+apply. ECS starts the new tasks before it stops the old ones.
+
+**With a migration (not tried yet).** Stop the services for it:
 1. In `staging.auto.tfvars`: the new `image_tag`, and the three counts = 0. Apply.
 2. Run the helper lines of step 5 again, because the one-off task has a new definition. Then run `migrate` (step 5, point 3).
 3. Set the three counts back to 1 and apply.
@@ -160,8 +227,8 @@ and 3, or that the shops know of a change before it comes. See `DEPLOYMENT_AND_O
 - The image of step 3 was built from a commit that contains `dist/cli/bootstrap-tenant.js`, and the apply of step 6
   created the `bootstrap` task definition and the empty secret `lsc-staging/bootstrap-owner`.
 - The variables `CL` and `NET` of the step 5 helper are set in this CloudShell session.
-- **If the ONE-06 drill (§8) has not run yet, run §8 first.** Its generator refuses a database that holds a shop it did
-  not make, and a shop cannot be removed. Once this step has run, §8 can only run on a re-created database.
+- The ONE-06 drill (§8) has run, so a shop may come now. On a re-created database, run §8 first: its generator refuses
+  a database that holds a shop it did not make, and a shop cannot be removed.
 
 **Run it.** Choose the shop's slug (2–63 characters: `a-z`, `0-9`, `-`), its name, and the owner's e-mail and name:
 ```sh
@@ -215,24 +282,33 @@ the application requires TOTP from the first login:
 Set `jobs_host_enabled = true` in `staging.auto.tfvars`, then plan and apply. Check the log group `/lsc-staging/jobs`: one line per
 shop every 30 s. To stop it, set it back to `false` and apply.
 
+Not tried yet. Settle one thing before: the ten made-up shops of §8 are still in the database, with 10,000 parcels whose
+result is unknown, and their simulated account has no adapter here. The job would put each of them off by an hour, again
+and again. That harms nothing, but it hides the lines of a shop that somebody really tests with.
+
 ## 8. The ONE-06 restore drill (founder decision D1, 2026-12-20)
 The R-13 switch stays off until this drill has run here (`FOUNDER_DECISIONS_NON_CODE.md` D1). It fills the staging
 database with a made-up but realistic data set, dumps it on the database host, restores it into a new database on the
-same host, and checks the copy. **Nothing here has been run.** Each step writes to a persistent database or runs on
-AWS, so each is the founder's (the agent permission policy gives `db:*` on a persistent database its own gate).
+same host, and checks the copy. Each step writes to a persistent database or runs on AWS (the agent permission policy
+gives `db:*` on a persistent database its own gate).
+
+**Run on 2027-01-01: passed, with one remark.** The copy has the same digest as the source, and all 36 checks of the
+regression pass. Ten of them (R3) need the simulated carrier, so they passed only after the regression was run with
+`NODE_ENV=development` for that one task (8.4). The filled-in report is in the
+[Task Record](tasks/2027-01-01-staging-first-run.md). The generated shops stay in the database, so the drill can only
+run again on a re-created one.
 
 **Before you start**
 - Steps 0–6 are done; the image (step 3) was built from a commit that contains `dist/cli/one06-drill.js` and
   `packages/db/src/cli/on-database.ts`.
-- The `oneoff` helper of step 5 is defined in this CloudShell session.
+- The helpers of step 5 are loaded in this CloudShell session.
 - The staging database `lsc` holds **no real shop**, and is labelled `staging` (step 5.5 is required here). The
   generator refuses a database that holds a tenant it did not make, a label other than `staging`, `development` or
   `test` (or none), and a second run; it prints no secret.
 - Nothing else writes to `lsc` from 8.1 to the end of 8.3: the jobs host is off (`jobs_host_enabled = false`, step 7)
   and nobody uses the site (or set the three counts to 0). The lookups would touch the UNKNOWN and REQUESTING rows,
   and the source digest of 8.2 would then differ from the copy's.
-- A large run can outlast `aws ecs wait tasks-stopped` (about 10 minutes): the helper then stops waiting while the
-  task goes on. Run the `wait` and `describe-tasks` lines of the helper again with the same task ARN, or read the log.
+- `aws ecs wait tasks-stopped` gives up after about 10 minutes, so the helper asks again until the task has stopped.
 
 **8.1 Fill (one-off task).** Start small, then the realistic size if the first run is fine:
 ```sh
@@ -240,8 +316,9 @@ oneoff dist/cli/one06-drill.js generate --tenants 4 --orders 2500      # about 1
 # a second run is refused on the same database (the counts must stay exact). For the realistic size, use it the first
 # time instead:  oneoff dist/cli/one06-drill.js generate --tenants 10 --orders 20000   (about 200 000 orders;
 # at most 50 000 orders per tenant, for the 1 GB of the one-off task)
-aws logs tail /lsc-staging/oneoff --since 30m --format short | grep '"step":"generate"'
 ```
+The realistic size took a little over four minutes.
+
 Per tenant it writes, through every trigger and foreign key: an owner and a staff user (random passwords, kept
 nowhere), a simulated GHN account, a livestream, a main export version with every order approved and one carrier
 row per item in every status an API submission can leave while R-13 is off (SUCCEEDED with shipments, FAILED_FINAL,
@@ -257,18 +334,21 @@ the founder's, since `lsc` is a persistent database.
 
 **8.2 Summary of the source:** `oneoff dist/cli/one06-drill.js summary`. Note the `digest` and the `ms`.
 
-**8.3 Dump and restore (database host, Session Manager).** EC2 console → the instance `lsc-staging-db` → Connect →
-Session Manager, then:
+**8.3 Dump and restore (database host):**
 ```sh
-sudo -i
+cat > ~/drill-restore.sh <<'EOF'
+#!/bin/bash
+cd /var/tmp
 D=/var/tmp/one06; install -d -o postgres -g postgres -m 0700 $D; df -h /var/tmp     # room for the dump
-t() { local s=$SECONDS; "$@"; local rc=$?; echo "rc=$rc seconds=$((SECONDS - s))"; return $rc; }
-t sudo -u postgres pg_dump --format=custom --dbname=lsc --file=$D/lsc.dump
+t() { local s=$SECONDS; "$@"; local rc=$?; echo "$4 rc=$rc seconds=$((SECONDS - s))"; return $rc; }
+t sudo -u postgres pg_dump --format=custom --dbname=lsc --file=$D/lsc.dump || exit 1
 ls -l $D/lsc.dump
-sudo -u postgres psql -v ON_ERROR_STOP=1 -c 'CREATE DATABASE lsc_drill_copy TEMPLATE template0'   # empty: nothing for the restore to collide with
-t sudo -u postgres pg_restore --exit-on-error --jobs=2 --dbname=lsc_drill_copy $D/lsc.dump
-t sudo -u postgres vacuumdb --analyze-only --dbname=lsc_drill_copy
+sudo -u postgres psql -v ON_ERROR_STOP=1 -c 'CREATE DATABASE lsc_drill_copy TEMPLATE template0' || exit 1   # empty: nothing for the restore to collide with
+t sudo -u postgres pg_restore --exit-on-error --jobs=2 --dbname=lsc_drill_copy $D/lsc.dump || exit 1
+t sudo -u postgres vacuumdb --analyze-only --dbname=lsc_drill_copy || exit 1
 sudo -u postgres psql -d lsc_drill_copy -Atc "SELECT pg_size_pretty(pg_database_size('lsc_drill_copy'))"
+EOF
+onhost ~/drill-restore.sh
 ```
 The dump holds no role: `lsc_app` and `postgres` are the same on this host, so the copy keeps their grants and
 row-level security. The restore is written to the WAL like any change, and the WAL is archived to S3 (a little cost).
@@ -283,9 +363,15 @@ oneoff ../../packages/db/src/cli/on-database.ts lsc_drill_copy migrate-status   
 oneoff ../../packages/db/src/cli/on-database.ts lsc_drill_copy preflight-0041   # exit 0: P1 = P2 = P3 = 0
 oneoff ../../packages/db/src/cli/on-database.ts lsc_drill_copy preflight-o08    # exit 0: O1 = 0 (every row is newer than 0048)
 oneoff dist/cli/one06-drill.js summary --database lsc_drill_copy                # the same digest as 8.2
-oneoff dist/cli/one06-drill.js regression --database lsc_drill_copy             # exit 0, "result":"PASS" (--database is required; `lsc` itself is refused)
-aws logs tail /lsc-staging/oneoff --since 30m --format short
+# exit 0, "result":"PASS" (--database is required; `lsc` itself is refused):
+SHOW=40 TASK_ENV='[{"name":"NODE_ENV","value":"development"}]' oneoff dist/cli/one06-drill.js regression --database lsc_drill_copy
 ```
+**Why `NODE_ENV=development` here, and only here.** R3 submits a parcel again that a simulated account has sent already.
+With `NODE_ENV=production` the application binds no simulated carrier and refuses before it looks at the old result
+(`CARRIER_ADAPTER_UNAVAILABLE`). That is the rule for production, and it stays. The setting counts for this one task on
+the copy. A regression that failed has written refusals into the copy: restore it again (`dropdb`, then 8.3 without the
+dump) before the next one.
+
 `migrate-status` also prints the system identifier and the database oid of the copy. Note both: the copy has the
 host's system identifier and a new database oid, and the behaviour of the migration guard records after a restore is
 what the migration design lists as untested.
@@ -293,32 +379,37 @@ what the migration design lists as untested.
 The regression (as `lsc_app` and as the superuser, on the copy only): R1 row-level security shows each generated
 tenant its own orders and no other; R2 a frozen row opens with the restored data key; R3 an item that already
 succeeded, submitted again, answers `alreadyDone` with its waybill, the row is unchanged and no audit or outbox row is
-written (no carrier call; the
-drill's GHN account is simulated, which only `production` refuses; if R3 fails with an adapter refusal instead, note
-it under "anything unexpected"); R4 every
-audit chain verifies; R5 a second live carrier row for one order is refused by the index of `0041` (rolled back); R6–R8
-no invalid index, no constraint left unvalidated, no disabled trigger.
+written (no carrier call); R4 every audit chain verifies; R5 a second live carrier row for one order is refused by the
+index of `0041` (rolled back); R6–R8 no invalid index, no constraint left unvalidated, no disabled trigger.
 
-**8.4b Time the two work lists (database host; only once PR #117 is merged).** `GET /order-holds` and
-`GET /carrier-results/awaiting-reconciliation` come with PR #117. Neither has a supporting index, so their time at
-drill volume decides whether an index migration is needed later. The script runs their two queries (copied from #117)
-on the copy, as `lsc_app` inside one generated tenant, read-only and rolled back:
+**8.4b Time the two work lists (database host).** `GET /order-holds` and `GET /carrier-results/awaiting-reconciliation`
+have no index of their own, so their time at drill volume decides whether one is needed. The script
+`infra/staging/one06-list-timing.sql` runs their two queries on the copy, as `lsc_app` inside one generated tenant,
+read-only and rolled back. Compare it with the code first (`listPage` of the hold repository, `awaitingPage` of the
+resolution repository); it must be the same query.
 ```sh
-cd /var/tmp/one06
-curl -fsSLO https://raw.githubusercontent.com/pinochi02k2-oss/quan-ly-ban-hang/main/infra/staging/one06-list-timing.sql
+{ echo '#!/bin/bash'; echo 'cd /var/tmp/one06 || exit 1'; echo "cat > one06-list-timing.sql <<'SQLEND'"
+  cat ~/lsc/infra/staging/one06-list-timing.sql; echo SQLEND; echo 'chown postgres one06-list-timing.sql'
+  cat <<'EOF'
 T=$(sudo -u postgres psql -d lsc_drill_copy -Atc "SELECT id FROM tenants WHERE starts_with(slug, 'one06-drill-') ORDER BY slug LIMIT 1")
-sudo -u postgres psql -d lsc_drill_copy -v ON_ERROR_STOP=1 -v tenant="$T" -f one06-list-timing.sql | tee list-timing.txt
+for n in 1 2; do echo "RUN $n"; sudo -u postgres psql -d lsc_drill_copy -v ON_ERROR_STOP=1 -v tenant="$T" -f one06-list-timing.sql; done
+EOF
+} > ~/drill-timing.sh
+onhost ~/drill-timing.sh
 ```
-Note the scale line (open holds, carrier rows, awaiting rows of that tenant) and, for each list, the `Execution Time`
-of its plan and whether it reads the tenant's rows with a sequential scan and a sort. Run it twice: the first run reads
-from disk, the second from cache. If the queries of #117 changed after commit `aaaacaa`, the script must be changed
-with them first.
+Look at the scale line (open holds, carrier rows, awaiting rows of that tenant) and, for each list, at the
+`Execution Time` and at what is read with a sequential scan. The first run reads from disk, the second from memory.
 
-**8.5 Clean up (database host):** `sudo -u postgres dropdb lsc_drill_copy; shred -u $D/lsc.dump $D/one06-list-timing.sql` (`shred` is best
-effort on a journaling file system; the data is made up). The generated
-tenants stay in `lsc` (slugs starting with `one06-drill-`); the generator will refuse to run there again.
+**8.5 Clean up (database host),** with `onhost` and a script of these lines:
+```sh
+cd /var/tmp
+sudo -u postgres dropdb lsc_drill_copy
+shred -u /var/tmp/one06/lsc.dump /var/tmp/one06/one06-list-timing.sql   # best effort on a journaling file system; the data is made up
+rmdir /var/tmp/one06
+```
+The generated tenants stay in `lsc` (slugs starting with `one06-drill-`); the generator refuses to run there again.
 
-**8.6 Report.** Paste this, filled in, to the agent; it goes into `docs/TEST_STRATEGY.md` ONE-06 and a Task Record:
+**8.6 Report.** It goes, filled in, into `docs/TEST_STRATEGY.md` ONE-06 and a Task Record:
 ```text
 ONE-06 staging drill, <date UTC>, image tag <TAG>
 generate: tenants <n>, orders/tenant <n>, ms <n>, exit <0>
@@ -328,11 +419,11 @@ migrate-status (copy): exit <0>, pending <n>, held <none>, role <compliant>, sys
 preflight-0041 (copy): exit <0>, P1/P2/P3 <0/0/0>; preflight-o08 (copy): exit <0>, O1 <0>
 summary copy: digest <hex> (same as source: yes/no)
 regression (copy): <PASS/FAIL>, checks <n>, failed <n> (<ids of failed checks>)
-list timing (copy, after #117): tenant scale <open holds>/<carrier rows>/<awaiting rows>; /order-holds <ms> cold, <ms> warm; /carrier-results/awaiting-reconciliation <ms> cold, <ms> warm; seq scan + sort: <yes/no>
+list timing (copy): tenant scale <open holds>/<carrier rows>/<awaiting rows>; /order-holds <ms> cold, <ms> warm; /carrier-results/awaiting-reconciliation <ms> cold, <ms> warm; seq scan + sort: <yes/no>
 anything unexpected: <text>
 ```
 
-## Pausing and removing
+## Pausing and removing (not tried yet)
 - **Pause:** set the three counts to 0 in `staging.auto.tfvars` and apply, which stops the Fargate cost. The database host can be stopped
   in the EC2 console; its disk is kept. The load balancer, Redis and CloudFront keep costing a little.
 - **Remove:**
@@ -368,14 +459,10 @@ untested.
    set the counts back to 1, and apply.
 
 ## What is not covered yet
-- An image scan or SBOM, and a CI job that pushes images (each needs a decision).
+- **The state file is only in CloudShell's home folder** and copies of it beside it. An S3 backend would end that.
+- **Simulators** (step 5), so nobody can send a parcel here before a carrier sandbox exists.
+- **The login limit counts the whole site as one person.** The API allows 50 logins in 15 minutes for each client
+  address. The web calls it from its own address and passes none on, so the 50 are for everybody together, and a
+  stranger can use them up. Harmless with made-up data; it has to be settled before a real shop.
+- Signing the images, and attaching their SBOM. ECR scans each pushed image; nobody reads the result yet.
 - Alerts beyond the budget.
-- Verified TLS to the database (`sslmode=no-verify`, self-signed certificate).
-- TLS between CloudFront and the load balancer: the hop runs inside AWS through a VPC origin to an internal load
-  balancer, but in HTTP. Encrypting it needs an own domain with a certificate.
-- A tested restore of the database host (see above).
-- Operating-system and PostgreSQL patching of the database host: by hand, `dnf upgrade` through Session Manager.
-- An own domain.
-- The first shop and its owner: the `bootstrap` task is written (§6.1) but has not been run on staging. The ONE-06
-  drill kit is written (§8) but has not been run on staging either.
-- A password change or reset for the owner (the application has neither yet).

@@ -1,9 +1,9 @@
-# ADR-023 — Audit entries are written last, and a weaker lock for the step-up
+# ADR-023 — Audit entries are written last, a weaker lock for the step-up, and one order for comments, orders and stock
 
-**Status:** Accepted · 2026-12-24 by the founder ("Đồng ý cả chín", points 2 and 3) for **LO-1 and LO-2** · proposed 2026-12-23 · **LO-3 is not decided** (§6). Accepted means the design is fixed. What of it is built is said in [PROJECT_STATUS](../../PROJECT_STATUS.md).
+**Status:** Accepted · 2026-12-24 by the founder ("Đồng ý cả chín", points 2 and 3) for **LO-1 and LO-2** · 2027-01-01 by the founder ("Đồng ý cả ba", question 5 of the [Phase 12 report](../phase-12/PHASE_12_REPORT.md) §8) for **LO-3** · proposed 2026-12-23. Accepted means the design is fixed. What of it is built is said in [PROJECT_STATUS](../../PROJECT_STATUS.md).
 
 - **Source:** [ADR_LOCK_ORDER_PROPOSAL.md](../phase-12/ADR_LOCK_ORDER_PROPOSAL.md) (PR #145), with the lock map, the measurements and three reviews. Where this ADR and the proposal differ, this ADR applies.
-- **When it is built:** LO-2 in step 0 and LO-1 in step 2 of [11.D](../phase-12/STEP_11D_PLAN.md).
+- **When it is built:** LO-2 in step 0 and LO-1 in step 2 of [11.D](../phase-12/STEP_11D_PLAN.md). LO-3 is not built; it is a step of its own, and no code is written before the founder has approved its [plan](../phase-13/STEP_LO3_PLAN.md).
 - **Effect on accepted ADRs:** LO-2 changes one term of ADR-016 §3.4, *Serialisation per actor*; it is changed there (11.D-A10). The audit chain and its anchoring (ADR-015) are not touched.
 - No migration, no deploy. The R-13 switch stays off.
 
@@ -48,6 +48,15 @@ ADR-016 §3.4 prescribed `SELECT … FOR UPDATE`. That also stops every transact
 
 Steps 1 and 4 of 11.D rely on it; without it they would need another design, which was not tried. With the old lock, one person who does two things at the same moment can cause a deadlock: approving a batch and a step-up, or approving a policy and starting a File B. In the proof, 91 of 287 forced runs of these two pairs ended that way, and none with LO-2.
 
+### LO-3. One order for comments, orders and stock
+ADR-016 decided that comment processing and consolidation lock the orders first, by ascending id (X-2, R-05), and PR #142 built it. Two rules are added:
+1. **Webhook event, livestream, comments, review items, then orders.** Resolving a review item, applying an AI proposal, an erasure and the retention job follow the order that comment processing uses. Several comments of one livestream are locked in the order in which they are processed. This closes CONS-1e of ADR-016 §6.
+2. **Stock after orders, by ascending id.** A transaction that changes the stock of several variants locks them in this order before it changes the first one. A batch of comments does not know beforehand which variants it will need, so it locks all variants of the livestream's lineup. Consolidation locks these and the variants of every line in the livestream's orders, because staff may have added other products.
+
+**The price of rule 2:** every change that touches one of these products (its stock, its price, an order that takes or returns it, a batch of another livestream) waits until the running batch is done, even if nobody has ordered that product. Before an AI provider is connected, its answers must be fetched before the locks are taken; otherwise these changes would wait for the provider.
+
+These are rules. How each flow follows them belongs to the plan of the step, with its own tests.
+
 ---
 
 ## 3. Evidence
@@ -83,15 +92,16 @@ How the three gaps were found: the first review found the withdrawn consent by r
 3. **Some tests lose part of their meaning,** because they would pass even without the fixes they were written for: those that check when the audit lock is taken (STP-08 in three files, EXP-15, EXP-17, CON-07, CON-08) and those that force a deadlock that needs the early lock (EXP-18, the first case of CON-09). LOR-01 takes over that proof. The scripts in `apps/api/test/concurrency` describe the code of their time and stay as they are.
 4. **A batch of comments keeps the policy heads until it ends.** During a busy livestream the approval of a payment policy can be answered with `POLICY_BUSY`. Today it waits without a limit. The step measures how often this happens.
 5. **Memory.** An import of 10,000 lines keeps its entries until the commit: a few megabytes.
+6. **With LO-3, a batch of comments holds the products of its livestream until it ends** (the price in §2). The step measures how long others wait.
 
 ---
 
-## 6. Not decided
-- **LO-3,** one order for the locks of comments, orders and stock. The founder was not asked about it on 2026-12-24. Its two rules, their price and its test LOR-12 are in the proposal, §2 and §6. 11.D does not depend on it.
-- **Notes in ADR-016 §6** about which of the findings DL-1, DL-2, REC-1 and CONS-1a to 1e are fixed (question 4 of the proposal).
-- **Without LO-3, three cases can still deadlock:** a batch of comments and another change that take two products in opposite order; two batches that share one product and one new buyer; and two actions on the same comment (CONS-1e, or a review item and an AI proposal at the same moment).
+## 6. What stays open
+- **Until LO-3 is built, three cases can still deadlock:** a batch of comments and another change that take two products in opposite order; two batches that share one product and one new buyer; and two actions on the same comment (CONS-1e, or a review item and an AI proposal at the same moment).
+- **LO-3 does not close these:** two livestreams at the same moment with the same two new buyers in opposite order; a statement import while one of its payments changes; comments while an account is being linked to a customer; and the 13 pairs of locks of §1 that no decision covers. They were not examined one by one.
+- The notes in ADR-016 §6 about which findings are fixed (question 4 of the proposal) are written since 2027-01-01 (question 6 of the Phase 12 report).
 
 ---
 
 ## 7. Verification
-The rows are in [TEST_STRATEGY](../TEST_STRATEGY.md) §2.6. LOR-09 belongs to LO-2, LOR-01 to LOR-08, LOR-10 and LOR-11 to LO-1. The second half of LOR-07 (the approval of a policy against the start of a File B) comes with the policy heads, before LO-1. Which of them are built is said there.
+The rows are in [TEST_STRATEGY](../TEST_STRATEGY.md) §2.6. LOR-09 belongs to LO-2, LOR-01 to LOR-08, LOR-10 and LOR-11 to LO-1, LOR-12 to LO-3. The second half of LOR-07 (the approval of a policy against the start of a File B) comes with the policy heads, before LO-1. Which of them are built is said there.
