@@ -1,6 +1,6 @@
 # Phase 12 — Completion report (the rest of ADR-016: parts 11.C to 11.I)
 
-**Status:** written on 2027-01-01 for the founder's acceptance. **Not accepted yet** (§10). Documentation only: this report changes no code, migration or ADR.
+**Status: accepted by the founder on 2027-01-01** (§10). §1 to §9 are the report as it was written before the acceptance; §10 has the answers and what came after them. Documentation only: this report changes no code, migration or ADR.
 
 It describes `main` at `7f1808c` (merge of PR #172, 2026-12-31) together with PR #154, which comes into `main` with this report (PR #173, 2027-01-01). The founder's yes to these merges is not the acceptance of the phase.
 
@@ -332,5 +332,24 @@ The open items of §7 are carried forward unchanged, unless an answer says other
 
 ---
 
-## 10. Founder acceptance
-Not given yet. The founder's yes of 2027-01-01 ("Gộp #174 #154 #173") is about merging these three PRs, not about the questions of §8.
+## 10. Founder acceptance 2027-01-01
+
+On 2027-01-01 the founder was asked about the first four questions of §8, which are those for the acceptance, and answered: **"1, 2, 3, 4 đồng ý"** (yes to 1, 2, 3 and 4). The founder had these four in Vietnamese as well, with the ten questions of the 11.I design as a table. That text says that the English one counts if the two differ.
+
+| Question | Answer | Effect |
+|---|---|---|
+| 1 | **Yes** | What is built and merged is accepted as built (§2, migrations 0056 to 0068), with the limits of §6 and the differences of §2.7 |
+| 2 | **Yes** | PR #154 is accepted as built (11.H.3 and 11.H.4, migration 0069). With it: scheduling writes no audit entry of its own (D-11 of [STEP_11H3_PLAN.md](STEP_11H3_PLAN.md)). Every schedule stays off |
+| 3 | **Yes** | LCK-13 to LCK-19 and the last part of CV-08 leave the gate of this phase and belong to step I2 of 11.I. What is left of the gate, 138 rows, is ✅ |
+| 4 | **Yes, all as recommended** | The [design of 11.I](STEP_11I_DESIGN.md) is accepted: its ten answers and C-1 to C-4. ADR-016 has the four text changes as `11.I-C1` to `11.I-C4` (its §3.11). No code follows from it: each step gets its own plan |
+| 5, 6, 7 | Not answered; they can wait | The order of the locks (LO-3) is not decided, ADR-016 is not corrected where it is out of date, and no plan for a next phase is written |
+
+**Phase 12 is accepted:** 11.C to 11.H as built, 11.I as a design. The open items of §7 are carried forward unchanged, apart from §7.1, which is done.
+
+**What the answer to question 4 already changed in other documents:** backups are kept for at most 30 days (`DEPLOYMENT_AND_OPERATIONS.md` §5). Before the first production deployment the same document (§10) now asks for the steps I1 and I2, and for I3 before the first shop that sends parcels without tracking. The terms of service that the design needs (its question 6) are on the founder's list ([FOUNDER_DECISIONS_NON_CODE.md](../FOUNDER_DECISIONS_NON_CODE.md), A6).
+
+This acceptance allows no deployment, touches neither AWS nor a persistent database, switches on no schedule and does not turn on R-13. The founder decides about each of them separately.
+
+**After the report was written (2027-01-01):**
+- PR #173 was merged as `830c119` and brought PR #154 with it. Run #704 on `main` is green in all five jobs: 2,382 API tests, 286 of the database package and 198 web tests passed, none failed.
+- PR #175 repairs the helper of the tests that made run #698 red (§5.2).

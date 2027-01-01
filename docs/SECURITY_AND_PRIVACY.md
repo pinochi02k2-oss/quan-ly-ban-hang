@@ -155,12 +155,12 @@ Hash chain per tenant (Phase 0). Covered actions:
   - **Limits:** not found are other people's comments that mention the buyer; comments pasted without an author id when the buyer is known by a platform id, or the reverse; unordered comments of a customer entered by hand without an identity; payloads without an author id; and old comments pasted again without comment ids, which are new comments. Buyers entered by name only and sharing a name are one customer, so all their comments go. If `POST /orders` repeats a closed order at the very moment of the erasure, its stored answer can keep the ship-to for up to 24 hours.
 - **Stored idempotent answers:** `idempotency_keys` keeps each answer in clear text for 24 hours, `POST /orders` with recipient, phone and address. Expired rows go with the shop's next idempotent calls, an erasure or a retention run; until the job is scheduled, a shop that stops working keeps its last ones. Free text in them (payment notes, bank descriptions) is removed only this way.
 - **Open for counsel:**
-  1. export snapshots and stored Excel files (approval and financial evidence) still contain names, phones and addresses. After an erasure everybody with `batches.read` still reads them in clear (tried 2026-12-24). Decided on 2026-12-04: they stay, for accounting and audit only. Not built: STEP_11I_DESIGN §7;
+  1. export snapshots and stored Excel files (approval and financial evidence) still contain names, phones and addresses. After an erasure everybody with `batches.read` still reads them in clear (tried 2026-12-24). Decided on 2026-12-04: they stay, for accounting and audit only. On 2027-01-01 the founder added the owner of the shop. Not built: STEP_11I_DESIGN §7 (step I1);
   2. bank-statement lines may contain payer names;
   3. the retention periods themselves;
   4. whether pseudonymisation is enough, or certain records must be deleted outright.
 
-  The founder answered most of these on 2026-12-04 (`docs/phase-11/COUNSEL_DECISIONS_T10_O26_ROUND2.md`). What was decided, what is still missing and how it would be built: [STEP_11I_DESIGN](phase-12/STEP_11I_DESIGN.md), a design, not built.
+  The founder answered most of these on 2026-12-04 (`docs/phase-11/COUNSEL_DECISIONS_T10_O26_ROUND2.md`). What was decided, what is still missing and how it will be built: [STEP_11I_DESIGN](phase-12/STEP_11I_DESIGN.md). The founder accepted this design on 2027-01-01 with ten more answers (its §1). It is not built, and seven points still wait for counsel (its §11).
 
 ## 6. Incident response
 - **Severities:** Sev-1 (data leak, financial integrity) through Sev-4.

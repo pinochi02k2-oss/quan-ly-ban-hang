@@ -14,6 +14,7 @@
 - A further round on 2026-11-29 decided the count of immediate retries and OD-1 … OD-6 and OD-8 (§2). The lock modes of OD-6 stayed open until 2026-12-24 (11.D-A7).
 - On 2026-12-24 the founder accepted ten changes for 11.D, after a proof with a prototype, and fifteen for 11.E (§3.10). They stand in the text in place, marked `11.D-A…` and `11.E-B…`. The replaced text is in Part 16 of the appendix.
 - On 2026-12-29 the founder decided four more points. Three of them change this ADR. A refund also waits for an open hold and for another parcel that moves (11.E-B16, §3.10). For goods that come after the sending (T-11, §3.3) a simple record takes the place of the `CHANGE` request, and the same is possible after a cancelled order. Question, answer and the replaced text are in Part 17 of the appendix.
+- On 2027-01-01 the founder accepted the design of 11.I, [how long buyer data stays and how it goes](../phase-12/STEP_11I_DESIGN.md), and with it four text changes of this ADR (`11.I-C1` … `11.I-C4`). They stand in §3.8 in place, and §3.11 lists them. Question, answer and the replaced text are in Part 18 of the appendix. Nothing of the design is built.
 - Contents: 1 what you are asked to decide · 2 context and base decisions · 3 design by business area · 4 consequences and alternatives · 5 risks · 6 pending points · 7 conflicts decided and still open · 8 O-point traceability · 9 verification.
 
 ## 1. What the founder is asked to do before accepting
@@ -1101,6 +1102,8 @@ On 2026-11-29 `lsc_dev` had no service authorization and no result import. No en
 | O-05 | A DSR is processed partially. Data that is carrier-locked or that must be retained is kept, the requester is told why, and an audit record is written |
 | O-16 | A DSR is never refused as a whole because of open orders. Fields that can lawfully be erased or anonymised are; only the minimum data an open order really needs is kept, marked `OPEN_ORDER`. The DSR record and the answer to the requester state: which fields were not erased or anonymised, the reason and purpose, the legal basis, and the condition or date of the next review. `OPEN_ORDER` never keeps the whole customer profile, and never overrides the carrier lock or a legal retention requirement |
 
+*Current effect (Founder Decision of 2027-01-01, §3.11):* when an erasure asks whether an order is carrier-locked (O-05, O-16), what counts is whether something of the order can still be at the carrier, not whether it has a live carrier row (11.I-C2). The lock against changes of an order (§3.3, D2.1) keeps its rule.
+
 #### Erasure and content versions (R-03)
 - The erasure statement on `orders` adds `version = version + 1`. `content_version` then moves through the trigger.
 - Erasure does not touch an order that is carrier-locked.
@@ -1109,8 +1112,8 @@ On 2026-11-29 `lsc_dev` had no service authorization and no result import. No en
 #### Partial DSR (O-05)
 - **What is erased.** The erasure covers what it may: customer profile, addresses, identities, comments and webhook payloads (`pg-privacy.repository.ts:142–184`), and the delivery data of orders that are neither carrier-locked nor under a retention obligation.
 - **What is kept, with a reason code per item:**
-  - `CARRIER_LOCKED`: the order has a live carrier row;
-  - `RETENTION_REQUIRED`: the data is needed for reconciliation or proof of transaction (orders with payments, shipments or COD remittances), until the retention period of 11.I ends.
+  - `CARRIER_LOCKED`: something of the order can be at the carrier. This reason ends when nothing of it can be there any more (11.I-C2; the exact rule is in [STEP_11I_DESIGN](../phase-12/STEP_11I_DESIGN.md) §4.1);
+  - `RETENTION_REQUIRED`: the data is needed for reconciliation or proof of transaction (orders with payments, shipments or COD remittances), until it ends as §4 of that design says. It is also the reason from the moment at which `CARRIER_LOCKED` ends (11.I-C2).
 - **How it is recorded.** The DSR record lists the kept items, the reason codes and the retention basis. The response to the requester states them. The audit record `privacy.erasure_completed` carries the counts per reason.
 - **When an order address is erased** (allowed case), the statement bumps `version`, and `content_version` moves through the trigger (R-03).
 
@@ -1118,11 +1121,11 @@ On 2026-11-29 `lsc_dev` had no service authorization and no result import. No en
 - **Today:** the whole request is refused (`OPEN_ORDERS`, `privacy.ts:242–243`). That changes to a partial DSR.
 - **Erased or anonymised:**
   - customer profile;
-  - addresses not used by an open order;
+  - all addresses, also one that an open order uses: the order has its own copy of it (11.I-C1);
   - identities, comments and webhook payloads, as today (`pg-privacy.repository.ts:142–184`);
   - the delivery data of orders that are neither open, carrier-locked nor under retention.
 - **Kept, per order:**
-  - `OPEN_ORDER`: the open order's delivery snapshot (recipient, phone, address line, codes) and the data its money needs.
+  - `OPEN_ORDER`: the open order's delivery snapshot (recipient, phone, address line, codes), its delivery note (11.I-C3), and the data its money needs.
   - `CARRIER_LOCKED`: the order is not modified at all.
   - `RETENTION_REQUIRED`: what reconciliation and proof of transaction need.
   - `OPEN_ORDER` never keeps the customer profile as a whole.
@@ -1134,7 +1137,7 @@ On 2026-11-29 `lsc_dev` had no service authorization and no result import. No en
 - The anonymisation of kept data when retention ends belongs to the 11.I process.
 
 #### D2.8 — Retention policy (OPEN-8)
-The retention, anonymisation and erasure policy (OPEN-8) is a design deliverable with counsel input (T-10). Erasure pseudonymises; it never deletes money, payments or the audit chain.
+The retention, anonymisation and erasure policy (OPEN-8) is a design deliverable with counsel input (T-10). The founder accepted the design on 2027-01-01 ([STEP_11I_DESIGN](../phase-12/STEP_11I_DESIGN.md)); it is not built, and its §11 lists what counsel still has to answer. Erasure pseudonymises the profile of the buyer, whose name cannot be empty. In an order the three fields (recipient, phone, address line) are emptied, not replaced by a marker (11.I-C4). Erasure never deletes money, payments or the audit chain.
 
 ### 3.9 Simulated flag on imported comments (11.G, post-E2E audit item D)
 Founder Decision of 2026-12-22. The founder approved this text as recommended ("Duyệt cả hai", relayed by the coordinating session). It was proposed in `docs/phase-12/ADR-016_11G_SIMULATED_CSV_PROPOSAL.md`, accepted as committed at `e207213`; that document holds today's behaviour, the options, the risks and the test rows SIMC-01 … 08. The three answers:
@@ -1223,6 +1226,20 @@ A prototype was tried on a disposable PostgreSQL 16.16 on 2026-12-23 ([proof](..
 - A part whose last change has no known outcome yet cannot be changed again (`CHANGE_OUTCOME_MISSING`).
 - An undo is refused as a whole when the stock is short (`INSUFFICIENT_STOCK`), so no line ends on the waiting list.
 - A parcel without tracking always looks "not picked up" to LSC. For less of a product, the person who asks has to state that the portal shows no pickup, and the approver sees that LSC does not track this parcel.
+
+### 3.11 Changes for 11.I (Founder Decision, 2027-01-01)
+The founder answered "1, 2, 3, 4 đồng ý" to the questions of the [Phase 12 report](../phase-12/PHASE_12_REPORT.md) §8. Question 4 is the design of 11.I: the ten answers of [STEP_11I_DESIGN](../phase-12/STEP_11I_DESIGN.md) §1 and four text changes of this ADR, all as recommended there. Question and answer are in Part 18 of the appendix. The design names the four changes C-1 … C-4. These names already exist here (§2, and the amendment of 2026-12-17 in §3.6), so this ADR writes `11.I-C1` … `11.I-C4`, with the same numbers.
+
+| Item | Where | Rule | Why |
+|---|---|---|---|
+| 11.I-C1 | §3.8, O-16 | **All** addresses of the buyer go at once, not only those that no open order uses | The order has its own copy of the address. Since migration 0060 the database refuses any later change of an erased buyer's address, so one that was kept could never be erased |
+| 11.I-C2 | §3.8, O-05 | `CARRIER_LOCKED` ends when nothing of the order can be at the carrier any more. From then on the reason is `RETENTION_REQUIRED`, and that ends as the design says | An order is carrier-locked as long as it has a live carrier row, and that row stays for ever, also after the delivery. The end was left to 11.I |
+| 11.I-C3 | §3.8, O-16 | The kept copy of an open order includes the delivery note | The carrier prints it on the parcel |
+| 11.I-C4 | §3.8, D2.8 | In an order the three fields are emptied, not replaced by a marker | The founder's decision 4 of 2026-12-04. For the profile "pseudonymises" stays right: its name column cannot be empty |
+
+The rows of the Founder Decisions keep their text (OPEN-8, R-03, O-05, O-16). The ten answers stand in the design and not here. They allow no code: each step of 11.I gets its own plan first.
+
+**Not yet in the text of §3.8: the last day** (answer 7; §4.5 of the design). Six months after the last thing that happened to an order, the buyer's data in it goes, even if the order is not settled or LSC never learned the end of its parcel. So two sentences of §3.8, that an erasure does not touch a carrier-locked order and that such an order is not modified at all, hold only until that day. The four text changes do not say this, so the sentences stand as they were. The plan of step I2 proposes the new words.
 
 ## 4. Consequences and alternatives
 - **Schema (planned, forward-only):**

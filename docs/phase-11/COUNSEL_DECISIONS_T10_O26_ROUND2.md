@@ -35,6 +35,13 @@ Given in chat by the founder. They are decisions about design direction; **they 
 
 > **Note of 2026-12-24 (engineering; the decision itself is unchanged).** The names of the two files were mixed up in this record. In LSC the import file for the carrier is **File B**. File A is the shop's own order summary; it holds name, phone and address too. The decision is read by its meaning: the file for the carrier keeps the recipient. Whether File A keeps them as well is question 2 of [STEP_11I_DESIGN](../phase-12/STEP_11I_DESIGN.md).
 
+> **Note of 2027-01-01.** The founder accepted [STEP_11I_DESIGN](../phase-12/STEP_11I_DESIGN.md) with the ten answers of its §1, as recommended. The decisions above keep their text. Where a later answer goes further, the later one counts:
+> - **Decisions 2 and 3:** six months after the last thing that happened to an order, the buyer's data in it goes, even if the order is not settled or LSC never learned the end of its parcel. Only a dispute, an open hold, an open change request or money that the shop still owes the buyer can keep it longer, and only if a person confirms it, each time for at most six months (question 7).
+> - **Decision 3, and round 3 point 3:** from which day the time counts is set for each kind of order in §4.2 of the design (question 1).
+> - **Decision 5:** the owner of the shop may read the old versions and files too, beside accounting and audit (question 3). File A keeps name, phone and address, as File B does (question 2).
+> - **Decisions 6 to 8:** until there is a real SMS or Zalo channel, staff check who is asking and record how, and a person tells the carriers from a list (question 10). Where the tables differ from the sketch in the table above: §10 of the design.
+> - **First round, backups:** at most 30 days (question 8).
+
 ### Engineering note on round 3
 - Point 3: decision 3 above counts ΔT from `delivered_at` and `reconciled_at`. **Checked: neither name exists as a column in any migration (`packages/db/migrations`).** The words DELIVERED and RECONCILED do appear in FINANCIAL_AND_COD_RULES and INTEGRATION_SPECIFICATION, but I have not read there which event or table defines "delivered" and "reconciled" for an order. Per the founder's rule this is **reported, not guessed**: the milestone that starts ΔT is not yet defined in the repository.
 - Point 1: the erasure workflow (`deletion_status`, `deletion_requests`, `suppression_list`, `pii_retention_until`) stays a design only. Nothing of it is built until `0040` is decided.
