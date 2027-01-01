@@ -268,5 +268,6 @@ resource "aws_ecs_service" "web" {
     rollback = true
   }
 
-  depends_on = [aws_lb_listener.http]
+  # The rule connects the target group with the load balancer; ECS refuses a service whose target group has none.
+  depends_on = [aws_lb_listener_rule.from_cloudfront]
 }

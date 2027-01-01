@@ -11,6 +11,11 @@ output "ecr_web" {
   value = aws_ecr_repository.app["lsc-web"].repository_url
 }
 
+output "images_build_project" {
+  description = "CodeBuild project that builds and pushes the two images (runbook §3)."
+  value       = aws_codebuild_project.images.name
+}
+
 output "cluster" {
   value = aws_ecs_cluster.main.name
 }
