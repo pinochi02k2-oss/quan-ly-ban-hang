@@ -29,6 +29,7 @@ The founder added the two settings to the example environment file on the branch
 - PR #174 was merged first (`6fd4bdb`). After that GitHub called the branch of PR #154 out of date and did not merge it, although its CI was green in all five jobs (run #700). This branch contains PR #154 and the new `main`, so PR #173 brings both.
 - The report, `PROJECT_STATUS.md`, `HANDOFF.md` and the two Task Records of PR #154 say so. Question 2 of the report no longer asks for the merge, only for the acceptance.
 - **Run #698 on `main` was red** after PR #174, which had nothing to do with it: a helper of the tests gave the same order to two calls. PR #175 repairs it.
+- A second agent (Sonnet, reading only) compared these corrections with the facts and had nine remarks. All are worked in, above all in the questions 1 to 4 of the report: what a no to question 2 means, and how long a person can keep the data of an order.
 
 ## Tests actually executed
 On disposable PostgreSQL 16.16, on the development machine:

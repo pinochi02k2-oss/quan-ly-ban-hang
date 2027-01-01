@@ -10,7 +10,7 @@ It describes `main` at `7f1808c` (merge of PR #172, 2026-12-31) together with PR
 
 Nothing has been deployed, and every new schedule is switched off.
 
-**Sources:** `git log --merges --first-parent origin/main`, the Task Records in `docs/tasks/`, `HANDOFF.md`, `docs/TEST_STRATEGY.md` (counted by script on 2027-01-01), the migration files, ADR-016, ADR-022, ADR-023, and GitHub Actions (read on 2027-01-01, with the logs of the runs #613, #624, #690 and #691, and the pages of #692, #696 to #698 and #700).
+**Sources:** `git log --merges --first-parent origin/main`, the Task Records in `docs/tasks/`, `HANDOFF.md`, `docs/TEST_STRATEGY.md` (counted by script on 2027-01-01), the migration files, ADR-016, ADR-022, ADR-023, and GitHub Actions (read on 2027-01-01, with the logs of the runs #613, #624, #690 and #691, and the pages of #692 to #694, #696 to #698 and #700).
 
 ---
 
@@ -214,12 +214,12 @@ These ran on the development machine, on disposable PostgreSQL 16.16. The skippe
 ### 5.2 GitHub CI
 - **`main`, run #690 at `7f1808c`: success** in all five jobs: `verify` 15 min, `e2e` 3 min, `images` 3 min, `load` 3 min, `mutation` 1 min.
 - **PR #154, run #700 at `d6c6e90` (2027-01-01): success** in all five jobs: `verify` 15 min, `e2e` 3 min, `images` 3 min, `load` 3 min, `mutation` 1 min. In its runs #691 to #694 of the same day DOC-01 had been the only test that failed.
-- **Every merge of the phase had a run on `main`: 18 runs, 16 green.** Two were red, both on 2026-12-23: #613 (after PR #137) and #624 (after PR #144). In both all API tests had passed (1,061 and 1,103). While a test file removed its database, PostgreSQL cut off a connection that was just closing, and the test runner counts that as an error of the whole run. PR #166 found and repaired this fault in the clean-up ([Task Record](../tasks/2026-12-25-phase-12-11e-e1.md)); LSC itself was not at fault. Nobody noticed the two red runs at the time. All six runs on `main` from then to #690 are green. With them, QUE-05 has its three green runs in a row (D6 of the founder's list).
+- **Every merge up to PR #172 had a run on `main`: 18 runs, 16 green.** Two were red, both on 2026-12-23: #613 (after PR #137) and #624 (after PR #144). In both all API tests had passed (1,061 and 1,103). While a test file removed its database, PostgreSQL cut off a connection that was just closing, and the test runner counts that as an error of the whole run. PR #166 found and repaired this fault in the clean-up ([Task Record](../tasks/2026-12-25-phase-12-11e-e1.md)); LSC itself was not at fault. Nobody noticed the two red runs at the time. All six runs on `main` from then to #690 are green. With them, QUE-05 has its three green runs in a row (D6 of the founder's list).
 - **Run #698 on `main` was red on 2027-01-01,** after PR #174 (§7.7): 2,302 API tests passed and one failed, CHG-33. A helper of the tests can give the same order to two calls that come at the same moment, and then the test sends it twice. LSC let only one of the two through, as it should. PR #175 repairs the helper; until it is merged, this test can fail again by chance.
 - **The end-to-end tests run only on CI** (ADR-018 D8.3). Three are new: E2E-07 (requests), E2E-08 (a waiting comment, up to the second order) and E2E-09 (editing an order).
 
 ### 5.3 How the suites grew
-From 923 (PR #124) to 2,287 API tests, and from 33 (2026-12-22) to 198 web tests. `verify` now takes 11 to 15 of its 25 minutes, so the limit needs a look in the next phase.
+From 923 (PR #124) to 2,287 API tests (2,382 on CI with PR #154), and from 33 (2026-12-22) to 198 web tests. `verify` now takes 11 to 15 of its 25 minutes, so the limit needs a look in the next phase.
 
 ### 5.4 Errors put in on purpose
 To see whether the tests notice a mistake, about 2,000 small errors were put into copies of the code, one at a time. Where the tests missed one, a test was added, or the code that made no difference was taken out. The Task Record of each step gives its numbers.
@@ -297,17 +297,17 @@ The smaller follow-ups stand in the Task Record of each step.
 
 ## 8. Acceptance checklist
 
-One line is enough, for example "1, 2, 3 đồng ý; 4 đồng ý hết trừ câu 7". No answer allows a deployment, touches AWS or a persistent database, switches on a schedule, or turns on R-13.
+One line is enough, for example "1, 2, 3 đồng ý; 4 đồng ý hết, trừ câu 7 trong bảng của 11.I". None of these answers allows a deployment, touches AWS or a persistent database, switches on a schedule, or turns on R-13.
 
 **To accept the phase.** A yes to 1, 2 and 3, and an answer to 4, whichever it is, accepts Phase 12.
-1. **Accept what is built and merged** (§2; migrations 0056 to 0068), with the limits of §6 and the differences of §2.7 (yes / no). *Recommended: yes.*
-2. **Accept PR #154 as built** (11.H.3 and 11.H.4, migration 0069; merged on 2027-01-01), with point 5 of §2.7 (yes / no). *Recommended: yes.* No schedule is switched on. The new queues and the 14 database connections of the worker (today 10) apply from the first deployment on.
-3. **The eight open rows of the gate** (LCK-13 to LCK-19 and the last part of CV-08) move to the step that builds 11.I (yes / no). *Recommended: yes.*
+1. **Accept what is built and merged,** apart from PR #154, which is question 2 (§2; migrations 0056 to 0068), with the limits of §6 and the differences of §2.7 (yes / no). *Recommended: yes.*
+2. **Accept PR #154 as built** (11.H.3 and 11.H.4, migration 0069; merged on 2027-01-01), with point 5 of §2.7 (yes / no). *Recommended: yes.* No schedule is switched on. The new queues and the 14 database connections of the worker (today 10) apply from the first deployment on. A no does not take the code out of `main` by itself: say what should be different, and that becomes a step of its own.
+3. **The eight open rows of the gate** (LCK-13 to LCK-19 and the last part of CV-08) move to step I2 of 11.I, which builds what they test (yes / no). *Recommended: yes.*
 4. **The design of 11.I:** the ten questions of its §1 and the four text changes C-1 to C-4, all as recommended there (yes, or the numbers with another answer). *Recommended: yes.* It allows no code; each step gets its own plan. **Please read that table first. Above all, a yes means:**
    - the file for the carrier and the shop's own summary both keep name, phone and street for years (question 2);
    - the owner of the shop, accounting and audit can still read an erased buyer in old versions and files; everybody else sees a marker (question 3);
    - an order that nobody asks about keeps its data without an end, until counsel names a period (question 4);
-   - six months after the last thing that happened to an order, the buyer's data in it goes, even if the shop still owes the buyer money, unless a person confirms that it has to stay (question 7);
+   - six months after the last thing that happened to an order, the buyer's data in it goes, even if the shop still owes the buyer money. It stays longer only if a person confirms that, each time for at most six months. This goes further than decisions 2 and 3 of the founder's second round (question 7);
    - backups are kept for 30 days instead of 35 (question 8);
    - no real buyer before I1 and I2 are built, and no shop that sends parcels without tracking before I3 (question 9);
    - until there is a real SMS or Zalo channel, staff check who is asking. They can be deceived, and an erasure cannot be undone (question 10);
