@@ -52,9 +52,15 @@ export function thresholdReached(p: { uncertainAt: Date; lookupsSinceSend: numbe
  * As with `thresholdReached`, one attempt alone is not enough: an earlier one could not decide either, by a lookup since the
  * latest send or by an attempt like this one. So a row whose job stood still for a day keeps one more slot (OD-1).
  */
-export function undecidedThresholdReached(_p: { uncertainAt: Date; lookupsSinceSend: number; attemptedBefore: boolean; now: Date }): boolean {
-  return false;
+export function undecidedThresholdReached(p: { uncertainAt: Date; lookupsSinceSend: number; attemptedBefore: boolean; now: Date }): boolean {
+  return p.now.getTime() - p.uncertainAt.getTime() >= LOOKUP_THRESHOLD_MS && (p.lookupsSinceSend >= 1 || p.attemptedBefore);
 }
+
+/** Why an attempt made no lookup. Written as the row's last error, so that the next attempt knows of it; every answer of the carrier overwrites it. */
+export type NoLookup = 'LOOKUP_NOT_POSSIBLE' | 'LOOKUP_ERROR';
+export const isNoLookup = (code: string | null): code is NoLookup => code === 'LOOKUP_NOT_POSSIBLE' || code === 'LOOKUP_ERROR';
+/** The reason of the reconciliation request when such an attempt ends the row's time in UNKNOWN. */
+export const NO_LOOKUP_THRESHOLD: Readonly<Record<NoLookup, string>> = Object.freeze({ LOOKUP_NOT_POSSIBLE: 'LOOKUP_THRESHOLD_NO_ACCOUNT', LOOKUP_ERROR: 'LOOKUP_THRESHOLD_ERROR' });
 
 /** A claimed row that cannot be looked up now (no usable account or adapter, or the lookup threw) waits this long. */
 export const LOOKUP_DEFER_MS = HOUR;

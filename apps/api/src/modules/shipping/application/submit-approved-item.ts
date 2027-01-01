@@ -7,7 +7,7 @@ import { MarkStaleVersions } from '../../exports/application/versions';
 import { Outbox } from '../../outbox/application/outbox.port';
 import { clientOrderCode, type CarrierCreateResult, type CarrierLookupResult, type CarrierOrderDraft } from '../domain/carrier';
 import { nothingAtCarrier } from '../domain/late-waybill';
-import { LOOKUP_DEFER_MS, nextLookupAt, thresholdReached } from '../domain/lookup-schedule';
+import { isNoLookup, LOOKUP_DEFER_MS, nextLookupAt, NO_LOOKUP_THRESHOLD, thresholdReached, undecidedThresholdReached, type NoLookup } from '../domain/lookup-schedule';
 import { OrderHoldRepository } from './order-hold-ports';
 import { CarrierAdapters, CarrierResultRepository, OrderAlreadySubmittedError, ShippingAccountRepository, type CarrierAdapter, type CarrierResultRow, type RecordOutcome, type ResultStatus, type ShippingAccountRow } from './ports';
 import { preSendErrorsOf } from './pre-send-errors';
@@ -279,38 +279,51 @@ export class SubmitApprovedItem {
    * The scheduled lookup of one UNKNOWN row (11.B.8b), claimed by `RunDueLookups`. It looks up only, through the same
    * outcome rules as a dispatch: FOUND, a verified ABSENT, MANUAL_RECONCILIATION, or UNKNOWN with its next slot. It
    * does not depend on the approval still being effective (the order may exist at the carrier). Returns the outcome,
-   * or null when the row is no longer UNKNOWN or its account or adapter is gone (the claim lapses).
+   * or null when the row is no longer UNKNOWN or still has to wait because its account or adapter cannot be used.
    */
   async lookupDue(actor: Actor, resultId: string, claim: Date): Promise<{ outcome: ResultStatus; versionId: string } | null> {
-    let versionId = '';
-    const plan = await this.tx.inTenant(actor, async (t): Promise<Plan | null> => {
-      const r = await this.results.get(t, resultId, true);
-      // The claim is the run's token: a row re-claimed by another run after this claim lapsed is that run's now.
-      if (!r || r.status !== 'UNKNOWN_NEEDS_RECONCILIATION' || r.lookupLeaseUntil?.getTime() !== claim.getTime()) return null;
-      versionId = r.versionId;
+    const plan = await this.tx.inTenant(actor, async (t): Promise<{ versionId: string; call: Plan } | { versionId: string; outcome: ResultStatus } | null> => {
+      const r = await this.claimed(t, resultId, claim);
+      if (!r) return null;
       const account = r.shippingAccountId ? await this.accounts.get(t, r.shippingAccountId) : undefined;
       const adapter = account ? this.adapters.for(account) : undefined;
-      // No usable account (disabled, gone) or no adapter: the carrier is not called with it; the row waits an hour.
-      if (!account || account.status !== 'active' || !adapter) {
-        await this.results.deferLookup(t, r.id, new Date(this.clock.now() + LOOKUP_DEFER_MS));
-        return null;
-      }
+      // No usable account (disabled, gone) or no adapter: the carrier is not called with it.
+      if (!account || account.status !== 'active' || !adapter) return this.noLookup(t, actor, r, 'LOOKUP_NOT_POSSIBLE');
       await this.results.lease(t, r.id);
-      return { kind: 'call', mode: 'LOOKUP', resultId: r.id, clientOrderCode: r.clientOrderCode, account, adapter, from: 'UNKNOWN_NEEDS_RECONCILIATION' };
+      return { versionId: r.versionId, call: { kind: 'call', mode: 'LOOKUP', resultId: r.id, clientOrderCode: r.clientOrderCode, account, adapter, from: 'UNKNOWN_NEEDS_RECONCILIATION' } };
     });
-    if (!plan) return null;
-    const out = await this.carry(actor, plan, null);
-    return out.outcome === 'REFUSED' || out.outcome === 'IN_PROGRESS' ? null : { outcome: out.outcome, versionId };
+    if (!plan || 'outcome' in plan) return plan;
+    const out = await this.carry(actor, plan.call, null);
+    return out.outcome === 'REFUSED' || out.outcome === 'IN_PROGRESS' ? null : { outcome: out.outcome, versionId: plan.versionId };
   }
 
   /** The lookup of a claimed row failed inside LSC (step 13.F). In a transaction of its own; a claim that has passed to another run does nothing. */
   lookupFailed(actor: Actor, resultId: string, claim: Date): Promise<{ outcome: ResultStatus; versionId: string } | null> {
     return this.tx.inTenant(actor, async (t) => {
-      const r = await this.results.get(t, resultId, true);
-      if (!r || r.status !== 'UNKNOWN_NEEDS_RECONCILIATION' || r.lookupLeaseUntil?.getTime() !== claim.getTime()) return null;
-      await this.results.deferLookup(t, r.id, new Date(this.clock.now() + LOOKUP_DEFER_MS));
-      return null;
+      const r = await this.claimed(t, resultId, claim);
+      return r ? this.noLookup(t, actor, r, 'LOOKUP_ERROR') : null;
     });
+  }
+
+  /** The claim is the run's token: a row re-claimed by another run after this claim lapsed is that run's now. */
+  private async claimed(t: Tx, resultId: string, claim: Date): Promise<CarrierResultRow | undefined> {
+    const r = await this.results.get(t, resultId, true);
+    return r?.status === 'UNKNOWN_NEEDS_RECONCILIATION' && r.lookupLeaseUntil?.getTime() === claim.getTime() ? r : undefined;
+  }
+
+  /**
+   * An attempt that made no lookup (step 13.F). The row waits an hour and remembers why; past 24 hours the second such attempt
+   * gives it to a person, as a failed lookup does (N-3, NR-2, OD-1). It is no lookup, so `lookups_since_send` stays: an account
+   * that works again gets its two lookups. Nothing is sent, and nothing here is evidence that the carrier has no parcel.
+   */
+  private async noLookup(t: Tx, actor: Actor, r: CarrierResultRow, cause: NoLookup): Promise<{ outcome: ResultStatus; versionId: string } | null> {
+    const now = new Date(this.clock.now());
+    if (undecidedThresholdReached({ uncertainAt: r.uncertainAt ?? now, lookupsSinceSend: r.lookupsSinceSend, attemptedBefore: isNoLookup(r.lastErrorCode), now })) {
+      await this.finish(t, actor, r.id, { status: 'MANUAL_RECONCILIATION', errorCode: NO_LOOKUP_THRESHOLD[cause], uncertain: true, at: now });
+      return { outcome: 'MANUAL_RECONCILIATION', versionId: r.versionId };
+    }
+    await this.results.deferLookup(t, r.id, { until: new Date(now.getTime() + LOOKUP_DEFER_MS), cause, at: now });
+    return null;
   }
 
   private async finish(t: Tx, actor: Actor, id: string, r: RecordOutcome): Promise<void> {

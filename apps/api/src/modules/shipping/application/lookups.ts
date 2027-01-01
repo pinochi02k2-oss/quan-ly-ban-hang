@@ -1,14 +1,17 @@
-import { Injectable } from '@nestjs/common';
+import { Injectable, Logger } from '@nestjs/common';
 import { Clock } from '../../../shared/application/clock';
 import { TransactionRunner } from '../../../shared/application/transaction';
 import { AuditLog } from '../../audit/application/audit-log.port';
 import { SubmissionGate } from '../../exports/application/submission-gate';
-import { LOOKUP_DEFER_MS, LOOKUP_LEASE_MS } from '../domain/lookup-schedule';
+import { LOOKUP_LEASE_MS } from '../domain/lookup-schedule';
 import { CarrierResultRepository } from './ports';
 import { SubmitApprovedItem, type Actor } from './submit-approved-item';
 
 /** At most this many rows per run and shop; the rest wait for the next run (every 30 s). */
 export const LOOKUPS_PER_RUN = 50;
+
+/** Class and code of an error, never its message: that can quote the values of a row (ADR-022 WO-1). */
+const failureOf = (e: unknown): string => (e instanceof Error ? [e.name, 'code' in e && typeof e.code === 'string' ? e.code : ''].filter(Boolean).join(' ') : 'not an Error');
 
 export interface LookupRun {
   claimed: number;
@@ -26,6 +29,8 @@ export interface LookupRun {
  */
 @Injectable()
 export class RunDueLookups {
+  private readonly log = new Logger(RunDueLookups.name);
+
   constructor(
     private readonly tx: TransactionRunner,
     private readonly results: CarrierResultRepository,
@@ -48,10 +53,11 @@ export class RunDueLookups {
         const r = await this.submit.lookupDue(actor, id, claim);
         key = r?.outcome ?? 'SKIPPED';
         if (r?.outcome === 'SUCCEEDED') found.add(r.versionId);
-      } catch {
-        // One failing row never stops the others: it is released and waits (it is not retried first on every run).
-        key = 'ERROR';
-        await this.tx.inTenant(actor, (t) => this.results.deferLookup(t, id, new Date(this.clock.now() + LOOKUP_DEFER_MS))).catch(() => undefined);
+      } catch (e) {
+        // One failing row never stops the others: it is released and waits (it is not retried first on every run), and past
+        // its 24 hours it becomes a case for a person (13.F). If this fails too (no database), the claim simply lapses.
+        this.log.error(`lookup of carrier row ${id} failed: ${failureOf(e)}`);
+        key = (await this.submit.lookupFailed(actor, id, claim).catch(() => null))?.outcome ?? 'ERROR';
       }
       outcomes[key] = (outcomes[key] ?? 0) + 1;
     }

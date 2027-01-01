@@ -1,5 +1,6 @@
 import type { Tx } from '../../../shared/application/transaction';
 import type { CarrierCapabilities, CarrierCode, CarrierCreateResult, CarrierLookupResult, CarrierOrderDraft, DraftIssue } from '../domain/carrier';
+import type { NoLookup } from '../domain/lookup-schedule';
 
 export interface RawTrackingEvent {
   carrierEventId: string;
@@ -227,8 +228,8 @@ export abstract class CarrierResultRepository {
    * `requestedBy` null = opened by the system when the row entered MANUAL_RECONCILIATION. Returns whether one was opened.
    */
   abstract openReconciliationRequest(tx: Tx, r: { tenantId: string; resultId: string; requestedBy: string | null; reason: string }): Promise<boolean>;
-  /** 11.B.8b: a claimed row that could not be looked up now: released, next lookup at `until`. */
-  abstract deferLookup(tx: Tx, id: string, until: Date): Promise<void>;
+  /** 11.B.8b, 13.F: a claimed row that could not be looked up now: released, next lookup at `until`, `cause` as its last error. */
+  abstract deferLookup(tx: Tx, id: string, d: { until: Date; cause: NoLookup; at: Date }): Promise<void>;
   abstract listForVersion(tx: Tx, versionId: string): Promise<CarrierResultRow[]>;
 }
 

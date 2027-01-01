@@ -3,6 +3,7 @@ import { z } from 'zod';
 import type { Tx } from '../../../shared/application/transaction';
 import { execute, queryMany, queryOne } from '../../../shared/infrastructure/db/sql';
 import { CarrierResultRepository, ChangeRequestOpenError, OrderAlreadySubmittedError, OrderHoldOpenError, type CarrierResultRow, type KeptWaybill, type RecordOutcome } from '../application/ports';
+import type { NoLookup } from '../domain/lookup-schedule';
 
 /** How long a REQUESTING row is protected from a concurrent reconciliation (one carrier call's worth). */
 const LEASE = "interval '2 minutes'";
@@ -239,8 +240,14 @@ export class PgCarrierResultRepository extends CarrierResultRepository {
     return n === 1;
   }
 
-  async deferLookup(tx: Tx, id: string, until: Date): Promise<void> {
-    await execute(tx, "UPDATE carrier_batch_results SET next_lookup_at = $2, lookup_lease_until = NULL WHERE id = $1 AND status = 'UNKNOWN_NEEDS_RECONCILIATION'", [id, until]);
+  async deferLookup(tx: Tx, id: string, d: { until: Date; cause: NoLookup; at: Date }): Promise<void> {
+    // A row from before 0046 has no uncertain_at; without one its 24 hours would never begin.
+    await execute(
+      tx,
+      `UPDATE carrier_batch_results SET next_lookup_at = $2, lookup_lease_until = NULL, last_error_code = $3, uncertain_at = coalesce(uncertain_at, $4), updated_at = now()
+        WHERE id = $1 AND status = 'UNKNOWN_NEEDS_RECONCILIATION'`,
+      [id, d.until, d.cause, d.at],
+    );
   }
 
   listForVersion(tx: Tx, versionId: string): Promise<CarrierResultRow[]> {
