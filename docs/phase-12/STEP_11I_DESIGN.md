@@ -1,6 +1,8 @@
 # Phase 12 — 11.I: how long buyer data stays, and how it goes (design)
 
-**Status:** 2026-12-24, third draft, reviewed three times (§16). A design only: no code, no migration, nothing switched on (Phase 12 plan, Q8). It ends with the founder's review (acceptance criterion 6 of the plan). Points of law are listed in §1 and §11. None is assumed.
+**Status: ACCEPTED by the founder on 2027-01-01** ("1, 2, 3, 4 đồng ý"; question 4 of the [Phase 12 report](PHASE_12_REPORT.md) §8 and §10): the ten answers of §1 and the four text changes C-1 to C-4, all as recommended. **It is still a design only:** no code, no migration, nothing switched on. Each step of §12 gets its own plan before any code. The points of law in §11 stay open; none is assumed.
+
+Third draft of 2026-12-24, reviewed three times (§16). After the acceptance only the wording about the decision changed (this line, §1, §12, §13). §2 to §4 describe the code of 2026-12-24. They speak of 11.E as not built yet; it was built afterwards.
 
 **Basis:**
 - ADR-016 §3.8 (R-03, O-05, O-16) and D2.8;
@@ -12,7 +14,9 @@
 
 ---
 
-## 1. What the founder has to decide
+## 1. What the founder decided
+
+The table stands as it was put to the founder. **The column "Recommended, and its price" is the decision** (2027-01-01). The last column says what would have happened without an answer; it no longer applies.
 
 | # | Question | Recommended, and its price | Without an answer |
 |---|---|---|---|
@@ -29,7 +33,7 @@
 
 The Phase 12 plan (Q8) named three points of counsel for this step. The carrier file and the claim period were answered in round 3; question 2 only puts the name of the file right. The terms of service are question 6.
 
-**Text changes of ADR-016** that come with a yes (merging this document accepts none):
+**Text changes of ADR-016**, accepted with the answers. They stand in [ADR-016](../ARCHITECTURE_DECISION_RECORDS/ADR-016-order-confirmation-post-submission-lock.md) §3.8 under the names `11.I-C1` to `11.I-C4`, because the ADR already had other points called C-1 to C-4:
 
 | # | Where | New text, in short | Why |
 |---|---|---|---|
@@ -284,13 +288,13 @@ Phase 12 builds none of this (Q8). Each step gets its own plan, review and pull 
 | I7 | The separate store for files; the accounting file; AI proposals (before an AI provider is connected) | hosting |
 | I8 | Old orders without a request | question 4 |
 
-**Recommended (question 9):** I1 and I2 before the first real buyer, I3 before the first shop that sends parcels without tracking. Until then the runbook (`DEPLOYMENT_AND_OPERATIONS.md` §9, point 10) tells the shop when it may erase, what stays readable, and what to tell the buyer.
+**Decided (question 9, 2027-01-01):** I1 and I2 before the first real buyer, I3 before the first shop that sends parcels without tracking. Until then the runbook (`DEPLOYMENT_AND_OPERATIONS.md` §9, point 10) tells the shop when it may erase, what stays readable, and what to tell the buyer.
 
 ---
 
 ## 13. Tests
 
-- **Planned rows of `TEST_STRATEGY.md`:** LCK-13 to LCK-19 and the new form of DSR-02. All belong to I2.
+- **Planned rows of `TEST_STRATEGY.md`:** LCK-13 to LCK-19, the last part of CV-08 and the new form of DSR-02. All belong to I2. The first eight were rows of the Phase 12 gate until the founder moved them here on 2027-01-01 (question 3 of the Phase 12 report). The words of LCK-14, 18 and 19 are older than this design. The plan of I2 brings them in line with the last day (§4.5) and with the day on which the data of an order may go (§4.1).
 - **New rows, to be written with each step:**
   - each line of the table in §4.2, on the day before and on the day itself;
   - a cancelled order whose parcel is at the carrier, or whose sending has an unknown result: nothing goes. The parcel is picked up later: the data is still there;

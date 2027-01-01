@@ -1,6 +1,6 @@
 # Phase 12 — 11.H.3: schedules through the outbox, all switched off (step plan)
 
-**Status:** D-1 to D-11 decided by the coordinating session on 2026-12-23, all as recommended. FQ-1 is with the founder and blocks nothing; the founder is also told about D-11 and can overrule it. Code was read at `ffab0bb` (11.H.2b with 11.H.2a and `main`). A read-only review (Sonnet) checked the plan against the code and the ADR; its findings are worked in, and the corrected text was not reviewed again. What was built, and what differs from this plan: [Task Record](../tasks/2026-12-23-phase-12-11h3-schedules.md).
+**Status:** D-1 to D-11 decided by the coordinating session on 2026-12-23, all as recommended. FQ-1 is with the founder and blocks nothing. The founder accepted D-11 on 2027-01-01, with PR #154 ([Phase 12 report](PHASE_12_REPORT.md) §10). Code was read at `ffab0bb` (11.H.2b with 11.H.2a and `main`). A read-only review (Sonnet) checked the plan against the code and the ADR; its findings are worked in, and the corrected text was not reviewed again. What was built, and what differs from this plan: [Task Record](../tasks/2026-12-23-phase-12-11h3-schedules.md).
 
 **Since 2026-12-31 the migration is `0069`,** because `0061` to `0068` were merged first. The file is the same. Where this plan says `0061`, it means `0069_job_schedules.sql`.
 

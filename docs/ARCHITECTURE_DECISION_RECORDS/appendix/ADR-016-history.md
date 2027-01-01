@@ -6,6 +6,7 @@ This file is the history of [ADR-016](../ADR-016-order-confirmation-post-submiss
 - Parts 3 to 15 record the rounds held after consolidation.
 - Part 16 records the changes of 2026-12-24 for 11.D and 11.E.
 - Part 17 records the changes of 2026-12-29: refunds beside a second parcel, and the second order of a buyer.
+- Part 18 records the changes of 2027-01-01 for 11.I: how buyer data goes.
 - Part 2 is the full text of ADR-016 as it stood on 2026-11-29 before consolidation: every round, every superseded passage, the original design review and all evidence. Only the relative link prefix was changed so that links still resolve from this folder.
 
 ## Part 1 — Replaced content and the reason
@@ -697,6 +698,38 @@ The founder ticked all four. Points 1, 2 and 4 change the ADR; point 3 adds a st
 > - A `CHANGE` request records the exception (requester, approver, reason, before, after, times, result). It does not modify the shipped order.
 
 > a defined target for later comments of that customer, which today also reach the locked order;
+
+## Part 18 — Buyer data: the design of 11.I (2027-01-01)
+
+### Question put and the founder's answer (as given)
+The [Phase 12 report](../../phase-12/PHASE_12_REPORT.md) §8 asked seven questions, four of them for the acceptance of the phase. The founder got these four in Vietnamese too, with the ten questions of the [design](../../phase-12/STEP_11I_DESIGN.md) §1 as a table, and with the sentence that the English text counts if the two differ. The question was worded by the drafter: "Anh đồng ý cả bốn câu nghiệm thu Phase 12 không?" The fourth one is the design of 11.I. About this ADR it said:
+
+> **Bốn chỗ sửa chữ trong ADR-016** đi kèm khi anh đồng ý:
+> - **C-1:** xoá ngay **mọi** địa chỉ của người mua, kể cả địa chỉ đang dùng cho đơn còn mở (đơn đã có bản sao riêng).
+> - **C-2:** đơn hết bị khoá vì vận chuyển khi chắc chắn không còn gì ở đơn vị vận chuyển. Sau đó dữ liệu được giữ với lý do "phải lưu", tới ngày của nó.
+> - **C-3:** bản sao giữ lại của đơn còn mở gồm cả ghi chú giao hàng.
+> - **C-4:** trong đơn, ba ô tên, điện thoại, địa chỉ được để trống, không thay bằng dấu.
+
+The founder answered: **"1, 2, 3, 4 đồng ý"**.
+
+### Replaced content
+| # | Replaced | Replaced by | Reason |
+|---|---|---|---|
+| H-65 | O-16: only addresses that no open order uses are erased at once | All addresses (11.I-C1) | The order has its own copy, and an address that was kept could never be erased later |
+| H-66 | O-05: `CARRIER_LOCKED` as long as the order has a live carrier row | As long as something of the order can be at the carrier; then `RETENTION_REQUIRED` (11.I-C2) | The row stays for ever, so the reason would never have ended |
+| H-67 | O-16: the kept copy of an open order is recipient, phone, address line and codes | The delivery note too (11.I-C3) | The carrier prints it on the parcel |
+| H-68 | D2.8: "Erasure pseudonymises", for everything | The profile gets markers; the three fields of an order are emptied (11.I-C4) | Decision 4 of 2026-12-04 |
+
+### Replaced text of ADR-016, as it was
+
+> - `CARRIER_LOCKED`: the order has a live carrier row;
+> - `RETENTION_REQUIRED`: the data is needed for reconciliation or proof of transaction (orders with payments, shipments or COD remittances), until the retention period of 11.I ends.
+
+> - addresses not used by an open order;
+
+> - `OPEN_ORDER`: the open order's delivery snapshot (recipient, phone, address line, codes) and the data its money needs.
+
+> The retention, anonymisation and erasure policy (OPEN-8) is a design deliverable with counsel input (T-10). Erasure pseudonymises; it never deletes money, payments or the audit chain.
 
 ## Part 2 — Full record before consolidation
 

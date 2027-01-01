@@ -169,7 +169,7 @@ One JSON line for each job attempt that ends. **Never logged:** payload, error m
 - To change a route, or to go back to a version without routes: runbook 11.
 
 ## 5. Backup and recovery
-- PITR ≥ 14 days; daily snapshots kept 35 days; object storage versioning + 30-day deletion protection.
+- PITR ≥ 14 days; daily snapshots; object storage versioning + 30-day deletion protection. **No backup of any kind is kept longer than 30 days** (founder, 2027-01-01, question 8 of [STEP_11I_DESIGN](phase-12/STEP_11I_DESIGN.md); before, snapshots were planned for 35). A buyer who was erased is told when the last backup that still holds them is gone, and that has to be true.
 - Targets: **RPO ≤ 5 min, RTO ≤ 4 h** (pilot).
 - **Quarterly restore drill** (BKP-01): restore to an isolated environment → run migrations check → run `audit:verify` for all tenants → sample financial summaries recomputed and compared to the stored ones. The drill is recorded in PROJECT_STATUS.md.
 - Redis is rebuildable from the outbox (ADR-008), so it needs no backup beyond persistence.
@@ -355,7 +355,7 @@ Each runbook names its signal, its first actions and its exit. Every operator ac
       2. the COD of every parcel is settled, and the shop holds no money of this buyer;
       3. no complaint is open;
       4. 15 days have passed since the last parcel arrived or came back, or longer if the shop gives its buyers a longer time for claims (at most 6 months).
-    - **If it is too early,** the whole erasure has to wait, the profile too, because LSC cannot erase a part. That can take longer than the 72 hours. Whether this is the right way is question 9 of the design, and the founder has not answered it yet. Tell the buyer within the 72 hours what will be erased and when, and note the day: LSC reminds nobody.
+    - **If it is too early,** the whole erasure has to wait, the profile too, because LSC cannot erase a part. That can take longer than the 72 hours. The founder accepted this on 2027-01-01 as the way until the steps I1 and I2 are built (question 9 of the design). They have to be built before the first real buyer: section 10 of this document. Tell the buyer within the 72 hours what will be erased and when, and note the day: LSC reminds nobody.
     - **A parcel without tracking** (sent with File B, or by hand): LSC never learns that it arrived, so it refuses the erasure of this buyer for good (`OPEN_ORDERS`). The step that lets a person record the arrival is designed and not built (I3). If the parcel came back, a request to cancel its order can say so, with a file (step E2 of 11.E), and the order ends. Do not cancel a delivered order to get round this: its goods would go back into the stock, and the figures would be wrong. Tell the buyer that the erasure waits, note the request, and tell the operator of LSC.
     - **What stays readable.** Old export versions and their files keep the buyer's name, phone and address, for everybody with `batches.read`. Say so in the answer to the buyer.
     - Both are recorded in `dsr_requests` and audited. Answer within the legal deadline: 72 hours from the moment when it is clear who is asking (founder's answer of 2026-12-04).
@@ -382,9 +382,10 @@ This needs explicit founder authorization. **None of this is done**, and all of 
   - feature flags to switch off one route (runbook 1).
 - **Staging:** run the E2E suite and the load, chaos and restore jobs there.
 - **Data checks before a database with real data is used:** `npm run db:preflight-0041` (ADR-016 R-14) and `npm run db:preflight-o08` (ADR-016 C-4: no FAILED_RETRYABLE row written before migration 0048 (when the application began to write the uncertain marker) without one; each counted row is checked with the carrier first). Both read only, as the table owner.
+- **Buyer data (11.I):** steps I1 and I2 of [STEP_11I_DESIGN](phase-12/STEP_11I_DESIGN.md) §12 are built before the first real buyer is in LSC, and I3 before the first shop that sends parcels without tracking (File B, or by hand). Founder, 2027-01-01, question 9.
 - **Sign-offs:**
   - an external penetration test;
-  - legal sign-off (privacy notice, consent wording, retention periods, cross-border transfer).
+  - legal sign-off (privacy notice, consent wording, retention periods, cross-border transfer). Counsel also gets the seven open points about buyer data in STEP_11I_DESIGN §11. Whether one of them has to be answered before the first real buyer is not decided.
 - **Pilot data:**
   - a carrier sandbox certified for the first carrier (8.7);
   - real bank statement samples.

@@ -183,4 +183,4 @@ Status: ✅ exists (Phase 0) · 🔁 rename (ADR-004) · 🆕 to create (phase n
 - **Next migration:** `0006_rename_to_directive_names.sql` (ADR-004), then `0007_operator_access.sql` (ADR-005), in Phase 5.
 
 ## 6. Backup
-Managed PITR (point-in-time recovery) ≥ 14 days, daily snapshots for 35 days, and a quarterly restore drill (DEPLOYMENT_AND_OPERATIONS.md §5).
+Managed PITR (point-in-time recovery) ≥ 14 days, daily snapshots, and a quarterly restore drill. No backup is kept longer than 30 days (founder, 2027-01-01; DEPLOYMENT_AND_OPERATIONS.md §5).
