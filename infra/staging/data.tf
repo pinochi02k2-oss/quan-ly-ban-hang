@@ -214,6 +214,15 @@ resource "aws_instance" "db" {
     ignore_changes = [ami, user_data]
   }
 
+  # The first boot runs its script once. It downloads packages and writes to S3 and Secrets Manager, so the way out and
+  # the rights must exist before the host starts; otherwise it would stay without a database.
+  depends_on = [
+    aws_route_table_association.public,
+    aws_vpc_endpoint.s3,
+    aws_vpc_security_group_egress_rule.db_host_all,
+    aws_iam_role_policy.db,
+  ]
+
   tags = { Name = "${var.name}-db" }
 }
 
