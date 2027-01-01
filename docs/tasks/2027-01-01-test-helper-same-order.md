@@ -14,7 +14,7 @@ Whether this happens depends on how long the database takes, so the test had pas
 **LSC did what it should:** the database let only one of the two submissions write its row, and that happens before the call to the carrier. The other one ended with an error; in the real worker its job is tried again and finds the row (WRK-13, PR #154).
 
 ## What changed
-After the answer of the database, `approved()` looks whether the order is still on the list. If another call has taken it, it goes on to the next one.
+After the answer of the database, `approved()` looks whether the order is still on the list. If another call has taken it, it goes on to the next one. `HANDOFF.md` names the repair.
 
 ## Tests actually executed
 On disposable PostgreSQL 16.16, on the development machine:

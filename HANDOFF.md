@@ -686,14 +686,14 @@ Merged into `main` through PR #7 (`phase-11/counsel-round2`, 10 commits, +2117 l
      - **A new topic needs a line in `apps/api/src/worker-queues.ts`,** or the worker does not start; a test compares the table with the handlers.
    - **PR #154 (11.H.3 and 11.H.4) came into `main` on 2027-01-01, together with the Phase 12 report (PR #173).** The founder had added the two settings to the example environment file, which the guard hook lets no agent touch: a new setting of the configuration always needs a person for that, or DOC-01 fails.
    - **A branch that is behind `main` cannot be merged on GitHub,** even if its CI is green. So bring `main` into it first, or merge the last branch of a stack, which contains the others.
+   - **CHG-33 failed once by chance (run #698 on `main`, 2027-01-01),** because a helper of the tests gave one order to two calls at the same moment. PR #175 repairs the helper; LSC was not at fault. Task Record: `docs/tasks/2027-01-01-test-helper-same-order.md`.
    - **Next:**
      1. AWS finishes verification (support case 179773690700824, opened 2026-12-20; reminder sent 2026-12-22; on 2026-12-24 still unassigned and no reply); the agent then runs the staging runbook within the grants.
      2. On staging: the ONE-06 drill (§8), then the first shop (§6.1).
      3. The founder decides about R-13.
      4. The D2 jobs host.
      5. **The founder's acceptance of Phase 12:** seven questions in §8 of `docs/phase-12/PHASE_12_REPORT.md`. Until then nothing of a next phase starts.
-     6. PR #175 (a helper of the tests) waits for the founder's yes to the merge. Until then CHG-33 can fail on CI by chance, as in run #698 on `main`; LSC itself is not at fault.
-     7. Phase 12: 11.D, 11.E, 11.F and two extra steps, the screen for the comments that wait and the screen to edit an order that no carrier has, are merged (2026-12-26 and 2026-12-31, PRs #159 to #172), and so are 11.H.3 and 11.H.4 (2027-01-01). Proposed and not chosen on 2026-12-31: better reading of comments during a livestream (its known mistakes are in §6 of `docs/phase-12/STEP_REVIEW_SCREEN_PLAN.md`), screens for payments, livestreams and goods. 11.I is a design only and waits for ten answers of the founder and for counsel.
+     6. Phase 12: 11.D, 11.E, 11.F and two extra steps, the screen for the comments that wait and the screen to edit an order that no carrier has, are merged (2026-12-26 and 2026-12-31, PRs #159 to #172), and so are 11.H.3 and 11.H.4 (2027-01-01). Proposed and not chosen on 2026-12-31: better reading of comments during a livestream (its known mistakes are in §6 of `docs/phase-12/STEP_REVIEW_SCREEN_PLAN.md`), screens for payments, livestreams and goods. 11.I is a design only and waits for ten answers of the founder and for counsel.
    - **Still to plan:**
      - RT-1, which waits for a real carrier (B1/B2);
      - a CI job that pushes images (OIDC);
