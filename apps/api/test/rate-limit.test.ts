@@ -62,6 +62,28 @@ describe('rate limiting and lockout (SECURITY_AND_PRIVACY §3.1)', () => {
     expect(r.headers['retry-after']).toBeDefined();
   });
 
+  it('RATE-05 behind the web every visitor has their own limit: logins, MFA codes and refreshes', async () => {
+    const secret = randomBytes(32).toString('base64');
+    const web = await createHarness({ config: { WEB_API_SECRET: secret } });
+    try {
+      const routes: [string, number, (i: number) => object][] = [
+        ['/auth/login', 50, (i) => ({ email: `nobody-${i}-${randomBytes(4).toString('hex')}@example.test`, password: 'wrong', tenant: world.b.slug })],
+        ['/auth/login/mfa', 30, () => ({ mfaToken: 'garbage', code: '000000' })],
+        ['/auth/refresh', 60, (i) => ({ refreshToken: `garbage-${i}` })],
+      ];
+      for (const [path, limit, body] of routes) {
+        const send = async (i: number, visitor: string, proof = secret) => (await web.http().post(path).set({ 'X-LSC-Visitor': visitor, 'X-LSC-Web-Proof': proof }).send(body(i))).status;
+        for (let i = 0; i < limit; i++) expect(await send(i, '198.51.100.7'), `${path} ${i}`).toBe(401);
+        expect(await send(limit, '198.51.100.7'), path).toBe(429);
+        expect(await send(limit + 1, '203.0.113.9'), path).toBe(401);
+        // Without the right proof an address changes nothing: this is the counter of the connection, which has room.
+        expect(await send(limit + 2, '198.51.100.7', randomBytes(32).toString('base64')), path).toBe(401);
+      }
+    } finally {
+      await web.close();
+    }
+  });
+
   it('STP-10 the enrolment routes are limited to 30 calls per minute per user, not per IP; other users are unaffected', async () => {
     const tokenOf = async (email: string, password: string, slug: string) => {
       const r = await loginAs(email, password, slug);
