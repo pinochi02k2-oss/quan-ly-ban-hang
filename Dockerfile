@@ -20,11 +20,12 @@
 # lists none needed on Linux), optional packages are left out of the runtime (embedded PostgreSQL binaries, msgpackr
 # native build): the runtime never starts a local PostgreSQL.
 
-# Pinned by digest on 2026-12-18; the tag is kept for reading. Each digest is a multi-platform index (including linux/amd64 and
-# linux/arm64), so the image is built for the platform of the builder: CI builds linux/amd64, and the staging tasks
-# run x86_64 (infra/staging). Update both digests together.
-ARG NODE_IMAGE=node:24-bookworm-slim@sha256:115c0283a4266dd3efe6c0cd3841738842d8fd66fb8b4fd2eebbaee2ff7d27b8
-ARG RUNTIME_IMAGE=gcr.io/distroless/nodejs24-debian12:nonroot@sha256:14d42e2511532589a7c7e01a753667a74fcc96266e137e8125006b87b0c32d0a
+# Pinned by digest on 2027-01-01; the tag is kept for reading. Debian 13 since then: the distroless project no longer
+# updates its Debian 12 images, so a fix would never have come there. Each digest is a multi-platform index (including
+# linux/amd64 and linux/arm64), so the image is built for the platform of the builder: CI builds linux/amd64, and the
+# staging tasks run x86_64 (infra/staging). Update both digests together, and keep both on the same Debian.
+ARG NODE_IMAGE=node:24-trixie-slim@sha256:fc3d17e5f2086c620cceb5410af6a7b1e44e6e3079865fbd991101784c896fe6
+ARG RUNTIME_IMAGE=gcr.io/distroless/nodejs24-debian13:nonroot@sha256:5fdb66b60fd1637afb585b529db7d4a3c58df77d6deecae93e6fb918844497fe
 
 # ---- every dependency, for the build ---------------------------------------------------------------------------
 FROM ${NODE_IMAGE} AS deps
