@@ -3,6 +3,7 @@ import pg from 'pg';
 import { afterAll, beforeAll, describe, expect, inject, it } from 'vitest';
 import { createUser, provisionTenant } from '../src/modules/tenancy/infrastructure/provisioning';
 import { insertScheduledEvents } from '../src/modules/worker-operations/infrastructure/job-schedules';
+import { dropDatabase } from './support/drop-database';
 import { migrateWithRunLock } from './support/migrate-with-lock';
 
 /**
@@ -29,15 +30,6 @@ describe('migration 0069: code from before it still works', () => {
   let admin: pg.Pool;
   let worker: pg.Client;
   let tenantId: string;
-  const onShared = async (sql: string) => {
-    const c = new pg.Client({ connectionString: inject('adminUrl') });
-    await c.connect();
-    try {
-      await c.query(sql);
-    } finally {
-      await c.end();
-    }
-  };
   const at = (base: string) => {
     const u = new URL(base);
     u.pathname = `/${name}`;
@@ -45,7 +37,9 @@ describe('migration 0069: code from before it still works', () => {
   };
 
   beforeAll(async () => {
-    await onShared(`CREATE DATABASE ${name}`);
+    const c = new pg.Client({ connectionString: inject('adminUrl') });
+    await c.connect();
+    await c.query(`CREATE DATABASE ${name}`).finally(() => c.end());
     url = at(inject('adminUrl'));
     const applied = await migrateWithRunLock(url, { stopBeforeHeld: true, extraHeld: [{ name: NAME, sha256, reason: 'WRK-08: stop before 0069' }] });
     expect(applied.at(-1)).toBe('0068_order_lists.sql');
@@ -58,7 +52,7 @@ describe('migration 0069: code from before it still works', () => {
   afterAll(async () => {
     await worker?.end();
     await admin?.end();
-    await onShared(`DROP DATABASE IF EXISTS ${name} WITH (FORCE)`);
+    await dropDatabase(name);
   });
 
   const inShop = async <T extends pg.QueryResultRow>(text: string, params: unknown[]) => {

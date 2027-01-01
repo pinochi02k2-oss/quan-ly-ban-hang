@@ -63,3 +63,4 @@ The corrections were not reviewed again by that subagent. The coordinating sessi
 - `DEPLOYMENT_AND_OPERATIONS.md` §3 has a point 16: how both steps go into use and back.
 - The function, the command and the timer did not change; two comments name the new number.
 - Tests: in the Task Record of 11.H.4, which has the same branch.
+- 2027-01-01: `migration-0069.test.ts` removes its database with the shared helper `support/drop-database.ts`, as the other test files do since PR #166. The old way could turn a CI run red although every test had passed.
