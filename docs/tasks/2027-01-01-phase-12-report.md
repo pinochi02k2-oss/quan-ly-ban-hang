@@ -3,7 +3,7 @@
 ## Plan
 The Phase 12 plan asks for a report in the format of the Phase 11 one, for the founder's acceptance (§5, point 7). It is the last item of that plan that an agent can do. No code of the product, no migration, no ADR. One test file of PR #154 was repaired on the way (below).
 
-It is written on top of PR #154 (`phase-12/11h4-routing` at `dd4688b`), because that PR belongs to the phase and changes the same lines of `PROJECT_STATUS.md` and `HANDOFF.md`. So this change is merged after PR #154, or together with it.
+It is written on top of PR #154 (`phase-12/11h4-routing` at `dd4688b`), because that PR belongs to the phase and changes the same lines of `PROJECT_STATUS.md` and `HANDOFF.md`. So both go into `main` together, through PR #173.
 
 ## Method
 - **Merges and dates:** `git log --merges --first-parent origin/main`. Which PRs came with which merge: the commits of each merge, compared with `HANDOFF.md`.
@@ -24,10 +24,17 @@ It is written on top of PR #154 (`phase-12/11h4-routing` at `dd4688b`), because 
 - **The eight open rows of the gate** all belong to step I2 of 11.I. The plan allows no code for it in this phase, so the gate cannot be met to the letter. The report asks the founder about it (question 3).
 - QUE-05 has its three green runs in a row (D6 of `FOUNDER_DECISIONS_NON_CODE.md`): the last six runs on `main` are green.
 
+## Brought up to date after the founder's yes to the merges (2027-01-01)
+The founder added the two settings to the example environment file on the branch of PR #154 (`d6c6e90`) and said yes to merging PRs #174, #154 and #173. That yes is not the acceptance of the phase (§10 of the report).
+- PR #174 was merged first (`6fd4bdb`). After that GitHub called the branch of PR #154 out of date and did not merge it, although its CI was green in all five jobs (run #700). This branch contains PR #154 and the new `main`, so PR #173 brings both.
+- The report, `PROJECT_STATUS.md`, `HANDOFF.md` and the two Task Records of PR #154 say so. Question 2 of the report no longer asks for the merge, only for the acceptance.
+- **Run #698 on `main` was red** after PR #174, which had nothing to do with it: a helper of the tests gave the same order to two calls. PR #175 repairs it.
+
 ## Tests actually executed
 On disposable PostgreSQL 16.16, on the development machine:
 - the eight test files that read documents: 118 passed, 1 failed. It is DOC-01, the known failure of PR #154;
 - `docs.test.ts` once more on the final text: 3 passed, DOC-01 failed;
+- the eight files again, with the founder's two settings and after the last corrections: 119 passed, 0 failed;
 - `migration-0069.test.ts` after its change: 1 passed. Types and lint of that file: no errors;
 - every link of the report leads to a file that exists.
 

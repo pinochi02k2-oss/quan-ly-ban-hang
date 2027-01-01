@@ -2,16 +2,15 @@
 
 **Status:** written on 2027-01-01 for the founder's acceptance. **Not accepted yet** (§10). Documentation only: this report changes no code, migration or ADR.
 
-It describes `main` at `7f1808c` (merge of PR #172, 2026-12-31). PR #154 is finished but not merged; where the report speaks of it, it says so. The report is written on top of PR #154, so a few of its links work only once that PR is merged.
+It describes `main` at `7f1808c` (merge of PR #172, 2026-12-31) together with PR #154, which comes into `main` with this report (PR #173, 2027-01-01). The founder's yes to these merges is not the acceptance of the phase.
 
-**In short.** Everything that the plan wanted to be built is built. Three things are missing before the phase is complete:
-1. PR #154 waits for two settings that only a person may add, and for its merge.
-2. The founder has not yet looked at the design of 11.I.
-3. Eight tests of the gate cannot pass in this phase, because the plan allows no code for them. The founder decides what happens with them.
+**In short.** Everything that the plan wanted to be built is built and merged. Two things are missing before the phase is complete:
+1. The founder has not yet looked at the design of 11.I.
+2. Eight tests of the gate cannot pass in this phase, because the plan allows no code for them. The founder decides what happens with them.
 
 Nothing has been deployed, and every new schedule is switched off.
 
-**Sources:** `git log --merges --first-parent origin/main`, the Task Records in `docs/tasks/`, `HANDOFF.md`, `docs/TEST_STRATEGY.md` (counted by script on 2027-01-01), the migration files, ADR-016, ADR-022, ADR-023, and GitHub Actions (read on 2027-01-01, with the logs of the runs #613, #624, #690 and #691).
+**Sources:** `git log --merges --first-parent origin/main`, the Task Records in `docs/tasks/`, `HANDOFF.md`, `docs/TEST_STRATEGY.md` (counted by script on 2027-01-01), the migration files, ADR-016, ADR-022, ADR-023, and GitHub Actions (read on 2027-01-01, with the logs of the runs #613, #624, #690 and #691, and the pages of #692, #696 to #698 and #700).
 
 ---
 
@@ -25,7 +24,7 @@ Nothing has been deployed, and every new schedule is switched off.
 | 11.C | Whoever recorded a payment cannot reject it (ADR-016 D3) | **Built, merged** |
 | 11.G | Imported comments take the simulated flag of their account (ADR-016 §3.9) | **Built, merged** |
 | 11.F, part 1 | A waiting comment takes only goods that LSC read from it, or goods of the livestream when LSC read none | **Built, merged** |
-| 11.H | The worker: logs, trace id, replay, schedules, queue routes (ADR-022) | 11.H.1 and 11.H.2 **merged**. 11.H.3 and 11.H.4 **built, not merged**: PR #154 |
+| 11.H | The worker: logs, trace id, replay, schedules, queue routes (ADR-022) | **Built, merged**; 11.H.3 and 11.H.4 on 2027-01-01 (PR #154) |
 | 11.D | The database counts the content of an order, and an approval confirms its orders (D1) | **Built, merged** |
 | 11.E | An order that a carrier has is locked; it is changed or cancelled by request (D2.4 to D2.6) | **Built, merged** |
 | 11.F, part 2 | One more order for goods that come after the sending (T-11) | **Built, merged** |
@@ -38,8 +37,8 @@ Two steps came on top, both by the founder's choice, both merged: the screen for
 | # | Criterion | State |
 |---|---|---|
 | 1 | Every test row of 11.C to 11.F is ✅: SOD, CV, CNF, LCK, CHG, RVW, and the eight rows about the two new roles (X-1) | **138 of 146.** SOD 8 of 8, CV 21 of 22, CNF 30 of 30, LCK 14 of 21, CHG 42 of 42, RVW 15 of 15, the two roles 8 of 8. The other eight are about the erasure of a buyer and belong to step I2 of 11.I: LCK-13 to LCK-19, and the last part of CV-08 (orders that are still open). Q8 of the plan allows no code for that in this phase. **Question 3 of §8** |
-| 2 | 11.G and 11.H have test rows, and they are ✅ | 11.G: SIMC, 9 of 9. 11.H: WRK, 20 of 20 on `main`; 20 more come with PR #154, all ✅ |
-| 3 | The older suites still pass on GitHub CI, with BKP-01 and the gate TRN-06 | **Met on `main`** (run #690, all five jobs). TRN-06: 71 of 71. PR #154 fails one test, DOC-01, until the two settings are there (§7.1) |
+| 2 | 11.G and 11.H have test rows, and they are ✅ | 11.G: SIMC, 9 of 9. 11.H: WRK, 40 of 40 |
+| 3 | The older suites still pass on GitHub CI, with BKP-01 and the gate TRN-06 | **Met:** run #690 on `main` and run #700 of PR #154, each with all five jobs. TRN-06: 71 of 71. Run #698 on `main` was red in between, through a fault in the support code of the tests (§5.2) |
 | 4 | Rules for new tables, audit and events, no SQL in controllers, money only in `OrderFinancialCalculator` | Met, with two exceptions (§2.7, points 4 and 5). The row-security tests, the architecture check and the lint rule for money watch over most of it |
 | 5 | The documents follow the code | Each step changed them in the same PR. Places that are out of date: §7.6 |
 | 6 | The 11.I design is delivered and the founder has reviewed it | Delivered. **The review is missing: question 4 of §8** |
@@ -69,8 +68,8 @@ Each step had a plan, a Task Record, a review by other agents that could only re
 | 11.H.1 | Log lines and stored errors hold no personal data; a job that the queue gave up is marked dead; one database connection for each job | — | #137 |
 | 11.H.2a | One trace id from the request to the event, the job, its log lines and the audit log | 0058 | #143 |
 | 11.H.2b | A dead event is replayed from PostgreSQL by a named person; a list of dead events; a health line every minute | 0059 | #144 |
-| 11.H.3 | Schedules through the outbox for five topics, **all switched off** | 0069 | **#154, open** |
-| 11.H.4 | A queue for each kind of work; the worker refuses to start when a route is missing or its jobs do not fit its database connections | — | **#154, open** |
+| 11.H.3 | Schedules through the outbox for five topics, **all switched off** | 0069 | #154 |
+| 11.H.4 | A queue for each kind of work; the worker refuses to start when a route is missing or its jobs do not fit its database connections | — | #154 |
 
 ### 2.3 The content of an order, and its confirmation (11.D)
 
@@ -145,7 +144,7 @@ Before the first release shops have to be told. The full text for each step is i
 
 ## 3. PR list (#125 to #172)
 
-48 numbers: 46 merged, #147 closed without a merge, #154 open. Several PRs built on each other were merged through the last one; the table shows them on one line. All dates are in December 2026.
+48 numbers: 47 merged, #147 closed without a merge. Several PRs built on each other were merged through the last one; the table shows them on one line. The dates are days of December 2026; PR #154 followed on 1 January 2027.
 
 | PR | Merge | Date | Content |
 |---|---|---|---|
@@ -167,7 +166,7 @@ Before the first release shops have to be told. The full text for each step is i
 | #168 to #170 | `d7afd62` | 31 | 11.E, steps E3 and E4; the refund rule; 11.F part 2 (0067) |
 | #171 | `0a0b65a` | 31 | Screen for the comments that wait |
 | #172 | `7f1808c` | 31 | Screen to edit an order (0068) |
-| #154 | — | open | 11.H.3 and 11.H.4 (0069), up to date with `main` at `7f1808c` |
+| #154 | with this report (PR #173) | 1 January | 11.H.3 and 11.H.4 (0069) |
 
 From `5c048cc` to `7f1808c`, without PR #154 and without generated files: about 12,900 new lines of code in 275 files, and about 22,600 new lines of tests in 148 files.
 
@@ -175,7 +174,7 @@ From `5c048cc` to `7f1808c`, without PR #154 and without generated files: about 
 
 ## 4. Migrations
 
-Fourteen files. Thirteen are on `main`; the last one comes with PR #154.
+Fourteen files, all on `main`.
 
 | File | PR | Purpose |
 |---|---|---|
@@ -192,7 +191,7 @@ Fourteen files. Thirteen are on `main`; the last one comes with PR #154.
 | `0066_order_cancellations.sql` | #167 | What a cancellation needs on a parcel and on its outcome |
 | `0067_later_orders.sql` | #170 | The record of a second order. **New table** |
 | `0068_order_lists.sql` | #172 | Two indexes for the lists of orders |
-| `0069_job_schedules.sql` | **#154** | Schedules through the outbox. **New table** |
+| `0069_job_schedules.sql` | #154 | Schedules through the outbox. **New table** |
 
 **Where they ran:** only on disposable PostgreSQL 16.16, on the development machine and on CI (Q3 of the plan). **No persistent database has any of them.** `lsc_dev` stays at 0039. The matching entry in ADR-021 is the founder's own edit and is still missing.
 
@@ -204,18 +203,19 @@ Fourteen files. Thirteen are on `main`; the last one comes with PR #154.
 
 | Suite | `main`, as of PR #172 (2026-12-31) | With PR #154 on top (2026-12-31; committed as `e2c34af` after corrections in the documents) |
 |---|---|---|
-| API, with a database | **2,287 passed**, 16 skipped, 0 failed | 2,359 passed, 22 skipped, **1 failed: DOC-01** (§7.1) |
+| API, with a database | **2,287 passed**, 16 skipped, 0 failed | 2,359 passed, 22 skipped, **1 failed: DOC-01,** because two settings were still missing in the example environment file |
 | API, without a database | 606 passed | 623 passed |
 | Database package | 286 passed | 286 passed |
 | Web | 198 passed | not run again: PR #154 changes nothing there |
 | Lint, types, architecture, OpenAPI | no errors | no errors |
 
-These ran on the development machine, on disposable PostgreSQL 16.16. The skipped tests need Redis. CI has it and skips nothing: **2,303 API tests passed** on `main` (run #690), and 2,381 with PR #154 on top, where DOC-01 failed (run #691).
+These ran on the development machine, on disposable PostgreSQL 16.16. The skipped tests need Redis. CI has it and skips nothing: **2,303 API tests passed** on `main` (run #690), and **2,382 with PR #154** (run #700), DOC-01 among them: the founder added the two settings on 2027-01-01.
 
 ### 5.2 GitHub CI
 - **`main`, run #690 at `7f1808c`: success** in all five jobs: `verify` 15 min, `e2e` 3 min, `images` 3 min, `load` 3 min, `mutation` 1 min.
-- **PR #154, runs #691 and #692 at `e2c34af` (2027-01-01): `verify` failed, and DOC-01 is the only test that failed.** The other four jobs start only after `verify` is green, so they have not run on this state.
-- **Every merge of the phase had a run on `main`: 18 runs, 16 green.** Two were red, both on 2026-12-23: #613 (after PR #137) and #624 (after PR #144). In both all API tests had passed (1,061 and 1,103). While a test file removed its database, PostgreSQL cut off a connection that was just closing, and the test runner counts that as an error of the whole run. PR #166 found and repaired this fault in the clean-up ([Task Record](../tasks/2026-12-25-phase-12-11e-e1.md)); LSC itself was not at fault. Nobody noticed the two red runs at the time. All six runs on `main` since then are green. With them, QUE-05 has its three green runs in a row (D6 of the founder's list).
+- **PR #154, run #700 at `d6c6e90` (2027-01-01): success** in all five jobs: `verify` 15 min, `e2e` 3 min, `images` 3 min, `load` 3 min, `mutation` 1 min. In its runs #691 to #694 of the same day DOC-01 had been the only test that failed.
+- **Every merge of the phase had a run on `main`: 18 runs, 16 green.** Two were red, both on 2026-12-23: #613 (after PR #137) and #624 (after PR #144). In both all API tests had passed (1,061 and 1,103). While a test file removed its database, PostgreSQL cut off a connection that was just closing, and the test runner counts that as an error of the whole run. PR #166 found and repaired this fault in the clean-up ([Task Record](../tasks/2026-12-25-phase-12-11e-e1.md)); LSC itself was not at fault. Nobody noticed the two red runs at the time. All six runs on `main` from then to #690 are green. With them, QUE-05 has its three green runs in a row (D6 of the founder's list).
+- **Run #698 on `main` was red on 2027-01-01,** after PR #174 (§7.7): 2,302 API tests passed and one failed, CHG-33. A helper of the tests can give the same order to two calls that come at the same moment, and then the test sends it twice. LSC let only one of the two through, as it should. PR #175 repairs the helper; until it is merged, this test can fail again by chance.
 - **The end-to-end tests run only on CI** (ADR-018 D8.3). Three are new: E2E-07 (requests), E2E-08 (a waiting comment, up to the second order) and E2E-09 (editing an order).
 
 ### 5.3 How the suites grew
@@ -242,8 +242,8 @@ To see whether the tests notice a mistake, about 2,000 small errors were put int
 ## 7. Open items
 
 ### 7.1 To finish this phase
-1. **PR #154 needs two settings in the example environment file on its branch:** `CARRIER_LOOKUP_SCHEDULE=off` and `WORKER_DATABASE_POOL_MAX=14`. No agent may touch that file. The founder has the text: four lines, a comment above each setting. After that CI has to be green, and the founder decides about the merge.
-2. **The founder's review of the 11.I design** ([STEP_11I_DESIGN.md](STEP_11I_DESIGN.md) §1).
+1. **The founder's review of the 11.I design** ([STEP_11I_DESIGN.md](STEP_11I_DESIGN.md) §1).
+2. **The founder's answer about the eight open rows of the gate** (question 3 of §8).
 
 ### 7.2 Decisions that nobody has made yet
 None of them stops the acceptance of the phase.
@@ -286,7 +286,7 @@ None of them stops the acceptance of the phase.
 - `AI_AGENT_BLUEPRINT.md` still says "four jobs"; CI has five.
 
 ### 7.7 Carried over from Phase 11
-- **With a date: 2027-01-21.** On this day the exception in `.trivyignore` ends, and the scan of the images fails on CI until the base images are renewed. PR #174 does that: it moves both to Debian 13, because the Debian 12 image in use gets no updates any more.
+- **Done on 2027-01-01 (PR #174): both base images are on Debian 13,** because the Debian 12 image gets no updates any more. With that the exception in `.trivyignore` is gone. It would have ended on 2027-01-21, and the scan of the images would have failed on CI from then on.
 - **R-13 is off.** ONE-06 on staging comes first (D1), then the founder decides.
 - **AWS:** nothing is applied. When an agent last looked, on 2026-12-25, AWS was still verifying the account.
 - The founder's list in [FOUNDER_DECISIONS_NON_CODE.md](../FOUNDER_DECISIONS_NON_CODE.md): hosting, counsel, penetration test, review of `0040`, first carrier and sandbox, sample bank statements.
@@ -301,7 +301,7 @@ One line is enough, for example "1, 2, 3 đồng ý; 4 đồng ý hết trừ c�
 
 **To accept the phase.** A yes to 1, 2 and 3, and an answer to 4, whichever it is, accepts Phase 12.
 1. **Accept what is built and merged** (§2; migrations 0056 to 0068), with the limits of §6 and the differences of §2.7 (yes / no). *Recommended: yes.*
-2. **PR #154** (11.H.3 and 11.H.4, migration 0069): accept it as built, with point 5 of §2.7, and merge PR #154 into `main` once the two settings are in and CI is green (yes / no). *Recommended: yes.* No schedule is switched on. The new queues and the 14 database connections of the worker (today 10) apply from the first deployment on.
+2. **Accept PR #154 as built** (11.H.3 and 11.H.4, migration 0069; merged on 2027-01-01), with point 5 of §2.7 (yes / no). *Recommended: yes.* No schedule is switched on. The new queues and the 14 database connections of the worker (today 10) apply from the first deployment on.
 3. **The eight open rows of the gate** (LCK-13 to LCK-19 and the last part of CV-08) move to the step that builds 11.I (yes / no). *Recommended: yes.*
 4. **The design of 11.I:** the ten questions of its §1 and the four text changes C-1 to C-4, all as recommended there (yes, or the numbers with another answer). *Recommended: yes.* It allows no code; each step gets its own plan. **Please read that table first. Above all, a yes means:**
    - the file for the carrier and the shop's own summary both keep name, phone and street for years (question 2);
@@ -333,4 +333,4 @@ The open items of §7 are carried forward unchanged, unless an answer says other
 ---
 
 ## 10. Founder acceptance
-Not given yet.
+Not given yet. The founder's yes of 2027-01-01 ("Gộp #174 #154 #173") is about merging these three PRs, not about the questions of §8.

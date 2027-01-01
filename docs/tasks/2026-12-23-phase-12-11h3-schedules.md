@@ -16,7 +16,7 @@ Date: 2026-12-23. Branch: `phase-12/11h3-schedules`, with `fix/erasure-race-2` (
 - The command treats an empty, repeated or missing value of `--tenant` as wrong usage (exit 2), so a slip never means every shop.
 
 ## Open: one line that has to be added by hand
-The example environment file must name the new setting, and test DOC-01 fails until it does. The guard hook lets no agent read or write that file (ADR-021), so a person adds:
+The example environment file must name the new setting, and test DOC-01 fails until it does. The guard hook lets no agent read or write that file (ADR-021), so a person adds the lines below. **Done on 2027-01-01** by the founder (`d6c6e90`).
 
 ```
 # Phase 12 (ADR-022 WO-4): the worker schedules the due carrier lookups itself. on or off; keep off until the go-ahead.
