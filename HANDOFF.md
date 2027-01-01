@@ -518,7 +518,7 @@ Merged into `main` through PR #7 (`phase-11/counsel-round2`, 10 commits, +2117 l
    - **PR #120: image scan and SBOM.**
      - Trivy (pinned to v0.36.0 by SHA) scans `lsc-api:ci` and `lsc-web:ci`. A fixable CRITICAL fails the job; HIGH is only reported.
      - A CycloneDX SBOM of each image is kept 30 days as the artifact `sbom-cyclonedx`. Guarded by CIH-13 and CIH-14.
-     - **Accepted exception:** `.trivyignore` holds CVE-2026-31789 (libssl3, a heap overflow on 32-bit platforms only; our images are amd64), with a reason, **expiring 2027-01-21**. No rebuilt distroless digest existed on 2026-12-21. When the entry expires the gate fails again: move both base digests to a rebuilt image, or decide on `nodejs24-debian13`.
+     - **No exception any more (2027-01-01):** both base images are on Debian 13 now, and `.trivyignore` has no entry. Before, it held CVE-2026-31789 in the libssl3 of Debian 12 until 2027-01-21. A fix would never have come there: the distroless project updates only its Debian 13 images. Task Record: `docs/tasks/2027-01-01-base-images-debian13.md`.
    - **PR #122: `dist/cli/bootstrap-tenant.js` makes the first shop and its owner on staging (runbook §6.1).**
      - It uses the platform's own `createUser` and `provisionTenant`, and refuses a database labelled other than staging, development or test.
      - The owner's password comes from `BOOTSTRAP_OWNER_PASSWORD`, which a dedicated `bootstrap` task fills from its own secret `lsc-staging/bootstrap-owner`. It never appears in an argument or log.

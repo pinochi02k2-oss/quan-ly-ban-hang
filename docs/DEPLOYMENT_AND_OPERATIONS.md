@@ -98,7 +98,7 @@ Secrets: secret manager + KMS · Observability: OTel collector → logs/metrics/
     - Image scan and SBOM (added 2026-12-21), with Trivy (`aquasecurity/trivy-action`, pinned by commit SHA, v0.36.0):
       - a CycloneDX SBOM of each image (`lsc-api.cdx.json`, `lsc-web.cdx.json`), uploaded as the artifact `sbom-cyclonedx` (kept 30 days);
       - HIGH OS and library vulnerabilities with a fixed version are reported in the log and never fail the job;
-      - the gate: a CRITICAL OS or library vulnerability with a fixed version fails the job (`ignore-unfixed`). An accepted exception goes to `.trivyignore` at the repository root, each with a reason and an expiry date (CIH-14: at most 90 days). One today: CVE-2026-31789 in the distroless base's libssl3, 32-bit platforms only, until 2027-01-21, because no rebuilt distroless digest exists yet;
+      - the gate: a CRITICAL OS or library vulnerability with a fixed version fails the job (`ignore-unfixed`). An accepted exception goes to `.trivyignore` at the repository root, each with a reason and an expiry date (CIH-14: at most 90 days). None today. The only one so far, CVE-2026-31789 in the libssl3 of the Debian 12 base, went on 2027-01-01, when both base images moved to Debian 13: the distroless project publishes and updates only Debian 13 images now;
       - CIH-13 checks that both images are scanned and gated, and that every Trivy step is pinned to a full commit SHA.
     - No push, no registry login, no secret, no database (CIH-12).
   - **load:** NFR-2/3, failure recovery (FAIL-01/02) and the restore drill (BKP-01);
