@@ -1,6 +1,6 @@
 # Proposal for ADR-023: audit entries are written last, and more rules for locks
 
-**Status:** Proposed 2026-12-23 by the coordinating session. **LO-1 and LO-2 were accepted by the founder on 2026-12-24 and are now [ADR-023](../ARCHITECTURE_DECISION_RECORDS/ADR-023-audit-entries-last.md);** where the two texts differ, the ADR applies. **LO-3 and point 4 of §7 are not decided.** What of it is built is said in [PROJECT_STATUS](../../PROJECT_STATUS.md). It changes how audit entries are written, one lock of ADR-016 §3.4, and the lock order around comments and stock. No migration, no deploy, and the R-13 switch stays off.
+**Status:** Proposed 2026-12-23 by the coordinating session. **LO-1 and LO-2 were accepted by the founder on 2026-12-24 and are now [ADR-023](../ARCHITECTURE_DECISION_RECORDS/ADR-023-audit-entries-last.md);** where the two texts differ, the ADR applies. **LO-3 and point 4 of §7 were accepted on 2027-01-01** ("Đồng ý cả ba", questions 5 and 6 of the [Phase 12 report](PHASE_12_REPORT.md) §8); LO-3 is in the ADR as well. What of it is built is said in [PROJECT_STATUS](../../PROJECT_STATUS.md). It changes how audit entries are written, one lock of ADR-016 §3.4, and the lock order around comments and stock. No migration, no deploy, and the R-13 switch stays off.
 
 **Basis:** the code with PRs #142 to #144 (`ffab0bb`), merged on 2026-12-23 (`acc8c60`). A prototype of LO-1 and LO-2 was only used for the measurements below; it is in no commit. Three independent reviews read the proposal and the code. Their findings are worked in.
 
@@ -149,5 +149,5 @@ The figures come from one local machine. The prototype did not contain the three
 
 1. **LO-1,** audit entries written last, with its three fixes? Recommended: **yes**. *Accepted 2026-12-24.*
 2. **LO-2,** the weaker lock in the step-up, with the one term in ADR-016 §3.4? Recommended: **yes**. *Accepted 2026-12-24.*
-3. **LO-3,** the two rules for comments, orders and stock, with their price? Recommended: **yes**. *Not decided.*
-4. **Notes in ADR-016 §6** that DL-1, DL-2, REC-1, CONS-1a, 1c and 1d are fixed, with the rare cases that are left? Recommended: **yes**. *Not decided.*
+3. **LO-3,** the two rules for comments, orders and stock, with their price? Recommended: **yes**. *Accepted 2027-01-01.*
+4. **Notes in ADR-016 §6** that DL-1, DL-2, REC-1, CONS-1a, 1c and 1d are fixed, with the rare cases that are left? Recommended: **yes**. *Accepted 2027-01-01, as part of question 6 of the Phase 12 report.*
