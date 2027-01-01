@@ -83,7 +83,7 @@ Out-of-order events (by carrier `occurred_at`) are stored, but they move the sta
   - INVALID_TRANSITION, UNKNOWN_STATUS: open an exception for a person.
   The database enforces the same edges (`shipment_transition_allowed`).
 - **Sources:**
-  - polling: `POST /shipments/{id}/refresh`, and the `tracking.poll` job per shop (`PollActiveShipments`); the 30-minute schedule is a deployment setting, not wired yet. The job asks about every parcel with tracking that has not ended, and since step E2 of 11.E also about one whose cancellation only a person recorded, for 14 days or until the carrier confirms it. One run takes at most 200 parcels of a shop, those first whose last news is the oldest;
+  - polling: `POST /shipments/{id}/refresh`, and the `tracking.poll` job per shop (`PollActiveShipments`); the 30-minute schedule is built (`job-schedules`, 11.H.3) and switched off. The job asks about every parcel with tracking that has not ended, and since step E2 of 11.E also about one whose cancellation only a person recorded, for 14 days or until the carrier confirms it. One run takes at most 200 parcels of a shop, those first whose last news is the oldest;
   - the simulator's feed: `POST /shipping-accounts/{id}/simulator/tracking`;
   - **webhooks are not built**: no carrier webhook format is claimed before 8.7.
 - **Status mappings:** `carrier_status_mappings` holds only the simulator's `SIM` profile.
@@ -108,7 +108,7 @@ stop immediately (and cancel all pending timers) when: DELIVERED | CANCELLED | R
 - If no authorized channel exists for a carrier, level 1 is a staff task (manual call), not an automated message.
 
 **Built in 9.5:**
-- **Scheduling:** the tick (`followup.tick`, scheduled per shop like `tracking.poll`) does two things:
+- **Scheduling:** the tick (`followup.tick`, every 15 minutes per shop, inserted by `job-schedules` like `tracking.poll`; built and switched off) does two things:
   - it starts follow-ups for shipments at a trigger status that have been idle for `idleHours`;
   - it runs each due follow-up in its own transaction.
 - **Policy** (`followup`, owner-approved). Defaults:

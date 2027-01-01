@@ -79,6 +79,23 @@ export class ListDeadEvents {
   }
 }
 
+/**
+ * Schedules the due carrier lookups of every shop through the outbox (ADR-022 WO-4). It writes no audit record: a named
+ * exception to the audit rule (STEP_11H3_PLAN D-11). One statement serves all shops, so a record per event would hold the
+ * audit lock of many shops in one transaction. `RunDueLookups` audits what it does.
+ */
+@Injectable()
+export class ScheduleDueLookups {
+  constructor(
+    private readonly tx: TransactionRunner,
+    private readonly outbox: OutboxOperations,
+  ) {}
+
+  execute(): Promise<number> {
+    return this.tx.withoutTenant((t) => this.outbox.scheduleLookups(t));
+  }
+}
+
 /** The counts of the `worker.health` line, over every shop. */
 @Injectable()
 export class ReadWorkerHealth {

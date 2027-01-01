@@ -62,7 +62,7 @@ describe.skipIf(!REDIS)('queues: outbox → BullMQ', () => {
   const enqueue = (topic: string, payload: Record<string, unknown> = {}) =>
     db.inTenant({ tenantId: world.a.id }, (t) => outbox.enqueue(t, world.a.id, topic, payload));
   const dispatcher = () => {
-    const d = new BullmqDispatcher(settings, db);
+    const d = new BullmqDispatcher(settings, db, () => 'events');
     dispatchers.push(d);
     return d;
   };
@@ -362,11 +362,7 @@ describe.skipIf(!REDIS)('queues: outbox → BullMQ', () => {
       const topic = twoConnections ? 'test.wrk_two' : 'test.wrk_one';
       const ids: string[] = [];
       const barrier = connectionBarrier(db, 10, twoConnections);
-      const both = [
-        { ...settings, attempts: 1 },
-        { ...settings, attempts: 1, routes: { [topic]: 'excel' as const } },
-      ];
-      const publishers = both.map((s) => new BullmqDispatcher(s, db));
+      const publishers = (['events', 'excel'] as const).map((q) => new BullmqDispatcher({ ...settings, attempts: 1 }, db, () => q));
       dispatchers.push(...publishers);
       for (let i = 0; i < 10; i++) {
         const id = await enqueue(topic, { i });
