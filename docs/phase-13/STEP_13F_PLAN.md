@@ -1,6 +1,6 @@
 # What is missing before File B can be switched on (13.F): step plan
 
-**Status: PROPOSED on 2027-01-01, waiting for the coordinating session.** The step is part 13.F of the [plan of Phase 13](PHASE_13_PLAN_PROPOSAL.md), which the founder approved the same day. This plan says how it is built. §3 has the questions that it cannot answer alone.
+**Status: APPROVED on 2027-01-02 by the coordinating session (technical approval), with the answers and additions in §8. Where §8 says something else than the text below, §8 holds.** The step is part 13.F of the [plan of Phase 13](PHASE_13_PLAN_PROPOSAL.md), which the founder approved the same day. This plan says how it is built. §3 has the questions that it cannot answer alone.
 
 **In short.** Three things can go wrong today and nobody would be able to help: an order whose sending has an unknown result and whose carrier account is gone stays locked for good; a warning about the COD cannot be closed, and a second change back to an old value is not reported; rows of a File B can wait behind a blocked import without anybody being told. The step closes these three, and writes the tests of File B that are missing. File B itself stays switched off. So does every schedule.
 
@@ -144,3 +144,24 @@ Documents: `ORDER_APPROVAL_WORKFLOW.md`, `DATABASE_DESIGN.md`, `API_SPECIFICATIO
 ## 7. What an approval means
 
 It allows this step on branches, with the migrations 0070 and 0071 on disposable databases. It allows no merge, no change of a real database, no schedule, and it does not switch R-13 on.
+
+---
+
+## 8. The answers of the coordinating session (2027-01-02)
+
+| | Answer |
+|---|---|
+| F-1 | (a), open again. OD-4 says it in these words: "differs from the values at closing" |
+| F-2 | (a), `shipments.dispatch`. The founder is told of it together with the text of the ADRs |
+| F-3 | (a) in substance, **without the table** `payment_review_notes`: the state already stands in `order_payment_summaries`, and a record that code opens and ends would be wrong after a lost event. The page reads the list at that moment: orders with a live parcel that is not secondary, or a live carrier row, whose payment state is PAYMENT_REVIEW_REQUIRED or REFUND_PENDING. "The event is recorded" (N-2) is one audit entry, written by the check when an order or payment event led to it and the COD is right. Not from the sweep and not after a new policy |
+| F-4 | (a), only the three kinds about money |
+| F-5 | (a), daily, built and switched off. Switching it on is a question of its own for the founder |
+
+**Added:**
+1. DEPLOYMENT_AND_OPERATIONS §3 says how to find out before migration 0070 whether it will stop, and what to do then.
+2. The screens that show the last error of a row get words for the four new codes of 2.1.
+3. ONE-61 also covers a sweep in which one order fails, and two sweeps of one shop at the same moment.
+4. After `409 COD_CHANGED` the page shows the new amount and keeps the reason that was typed.
+5. The text of ADR-016 and ADR-022 stays in commits of its own, with a table of old and new wording in the pull request.
+
+**Found while building:** an exception on a carrier row can have several open copies, one for each set of values, and nobody can close one today. So the migration does not stop for these: it keeps the newest open and marks the older copies MERGED. It stops only for parcels, where a person can close the older one first.
