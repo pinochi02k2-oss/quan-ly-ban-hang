@@ -25,6 +25,11 @@ describe('role-based navigation', () => {
     expect(buildNavigation(['orders.manage'], { isOperator: false }).map((i) => i.href)).toEqual(['/app', '/app/notifications', '/app/review-queue']);
   });
 
+  it('NAV-07 goods, livestreams and the settings need the permission of their API routes', () => {
+    for (const [permission, href] of [['live.manage', '/app/livestreams'], ['catalog.read', '/app/goods'], ['integrations.manage', '/app/shop-settings']] as const)
+      expect(buildNavigation([permission], { isOperator: false }).map((i) => i.href)).toEqual(['/app', '/app/notifications', href]);
+  });
+
   it('NAV-02 the operations console appears only for operators', () => {
     expect(buildNavigation(['members.read', 'audit.read', 'analytics.read'], { isOperator: false }).some((i) => i.href === '/app/ops')).toBe(false);
   });

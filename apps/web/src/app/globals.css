@@ -84,3 +84,7 @@ label.check { display: flex; gap: 8px; align-items: baseline; color: var(--text)
 .beside { display: grid; grid-template-columns: repeat(auto-fit, minmax(220px, 1fr)); gap: 16px; }
 .buttons { display: flex; flex-wrap: wrap; align-items: flex-end; gap: 12px; }
 .card + .card { margin-top: 16px; }
+/* 13.E1 goods and livestreams */
+td.price { white-space: nowrap; }
+.table-wrap + .card, .card > form + details { margin-top: 16px; }
+input[readonly], textarea[readonly] { opacity: 0.6; }

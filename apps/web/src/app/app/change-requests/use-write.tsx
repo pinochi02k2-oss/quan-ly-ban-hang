@@ -24,12 +24,17 @@ export function KeepsTyped({ children }: { children: ReactNode }) {
   return <Page.Provider value={{ loading, reload: () => start(() => router.refresh()) }}>{children}</Page.Provider>;
 }
 
-interface Sending {
-  done: string;
+interface Sending<N, A> {
+  /** What the form says when it is done; it may look at the answer. */
+  done: string | ((answer: A) => string);
   version?: number;
   /** Another write than the one of the form, for two buttons with one place for what came of them. */
-  name?: WriteName;
+  name?: N;
 }
+
+/** Where a write goes: the address, and what the request says besides the write itself. */
+type Place<N> = (name: N) => { url: string; also?: Record<string, unknown> };
+const ORDER_CHANGES: Place<WriteName> = (name) => ({ url: `/bff/order-changes/${name}` });
 
 /**
  * One form: sends what it says, one attempt at a time, and shows what came of it. The key changes only after a success, so for a write that
@@ -37,7 +42,10 @@ interface Sending {
  * a new address or an outcome of a change twice, so the note after a lost answer says to look first. The page is not loaded anew then: without
  * a connection the browser would leave it, with everything that was typed.
  */
-export function useWrite(name: WriteName, id: string, errorText = changeErrorText) {
+export const useWrite = (name: WriteName, id: string, errorText = changeErrorText) => useWriteAt(ORDER_CHANGES, name, id, errorText);
+
+/** The same for the writes of another route. */
+export function useWriteAt<N extends string, A extends object = { id?: string }>(place: Place<N>, name: N, id: string, errorText: (code: string | undefined, status: number) => string) {
   const router = useRouter();
   const page = useContext(Page);
   const reload = page?.reload ?? (() => router.refresh());
@@ -47,21 +55,23 @@ export function useWrite(name: WriteName, id: string, errorText = changeErrorTex
   const key = useRef<string>(crypto.randomUUID());
 
   /** The answer, or null when it was refused or got lost. */
-  async function send(body: Record<string, unknown>, p: Sending): Promise<{ id?: string } | null> {
+  async function send(body: Record<string, unknown>, p: Sending<N, A>): Promise<A | null> {
     if (inFlight.current) return null;
     inFlight.current = true;
     setBusy(true);
     setNote(null);
     try {
-      const res = await fetch(`/bff/order-changes/${p.name ?? name}`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ id, body, key: key.current, version: p.version }) });
-      const answer = (await res.json().catch(() => ({}))) as { id?: string; code?: string };
+      const { url, also } = place(p.name ?? name);
+      const res = await fetch(url, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ ...also, id, body, key: key.current, version: p.version }) });
+      const answer = (await res.json().catch(() => ({}))) as A & { code?: string };
       if (!res.ok) {
         setNote({ ok: false, text: errorText(answer.code, res.status), code: answer.code });
-        page?.reload();
+        // Without a login the page would become the one for the login, and while the system has a fault it could become a page with an error: everything that was typed would be gone.
+        if (answer.code !== 'UNAUTHENTICATED' && res.status < 500) page?.reload();
         return null;
       }
       key.current = crypto.randomUUID();
-      setNote({ ok: true, text: p.done });
+      setNote({ ok: true, text: typeof p.done === 'string' ? p.done : p.done(answer) });
       reload();
       return answer;
     } catch {

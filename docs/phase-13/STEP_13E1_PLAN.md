@@ -172,3 +172,9 @@ E2E-10 needs somebody with the role live operator in the setup of the tests.
 - Names and comments of buyers stand in no address, in no log of the web and in no text of an error.
 - Words on the pages are short Vietnamese sentences without codes, and each refusal says what to do next.
 - Two pull requests, E1a and E1b. `comment-processor.ts` and the parser stay as they are (13.D).
+
+## 9. What was built otherwise (13.E1a)
+
+- **A fifth small change of the API:** comments that are typed in together keep their order (LIVE-07). They had the same time and random ids, so chance decided which buyer got the last piece. Only the ids that `ImportComments` makes up changed.
+- **`useWrite` loads no page anew after `401` and after a fault (`5xx`),** also on the pages that existed: the page would become another one, and what was typed would be gone.
+- E2E-10 comes with 13.E1b, because it goes up to the parcel.

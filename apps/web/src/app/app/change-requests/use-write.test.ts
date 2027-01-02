@@ -59,6 +59,16 @@ describe('ORD-W7 what a form does with the answer', () => {
     expect(refresh).toHaveBeenCalledTimes(1);
   });
 
+  it('the login is over, or the system has a fault: no page loads anew, because it would become another one, without all that was typed', async () => {
+    for (const [status, code] of [[401, 'UNAUTHENTICATED'], [500, undefined], [503, 'SERVICE_UNAVAILABLE']] as const) {
+      const { send, now } = form([answer(status, { code })], KeepsTyped);
+      expect(await send({}, { done: 'Xong' })).toBeNull();
+      expect(refresh).not.toHaveBeenCalled();
+      expect(now().note).toMatchObject({ ok: false });
+      expect(now().note?.code).toBe(code);
+    }
+  });
+
   it('a lost answer: no page loads anew, because without a connection the browser would leave it with all that was typed; the repeat has the same key', async () => {
     for (const within of [null, KeepsTyped]) {
       const { out, send } = form([lost, answer(200)], within);

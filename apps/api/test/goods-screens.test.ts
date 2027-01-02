@@ -182,8 +182,8 @@ describe('goods for the screens', { timeout: 120_000 }, () => {
     });
 
     it('a search goes on over pages, and only with the goods of its tab', async () => {
-      const first = (await list({ q: 'ao', status: 'active', limit: '2' })).body;
-      const second = (await list({ q: 'ao', status: 'active', limit: '2', cursor: first.nextCursor! })).body;
+      const first = (await list({ q: 'ao thun', status: 'active', limit: '2' })).body;
+      const second = (await list({ q: 'ao thun', status: 'active', limit: '2', cursor: first.nextCursor! })).body;
       expect([first.items.length, second.items.length, second.nextCursor]).toEqual([2, 1, null]);
       expect(new Set([...first.items, ...second.items].map((p) => p.id)).size).toBe(3);
       expect(await names('ao', { status: 'archived' })).toEqual(['Áo len cũ']);
