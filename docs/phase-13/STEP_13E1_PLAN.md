@@ -1,6 +1,6 @@
 # Phase 13, step 13.E1 — the screens for goods and livestreams (step plan)
 
-**Status:** proposed, waits for the coordinating session. Part 13.E1 of the [plan of Phase 13](PHASE_13_PLAN_PROPOSAL.md) §1. Nothing of it is built.
+**Status:** approved as proposed by the coordinating session on 2027-01-02 (a technical decision), with all five answers of §7 and the conditions of §8. 13.E1a is being built. Part 13.E1 of the [plan of Phase 13](PHASE_13_PLAN_PROPOSAL.md) §1.
 
 **In short.** A shop cannot enter its goods or run a livestream without somebody who works with the API. This step gives it the pages: products with their variants, prices and stock; a livestream with its live codes, its start and its end; typing comments in; and the two accounts without which the rest leads nowhere, the channel of a livestream and the account at the carrier. At its end one path in the browser goes from a new product to a parcel of the simulated carrier.
 
@@ -161,3 +161,14 @@ E2E-10 needs somebody with the role live operator in the setup of the tests.
 | 3 | Members by the web are in no part of the phase | leave them out, and name it in the report of the phase, so the founder can choose it. The walk works with accounts that the command line has made |
 | 4 | A wrong live code cannot be taken back. Into 13.H? | yes |
 | 5 | The shop's policies and bank accounts as a part of 13.E2 | yes |
+
+---
+
+## 8. Conditions of the approval (2027-01-02)
+
+- `stockChange` is one statement that adds to the stored number and refuses a result below 0. It never reads first and writes then. It stays apart from `takeStock` and `returnStock`, which 13.A changes at the same time.
+- `/bff/goods-and-live` has a fixed list of names, each with its method and its path. Only ids that were checked go from the browser into a path.
+- A livestream that was made twice after a lost answer: before the page sends again, it loads the list and shows the one that is there.
+- Names and comments of buyers stand in no address, in no log of the web and in no text of an error.
+- Words on the pages are short Vietnamese sentences without codes, and each refusal says what to do next.
+- Two pull requests, E1a and E1b. `comment-processor.ts` and the parser stay as they are (13.D).
