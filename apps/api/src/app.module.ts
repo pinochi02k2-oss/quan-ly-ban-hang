@@ -2,6 +2,7 @@ import { Global, Module, type DynamicModule } from '@nestjs/common';
 import { APP_GUARD, APP_INTERCEPTOR } from '@nestjs/core';
 import { Redis } from 'ioredis';
 import type { DestinationStream } from 'pino';
+import { z } from 'zod';
 import { APP_CONFIG, type AppConfig } from './config';
 import { loggingModule } from './shared/infrastructure/observability/logging';
 import { AuditModule } from './modules/audit/audit.module';
@@ -39,7 +40,10 @@ import { KeyManagement, KeyProvider } from './shared/application/keys';
 import { KeyRing } from './shared/infrastructure/security/key-ring';
 import { LocalKeyProvider, SimulatedKms } from './shared/infrastructure/security/key-providers';
 import { RateLimitGuard } from './shared/interface/rate-limit.guard';
+import { VisitorAddress } from './shared/interface/visitor-address';
 import { AdapterRegistry } from './shared/infrastructure/adapter-registry';
+import { SimulatorRule } from './shared/infrastructure/simulator-rule';
+import { queryOne } from './shared/infrastructure/db/sql';
 import { API_POOL_MAX, DATABASE_POOL_MAX, Db } from './shared/infrastructure/db/db';
 import { PiiCipher } from './shared/application/pii';
 import { NodePiiCipher } from './shared/infrastructure/security/pii-cipher';
@@ -55,6 +59,12 @@ export interface AppOverrides {
   adapters?: AdapterRegistry;
 }
 
+/** The label that the administrator gave the database (migration 0011). */
+async function deploymentLabel(db: Db): Promise<string | undefined> {
+  const row = await db.withoutTenant((tx) => queryOne(tx, z.object({ environment: z.string() }), 'SELECT environment FROM public.deployment_environment'));
+  return row?.environment;
+}
+
 /** Shared kernel: configuration, database unit of work, clock. */
 @Global()
 @Module({})
@@ -65,11 +75,14 @@ class SharedModule {
       imports: [loggingModule({ level: config.LOG_LEVEL, destination: overrides.logDestination })],
       providers: [
         { provide: APP_CONFIG, useValue: config },
+        // Nothing that could be simulated is built before this has compared APP_ENV with the label of the database.
+        { provide: SimulatorRule, inject: [Db], useFactory: (db: Db) => SimulatorRule.of(config, () => deploymentLabel(db)) },
         {
           provide: AdapterRegistry,
-          useFactory: (): AdapterRegistry => {
+          inject: [SimulatorRule],
+          useFactory: (rule: SimulatorRule): AdapterRegistry => {
             const registry = overrides.adapters ?? new AdapterRegistry();
-            registry.assertSafeFor(config.NODE_ENV); // SIM-01: never boot production with a simulator
+            registry.assertSafeFor(rule); // SIM-01: never boot production with a simulator
             return registry;
           },
         },
@@ -80,11 +93,11 @@ class SharedModule {
         // unwrapped in memory and is loaded before each tenant transaction.
         {
           provide: KeyProvider,
-          inject: [AdapterRegistry],
-          useFactory: (registry: AdapterRegistry): KeyProvider => {
+          inject: [AdapterRegistry, SimulatorRule],
+          useFactory: (registry: AdapterRegistry, rule: SimulatorRule): KeyProvider => {
             if (config.KMS_PROVIDER === 'simulated') {
               registry.register({ port: 'kms', provider: 'simulated', simulated: true });
-              registry.assertSafeFor(config.NODE_ENV);
+              registry.assertSafeFor(rule);
               return new SimulatedKms(Buffer.from(config.PII_ENCRYPTION_KEY, 'base64'));
             }
             return LocalKeyProvider.fromConfig(config);
@@ -111,13 +124,14 @@ class SharedModule {
                 new RedisRateLimiter(new Redis(config.REDIS_URL, { maxRetriesPerRequest: 1, lazyConnect: true, enableOfflineQueue: false }), 'rl:', new MemoryRateLimiter(clock))
               : new MemoryRateLimiter(clock),
         },
+        VisitorAddress,
         // Registered before the identity module's AuthGuard, so IP limits apply before any auth work.
         { provide: APP_GUARD, useClass: RateLimitGuard },
         { provide: IdempotencyStore, useClass: PgIdempotencyStore },
         Idempotency,
         { provide: APP_INTERCEPTOR, useClass: IdempotencyInterceptor },
       ],
-      exports: [APP_CONFIG, Clock, Db, TransactionRunner, RateLimiter, AdapterRegistry, PiiCipher, KeyProvider, KeyManagement],
+      exports: [APP_CONFIG, Clock, Db, TransactionRunner, RateLimiter, VisitorAddress, AdapterRegistry, SimulatorRule, PiiCipher, KeyProvider, KeyManagement],
     };
   }
 }

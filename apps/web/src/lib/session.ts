@@ -1,6 +1,7 @@
 import 'server-only';
-import { cookies } from 'next/headers';
+import { cookies, headers as incoming } from 'next/headers';
 import type { paths } from './api-types';
+import { visitorHeaders } from './visitor';
 
 /**
  * Server-side session for the BFF (ADR-006). Tokens live only in httpOnly, SameSite=Strict cookies;
@@ -36,7 +37,7 @@ export async function apiRaw(
   const jar = await cookies();
   const token = jar.get(COOKIE.access)?.value;
   const shop = jar.get(COOKIE.shop)?.value;
-  const headers: Record<string, string> = { Accept: init.accept ?? 'application/json', ...init.headers };
+  const headers: Record<string, string> = { Accept: init.accept ?? 'application/json', ...init.headers, ...visitorHeaders(await incoming()) };
   if (token) headers.Authorization = `Bearer ${token}`;
   if (shop) headers['X-Tenant-Id'] = shop;
   if (init.body !== undefined) headers['Content-Type'] = 'application/json';

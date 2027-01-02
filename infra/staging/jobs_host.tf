@@ -65,9 +65,9 @@ locals {
     trap 'rm -f "$envfile"' EXIT
     for id in ${aws_secretsmanager_secret.app.arn} ${aws_secretsmanager_secret.admin.arn}; do
       aws secretsmanager get-secret-value --region ${var.region} --secret-id "$id" --query SecretString --output text \
-        | jq -r 'to_entries[] | "\(.key)=\(.value)"' >> "$envfile"
+        | jq -r 'del(.WEB_API_SECRET) | to_entries[] | "\(.key)=\(.value)"' >> "$envfile"
     done
-    printf 'NODE_ENV=production\nKMS_PROVIDER=local\nAUDIT_ANCHOR_STORE=disabled\n' >> "$envfile"
+    printf 'NODE_ENV=production\nAPP_ENV=staging\nKMS_PROVIDER=local\nAUDIT_ANCHOR_STORE=disabled\n' >> "$envfile"
     registry=${split("/", aws_ecr_repository.app["lsc-api"].repository_url)[0]}
     aws ecr get-login-password --region ${var.region} | docker login --username AWS --password-stdin "$registry" >/dev/null
     docker run --rm --read-only --tmpfs /tmp --env-file "$envfile" \

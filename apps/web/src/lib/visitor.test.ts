@@ -37,9 +37,9 @@ afterEach(() => {
 async function named(headers: Record<string, string>) {
   calls.length = 0;
   const all = new Headers({ host: HOST, origin: `https://${HOST}`, ...headers });
+  incoming.headers = all;
   const res = await login(new NextRequest('http://0.0.0.0:3001/bff/login', { method: 'POST', headers: all, body: '{}' }));
   expect(res.status).toBe(401);
-  incoming.headers = all;
   await apiRaw('/api/v1/me');
   const said = calls.map((h) => [h.get('x-lsc-visitor'), h.get('x-lsc-web-proof')]);
   expect(said).toHaveLength(2);

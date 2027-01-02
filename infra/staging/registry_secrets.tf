@@ -28,7 +28,7 @@ resource "aws_ecr_lifecycle_policy" "app" {
 # OpenTofu creates the secrets empty; the runbook puts their values (JSON) with the AWS CLI, so no secret value is
 # ever in this repository or in the OpenTofu state.
 #   app:   DATABASE_URL (role lsc_app), REDIS_URL, JWT_SECRET, TOTP_ENCRYPTION_KEY, PII_ENCRYPTION_KEY, PII_HMAC_KEY,
-#          CREDENTIAL_ENCRYPTION_KEY, DATA_KEKS
+#          CREDENTIAL_ENCRYPTION_KEY, DATA_KEKS, WEB_API_SECRET (only for the API and the web)
 #   admin: DATABASE_ADMIN_URL (the PostgreSQL superuser), APP_DB_PASSWORD (for db:provision-role)
 resource "aws_secretsmanager_secret" "app" {
   name                    = "${var.name}/app"

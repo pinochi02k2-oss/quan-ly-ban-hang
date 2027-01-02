@@ -6,6 +6,7 @@ import { baseDraftIssues, clientOrderCode, type CarrierOrderDraft } from '../src
 import { BoundCarrierAdapters } from '../src/modules/shipping/infrastructure/carrier-adapters';
 import type { TransactionRunner } from '../src/shared/application/transaction';
 import { adminPool, bearer, createHarness, login, type Harness } from './support/harness';
+import { ruleFor } from './support/simulator-rule';
 import { createWorld, type World } from './support/world';
 
 const pickup = { name: 'Kho Shop', phone: '0901234567', addressLine: '12 Lê Lợi, kho số 2', provinceCode: '01', wardCode: '00004' };
@@ -31,10 +32,10 @@ describe('carrier domain rules (pure)', () => {
     const bad = { ...draft('X', '200000000'), recipient: { ...draft('X').recipient, phone: '+84912', name: ' ' }, items: [] };
     expect(baseDraftIssues(bad, 100_000_000n).map((i) => i.code).sort()).toEqual(['COD_ABOVE_CARRIER_MAX', 'ITEMS_INVALID', 'PHONE_INVALID', 'REQUIRED']);
   });
-  it('SIM-01 no simulator is bound in production; no real adapter is bound anywhere yet (honesty rule)', () => {
+  it('SIM-01 no simulator is bound in production; no real adapter is bound anywhere yet (honesty rule)', async () => {
     const tx = {} as TransactionRunner;
-    expect(new BoundCarrierAdapters('production', tx).bound()).toEqual([]);
-    const dev = new BoundCarrierAdapters('development', tx);
+    expect(new BoundCarrierAdapters(await ruleFor('production'), tx).bound()).toEqual([]);
+    const dev = new BoundCarrierAdapters(await ruleFor('development'), tx);
     expect(dev.bound().map((a) => [a.carrier, a.simulated])).toEqual([
       ['GHN', true],
       ['GHTK', true],

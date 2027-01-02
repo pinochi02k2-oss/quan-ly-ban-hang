@@ -1,6 +1,6 @@
 # What the first run of staging showed (13.I): step plan
 
-**Status: written on 2027-01-01, waits for the coordinating session.** The step itself was approved by the founder on 2027-01-01 ([PHASE_13_PLAN_PROPOSAL](PHASE_13_PLAN_PROPOSAL.md) §1 13.I, Q12). This plan says how it is built. §6 has two short changes of ADR text, which the founder sees before the merge.
+**Status: written on 2027-01-01 and approved the same day, with the three answers of §7 as recommended.** The step itself was approved by the founder on 2027-01-01 ([PHASE_13_PLAN_PROPOSAL](PHASE_13_PLAN_PROPOSAL.md) §1 13.I, Q12). This plan says how it is built. §6 has two short changes of ADR text, which the founder sees before the merge.
 
 **In short.** Staging may use the simulated carrier, comments, messages and AI, and nothing else that is simulated. It has to say so twice: in a setting, and in the label of its database. And the login limit counts visitors instead of the whole site, because the web tells the API who the visitor is, with a proof that only the web has.
 

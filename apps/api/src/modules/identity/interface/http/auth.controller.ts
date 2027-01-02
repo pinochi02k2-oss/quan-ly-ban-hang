@@ -1,4 +1,5 @@
-import { Body, Controller, Get, HttpCode, Ip, Post } from '@nestjs/common';
+import { Body, Controller, Get, HttpCode, Post, Req } from '@nestjs/common';
+import type { Request } from 'express';
 import { z } from 'zod';
 import { ApiTags } from '@nestjs/swagger';
 import { ApiProblems, ApiZodBody } from '../../../../shared/interface/openapi';
@@ -6,6 +7,7 @@ import type { AuthContext } from '../../../../shared/domain/auth-context';
 import { Auth, MfaEnrollmentAllowed, Public, SelfScoped } from '../../../../shared/interface/decorators';
 import { RateLimit } from '../../../../shared/interface/rate-limit.guard';
 import { parseInput } from '../../../../shared/interface/validation';
+import { VisitorAddress } from '../../../../shared/interface/visitor-address';
 import { CompleteMfaLogin } from '../../application/use-cases/complete-mfa-login';
 import { RevokeOwnDedicatedRole } from '../../application/use-cases/dedicated-roles';
 import { dedicatedRoleBody } from './role-schemas';
@@ -34,15 +36,16 @@ export class AuthController {
     private readonly beginEnrollment: BeginMfaEnrollment,
     private readonly activateMfa: ActivateMfa,
     private readonly logoutUseCase: Logout,
+    private readonly visitors: VisitorAddress,
   ) {}
 
   @Post('login')
   @ApiZodBody(loginBody)
   @HttpCode(200)
   @Public()
-  login(@Body() body: unknown, @Ip() ip: string) {
+  login(@Body() body: unknown, @Req() req: Request) {
     const b = parseInput(loginBody, body);
-    return this.loginUseCase.execute(b.email, b.password, b.tenant, ip);
+    return this.loginUseCase.execute(b.email, b.password, b.tenant, this.visitors.counterOf(req));
   }
 
   @Post('login/mfa')

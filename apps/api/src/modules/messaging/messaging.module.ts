@@ -1,6 +1,6 @@
 import { Module } from '@nestjs/common';
-import { APP_CONFIG, type AppConfig } from '../../config';
 import { AdapterRegistry } from '../../shared/infrastructure/adapter-registry';
+import { SimulatorRule } from '../../shared/infrastructure/simulator-rule';
 import { AiModule } from '../ai/ai.module';
 import { AuditModule } from '../audit/audit.module';
 import { CustomersModule } from '../customers/customers.module';
@@ -31,16 +31,16 @@ import { MessagingController } from './interface/http/messaging.controller';
     { provide: MessagingRepository, useClass: PgMessagingRepository },
     {
       provide: MessageChannels,
-      inject: [APP_CONFIG, AdapterRegistry],
-      useFactory: (config: AppConfig, registry: AdapterRegistry): MessageChannels => {
-        const c = new BoundMessageChannels(config.NODE_ENV);
+      inject: [SimulatorRule, AdapterRegistry],
+      useFactory: (rule: SimulatorRule, registry: AdapterRegistry): MessageChannels => {
+        const c = new BoundMessageChannels(rule);
         if (c.simulator && !registry.list().some((b) => b.port === 'messaging' && b.provider === 'simulated'))
           registry.register({
             port: 'messaging',
             provider: 'simulated',
             simulated: true,
           });
-        registry.assertSafeFor(config.NODE_ENV);
+        registry.assertSafeFor(rule);
         return c;
       },
     },

@@ -2,11 +2,21 @@ import { z } from 'zod';
 
 const schema = z.object({
   NODE_ENV: z.enum(['development', 'test', 'production']).default('development'),
+  /**
+   * Which deployment this is (ADR-010). Only with NODE_ENV=production, and the database must carry the same label, or nothing starts. Only
+   * "staging" allows simulators, and only four kinds (SimulatorRule). Unset: NODE_ENV=production refuses every simulator.
+   */
+  APP_ENV: z.enum(['staging', 'production']).optional(),
   PORT: z.coerce.number().int().positive().default(3000),
   LOG_LEVEL: z.enum(['fatal', 'error', 'warn', 'info', 'debug', 'trace', 'silent']).default('info'),
   DATABASE_URL: z.string().min(1),
   /** Redis for BullMQ queues and rate limits. Required in production; optional in development/tests. */
   REDIS_URL: z.string().min(1).optional(),
+  /**
+   * Shared with the web. With it the API believes the visitor's address that the web passes on, so limits count visitors
+   * (SECURITY_AND_PRIVACY §3.1). Unset: every visitor counts as the web itself.
+   */
+  WEB_API_SECRET: z.string().min(32, 'must be at least 32 characters').optional(),
   JWT_SECRET: z.string().min(32, 'must be at least 32 characters'),
   TOTP_ENCRYPTION_KEY: z
     .string()
@@ -64,6 +74,9 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): AppConfig {
   if (!result.success) {
     const issues = result.error.issues.map((i) => `${i.path.join('.')}: ${i.message}`).join('; ');
     throw new Error(`Invalid configuration: ${issues}`);
+  }
+  if (result.data.APP_ENV && result.data.NODE_ENV !== 'production') {
+    throw new Error('Invalid configuration: APP_ENV: names a deployment, so it needs NODE_ENV=production');
   }
   if (result.data.NODE_ENV === 'production' && !result.data.REDIS_URL) {
     throw new Error('REDIS_URL is required in production');

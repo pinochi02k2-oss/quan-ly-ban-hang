@@ -57,7 +57,7 @@ describe('staging binds four simulators, and only on a database that says stagin
   };
   const connect = async (h: Harness) => {
     const token = (await login(h, world.a.owner, world.a.slug)).accessToken;
-    const pickup = { name: 'Kho', phone: '0901234567', line: '1 Lê Lợi', province: '01', ward: '00004' };
+    const pickup = { name: 'Kho', phone: '0901234567', addressLine: '1 Lê Lợi', provinceCode: '01', wardCode: '00004' };
     return h.http().post('/shipping-accounts').set(bearer(token)).send({ carrierCode: 'GHN', displayName: `GHN ${randomBytes(3).toString('hex')}`, simulated: true, pickup });
   };
 

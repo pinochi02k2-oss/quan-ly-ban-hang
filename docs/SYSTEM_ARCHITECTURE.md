@@ -82,7 +82,7 @@ Every queue has a dead-letter queue for inspection. A dead event is replayed fro
   - jobs: business keys;
   - both are stored in `idempotency_keys` (tenant, key, request hash, response, expiry). The hash covers the route pattern, the path parameters and the body.
 - **Time:** stored in UTC and displayed in the tenant timezone. Platform timestamps are kept as `platform_created_at`, separate from `received_at`.
-- **Configuration:** validated with Zod at boot. Production refuses simulators and the superuser DB URL.
+- **Configuration:** validated with Zod at boot. Production refuses simulators and the superuser DB URL. `APP_ENV` names a deployment and must match the label of the database, or nothing starts; only `staging` allows four simulators (ADR-010 point 3a).
 - **Feature flags:** per tenant and per environment.
 
 ## 9. Technology versions (checked 2026-11-27, ADR-012)

@@ -7,8 +7,8 @@ Version 1.1 · 2026-11-28 (10.8 review) · **No production deployment without ex
 |---|---|---|---|
 | local | Development | Seeded fake data | Simulators only |
 | ci | Automated tests | Ephemeral DB per run | Simulators + recorded contracts |
-| staging | Pre-production, UAT, pilot rehearsal | Anonymised or synthetic | Provider **sandboxes** only |
-| production | Live tenants | Real | Only integrations at `PRODUCTION_VERIFIED`; simulators refused |
+| staging | Pre-production, UAT, pilot rehearsal | Anonymised or synthetic | Provider **sandboxes**. Until there is one, the simulated carrier, comments, messages and AI (ADR-010 point 3a): `APP_ENV=staging`, and the label of the database `staging` |
+| production | Live tenants | Real | Only integrations at `PRODUCTION_VERIFIED`; simulators refused. Set `APP_ENV=production`: then nothing starts on a database that has no label `production`, and without that label the database would take simulated rows |
 
 ## 2. Topology (cloud-portable)
 ```
@@ -86,6 +86,14 @@ Secrets: secret manager + KMS · Observability: OTel collector → logs/metrics/
    - **The worker opens up to 14 connections,** no longer 10. Set `WORKER_DATABASE_POOL_MAX` only to change that; with less than 14 the worker refuses to start (§4).
    - **Both builds side by side for a moment:** no harm. The older one still sends every topic to `events`, and every worker of both listens on every queue, so each finishes the jobs of the other. Keep it under ten minutes (runbook 11).
    - **Back to the build before:** turn the schedules off (§8.2) and follow runbook 11 again. The table and the function stay, unused.
+17. **Step 13.I (limits that count visitors, simulators on staging), into use and back:** no migration.
+   - **Before, on staging:** put `WEB_API_SECRET` into the secret of the application (runbook step 4); without it ECS cannot start the API and the web. Check that the label of the database is `staging` (runbook step 5); otherwise nothing starts.
+   - **Into use:** an ordinary deployment. Elsewhere nothing changes as long as the new settings are left out. They are `APP_ENV` (API, worker and every command) and, for the limits, `WEB_API_SECRET` (the same for the API and the web) with `LSC_TRUSTED_PROXIES` (the web).
+   - **Then check the number of proxies** as in runbook step 6. Too large a number is the dangerous side: visitors could choose their address and would have no limit by address.
+   - **Both builds side by side for a moment:** no harm. Who comes through an older web or to an older API counts as before, in the one counter of the site.
+   - **With `APP_ENV` a process needs the database at its start,** because it reads the label. Without it the API starts and waits for its database, as before.
+   - **What is no longer in the log of the API:** `X-Forwarded-For`.
+   - **Back to the build before:** nothing to do. The older build does not know the settings. It binds no simulator, so parcels to a simulated account are refused again (`CARRIER_ADAPTER_UNAVAILABLE`).
 
 **Current state:**
 - **Step 2 by hand only.** Staging runs on AWS since 2027-01-01 ([STAGING_RUNBOOK](STAGING_RUNBOOK.md)). A merge to `main` changes nothing there: somebody builds the images, migrates and starts them with the runbook.
@@ -261,7 +269,7 @@ Status: the use case (`RunDueLookups`) and the schedule rules are built and test
 
 **Turning it off.** Stop the timer or remove the cron lines. Nothing else changes: rows stay UNKNOWN and no resend happens (Z-6). The R-13 switch (`R13_SWITCHED_ON`) is independent of this job and stays off.
 
-**Before relying on it.** Run `npm run carrier:lookups -- --tenant <slug>` once by hand against a staging shop and read the JSON line; run the timer for a day on staging and check the signals above; only then enable it in production. Staging offers no simulated carrier today (runbook, step 5), so this day needs a carrier sandbox, or a decision of the founder that staging may use the simulators. Wiring it in production needs the founder's go-ahead (deployment).
+**Before relying on it.** Run `npm run carrier:lookups -- --tenant <slug>` once by hand against a staging shop and read the JSON line; run the timer for a day on staging and check the signals above; only then enable it in production. Staging has the simulated carrier for it (runbook, step 5). Wiring it in production needs the founder's go-ahead (deployment).
 
 ### 8.2 Schedules through the outbox (11.H.3; everything is off)
 A schedule only inserts an event into `outbox_events`. A worker then runs it like every other event, with the same attempts and log lines. `job_schedules` holds one row per shop and topic (migration 0069).

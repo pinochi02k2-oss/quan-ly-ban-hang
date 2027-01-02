@@ -1,8 +1,11 @@
-import type { AppConfig } from '../../../config';
+import type { SimulatorRule } from '../../../shared/infrastructure/simulator-rule';
 import { MessageChannel, MessageChannels, type ContactChannel, type Delivery } from '../application/ports';
 
+/** How many texts the simulated channel keeps. On staging its process runs for weeks. */
+const KEPT = 100;
+
 /**
- * The simulated delivery channel (ADR-010): it keeps what it was asked to send (tests read it) and sends
+ * The simulated delivery channel (ADR-010): it keeps the last texts that it was asked to send (tests read them) and sends
  * nothing anywhere. Never bound in production.
  */
 export class SimulatedMessageChannel extends MessageChannel {
@@ -17,6 +20,7 @@ export class SimulatedMessageChannel extends MessageChannel {
 
   deliver(p: { tenantId: string; messageId: string; contactChannel: ContactChannel; text: string }): Promise<void> {
     this.sent.push(p);
+    if (this.sent.length > KEPT) this.sent.shift();
     return Promise.resolve();
   }
 }
@@ -25,9 +29,9 @@ export class SimulatedMessageChannel extends MessageChannel {
 export class BoundMessageChannels extends MessageChannels {
   readonly simulator: SimulatedMessageChannel | undefined;
 
-  constructor(environment: AppConfig['NODE_ENV']) {
+  constructor(rule: SimulatorRule) {
     super();
-    this.simulator = environment === 'production' ? undefined : new SimulatedMessageChannel();
+    this.simulator = rule.allows('messaging') ? new SimulatedMessageChannel() : undefined;
   }
 
   forDelivery(delivery: Delivery): MessageChannel | undefined {

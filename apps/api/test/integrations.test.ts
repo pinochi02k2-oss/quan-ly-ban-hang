@@ -4,6 +4,7 @@ import { afterAll, beforeAll, describe, expect, inject, it } from 'vitest';
 import { signSimulatedWebhook } from '../src/modules/integrations/infrastructure/adapters/facebook-page-sim/webhook-source';
 import { webhookSourcesFor } from '../src/modules/integrations/integrations.module';
 import { adminPool, bearer, createHarness, login, type Harness } from './support/harness';
+import { ruleFor } from './support/simulator-rule';
 import { createWorld, type World } from './support/world';
 
 const SECRET = 'sim-webhook-secret-0123456789';
@@ -48,8 +49,8 @@ describe('social accounts, credential vault and webhook intake (INTEGRATION_SPEC
     expect((await connect({ platform: 'MANUAL', externalId: 'm-sim', displayName: 'x', simulated: true })).body.code).toBe('MANUAL_ACCOUNTS_ARE_REAL');
     expect((await connect({ platform: 'FACEBOOK_PAGE', externalId: 'sim-no-secret', displayName: 'x', simulated: true })).body.code).toBe('WEBHOOK_SECRET_REQUIRED');
     // Simulators are never bound in production (SIM-01), and both new tables carry the SIM-02 guard.
-    expect(webhookSourcesFor('production')).toEqual([]);
-    expect(webhookSourcesFor('test').map((s) => [s.provider, s.simulated])).toEqual([['facebook_page_sim', true]]);
+    expect(webhookSourcesFor(await ruleFor('production'))).toEqual([]);
+    expect(webhookSourcesFor(await ruleFor('test')).map((s) => [s.provider, s.simulated])).toEqual([['facebook_page_sim', true]]);
     const guards = await admin.query<{ t: string }>("SELECT tgrelid::regclass::text AS t FROM pg_trigger WHERE tgname = 'simulation_guard' AND tgrelid::regclass::text IN ('social_accounts', 'webhook_events') ORDER BY 1");
     expect(guards.rows.map((r) => r.t)).toEqual(['social_accounts', 'webhook_events']);
   });

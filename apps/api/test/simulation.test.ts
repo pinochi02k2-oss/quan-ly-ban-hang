@@ -4,6 +4,7 @@ import { afterAll, beforeAll, describe, expect, inject, it } from 'vitest';
 import { AppModule } from '../src/app.module';
 import { AdapterRegistry, SimulatorInProductionError } from '../src/shared/infrastructure/adapter-registry';
 import { adminPool, bearer, createHarness, login, testConfig, type Harness } from './support/harness';
+import { ruleFor } from './support/simulator-rule';
 import { createWorld, type World } from './support/world';
 
 describe('simulators and readiness (ADR-010)', () => {
@@ -17,12 +18,13 @@ describe('simulators and readiness (ADR-010)', () => {
   });
 
   it('SIM-01 the registry refuses production with any simulator, and the app will not boot', async () => {
+    const [inProduction, inDevelopment] = await Promise.all([ruleFor('production'), ruleFor('development')]);
     const registry = new AdapterRegistry();
     registry.register({ port: 'carrier', provider: 'ghn', simulated: false });
-    expect(() => registry.assertSafeFor('production')).not.toThrow();
+    expect(() => registry.assertSafeFor(inProduction)).not.toThrow();
     registry.register({ port: 'carrier', provider: 'ghtk', simulated: true });
-    expect(() => registry.assertSafeFor('development')).not.toThrow();
-    expect(() => registry.assertSafeFor('production')).toThrow(SimulatorInProductionError);
+    expect(() => registry.assertSafeFor(inDevelopment)).not.toThrow();
+    expect(() => registry.assertSafeFor(inProduction)).toThrow(SimulatorInProductionError);
     expect(() => registry.register({ port: 'carrier', provider: 'ghtk', simulated: false })).toThrow(/already registered/);
 
     const production = { ...testConfig(), NODE_ENV: 'production' as const, REDIS_URL: 'redis://127.0.0.1:1' };
