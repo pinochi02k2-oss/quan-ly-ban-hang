@@ -837,4 +837,100 @@ describe('carrier submission of approved items (8.2: APR-01/02/03/05, SHP-01..04
       ),
     ).rejects.toMatchObject({ code: '23505', constraint: expect.stringContaining('client_order_code') });
   });
+
+  // ------------------------------------------------------------------------------------ step 13.F
+
+  it('ONE-51 no evidence of absence: an answer that is neither found nor absent keeps the row UNKNOWN, and another account is not even asked; nothing is sent', async () => {
+    const s = await approvedScenario();
+    await faults(['TIMEOUT_BEFORE_CREATE']);
+    expect(await submit(s.paid.id)).toMatchObject({ outcome: 'UNKNOWN_NEEDS_RECONCILIATION' });
+    const adapter = sim();
+    const before = calls();
+    try {
+      for (const answer of [{ kind: 'UNAVAILABLE' }, { kind: 'AMBIGUOUS' }, {}]) {
+        Object.defineProperty(adapter, 'findByClientCode', { value: () => Promise.resolve(answer), configurable: true });
+        expect(await submit(s.paid.id), JSON.stringify(answer)).toMatchObject({ outcome: 'UNKNOWN_NEEDS_RECONCILIATION', errorCode: 'LOOKUP_UNAVAILABLE' });
+      }
+    } finally {
+      Reflect.deleteProperty(adapter, 'findByClientCode'); // the method of the class shows again
+    }
+    const other = (
+      await h
+        .http()
+        .post('/shipping-accounts')
+        .set(bearer(owner))
+        .send({ carrierCode: 'GHN', displayName: `GHN ${randomUUID().slice(0, 6)}`, simulated: true, pickup: { name: 'Kho', phone: '0901234567', addressLine: '12 Lê Lợi, kho 2', provinceCode: '01', wardCode: '00004' } })
+    ).body as ShippingAccountRow;
+    expect(await h.app.get(SubmitApprovedItem).execute(actor(), { approvalItemId: s.paid.id, shippingAccountId: other.id })).toEqual({ outcome: 'REFUSED', reason: 'SHIPPING_ACCOUNT_MISMATCH' });
+    expect(calls()).toEqual(before);
+    const row = await marks(s.paid.id);
+    expect(row).toMatchObject({ status: 'UNKNOWN_NEEDS_RECONCILIATION', attempts: 1, absence_verified_at: null });
+    expect((await admin.query("SELECT 1 FROM audit_logs WHERE tenant_id = $1 AND action = 'shipping.absence_checked' AND entity_id = $2", [world.a.id, row.id])).rowCount).toBe(0);
+  });
+
+  it('ONE-53 before a final failure the lookup follows the same rules: any number of failed lookups keeps UNKNOWN with a next slot and the order locked; only a verified ABSENT opens the way', async () => {
+    const s = await approvedScenario();
+    await faults(['HTTP_5XX', ...Array<string>(6).fill('LOOKUP_UNAVAILABLE')]);
+    expect(await submit(s.deposit.id)).toMatchObject({ outcome: 'UNKNOWN_NEEDS_RECONCILIATION', errorCode: 'HTTP_503' });
+    const before = calls();
+    for (let n = 1; n <= 6; n++) expect(await submit(s.deposit.id), `lookup ${n}`).toMatchObject({ outcome: 'UNKNOWN_NEEDS_RECONCILIATION', errorCode: 'LOOKUP_UNAVAILABLE' });
+    expect([calls().create - before.create, calls().lookup - before.lookup]).toEqual([0, 6]);
+    const { id } = await marks(s.deposit.id);
+    expect((await admin.query('SELECT attempts, lookups_since_send, next_lookup_at, absence_verified_at FROM carrier_batch_results WHERE id = $1', [id])).rows[0]).toEqual({ attempts: 1, lookups_since_send: 6, next_lookup_at: expect.any(Date), absence_verified_at: null });
+    expect(await liveRows(s.depositOrder)).toBe(1);
+    // The count is no evidence for the database either.
+    await expect(admin.query("UPDATE carrier_batch_results SET status = 'FAILED_FINAL' WHERE id = $1", [id])).rejects.toMatchObject({ constraint: 'carrier_batch_results_r12_backstop' });
+    // An ABSENT that meets E-1 … E-5: now, and only now, a rejected sending is final and frees the order.
+    expect(await submit(s.deposit.id)).toMatchObject({ outcome: 'FAILED_RETRYABLE', errorCode: 'ABSENT_VERIFIED' });
+    await faults(['REJECT']);
+    expect(await submit(s.deposit.id)).toMatchObject({ outcome: 'FAILED_FINAL', errorCode: 'SIM_REJECTED' });
+    expect(await liveRows(s.depositOrder)).toBe(0);
+  });
+
+  it('ONE-54 / ONE-57 a listed pre-send error may be sent again; once a later sending is uncertain the row is only looked up, whatever the list says', async () => {
+    const adapter = sim();
+    const declared = adapter.capabilities;
+    Object.defineProperty(adapter, 'capabilities', { value: { ...declared, preSendErrors: ['HTTP_503'] }, configurable: true }); // no real adapter declares one
+    try {
+      const s = await approvedScenario();
+      await faults(['HTTP_5XX', 'TIMEOUT_BEFORE_CREATE', 'LOOKUP_UNAVAILABLE', 'LOOKUP_UNAVAILABLE']);
+      expect(await submit(s.paid.id)).toMatchObject({ outcome: 'FAILED_RETRYABLE', errorCode: 'HTTP_503' });
+      expect(await submit(s.paid.id)).toMatchObject({ outcome: 'UNKNOWN_NEEDS_RECONCILIATION', errorCode: 'TIMEOUT' });
+      const before = calls();
+      for (let n = 0; n < 2; n++) expect(await submit(s.paid.id)).toMatchObject({ outcome: 'UNKNOWN_NEEDS_RECONCILIATION', errorCode: 'LOOKUP_UNAVAILABLE' });
+      expect([calls().create - before.create, calls().lookup - before.lookup]).toEqual([0, 2]);
+    } finally {
+      Object.defineProperty(adapter, 'capabilities', { value: declared, configurable: true });
+    }
+  });
+
+  it('ONE-55 every sending and every lookup of one item carries the same code, its own; the code of a row cannot change, and no second row can have it', async () => {
+    const s = await approvedScenario();
+    const adapter = sim();
+    const used: string[] = [];
+    const [create, find] = [adapter.createOrder.bind(adapter), adapter.findByClientCode.bind(adapter)];
+    Object.defineProperty(adapter, 'createOrder', { value: (ctx: Parameters<typeof create>[0], draft: Parameters<typeof create>[1]) => (used.push(draft.clientOrderCode), create(ctx, draft)), configurable: true });
+    Object.defineProperty(adapter, 'findByClientCode', { value: (ctx: Parameters<typeof find>[0], code: string) => (used.push(code), find(ctx, code)), configurable: true });
+    try {
+      await faults(['TIMEOUT_BEFORE_CREATE']);
+      for (const outcome of ['UNKNOWN_NEEDS_RECONCILIATION', 'FAILED_RETRYABLE', 'SUCCEEDED']) expect(await submit(s.paid.id)).toMatchObject({ outcome }); // sent, looked up, sent again
+      expect(await submit(s.deposit.id)).toMatchObject({ outcome: 'SUCCEEDED' });
+    } finally {
+      for (const m of ['createOrder', 'findByClientCode']) Reflect.deleteProperty(adapter, m);
+    }
+    const [own, others] = [clientOrderCode(world.a.id, s.paid.exportItemId), clientOrderCode(world.a.id, s.deposit.exportItemId)];
+    expect(own).not.toBe(others);
+    expect(used).toEqual([own, own, own, others]);
+    expect((await admin.query('SELECT client_order_code AS c FROM carrier_batch_results WHERE approval_item_id = $1', [s.paid.id])).rows).toEqual([{ c: own }]);
+    await expect(admin.query("UPDATE carrier_batch_results SET client_order_code = client_order_code || 'X' WHERE approval_item_id = $1", [s.paid.id])).rejects.toMatchObject({ code: '23000' });
+    const t = await approvedScenario();
+    await expect(
+      admin.query(
+        `INSERT INTO carrier_batch_results (tenant_id, approval_item_id, decision_id, version_id, export_item_id, order_id, shipping_account_id, carrier_code, client_order_code, status, cod_sent, is_simulated)
+         SELECT ai.tenant_id, ai.id, ai.decision_id, ai.version_id, ai.export_item_id, ai.order_id, $2, 'GHN', $3, 'REQUESTING', e.final_cod, true
+           FROM approval_items ai JOIN order_export_items e ON e.id = ai.export_item_id WHERE ai.id = $1`,
+        [t.paid.id, account.id, own],
+      ),
+    ).rejects.toMatchObject({ code: '23505' });
+  });
 });

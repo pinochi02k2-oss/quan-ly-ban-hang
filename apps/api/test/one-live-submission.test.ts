@@ -399,4 +399,16 @@ describe('one live carrier submission per order (11.B.1: ONE-01..05, ONE-08..10,
     expect(audited).toEqual([{ data: expect.objectContaining({ reason: 'ORDER_ALREADY_SUBMITTED', lineNo: 2, liveSource: 'API', liveStatus: 'SUCCEEDED', approvalItemId: b2.item(s.orders.paid).id }) }]);
     expect((await admin.query("SELECT data FROM audit_logs WHERE tenant_id = $1 AND action = 'shipping.results_imported' AND entity_id = $2", [world.a.id, v.id])).rows[0].data).toMatchObject({ matched: 1, review: 1, orderAlreadySubmitted: 1 });
   });
+
+  it('TRN-04 an order whose waybill was imported is not sent by API through another version: ORDER_ALREADY_SUBMITTED, no call, audited', async () => {
+    const { s, b2 } = await twoBatches();
+    const ref = b2.view.items.find((i) => i.orderId === s.orders.deposit)!.orderRef;
+    const r = await h.http().post(`/export-versions/${b2.versionId}/carrier-results/import`).set(bearer(owner)).set('Idempotency-Key', randomUUID()).send({ carrierCode: 'VTP', filename: 'kq.csv', csv: `Ma don hang,Ma van don\n${ref},VTP${randomUUID().replace(/-/g, '').slice(0, 10)}` });
+    expect([r.status, r.body.matchedCount], JSON.stringify(r.body)).toEqual([201, 1]);
+    const before = calls();
+    expect(await submit(s.deposit.id)).toEqual({ outcome: 'REFUSED', reason: 'ORDER_ALREADY_SUBMITTED' });
+    expect(calls()).toEqual(before);
+    expect((await refusals(s.deposit.id)).at(-1)).toMatchObject({ reason: 'ORDER_ALREADY_SUBMITTED', liveSource: 'MANUAL_IMPORT', liveStatus: 'SUCCEEDED', detectedBy: 'PRECHECK' });
+    expect(await liveRows(s.orders.deposit)).toBe(1);
+  });
 });

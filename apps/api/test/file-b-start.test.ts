@@ -26,7 +26,7 @@ import { FROM_REQUEST } from './support/audit-trace';
 import { insertRequestWithoutParcel } from './support/change-request-rows';
 import { approvedScenario, shippingFeeOnEveryOrder } from './support/flows';
 import { adminPool, bearer, createHarness, login, type Harness } from './support/harness';
-import { holdNext } from './support/locks';
+import { holdNext, lockProbe } from './support/locks';
 import { createWorld, type TestUser, type World } from './support/world';
 
 /**
@@ -593,5 +593,35 @@ describe('StartFileBSubmission (11.B.6b)', () => {
       held.release();
     }
     expect([(await approving).status, (await starting).status]).toEqual([200, 201]);
+  });
+
+  // ------------------------------------------------------------------------------------ step 13.F
+
+  it('ONE-70 a payment that comes while a File B starts waits for the start, which goes by what was approved', async () => {
+    const s = await scenario();
+    const held = holdNext(h.app.get(SubmissionGate), 'checkFileBFresh'); // the policies and the orders are locked and compared
+    const starting = go(starter, starterToken, s.versionId);
+    const pid = await held.pid;
+    const paying = h.http().post(`/orders/${s.orders.deposit}/payments`).set(bearer(staff)).set('Idempotency-Key', randomUUID()).send({ amount: '100000', method: 'BANK_TRANSFER', purpose: 'DEPOSIT', occurredAt: new Date().toISOString() }).then((r) => r);
+    await lockProbe(admin).waitsFor(pid);
+    expect((await admin.query('SELECT 1 FROM payment_transactions WHERE order_id = $1', [s.orders.deposit])).rowCount).toBe(1); // the deposit only
+    held.release();
+    expect([(await starting).status, (await paying).status]).toEqual([201, 201]);
+    expect(await version(s.versionId)).toEqual({ status: 'SUBMITTING', submission_channel: 'FILE_B' });
+  });
+
+  it('ONE-70 a start that comes during a change of an order waits for it and is refused: STALE_VERSION, no channel, no row, and no lock is left', async () => {
+    const s = await scenario();
+    let starting!: ReturnType<typeof go>;
+    const locks = lockProbe(admin);
+    await locks.holding('SELECT 1 FROM orders WHERE id', s.orders.paid, async (holder, tx) => {
+      await tx.query("UPDATE orders SET notes = coalesce(notes, '') || ' đổi', version = version + 1 WHERE id = $1", [s.orders.paid]);
+      starting = go(starter, starterToken, s.versionId);
+      await locks.waitsFor(holder);
+    });
+    const r = await starting;
+    expect([r.status, r.body.code]).toEqual([409, 'STALE_VERSION']);
+    await unchanged(s.versionId);
+    for (const id of [s.orders.paid, s.orders.deposit]) expect(await locks.isFree('orders', id)).toBe(true);
   });
 });

@@ -1,20 +1,28 @@
 import { randomBytes, randomUUID } from 'node:crypto';
 import type pg from 'pg';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { ExportRepository } from '../src/modules/exports/application/ports';
 import { R13Switch } from '../src/modules/exports/application/r13-switch';
-import type { ShippingAccountRow } from '../src/modules/shipping/application/ports';
+import { MarkStaleVersions } from '../src/modules/exports/application/versions';
+import { OperationsRepository } from '../src/modules/operations/application/ports';
+import { RunDueLookups } from '../src/modules/shipping/application/lookups';
+import { CarrierAdapters, type ShippingAccountRow } from '../src/modules/shipping/application/ports';
+import { ImportBlockRepository, ResultImportRepository } from '../src/modules/shipping/application/result-import-ports';
+import { SubmitApprovedItem } from '../src/modules/shipping/application/submit-approved-item';
 import { CheckPostSubmissionChange, CreateShipment } from '../src/modules/shipping/application/tracking';
+import type { SimulatedCarrier } from '../src/modules/shipping/infrastructure/simulated-carrier';
 import { addMember, createUser } from '../src/modules/tenancy/infrastructure/provisioning';
 import { totp } from '../src/shared/infrastructure/security/totp';
 import { approvedScenario } from './support/flows';
 import { adminPool, bearer, createHarness, login, type Harness } from './support/harness';
+import { holdNext, lockProbe } from './support/locks';
 import { createWorld, type TestUser, type World } from './support/world';
 
 /**
  * Phase 11 step 11.B.7 (ADR-016 §3.3 O-11, V-1, W-2, MT-1; OD-7 option A; founder decisions 11.B.7 Q1–Q3; migration
  * 0047): with the R-13 switch on, the File B result import completes the MANUAL_SUBMITTING placeholders of a FILE_B
  * version, also late. The switch is turned on for this file only. ONE-22, ONE-15 (database part), TRN-01 stays with
- * the switch off (the existing import suites).
+ * the switch off (the existing import suites). Step 13.F: ONE-59, 71, 73, 74 and the late completion cases of OPR-15.
  */
 describe('File B result import completes placeholders (11.B.7)', () => {
   let admin: pg.Pool;
@@ -182,5 +190,154 @@ describe('File B result import completes placeholders (11.B.7)', () => {
     }
     expect((await importFile(s.versionId, body)).status).toBe(201);
     expect((await rowOf(s.versionId, s.orders.paid)).status).toBe('SUCCEEDED');
+  });
+
+  // ------------------------------------------------------------------------------------ step 13.F
+
+  const resultsOf = async (versionId: string) => (await admin.query('SELECT to_jsonb(r) AS r FROM carrier_batch_results r WHERE version_id = $1 ORDER BY id', [versionId])).rows;
+  const grantDispatch = () =>
+    h.http().post('/service-authorizations').set(bearer(owner)).send({ scopes: ['shipments.dispatch'], validUntil: new Date(Date.now() + 30 * 86_400_000).toISOString(), termsVersion: 'mo-2026-12', reason: 'thuê vận hành' }).then((r) => r); // sent now
+  const revokeGrant = (id: string) => h.http().post(`/service-authorizations/${id}/revoke`).set(bearer(owner)).send({ reason: 'xong' }).then((r) => r);
+  const regenerate = (batchId: string) => h.http().post(`/export-batches/${batchId}/regenerate`).set(bearer(owner)).then((r) => r);
+  const outcomes = (r: { body: { rows: { outcome: string }[] } }) => r.body.rows.map((x) => x.outcome);
+
+  it('ONE-59 a placeholder nobody reports stays as it is: no time, no lookup run and no new sending moves it; a result that comes later still completes it', async () => {
+    const s = await scenario();
+    await startFileB(s.versionId);
+    const before = await resultsOf(s.versionId);
+    expect(before).toHaveLength(2);
+    const sim = h.app.get(CarrierAdapters).for(account) as SimulatedCarrier;
+    const calls = { ...sim.calls };
+    h.clock.advance(3 * 86_400_000);
+    await h.app.get(RunDueLookups).execute({ tenantId: world.a.id, userId: null });
+    expect(await h.app.get(SubmitApprovedItem).execute({ tenantId: world.a.id, userId: null }, { approvalItemId: s.paid.id, shippingAccountId: account.id })).toMatchObject({ outcome: 'MANUAL_SUBMITTING', alreadyDone: true });
+    expect({ ...sim.calls }).toEqual(calls);
+    expect(await resultsOf(s.versionId)).toEqual(before);
+    const r = await importFile(s.versionId, csv([[await refOf(s.versionId, s.orders.paid), waybill()]]));
+    expect([r.status, outcomes(r)]).toEqual([201, ['MATCHED']]);
+  });
+
+  it('ONE-71 while a delegation is effective the waiting rows are neither cancelled, failed nor sent again; after its expiry the import is decided by every other check', async () => {
+    const s = await scenario();
+    await startFileB(s.versionId);
+    const before = await resultsOf(s.versionId);
+    const body = csv([[await refOf(s.versionId, s.orders.paid), waybill()]]);
+    const g = await grantDispatch(); // after the start
+    expect(g.status, JSON.stringify(g.body)).toBe(201);
+    try {
+      expect((await importFile(s.versionId, body)).body.code).toBe('IDENTITY_UNVERIFIED');
+      expect(await resultsOf(s.versionId)).toEqual(before);
+      await admin.query("UPDATE service_authorizations SET valid_from = now() - interval '2 days', valid_until = now() - interval '1 second' WHERE id = $1", [g.body.id]); // it expires
+      expect((await importFile(s.versionId, body, 'VTP')).body.code).toBe('CARRIER_CODE_MISMATCH');
+      expect(await resultsOf(s.versionId)).toEqual(before);
+      const r = await importFile(s.versionId, body);
+      expect([r.status, outcomes(r)]).toEqual([201, ['MATCHED']]);
+    } finally {
+      await revokeGrant(g.body.id);
+    }
+  });
+
+  it('ONE-73 a change of an order after the start leaves the version and its approval as they are; with an approval that is invalid all the same, a late result completes its row and the audit says so', async () => {
+    const s = await scenario();
+    await startFileB(s.versionId);
+    await s.pay(s.orders.deposit, '100000', 'DEPOSIT');
+    await h.app.get(MarkStaleVersions).execute({ tenantId: world.a.id, userId: null }, { orderId: s.orders.deposit }, 'payment verified');
+    expect(await versionStatus(s.versionId)).toBe('SUBMITTING');
+    expect((await admin.query('SELECT 1 FROM approval_invalidations WHERE decision_id = $1', [s.decisionId])).rowCount).toBe(0);
+    await expect(admin.query("UPDATE order_export_versions SET status = 'STALE' WHERE id = $1", [s.versionId])).rejects.toMatchObject({ code: '23000' });
+    // No path of the application writes this row for a version that is being sent: it stands in for one that would.
+    await admin.query("INSERT INTO approval_invalidations (tenant_id, decision_id, cause) VALUES ($1, $2, 'test: invalid')", [world.a.id, s.decisionId]);
+    const r = await importFile(s.versionId, csv([[await refOf(s.versionId, s.orders.deposit), waybill()]]));
+    expect([r.status, outcomes(r)]).toEqual([201, ['MATCHED']]);
+    const audit = (await admin.query("SELECT data FROM audit_logs WHERE tenant_id = $1 AND action = 'shipping.results_imported' AND entity_id = $2", [world.a.id, r.body.id])).rows[0].data;
+    expect(audit).toMatchObject({ path: 'FILE_B_COMPLETION', matched: 1, approvalEffective: false });
+    expect(await succeededEvents(s.versionId)).toEqual([expect.objectContaining({ orderId: s.orders.deposit, late: true })]);
+  });
+
+  it('ONE-74 two files that name the same order, at the same time: the second waits for the first and completes nothing twice', async () => {
+    const s = await scenario();
+    await startFileB(s.versionId);
+    const ref = await refOf(s.versionId, s.orders.paid);
+    const [w1, w2] = [waybill(), waybill()];
+    const held = holdNext(h.app.get(ResultImportRepository), 'insert'); // the first import has the version and the placeholders locked
+    const first = importFile(s.versionId, csv([[ref, w1]]));
+    const pid = await held.pid;
+    const second = importFile(s.versionId, csv([[ref, w2]]));
+    await lockProbe(admin).waitsFor(pid);
+    held.release();
+    const [a, b] = await Promise.all([first, second]);
+    expect([a.status, outcomes(a), b.status, outcomes(b)]).toEqual([201, ['MATCHED'], 201, ['ALREADY_SUBMITTED']]);
+    expect(await rowOf(s.versionId, s.orders.paid)).toMatchObject({ status: 'SUCCEEDED', waybill: w1, completed_import_id: a.body.id });
+    expect(await succeededEvents(s.versionId)).toHaveLength(1);
+  });
+
+  it('ONE-74 an import and a new version of the batch at the same time, in both orders: the row is completed once, and the version keeps its status when it is no longer the current one', async () => {
+    const both = async (first: 'import' | 'version') => {
+      const s = await scenario();
+      await startFileB(s.versionId);
+      const file = csv([[await refOf(s.versionId, s.orders.paid), waybill()], [await refOf(s.versionId, s.orders.deposit), waybill()]]);
+      const held = first === 'import' ? holdNext(h.app.get(ResultImportRepository), 'insert') : holdNext(h.app.get(ExportRepository), 'setCurrentVersion');
+      const one = first === 'import' ? importFile(s.versionId, file) : regenerate(s.batchId);
+      const pid = await held.pid;
+      const two = first === 'import' ? regenerate(s.batchId) : importFile(s.versionId, file);
+      await lockProbe(admin).waitsFor(pid);
+      held.release();
+      const [x, y] = await Promise.all([one, two]);
+      const [imported, made] = first === 'import' ? [x, y] : [y, x];
+      expect([imported.status, outcomes(imported), made.status], first).toEqual([201, ['MATCHED', 'MATCHED'], 200]);
+      expect((await resultsOf(s.versionId)).map((r) => r.r.status), first).toEqual(['SUCCEEDED', 'SUCCEEDED']);
+      expect(await succeededEvents(s.versionId), first).toHaveLength(2);
+      return { status: await versionStatus(s.versionId), late: (await succeededEvents(s.versionId)).map((e) => e.late) };
+    };
+    expect((await both('import')).late).toEqual([false, false]);
+    expect(await both('version')).toEqual({ status: 'SUBMITTING', late: [true, true] });
+  });
+
+  it('OPR-15 (OD-7) a completion against a grant and against a revocation, each in both orders', async () => {
+    const block = h.app.get(ImportBlockRepository);
+    const ops = h.app.get(OperationsRepository);
+    const waiting = async () => {
+      const s = await scenario();
+      await startFileB(s.versionId);
+      await regenerate(s.batchId); // the completion is a late one
+      return { s, body: csv([[await refOf(s.versionId, s.orders.paid), waybill()]]) };
+    };
+    /** `first` is held inside its transaction until the other one is seen waiting for it. */
+    const forced = async <A, B>(held: { pid: Promise<number>; release: () => void }, first: Promise<A>, second: () => Promise<B>): Promise<[A, B]> => {
+      const pid = await held.pid;
+      const other = second();
+      await lockProbe(admin).waitsFor(pid);
+      held.release();
+      return Promise.all([first, other]);
+    };
+    const answer = (r: { status: number; body: { code?: string } }) => [r.status, r.body.code];
+
+    const a = await waiting(); // the grant first: refused, the row waits
+    const [grantedA, importedA] = await forced(holdNext(ops, 'createAuthorization'), grantDispatch(), () => importFile(a.s.versionId, a.body));
+    expect([grantedA.status, ...answer(importedA)]).toEqual([201, 403, 'IDENTITY_UNVERIFIED']);
+    expect((await rowOf(a.s.versionId, a.s.orders.paid)).status).toBe('MANUAL_SUBMITTING');
+
+    // The completion reads first while that delegation is still effective: refused and rolled back, the revocation commits after it.
+    const [importedB, revokedB] = await forced(holdNext(block, 'lockAuthorizationsShared'), importFile(a.s.versionId, a.body), () => revokeGrant(grantedA.body.id));
+    expect([...answer(importedB), revokedB.status]).toEqual([403, 'IDENTITY_UNVERIFIED', 200]);
+    expect((await rowOf(a.s.versionId, a.s.orders.paid)).status).toBe('MANUAL_SUBMITTING');
+
+    // The completion first: it stands, the grant waits for it.
+    const [importedC, grantedC] = await forced(holdNext(block, 'lockAuthorizationsShared'), importFile(a.s.versionId, a.body), () => grantDispatch());
+    expect([importedC.status, outcomes(importedC), grantedC.status]).toEqual([201, ['MATCHED'], 201]);
+
+    // The revocation first: the completion waits for it and is allowed.
+    const d = await waitingUnder(grantedC.body.id);
+    const [revokedD, importedD] = await forced(holdNext(ops, 'revokeAuthorization'), revokeGrant(d.grantId), () => importFile(d.s.versionId, d.body));
+    expect([revokedD.status, importedD.status, outcomes(importedD)]).toEqual([200, 201, ['MATCHED']]);
+
+    /** A File B cannot start under a delegation, so the earlier one ends first and a new one begins after the start. */
+    async function waitingUnder(earlier: string) {
+      expect((await revokeGrant(earlier)).status).toBe(200);
+      const w = await waiting();
+      const g = await grantDispatch();
+      expect(g.status).toBe(201);
+      return { ...w, grantId: g.body.id as string };
+    }
   });
 });

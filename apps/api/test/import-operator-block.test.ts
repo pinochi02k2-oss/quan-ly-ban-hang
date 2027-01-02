@@ -16,8 +16,8 @@ import { createWorld, type TestUser, type World } from './support/world';
 /**
  * Phase 11 step 11.B.5 (ADR-016 §3.7 O-36, O-39, O-40, O-42; migration 0045): the operator block of the transition File
  * B result import, and its serialisation with service authorizations.
- * OPR-04, OPR-06 … OPR-18, TRN-05, TRN-07. OPR-05: there is no import interface or BFF route today (recorded, not
- * tested here). OPR-01 … OPR-03 concern the dedicated roles (11.B.2).
+ * OPR-04, OPR-06 … OPR-18, TRN-05, TRN-07. Step 13.F: OPR-01, OPR-02. OPR-03 is in dedicated-roles.test.ts, OPR-05 in the
+ * web tests, and the late completions of OPR-15 in file-b-import.test.ts.
  */
 describe('operator block of the File B result import (11.B.5: OPR-04, 06–18, TRN-05, TRN-07)', () => {
   let admin: pg.Pool;
@@ -461,4 +461,45 @@ describe('operator block of the File B result import (11.B.5: OPR-04, 06–18, T
     await unblock();
     console.log(`OPR-15 forced direct cases:\n  ${results.join('\n  ')}`);
   }, 120_000);
+
+  // ------------------------------------------------------------------------------------ step 13.F
+
+  const CARRIER_PERMISSIONS = ['batches.submit_file_b', 'carrier.reconciliation.resolve'];
+
+  it('OPR-01 the database takes neither carrier permission into an operator role or into the scopes of an authorization', async () => {
+    await unblock();
+    const g = await grant(['analytics.read']);
+    expect(g.status).toBe(201);
+    for (const code of CARRIER_PERMISSIONS) {
+      await expect(admin.query("INSERT INTO operator_role_permissions (role_code, permission_code) VALUES ('ops_shop_manager', $1)", [code]), code).rejects.toMatchObject({ code: '23503' });
+      await expect(
+        admin.query("INSERT INTO service_authorizations (tenant_id, scopes, valid_until, terms_version, granted_by, grant_reason) VALUES ($1, $2, now() + interval '5 days', 'x', $3, 'trực tiếp')", [world.a.id, [code], world.a.owner.id]),
+        code,
+      ).rejects.toMatchObject({ code: '23514' });
+      await expect(admin.query('UPDATE service_authorizations SET scopes = scopes || $2::text[] WHERE id = $1', [g.body.id, [code]]), code).rejects.toMatchObject({ code: '23514' });
+      expect([(await grant([code])).body.code], code).toEqual(['SCOPE_NOT_DELEGABLE']);
+    }
+    await unblock();
+  });
+
+  it('OPR-02 an assigned operator with every scope that can be delegated starts no File B and decides no carrier result', async () => {
+    await unblock();
+    const scopes = (await admin.query<{ c: string }>('SELECT permission_code AS c FROM delegable_scopes ORDER BY 1')).rows.map((r) => r.c);
+    const g = await grant(scopes);
+    expect(g.status, JSON.stringify(g.body)).toBe(201);
+    const assign = await h.http().post('/ops/assignments').set(bearer(adminToken)).send({ tenantId: world.a.id, operatorUserId: operator.id, operatorRole: 'ops_shop_manager', serviceAuthorizationId: g.body.id });
+    expect(assign.status, JSON.stringify(assign.body)).toBe(201);
+    const s = await approvedScenario(h, admin, { tenantId: world.a.id, owner, staff, socialAccountId: socialId });
+    const asOperator = (path: string) => h.http().post(path).set(bearer(operatorToken)).set('X-Tenant-Id', world.a.id).set('Idempotency-Key', randomUUID());
+    const me = await h.http().get('/me').set(bearer(operatorToken)).set('X-Tenant-Id', world.a.id);
+    expect([me.status, me.body.tenantId]).toEqual([200, world.a.id]);
+    expect(me.body.permissions).toContain('shipments.dispatch'); // the operator does act in this shop
+    for (const p of CARRIER_PERMISSIONS) expect(me.body.permissions).not.toContain(p);
+    const challenge = await asOperator('/step-up/challenges').send({ action: 'file_b_start', targetType: 'export_version', targetId: s.versionId });
+    const start = await asOperator(`/export-versions/${s.versionId}/file-b-start`).send({ challengeId: randomUUID(), code: '000000', shippingAccountId: randomUUID() });
+    expect([challenge.status, challenge.body.code, start.status, start.body.code]).toEqual([403, 'OPERATOR_NOT_ALLOWED', 403, 'FORBIDDEN']);
+    expect((await admin.query('SELECT status, submission_channel FROM order_export_versions WHERE id = $1', [s.versionId])).rows).toEqual([{ status: 'PARTIALLY_APPROVED', submission_channel: null }]);
+    // The second action, on a real result of the shop, is in the ONE-23 test above.
+    await unblock();
+  });
 });

@@ -5,7 +5,10 @@ import type pg from 'pg';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { GrantMemberRole } from '../src/modules/identity/application/use-cases/dedicated-roles';
 import { DEDICATED_ROLES } from '../src/modules/identity/domain/dedicated-roles';
+import { z } from 'zod';
+import { TransactionRunner } from '../src/shared/application/transaction';
 import type { AuthContext } from '../src/shared/domain/auth-context';
+import { queryMany } from '../src/shared/infrastructure/db/sql';
 import { FROM_REQUEST } from './support/audit-trace';
 import { sampleOverlap } from './support/concurrency';
 import { adminPool, bearer, createHarness, login, type Harness } from './support/harness';
@@ -426,5 +429,31 @@ describe('dedicated carrier roles (11.B.2: ROL-01..19, 21..27, 29, 35)', () => {
     await expect(admin.query('UPDATE roles SET is_system = false WHERE id = $1', [await role(HOLD)])).rejects.toMatchObject({ code: '23000' });
     await expect(admin.query('DELETE FROM roles WHERE id = $1', [await role(OUTCOME)])).rejects.toMatchObject({ code: '23000' });
     await admin.query("UPDATE roles SET name = 'Tên mới' WHERE id = $1", [await role(OUTCOME)]); // the name may change
+  });
+
+  it('OPR-03 the carrier roles stay inside their shop: no member or role of another shop can be used, by the routes or in the database, and a shop sees only its own', async () => {
+    const ownerB = (await login(h, world.b.owner, world.b.slug)).accessToken;
+    expect((await grant(tokens.owner!, world.b.staff.membershipId, FILE)).status).toBe(404);
+    expect((await revoke(tokens.owner!, world.b.staff.membershipId, FILE)).status).toBe(404);
+    expect((await grant(ownerB, world.b.staff.membershipId, FILE)).status).toBe(200);
+    expect((await revoke(tokens.owner!, world.b.staff.membershipId, FILE)).status).toBe(404);
+    expect(await codes(world.b.staff.membershipId)).toContain(FILE);
+
+    const roleOf = async (tenantId: string) => (await admin.query<{ id: string }>('SELECT id FROM roles WHERE tenant_id = $1 AND code = $2', [tenantId, FILE])).rows[0]!.id;
+    const [roleA, roleB] = [await roleOf(world.a.id), await roleOf(world.b.id)];
+    const mixed = [
+      [world.a.id, world.b.staff.membershipId, roleA], // the member of another shop
+      [world.a.id, world.a.staff.membershipId, roleB], // the role of another shop
+      [world.b.id, world.a.staff.membershipId, roleB],
+    ];
+    for (const row of mixed)
+      await expect(asUser(world.a.owner.id, 'INSERT INTO tenant_member_roles (tenant_id, membership_id, role_id, granted_by) VALUES ($1, $2, $3, $4)', [...row, world.a.owner.id]), JSON.stringify(row)).rejects.toMatchObject({ code: expect.stringMatching(/^(23000|23503)$/) });
+
+    const seen = await h.app.get(TransactionRunner).inTenant({ tenantId: world.a.id, userId: null }, async (t) => ({
+      roles: await queryMany(t, z.object({ tenant_id: z.string() }), 'SELECT DISTINCT tenant_id FROM roles WHERE code = $1', [FILE]),
+      assigned: await queryMany(t, z.object({ tenant_id: z.string() }), 'SELECT DISTINCT tenant_id FROM tenant_member_roles WHERE membership_id = ANY($1::uuid[])', [[world.b.staff.membershipId, world.a.staff.membershipId]]),
+    }));
+    expect(seen).toEqual({ roles: [{ tenant_id: world.a.id }], assigned: [{ tenant_id: world.a.id }] });
+    await clear(world.b.staff.membershipId);
   });
 });

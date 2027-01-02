@@ -1,13 +1,16 @@
 import { randomUUID } from 'node:crypto';
 import type pg from 'pg';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { ProcessDispatchItem } from '../src/modules/shipping/application/dispatch';
 import { RunDueLookups } from '../src/modules/shipping/application/lookups';
-import { CarrierAdapters, type ShippingAccountRow } from '../src/modules/shipping/application/ports';
+import { CarrierAdapters, CarrierResultRepository, type ShippingAccountRow } from '../src/modules/shipping/application/ports';
 import { SubmitApprovedItem } from '../src/modules/shipping/application/submit-approved-item';
-import { LOOKUP_THRESHOLD_MS, nextLookupAt, thresholdReached, undecidedThresholdReached } from '../src/modules/shipping/domain/lookup-schedule';
+import { LOOKUP_LEASE_MS, LOOKUP_THRESHOLD_MS, nextLookupAt, thresholdReached, undecidedThresholdReached } from '../src/modules/shipping/domain/lookup-schedule';
 import type { SimulatedCarrier } from '../src/modules/shipping/infrastructure/simulated-carrier';
+import { TransactionRunner } from '../src/shared/application/transaction';
 import { approvedScenario as scenarioFlow } from './support/flows';
 import { adminPool, bearer, createHarness, login, type Harness } from './support/harness';
+import { holdNext, lockProbe } from './support/locks';
 import { createWorld, type World } from './support/world';
 
 const S = 1000;
@@ -133,7 +136,6 @@ describe('RunDueLookups (11.B.8b)', () => {
     await faults(['TIMEOUT_AFTER_CREATE']); // created at the carrier, the answer lost
     const d = await h.http().post(`/export-versions/${s.versionId}/dispatch`).set(bearer(owner)).set('Idempotency-Key', randomUUID()).send({ shippingAccountId: account.id });
     expect(d.status, JSON.stringify(d.body)).toBe(202);
-    const { ProcessDispatchItem } = await import('../src/modules/shipping/application/dispatch');
     const jobs = (await admin.query<{ payload: { dispatchItemId: string } }>("SELECT payload FROM outbox_events WHERE tenant_id = $1 AND topic = 'carrier.submit_item' AND payload->>'dispatchId' = $2", [world.a.id, d.body.dispatchId])).rows;
     const outcomes = [];
     for (const j of jobs) outcomes.push((await h.app.get(ProcessDispatchItem).execute(world.a.id, j.payload.dispatchItemId)).outcome);
@@ -352,5 +354,62 @@ describe('RunDueLookups (11.B.8b)', () => {
     } finally {
       Object.defineProperty(adapter, 'capabilities', { value: declared, configurable: true });
     }
+  });
+
+  it('ONE-67 the row of a worker that died stays alone while its lease runs; after that another worker takes it', async () => {
+    const s = await scenario();
+    await faults(['TIMEOUT_AFTER_CREATE']);
+    expect(await submit(s.paid.id)).toMatchObject({ outcome: 'UNKNOWN_NEEDS_RECONCILIATION' });
+    const id = (await row(s.paid.id)).id as string;
+    await isolate(id);
+    h.clock.advance(31 * S);
+    // The first half of a run, and nothing after it: the claim is committed, the worker is gone.
+    const now = h.clock.now();
+    const claimed = await h.app.get(TransactionRunner).inTenant({ tenantId: world.a.id, userId: null }, (t) => h.app.get(CarrierResultRepository).claimDueLookups(t, new Date(now), new Date(now + LOOKUP_LEASE_MS), 50));
+    expect(claimed).toEqual([id]);
+    const c0 = calls();
+    h.clock.advance(LOOKUP_LEASE_MS - S);
+    expect(await run()).toMatchObject({ claimed: 0 });
+    expect(calls()).toEqual(c0);
+    h.clock.advance(S);
+    expect(await run()).toMatchObject({ claimed: 1, outcomes: { SUCCEEDED: 1 } });
+    expect(calls().lookup - c0.lookup).toBe(1);
+  });
+
+  const round = async (versionId: string) => {
+    const d = await h.http().post(`/export-versions/${versionId}/dispatch`).set(bearer(owner)).set('Idempotency-Key', randomUUID()).send({ shippingAccountId: account.id });
+    expect(d.status, JSON.stringify(d.body)).toBe(202);
+    const jobs = (await admin.query<{ payload: { dispatchItemId: string } }>("SELECT payload FROM outbox_events WHERE tenant_id = $1 AND topic = 'carrier.submit_item' AND payload->>'dispatchId' = $2", [world.a.id, d.body.dispatchId])).rows;
+    expect(jobs).toHaveLength(2);
+    return jobs.map((j) => () => h.app.get(ProcessDispatchItem).execute(world.a.id, j.payload.dispatchItemId));
+  };
+  const statusOf = async (versionId: string) => (await admin.query<{ status: string }>('SELECT status FROM order_export_versions WHERE id = $1', [versionId])).rows[0]!.status;
+
+  it('ONE-68 a round in which nothing is known to have succeeded is PARTIALLY_SUBMITTED with the number of unknown rows, never SUBMITTED', async () => {
+    const s = await scenario();
+    await faults(['TIMEOUT_AFTER_CREATE', 'TIMEOUT_AFTER_CREATE']);
+    for (const process of await round(s.versionId)) expect((await process()).outcome).toBe('UNKNOWN_NEEDS_RECONCILIATION');
+    expect(await statusOf(s.versionId)).toBe('PARTIALLY_SUBMITTED');
+    expect((await h.http().get(`/export-versions/${s.versionId}/submissions`).set(bearer(owner))).body.unknownCount).toBe(2);
+    await isolate(randomUUID());
+  });
+
+  it('ONE-68 the lookup that finds the last unknown row while the round is ending: the round has read the rows already, the lookup waits for the version and completes it', async () => {
+    const s = await scenario();
+    await faults(['TIMEOUT_AFTER_CREATE']);
+    const [first, last] = await round(s.versionId);
+    expect(await first!()).toEqual({ outcome: 'UNKNOWN_NEEDS_RECONCILIATION', dispatchCompleted: false });
+    await isolate((await admin.query<{ id: string }>("SELECT id FROM carrier_batch_results WHERE version_id = $1 AND status = 'UNKNOWN_NEEDS_RECONCILIATION'", [s.versionId])).rows[0]!.id);
+    h.clock.advance(31 * S);
+    const held = holdNext(h.app.get(CarrierResultRepository), 'listForVersion'); // the version is locked, one row was still unknown
+    const ending = last!();
+    const pid = await held.pid;
+    const looking = run();
+    await lockProbe(admin).waitsFor(pid);
+    held.release();
+    expect(await ending).toEqual({ outcome: 'SUCCEEDED', dispatchCompleted: true });
+    expect(await looking).toMatchObject({ claimed: 1, outcomes: { SUCCEEDED: 1 }, versionsSubmitted: 1 });
+    expect(await statusOf(s.versionId)).toBe('SUBMITTED');
+    expect((await admin.query("SELECT data->>'status' AS status FROM audit_logs WHERE tenant_id = $1 AND action = 'shipping.dispatch_completed' AND data->>'versionId' = $2", [world.a.id, s.versionId])).rows).toEqual([{ status: 'PARTIALLY_SUBMITTED' }]);
   });
 });

@@ -192,4 +192,19 @@ describe('submission channel and the R-13 switch (11.B.4: TRN-02, TRN-06, ONE-16
     await expect(admin.query("UPDATE approval_invalidations SET cause = 'changed' WHERE id = $1", [inv[0]!.id])).rejects.toBeDefined();
     await expect(admin.query('DELETE FROM approval_invalidations WHERE id = $1', [inv[0]!.id])).rejects.toBeDefined();
   });
+
+  it('TRN-01 with R-13 off the import of an APPROVED version works with no step-up, takes no proof of one, and claims none in its audit entry', async () => {
+    const s = await scenario();
+    const csv = `Ma don hang,Ma van don\n${await refOf(s.versionId, s.orders.paid)},${waybill()}\n${await refOf(s.versionId, s.orders.deposit)},${waybill()}`;
+    const body = { carrierCode: 'VTP', filename: 'kq.csv', csv };
+    const url = `/export-versions/${s.versionId}/carrier-results/import`;
+    const withProof = await h.http().post(url).set(bearer(owner)).set('Idempotency-Key', randomUUID()).send({ ...body, challengeId: randomUUID(), code: '000000' });
+    expect(withProof.status).toBe(400); // the route knows no such fields, so nobody can think they were checked
+    const r = await h.http().post(url).set(bearer(owner)).set('Idempotency-Key', randomUUID()).send(body);
+    expect([r.status, r.body.matchedCount], JSON.stringify(r.body)).toEqual([201, 2]);
+    expect((await version(s.versionId)).status).toBe('SUBMITTED');
+    const audit = (await admin.query<{ data: Record<string, unknown> }>("SELECT data FROM audit_logs WHERE tenant_id = $1 AND action = 'shipping.results_imported' AND entity_id = $2", [world.a.id, r.body.id])).rows[0]!.data;
+    expect(JSON.stringify(audit)).not.toMatch(/step|totp|challenge|proof/i);
+    expect((await admin.query('SELECT 1 FROM step_up_challenges WHERE tenant_id = $1', [world.a.id])).rowCount).toBe(0);
+  });
 });
