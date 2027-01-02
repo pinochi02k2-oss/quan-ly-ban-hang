@@ -861,7 +861,10 @@ describe('carrier submission of approved items (8.2: APR-01/02/03/05, SHP-01..04
         .set(bearer(owner))
         .send({ carrierCode: 'GHN', displayName: `GHN ${randomUUID().slice(0, 6)}`, simulated: true, pickup: { name: 'Kho', phone: '0901234567', addressLine: '12 Lê Lợi, kho 2', provinceCode: '01', wardCode: '00004' } })
     ).body as ShippingAccountRow;
+    const theirs = h.app.get(CarrierAdapters).for(other) as SimulatedCarrier;
+    const asked = { ...theirs.calls };
     expect(await h.app.get(SubmitApprovedItem).execute(actor(), { approvalItemId: s.paid.id, shippingAccountId: other.id })).toEqual({ outcome: 'REFUSED', reason: 'SHIPPING_ACCOUNT_MISMATCH' });
+    expect(theirs.calls).toEqual(asked);
     expect(calls()).toEqual(before);
     const row = await marks(s.paid.id);
     expect(row).toMatchObject({ status: 'UNKNOWN_NEEDS_RECONCILIATION', attempts: 1, absence_verified_at: null });

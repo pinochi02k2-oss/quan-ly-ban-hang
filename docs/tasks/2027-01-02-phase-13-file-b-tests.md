@@ -27,8 +27,12 @@ Where two things happen at the same time, the test forces the order and shows th
 - **An operator saw the import form** when the shop had delegated `shipments.dispatch`, and the API refused every import. Corrected in `phase-13/file-b-gaps` (OPR-05).
 
 ## Tests actually executed
-- To be entered from the CI run of this branch.
+- CI run 714 (`c14c181`, job `verify`): two tests red, both by their own setup. One switched an account on again without clearing `disabled_at`; the other let a shop manager run a consolidation, which the role may not. No other failure was listed. The later jobs did not run.
+- The run after the corrections is still to be entered.
 - Local: types, lint. The worktree has no PostgreSQL, so no database test ran there.
 
 ## Review
-- To be entered.
+A second agent read the tests and the rule of ONE-75 and ONE-76 in the code, without running or changing anything. It found no serious defect and 13 minor points. Each was checked. Ten led to a change: mostly tests whose title said more than they checked (ONE-23, ONE-39, ONE-46, ONE-51, ONE-70, ONE-75, ONE-76), one log line that was missing, and the import form, which was shown when the shops of an operator could not be read.
+
+## Limit
+- **A row whose carrier has no adapter any more** reaches a person, who can record a parcel that was found. They cannot record that there is none, because that needs the declaration of the adapter (Y-1). The rule is older than this step. No carrier of LSC is without an adapter today.

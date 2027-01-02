@@ -608,6 +608,9 @@ describe('StartFileBSubmission (11.B.6b)', () => {
     held.release();
     expect([(await starting).status, (await paying).status]).toEqual([201, 201]);
     expect(await version(s.versionId)).toEqual({ status: 'SUBMITTING', submission_channel: 'FILE_B' });
+    const cod = (await admin.query('SELECT r.cod_sent, e.final_cod FROM carrier_batch_results r JOIN order_export_items e ON e.id = r.export_item_id WHERE r.version_id = $1 AND r.order_id = $2', [s.versionId, s.orders.deposit])).rows;
+    expect(cod).toHaveLength(1);
+    expect(cod[0].cod_sent).toBe(cod[0].final_cod); // the COD of the approved snapshot, not that after the payment
   });
 
   it('ONE-70 a start that comes during a change of an order waits for it and is refused: STALE_VERSION, no channel, no row, and no lock is left', async () => {

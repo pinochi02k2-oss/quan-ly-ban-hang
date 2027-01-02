@@ -136,12 +136,13 @@ describe('the history of a batch and the start of its File B (13.F)', () => {
     expect((await start(manager, managerToken, v3)).status).toBe(201);
   });
 
+  const waiver = async (sodWaiver: boolean) => {
+    const p = await h.http().post('/policies/approval/versions').set(bearer(owner)).send({ value: { sodWaiver }, reason: 'shop một người' });
+    expect(p.status, JSON.stringify(p.body)).toBe(201);
+    expect((await h.http().post(`/policy-versions/${(p.body as { id: string }).id}/approve`).set(bearer(owner))).status).toBe(200);
+  };
+
   it('ONE-36 the waiver that lets a small shop approve its own version does not let the same person start the File B', async () => {
-    const waiver = async (sodWaiver: boolean) => {
-      const p = await h.http().post('/policies/approval/versions').set(bearer(owner)).send({ value: { sodWaiver }, reason: 'shop một người' });
-      expect(p.status, JSON.stringify(p.body)).toBe(201);
-      expect((await h.http().post(`/policy-versions/${(p.body as { id: string }).id}/approve`).set(bearer(owner))).status).toBe(200);
-    };
     const s = await pending();
     const v2 = await regenerate(s.batchId, managerToken);
     expect((await decideNow(managerToken, v2, { decision: 'APPROVE_ALL' })).body.code).toBe('SOD_VIOLATION'); // without the waiver not even the approval
@@ -154,18 +155,20 @@ describe('the history of a batch and the start of its File B (13.F)', () => {
     }
   });
 
-  it('ONE-39 a version that the system made has no creator: whoever ran the consolidation by hand, or changed the order that led to it, may start it', async () => {
+  it('ONE-39 a version that the system made has no creator: whoever ran the consolidation by hand may start it', async () => {
     const s = await pending();
-    // The manager runs the consolidation by hand; the batch and its version come from the consumer, as in the worker.
-    const run = await h.http().post(`/livestreams/${s.live}/consolidate`).set(bearer(managerToken));
+    // A second owner runs the consolidation by hand; the batch and its version come from the consumer, as in the worker.
+    const { user: second, token: secondToken } = await submitter('owner2', 'shop_owner');
+    const run = await h.http().post(`/livestreams/${s.live}/consolidate`).set(bearer(secondToken));
     expect(run.status, JSON.stringify(run.body)).toBeLessThan(300);
     const { CreateBatchForRun } = await import('../src/modules/exports/application/versions');
     const { batch } = await h.app.get(CreateBatchForRun).execute(system(), { runId: (run.body as { id: string }).id, livestreamId: s.live });
     const v = await ready(batch.currentVersionId!);
     expect(await generatedBy(v)).toBeNull();
     await decide(owner, v);
-    expect((await start(manager, managerToken, v)).status).toBe(201);
+    expect((await start(second, secondToken, v)).status).toBe(201);
     expect(await generatedBy(v)).toBeNull();
+    await revoke(second.membershipId, 'carrier_file_submitter');
   });
 
   it('ONE-40 who approved an earlier version is refused for the current one, also after that decision was invalidated by a change of an order', async () => {
@@ -242,7 +245,7 @@ describe('the history of a batch and the start of its File B (13.F)', () => {
     await refusedFor(last, 'O-45');
   });
 
-  it('ONE-46 when everybody who holds the File B role has decided on some version of the batch, nobody can start: NO_ELIGIBLE_SUBMITTER, also in a small shop', async () => {
+  it('ONE-46 when everybody who holds the File B role has decided on some version of the batch, nobody can start: NO_ELIGIBLE_SUBMITTER, also with the waiver of a small shop', async () => {
     const { user: second, token: secondToken } = await submitter('manager2', 'shop_manager');
     await revoke(other.membershipId, 'carrier_file_submitter');
     try {
@@ -252,12 +255,14 @@ describe('the history of a batch and the start of its File B (13.F)', () => {
       await decide(secondToken, v2, reject);
       const v3 = await regenerate(s.batchId, staff);
       await decide(owner, v3);
+      await waiver(true);
       for (const [user, token] of [[manager, managerToken], [second, secondToken]] as const) {
         const r = await start(user, token, v3);
         expect([r.status, r.body.code]).toEqual([409, 'NO_ELIGIBLE_SUBMITTER']);
       }
       await nothingWritten(v3);
     } finally {
+      await waiver(false);
       await revoke(second.membershipId, 'carrier_file_submitter');
       await grant(other.membershipId, 'carrier_file_submitter');
     }

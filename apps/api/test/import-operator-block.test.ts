@@ -80,11 +80,13 @@ describe('operator block of the File B result import (11.B.5: OPR-04, 06–18, T
     expect((await importAs(owner)).status).toBe(201);
   });
 
+  const delegable = async () => (await admin.query<{ c: string }>('SELECT permission_code AS c FROM delegable_scopes ORDER BY 1')).rows.map((r) => r.c);
+
   it('ONE-23 (O-19) an operator is never a resolver: the permission cannot be authorized as a scope, and an assigned operator is refused on the resolution route; nothing is written', async () => {
     await unblock();
     const bad = await grant(['carrier.reconciliation.resolve']);
     expect([bad.status, bad.body.code], JSON.stringify(bad.body)).toEqual([400, 'SCOPE_NOT_DELEGABLE']); // the allow-list of delegable scopes
-    const g = await grant(['shipments.dispatch', 'batches.read', 'shipments.read']);
+    const g = await grant(await delegable()); // everything that can be given
     expect(g.status).toBe(201);
     const assign = await h.http().post('/ops/assignments').set(bearer(adminToken)).send({ tenantId: world.a.id, operatorUserId: operator.id, operatorRole: 'ops_shop_manager', serviceAuthorizationId: g.body.id });
     expect(assign.status, JSON.stringify(assign.body)).toBe(201);
@@ -484,8 +486,7 @@ describe('operator block of the File B result import (11.B.5: OPR-04, 06–18, T
 
   it('OPR-02 an assigned operator with every scope that can be delegated starts no File B and decides no carrier result', async () => {
     await unblock();
-    const scopes = (await admin.query<{ c: string }>('SELECT permission_code AS c FROM delegable_scopes ORDER BY 1')).rows.map((r) => r.c);
-    const g = await grant(scopes);
+    const g = await grant(await delegable());
     expect(g.status, JSON.stringify(g.body)).toBe(201);
     const assign = await h.http().post('/ops/assignments').set(bearer(adminToken)).send({ tenantId: world.a.id, operatorUserId: operator.id, operatorRole: 'ops_shop_manager', serviceAuthorizationId: g.body.id });
     expect(assign.status, JSON.stringify(assign.body)).toBe(201);
