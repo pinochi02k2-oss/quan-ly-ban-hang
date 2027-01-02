@@ -1,6 +1,7 @@
 import { randomUUID } from 'node:crypto';
 import type pg from 'pg';
-import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { Logger } from '@nestjs/common';
+import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
 import { ProcessDispatchItem } from '../src/modules/shipping/application/dispatch';
 import { RunDueLookups } from '../src/modules/shipping/application/lookups';
 import { CarrierAdapters, CarrierResultRepository, type ShippingAccountRow } from '../src/modules/shipping/application/ports';
@@ -234,6 +235,7 @@ describe('RunDueLookups (11.B.8b)', () => {
     return id;
   };
   const disable = async (a: ShippingAccountRow) => expect((await h.http().post(`/shipping-accounts/${a.id}/disable`).set(bearer(owner))).status).toBe(200);
+  const enable = (a: ShippingAccountRow) => admin.query("UPDATE shipping_accounts SET status = 'active', disabled_at = NULL WHERE id = $1", [a.id]); // LSC has no way to do it
   const simOf = (a: ShippingAccountRow) => h.app.get(CarrierAdapters).for(a) as SimulatedCarrier;
 
   it('ONE-75 a row whose account is gone for more than 24 hours becomes a case for a person: one more slot after an interruption, then one request; nothing is called or sent', async () => {
@@ -253,11 +255,12 @@ describe('RunDueLookups (11.B.8b)', () => {
     expect(await openRequests(id)).toEqual([{ requested_by: null, reason: 'LOOKUP_THRESHOLD_NO_ACCOUNT' }]);
     expect((await audits(id)).slice(before).map((a) => a.action)).toEqual(['shipping.submission_result', 'carrier.reconciliation_requested']);
     expect(simOf(other).calls).toEqual(c0);
-    // It is no evidence of absence, and the order stays locked: another sending of the same item is refused or changes nothing.
+    // It is no evidence of absence, and the item is not sent again, also when its account works again.
     expect((await admin.query('SELECT absence_verified_at FROM carrier_batch_results WHERE id = $1', [id])).rows[0].absence_verified_at).toBeNull();
-    await submit(s.paid.id).catch(() => undefined);
+    await enable(other);
+    expect(await h.app.get(SubmitApprovedItem).execute({ tenantId: world.a.id, userId: null }, { approvalItemId: s.paid.id, shippingAccountId: other.id })).toMatchObject({ outcome: 'MANUAL_RECONCILIATION' });
     expect((await row(s.paid.id)).status).toBe('MANUAL_RECONCILIATION');
-    expect(simOf(other).calls.create).toBe(c0.create);
+    expect(simOf(other).calls).toEqual(c0);
   });
 
   it('ONE-75 before the 24 hours the row only waits; an account that works again is looked up, and the lookup decides', async () => {
@@ -270,7 +273,7 @@ describe('RunDueLookups (11.B.8b)', () => {
       expect(await run()).toMatchObject({ claimed: 1, outcomes: { SKIPPED: 1 } });
     }
     expect(await row(s.paid.id)).toMatchObject({ status: 'UNKNOWN_NEEDS_RECONCILIATION', last_error_code: 'LOOKUP_NOT_POSSIBLE' });
-    await admin.query("UPDATE shipping_accounts SET status = 'active' WHERE id = $1", [other.id]);
+    await enable(other);
     h.clock.advance(3 * H); // past the 24 hours, but the account answers now
     expect(await run()).toMatchObject({ claimed: 1, outcomes: { SUCCEEDED: 1 } });
     expect(await row(s.paid.id)).toMatchObject({ status: 'SUCCEEDED', last_error_code: null });
@@ -288,6 +291,22 @@ describe('RunDueLookups (11.B.8b)', () => {
     expect(await row(s.paid.id)).toMatchObject({ last_error_code: 'LOOKUP_THRESHOLD_NO_ACCOUNT', lookups_since_send: 1 });
   });
 
+  it('ONE-75 a row whose carrier has no adapter waits and ends in the same way', async () => {
+    const s = await scenario();
+    const id = await unknownOn(await ownAccount(), s.paid.id, ['TIMEOUT_BEFORE_CREATE']);
+    const adapters = h.app.get(CarrierAdapters);
+    Object.defineProperty(adapters, 'for', { value: () => undefined, configurable: true });
+    try {
+      h.clock.advance(31 * S);
+      expect(await run()).toMatchObject({ claimed: 1, outcomes: { SKIPPED: 1 } });
+      h.clock.advance(24 * H);
+      expect(await run()).toMatchObject({ claimed: 1, outcomes: { MANUAL_RECONCILIATION: 1 } });
+    } finally {
+      Reflect.deleteProperty(adapters, 'for'); // the method of the class shows again
+    }
+    expect(await openRequests(id)).toEqual([{ requested_by: null, reason: 'LOOKUP_THRESHOLD_NO_ACCOUNT' }]);
+  });
+
   it('ONE-76 a lookup that fails inside LSC each time (the carrier names a waybill that another row has) ends with a person too; the other rows of the run are handled', async () => {
     const s = await scenario();
     expect(await submit(s.paid.id)).toMatchObject({ outcome: 'SUCCEEDED' });
@@ -299,9 +318,13 @@ describe('RunDueLookups (11.B.8b)', () => {
     const original = simOf(account).findByClientCode.bind(simOf(account));
     const adapter = simOf(account);
     Object.defineProperty(adapter, 'findByClientCode', { value: (ctx: never, code: string) => Promise.resolve({ kind: 'FOUND', ref: { waybill: taken, clientOrderCode: code }, codAccepted: '300000' }), configurable: true });
+    const logged = vi.spyOn(Logger.prototype, 'error').mockImplementation(() => undefined);
     try {
       h.clock.advance(31 * S);
       expect(await run()).toMatchObject({ claimed: 1, outcomes: { ERROR: 1 } });
+      const lines = logged.mock.calls.map((c) => c.map(String).join(' ')).filter((l) => l.includes(id));
+      expect(lines).toHaveLength(1);
+      expect(lines[0]).toMatch(new RegExp(`^lookup of carrier row ${id} failed: \\w+( \\w+)?$`)); // class and code: the message and its values are not in it
       expect(await row(s.deposit.id)).toMatchObject({ status: 'UNKNOWN_NEEDS_RECONCILIATION', last_error_code: 'LOOKUP_ERROR', lookups_since_send: 0, lookup_lease_until: null });
       h.clock.advance(24 * H);
       const t = await scenario();
@@ -316,6 +339,7 @@ describe('RunDueLookups (11.B.8b)', () => {
       expect(await row(t.paid.id)).toMatchObject({ status: 'UNKNOWN_NEEDS_RECONCILIATION', last_error_code: 'LOOKUP_ERROR' });
       await isolate(randomUUID());
     } finally {
+      logged.mockRestore();
       Object.defineProperty(adapter, 'findByClientCode', { value: original, configurable: true });
     }
   });

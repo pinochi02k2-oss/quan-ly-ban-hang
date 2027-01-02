@@ -55,9 +55,9 @@ export class RunDueLookups {
         if (r?.outcome === 'SUCCEEDED') found.add(r.versionId);
       } catch (e) {
         // One failing row never stops the others: it is released and waits (it is not retried first on every run), and past
-        // its 24 hours it becomes a case for a person (13.F). If this fails too (no database), the claim simply lapses.
+        // its 24 hours it becomes a case for a person (13.F). If this fails too, that is logged as well and the claim lapses.
         this.log.error(`lookup of carrier row ${id} failed: ${failureOf(e)}`);
-        key = (await this.submit.lookupFailed(actor, id, claim).catch(() => null))?.outcome ?? 'ERROR';
+        key = (await this.submit.lookupFailed(actor, id, claim).catch((e2: unknown) => this.stillClaimed(id, e2)))?.outcome ?? 'ERROR';
       }
       outcomes[key] = (outcomes[key] ?? 0) + 1;
     }
@@ -72,5 +72,11 @@ export class RunDueLookups {
       if (done) versionsSubmitted++;
     }
     return { claimed: ids.length, outcomes, versionsSubmitted };
+  }
+
+  /** Neither looked up nor put off: without a line of its own, nobody would see why such a row comes back in every run. */
+  private stillClaimed(id: string, e: unknown): null {
+    this.log.error(`carrier row ${id} could not be put off: ${failureOf(e)}`);
+    return null;
   }
 }

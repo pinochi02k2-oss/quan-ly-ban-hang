@@ -93,7 +93,7 @@ export default async function BatchPage({ params }: { params: Promise<{ id: stri
   const outcomes = new Map(approval.body.items.map((i) => [i.exportItemId, i]));
   const items: ReviewItem[] = v.items.map((i) => ({ ...i, outcome: outcomes.get(i.id)?.outcome ?? null, outcomeReason: outcomes.get(i.id)?.reason ?? null, shipping: shipped.get(i.id) ?? null }));
   const operatorShops = perms.includes('shipments.dispatch') ? await api<{ items: { tenantId: string }[] }>('/api/v1/ops/shops') : null;
-  const canImport = me.status === 200 && mayImportResults(perms, me.body.tenantId, operatorShops?.status === 200 ? operatorShops.body.items : []);
+  const canImport = me.status === 200 && operatorShops?.status === 200 && mayImportResults(perms, me.body.tenantId, operatorShops.body.items);
   const canDispatch = perms.includes('shipments.dispatch') && approval.body.decision?.effectiveState === 'EFFECTIVE';
   const imports = subs ? await api<ImportsBody>(fillPath('/api/v1/export-versions/{id}/carrier-results/imports', { id: versionId })) : null;
   const importSummaries: ImportSummary[] = (imports?.status === 200 ? imports.body.items : []).map((i) => ({ id: i.id, filename: i.filename, carrierCode: i.carrierCode, rowCount: i.rowCount, matchedCount: i.matchedCount, reviewCount: i.reviewCount, createdAt: i.createdAt, review: i.rows.filter((r) => r.outcome !== 'MATCHED').slice(0, 50).map((r) => ({ lineNo: r.lineNo, orderRef: r.orderRef, outcome: r.outcome, detail: r.detail })) }));
