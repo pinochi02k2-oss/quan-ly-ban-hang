@@ -216,11 +216,13 @@ export class ImportComments {
       const account = await this.accounts.get(t, row.socialAccountId);
       if (!account) throw notFound();
       const actor: Actor = { tenantId: auth.tenantId, userId: auth.userId };
-      const incoming = comments.map((c) => ({
+      // Comments that arrive together have the same time, and then the id decides who was first: it follows the order in which they were typed.
+      const typedIn = randomUUID();
+      const incoming = comments.map((c, n) => ({
         livestreamId,
         // Without a platform id the comment is a manual one; the author is keyed by name within the shop.
         platform: c.platformCommentId ? account.platform : ('MANUAL' as const),
-        platformCommentId: c.platformCommentId ?? `manual:${randomUUID()}`,
+        platformCommentId: c.platformCommentId ?? `manual:${typedIn}:${String(n).padStart(6, '0')}`,
         authorPlatformId: c.authorPlatformId ?? `name:${fold(c.authorName).trim().replace(/\s+/g, ' ')}`,
         authorName: c.authorName,
         rawText: c.text,
