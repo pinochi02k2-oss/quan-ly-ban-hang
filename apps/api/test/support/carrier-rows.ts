@@ -6,6 +6,7 @@ interface Held {
   waybill?: string;
   channel?: 'FILE_B';
   uncertain?: boolean;
+  exceptionCode?: 'CARRIER_COD_MISMATCH';
 }
 
 /** Every status in which a row still stands for a parcel (all but FAILED_FINAL), with what such a row holds beside a COD of 300,000. */
@@ -35,10 +36,10 @@ export async function insertCarrierRow(admin: pg.Pool, p: { versionId: string; a
     await c.query("SELECT set_config('app.user_id', $1, true)", [p.staffId]);
     if (held.channel) await c.query("UPDATE order_export_versions SET submission_channel = 'FILE_B' WHERE id = $1", [p.versionId]);
     const r = await c.query<{ id: string }>(
-      `INSERT INTO carrier_batch_results (tenant_id, approval_item_id, decision_id, version_id, export_item_id, order_id, carrier_code, client_order_code, status, cod_sent, cod_accepted, waybill, source, is_simulated, created_by, uncertain_at, shipping_account_id)
-       SELECT ai.tenant_id, ai.id, ai.decision_id, ai.version_id, ai.export_item_id, ai.order_id, 'GHN', $2, $3, e.final_cod, $4::numeric, $5, $6, true, $7, $8, $9::uuid
+      `INSERT INTO carrier_batch_results (tenant_id, approval_item_id, decision_id, version_id, export_item_id, order_id, carrier_code, client_order_code, status, cod_sent, cod_accepted, waybill, source, is_simulated, created_by, uncertain_at, shipping_account_id, exception_code)
+       SELECT ai.tenant_id, ai.id, ai.decision_id, ai.version_id, ai.export_item_id, ai.order_id, 'GHN', $2, $3, e.final_cod, $4::numeric, $5, $6, true, $7, $8, $9::uuid, $10
          FROM approval_items ai JOIN order_export_items e ON e.id = ai.export_item_id WHERE ai.id = $1 RETURNING id`,
-      [p.approvalItemId, `LSC-PS-${randomUUID().slice(0, 8)}`, status, held.codAccepted ?? null, held.waybill ?? null, held.channel ? 'MANUAL_IMPORT' : 'API', p.staffId, held.uncertain ? new Date() : null, held.channel ? null : p.accountId],
+      [p.approvalItemId, `LSC-PS-${randomUUID().slice(0, 8)}`, status, held.codAccepted ?? null, held.waybill ?? null, held.channel ? 'MANUAL_IMPORT' : 'API', p.staffId, held.uncertain ? new Date() : null, held.channel ? null : p.accountId, held.exceptionCode ?? null],
     );
     await c.query('COMMIT');
     return r.rows[0]!.id;

@@ -15,6 +15,7 @@ export default defineConfig({
       'test/cancellation-rules-unit.test.ts',
       'test/change-request-rules-unit.test.ts',
       'test/ci-hygiene.test.ts',
+      'test/cod-exception-unit.test.ts',
       'test/disposable-identity.test.ts',
       'test/disposable-policy.test.ts',
       'test/e2e-env-contract.test.ts',
