@@ -158,7 +158,7 @@ describe('the history of a batch and the start of its File B (13.F)', () => {
   it('ONE-39 a version that the system made has no creator: whoever ran the consolidation by hand may start it', async () => {
     const s = await pending();
     // Somebody of the staff who also runs the livestreams does the consolidation by hand; the batch and its version come from the consumer, as in the worker.
-    const { user: second, token: secondToken } = await submitter('host', 'order_staff', 'live_operator');
+    const { user: second, token: secondToken } = await submitter('host', 'order_staff', 'live_host_assistant');
     const run = await h.http().post(`/livestreams/${s.live}/consolidate`).set(bearer(secondToken));
     expect(run.status, JSON.stringify(run.body)).toBeLessThan(300);
     const { CreateBatchForRun } = await import('../src/modules/exports/application/versions');
