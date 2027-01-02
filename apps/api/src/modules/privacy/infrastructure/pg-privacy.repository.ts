@@ -181,6 +181,10 @@ export class PgPrivacyRepository extends PrivacyRepository {
     const lock = async (rows: string, param: unknown = customerId) =>
       (await queryMany(tx, z.object({ id: z.string() }), `SELECT id FROM ${rows} FOR NO KEY UPDATE NOWAIT`, [param])).map((r) => r.id);
     try {
+      // In the same order as comment processing (LO-3, ADR-023 §2).
+      const webhookEventIds = await lock(`webhook_events WHERE redacted_at IS NULL AND ${EVENT_OF_CUSTOMER}`);
+      const commentIds = await lock(`live_comments WHERE redacted_at IS NULL AND ${COMMENT_OF_CUSTOMER}`);
+      await lock('review_queue_items WHERE comment_id = ANY($1::uuid[])', commentIds);
       const addressIds = await lock('customer_addresses WHERE customer_id = $1');
       // Also the orders without a ship-to, so that nobody gives them one meanwhile. FOR UPDATE, because a new export version
       // reads the ship-to while it holds the order FOR KEY SHARE.
@@ -191,9 +195,6 @@ export class PgPrivacyRepository extends PrivacyRepository {
         [customerId],
       );
       await lock('order_change_requests WHERE redacted_at IS NULL AND order_id IN (SELECT id FROM orders WHERE customer_id = $1)');
-      const webhookEventIds = await lock(`webhook_events WHERE redacted_at IS NULL AND ${EVENT_OF_CUSTOMER}`);
-      const commentIds = await lock(`live_comments WHERE redacted_at IS NULL AND ${COMMENT_OF_CUSTOMER}`);
-      await lock('review_queue_items WHERE comment_id = ANY($1::uuid[])', commentIds);
       await lock('messages WHERE customer_id = $1 AND redacted_at IS NULL');
       const shipTos = orders.flatMap(({ orderId, provinceCode, wardCode }) => (provinceCode && wardCode ? [{ orderId, provinceCode, wardCode }] : []));
       return { addressIds, shipTos, webhookEventIds, commentIds };
@@ -231,7 +232,7 @@ export class PgPrivacyRepository extends PrivacyRepository {
     // None of them is open any more, or the erasure would have been refused.
     out.changeRequests = await count('UPDATE order_change_requests SET before_enc = NULL, proposed_enc = NULL, redacted_at = now() WHERE redacted_at IS NULL AND order_id IN (SELECT id FROM orders WHERE customer_id = $1)', [c]);
     out.webhookPayloads = await count(`UPDATE webhook_events SET payload = '{"redacted": true}'::jsonb, redacted_at = now() WHERE id = ANY($1::uuid[]) AND redacted_at IS NULL`, [p.webhookEventIds]);
-    Object.assign(out, await this.redactComments(tx, 'id = ANY($1::uuid[])', p.commentIds));
+    Object.assign(out, await this.redactComments(tx, p.commentIds));
     out.identities = await count(
       "UPDATE customer_identities SET platform_user_id = 'erased:' || id, display_name = NULL, redacted_at = now() WHERE customer_id = $1 AND redacted_at IS NULL",
       [c],
@@ -254,15 +255,22 @@ export class PgPrivacyRepository extends PrivacyRepository {
   }
 
   async redactCommentsBefore(tx: Tx, cutoff: Date): Promise<number> {
-    return (await this.redactComments(tx, 'received_at < $1', cutoff)).comments;
+    // Locked first, in the order in which comment processing locks them (LO-3, ADR-023 §2).
+    const old = await queryMany(
+      tx,
+      z.object({ id: z.string() }),
+      'SELECT id FROM live_comments WHERE redacted_at IS NULL AND received_at < $1 ORDER BY livestream_id, order_key, platform_comment_id FOR NO KEY UPDATE',
+      [cutoff],
+    );
+    return (await this.redactComments(tx, old.map((c) => c.id))).comments;
   }
 
   /**
-   * Redacts the comments that match `where` (one parameter, $1) and everything that repeats them. The author id goes
+   * Redacts these comments, which the caller has locked, and everything that repeats them. The author id goes
    * too: it can be the buyer's name (`name:…`), and a later erasure skips a comment that is already redacted. Without
    * the text nobody can decide a review, so open ones are closed. An ORDERED comment keeps its line and customer.
    */
-  private async redactComments(tx: Tx, where: string, param: unknown): Promise<{ comments: number; commentEdits: number; reviewItems: number }> {
+  private async redactComments(tx: Tx, commentIds: readonly string[]): Promise<{ comments: number; commentEdits: number; reviewItems: number }> {
     const idRow = z.object({ id: z.string() });
     const ids = (
       await queryMany(
@@ -270,8 +278,8 @@ export class PgPrivacyRepository extends PrivacyRepository {
         idRow,
         `UPDATE live_comments SET raw_text = $2, author_name = $3, author_platform_id = 'erased:' || id, parse_result = NULL, redacted_at = now(),
                 parse_status = CASE WHEN parse_status IN ('PENDING', 'NEEDS_REVIEW') THEN 'DISMISSED' ELSE parse_status END
-          WHERE redacted_at IS NULL AND ${where} RETURNING id`,
-        [param, COMMENT_MARK, AUTHOR_MARK],
+          WHERE redacted_at IS NULL AND id = ANY($1::uuid[]) RETURNING id`,
+        [commentIds, COMMENT_MARK, AUTHOR_MARK],
       )
     ).map((r) => r.id);
     const edits = await queryMany(

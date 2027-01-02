@@ -2,12 +2,9 @@ import { randomUUID } from 'node:crypto';
 import type pg from 'pg';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { z } from 'zod';
-import { AiProviders } from '../src/modules/ai/application/ports';
-import type { BoundAiProviders } from '../src/modules/ai/infrastructure/providers';
 import { AuditLog, type AuditEventInput } from '../src/modules/audit/application/audit-log.port';
 import { PgAuditLog } from '../src/modules/audit/infrastructure/pg-audit-log';
 import { CustomerRepository } from '../src/modules/customers/application/ports';
-import { signSimulatedWebhook } from '../src/modules/integrations/infrastructure/adapters/facebook-page-sim/webhook-source';
 import { ApplyAiReview } from '../src/modules/live/application/apply-ai-review';
 import { ProcessWebhookEvent } from '../src/modules/live/application/use-cases';
 import { AutoSendMessage } from '../src/modules/messaging/application/messaging';
@@ -20,14 +17,11 @@ import { POLICY_DEFAULTS } from '../src/modules/policies/domain/policies';
 import type { Tx } from '../src/shared/application/transaction';
 import { Db } from '../src/shared/infrastructure/db/db';
 import { execute, queryOne } from '../src/shared/infrastructure/db/sql';
-import { adminPool, appPool, bearer, createHarness, login, testConfig, type Harness } from './support/harness';
+import { adminPool, appPool, createHarness, testConfig, type Harness } from './support/harness';
+import { openLiveShop, type Answer } from './support/live-shop';
 import { holdNext, lockProbe } from './support/locks';
 import { createWorld } from './support/world';
 
-interface Answer {
-  status: number;
-  body: Record<string, unknown>;
-}
 const VARIANT = 'SELECT 1 FROM product_variants WHERE id';
 const pidOf = async (t: Tx) => (await queryOne(t, z.object({ pid: z.number() }), 'SELECT pg_backend_pid() AS pid'))!.pid;
 /** A step of one side that the other side waits for. */
@@ -212,69 +206,20 @@ describe('the gaps that the early audit lock covered (LOR-06 to 08, 10, 11)', { 
 
   /** A shop for each test: an approved policy cannot be taken back. */
   const shop = async () => {
-    const { a } = await createWorld(admin, 'gaps');
-    const owner = (await login(h, a.owner, a.slug)).accessToken;
-    const send = (method: 'post' | 'patch', url: string, body: object, version?: unknown): Promise<Answer> => {
-      const r = h.http()[method](url).set(bearer(owner)).set('Idempotency-Key', randomUUID());
-      if (version !== undefined) void r.set('If-Match', `"${String(version)}"`);
-      return r.send(body).then((x) => ({ status: x.status, body: x.body as Record<string, unknown> }));
-    };
-    const post = (url: string, body: object = {}, version?: unknown) => send('post', url, body, version);
-    const ok = async (answer: Promise<Answer>) => {
-      const r = await answer;
-      expect(r.status, JSON.stringify(r.body)).toBeLessThan(300);
-      return r.body;
-    };
-    const idOf = async (answer: Promise<Answer>) => (await ok(answer)).id as string;
-    const secret = randomUUID();
-    const pageId = `page-${randomUUID().slice(0, 8)}`;
-    const account = await idOf(post('/social-accounts', { platform: 'FACEBOOK_PAGE', externalId: pageId, displayName: 'Page', simulated: true, webhookSecret: secret }));
-    /** A running livestream. A code has one variant, or two that a comment does not tell apart. */
-    const live = async (codes: Record<string, 1 | 2>) => {
-      const platformLiveId = `live-${randomUUID().slice(0, 8)}`;
-      const id = await idOf(post('/livestreams', { socialAccountId: account, title: 'Live', platformLiveId }));
-      const variants: Record<string, string> = {};
-      for (const [code, n] of Object.entries(codes)) {
-        const sku = `${code}-${randomUUID().slice(0, 6)}`;
-        const colors = ['Đỏ', 'Xanh'].slice(0, n);
-        const p = (await ok(post('/products', { name: sku, variants: colors.map((color, i) => ({ sku: `${sku}-${i}`, ...(n > 1 ? { attributes: { color } } : {}), price: '200000', sellableQty: 50 })) }))) as { id: string; variants: { id: string }[] };
-        variants[code] = p.variants[0]!.id;
-        await ok(post(`/livestreams/${id}/items`, { liveCode: code, productId: p.id }));
-      }
-      await ok(post(`/livestreams/${id}/start`));
-      return { id, platformLiveId, variants };
-    };
-    /** Comments [author, text], in the order they were written. */
-    const batch = (liveId: string, comments: [string, string][]) =>
-      post(`/livestreams/${liveId}/comments/import`, {
-        comments: comments.map(([author, text], i) => ({ platformCommentId: `c-${randomUUID()}`, authorPlatformId: author, authorName: author, text, platformCreatedAt: new Date(Date.now() - 60_000 + i * 1000).toISOString() })),
-      });
-    const propose = (key: string, value: object) => idOf(post(`/policies/${key}/versions`, { value, reason: 'Theo quyết định của chủ shop' }));
-    const approve = (id: string) => post(`/policy-versions/${id}/approve`);
+    const s = await openLiveShop(h, admin, 'gaps');
+    const approve = (id: string) => s.post(`/policy-versions/${id}/approve`);
     return {
-      tenantId: a.id,
-      staffId: a.staff.id,
-      secret,
-      pageId,
-      post,
-      patch: (url: string, body: object, version: unknown) => send('patch', url, body, version),
-      ok,
-      idOf,
-      live,
-      batch,
-      propose,
+      ...s,
+      propose: (key: string, value: object) => s.idOf(s.post(`/policies/${key}/versions`, { value, reason: 'Theo quyết định của chủ shop' })),
       approve,
-      customer: (name: string) => idOf(post('/customers', { displayName: name, phone: '0912345678' })),
-      order: (customerId: string, variantId: string) => post('/orders', { customerId, items: [{ variantId, quantity: 1 }] }),
       /** As the worker does with `policy.activated`: the approval, then every summary of the shop again. */
       approveAndRefresh: async (id: string) => {
         const r = await approve(id);
-        await h.app.get(RefreshOrderSummaries).execute(a.id);
+        await h.app.get(RefreshOrderSummaries).execute(s.tenantId);
         return r;
       },
       /** The payment status in the stored summary of every order: it tells which payment rules were used. */
-      statuses: async () => (await admin.query<{ s: string }>('SELECT s.payment_status AS s FROM orders o JOIN order_payment_summaries s ON s.order_id = o.id WHERE o.tenant_id = $1 ORDER BY o.created_at, o.id', [a.id])).rows.map((r) => r.s),
-      review: async (liveId: string) => (await admin.query<{ id: string }>("SELECT r.id FROM review_queue_items r JOIN live_comments c ON c.id = r.comment_id WHERE c.livestream_id = $1 AND r.status = 'OPEN'", [liveId])).rows[0]!.id,
+      statuses: async () => (await admin.query<{ s: string }>('SELECT s.payment_status AS s FROM orders o JOIN order_payment_summaries s ON s.order_id = o.id WHERE o.tenant_id = $1 ORDER BY o.created_at, o.id', [s.tenantId])).rows.map((r) => r.s),
     };
   };
   type Shop = Awaited<ReturnType<typeof shop>>;
@@ -312,12 +257,8 @@ describe('the gaps that the early audit lock covered (LOR-06 to 08, 10, 11)', { 
       },
       'a comment from the platform': async (s) => {
         const live = await s.live({ B7: 1 });
-        const now = h.clock.now();
-        const data = { liveId: live.platformLiveId, commentId: `c-${randomUUID()}`, authorId: 'psid-lan', authorName: 'Lan', text: 'chốt B7', createdAt: new Date(now - 2000).toISOString() };
-        const raw = JSON.stringify({ eventId: randomUUID(), pageId: s.pageId, sentAt: new Date(now).toISOString(), type: 'live_comment', data });
-        const r = await h.http().post('/webhooks/facebook_page_sim').set('Content-Type', 'application/json').set('X-Sim-Signature-256', signSimulatedWebhook(raw, s.secret)).send(raw);
-        expect(r.body.status, JSON.stringify(r.body)).toBe('accepted');
-        return async () => expect(await h.app.get(ProcessWebhookEvent).execute(s.tenantId, r.body.id as string)).toBe('processed');
+        const event = await s.arrive(live, 'Lan', 'chốt B7');
+        return async () => expect(await h.app.get(ProcessWebhookEvent).execute(s.tenantId, event)).toBe('processed');
       },
       'a consolidation with a comment that is still pending': async (s) => {
         const live = await s.live({ B7: 1 });
@@ -336,12 +277,7 @@ describe('the gaps that the early audit lock covered (LOR-06 to 08, 10, 11)', { 
       },
       'an AI proposal that a person accepted': async (s) => {
         const live = await s.live({ A12: 2 });
-        const ai = (h.app.get(AiProviders) as BoundAiProviders).simulator!;
-        ai.enqueue({ kind: 'OK', output: { isOrder: true, liveCode: 'A12', quantity: 1, variantHint: 'đỏ' }, confidence: 0.7, model: 'sim-1', inputTokens: 10, outputTokens: 5 });
-        await s.ok(s.batch(live.id, [['Lan', 'chốt A12']]));
-        const c = (await admin.query<{ id: string; review: string }>("SELECT id, parse_result->'ai'->>'reviewId' AS review FROM live_comments WHERE livestream_id = $1", [live.id])).rows[0]!;
-        await s.ok(s.post(`/ai-reviews/${c.review}/decide`, { decision: 'ACCEPT' }));
-        const event = { reviewId: c.review, task: 'extractOrderIntent', subjectType: 'live_comment', subjectId: c.id, decision: 'ACCEPTED' as const, decidedBy: s.staffId };
+        const event = await s.accepted(live.id);
         return async () => expect(await h.app.get(ApplyAiReview).execute(s.tenantId, event)).toEqual({ applied: true, reason: null });
       },
     };

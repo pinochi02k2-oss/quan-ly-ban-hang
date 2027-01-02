@@ -226,6 +226,11 @@ export class OrderService {
     return this.orders.lockLivestreamOrders(tx, livestreamId, customerIds);
   }
 
+  /** LO-3 (ADR-023 §2): a flow that takes the stock of several variants locks them here first, after the orders and before its first line. */
+  lockStock(tx: Tx, variantIds: readonly string[]): Promise<void> {
+    return this.catalog.lockVariants(tx, variantIds);
+  }
+
   /** The orders of one buyer in a livestream, locked as above, the newest first. The last one is their first one. */
   async lockOrdersOfBuyer(tx: Tx, livestreamId: string, customerId: string): Promise<OrderRow[]> {
     await this.lockLiveOrders(tx, livestreamId, [customerId]);

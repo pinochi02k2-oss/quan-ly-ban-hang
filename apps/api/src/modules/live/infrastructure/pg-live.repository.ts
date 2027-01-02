@@ -240,6 +240,19 @@ export class PgLiveRepository extends LiveRepository {
     return queryOne(tx, commentRow, `${COMMENT_SELECT} WHERE platform = $1 AND platform_comment_id = $2${lock ? ' FOR UPDATE' : ''}`, [p, platformCommentId]);
   }
 
+  async lockComments(tx: Tx, livestreamId: string, named: readonly Pick<NewComment, 'platform' | 'platformCommentId'>[]): Promise<void> {
+    await execute(
+      tx,
+      `SELECT id FROM live_comments
+        WHERE id IN (SELECT id FROM live_comments WHERE livestream_id = $1 AND parse_status = 'PENDING'
+                     UNION
+                     SELECT c.id FROM unnest($2::text[], $3::text[]) AS n (platform, comment_id)
+                       JOIN live_comments c ON c.platform = n.platform AND c.platform_comment_id = n.comment_id)
+        ORDER BY livestream_id, order_key, platform_comment_id FOR UPDATE`,
+      [livestreamId, named.map((c) => c.platform), named.map((c) => c.platformCommentId)],
+    );
+  }
+
   async isRedacted(tx: Tx, commentId: string): Promise<boolean> {
     return (await queryOne(tx, z.object({ redacted: z.boolean() }), 'SELECT redacted_at IS NOT NULL AS redacted FROM live_comments WHERE id = $1', [commentId]))?.redacted ?? false;
   }

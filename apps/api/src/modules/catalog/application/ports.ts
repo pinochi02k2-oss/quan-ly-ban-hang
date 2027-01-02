@@ -52,6 +52,12 @@ export abstract class CatalogRepository {
   ): Promise<boolean>;
 
   /**
+   * Locks these variants in the order of their ids. A transaction that changes the stock of several ones does this once, after it has locked
+   * the orders and before its first change (ADR-023 §2, LO-3). `takeStock` and `returnStock` throw when it forgets that and goes back to a
+   * lower id. An id that the shop does not have is left out.
+   */
+  abstract lockVariants(tx: Tx, variantIds: readonly string[]): Promise<void>;
+  /**
    * Moves `quantity` units out of sellable stock, atomically: returns false (and changes nothing) when
    * fewer units are available, so concurrent orders can never oversell. Does not bump the variant version.
    */

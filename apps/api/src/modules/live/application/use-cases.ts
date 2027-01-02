@@ -207,6 +207,7 @@ export class ImportComments {
       }));
       // Before the first comment is stored: an erasure cannot see them until the commit, so it has to wait for it.
       await this.processor.holdBuyers(t, incoming);
+      await this.processor.lockComments(t, livestreamId, incoming);
       const outcomes: IntakeOutcome[] = [];
       for (const c of incoming) outcomes.push((await this.processor.intake(t, actor, c, new Date(this.clock.now()))).outcome);
       const stats = await this.processor.processPending(t, actor, livestreamId);
@@ -254,22 +255,19 @@ export class ProcessWebhookEvent {
       // KEY SHARE lock on the livestream through the foreign key; two webhooks doing that and then asking
       // FOR UPDATE deadlock each other (found by LOAD-01 with 4 concurrent consumers).
       await this.processor.lockLive(t, row.id);
-      const { redacted } = await this.processor.intake(
-        t,
-        actor,
-        {
-          livestreamId: row.id,
-          platform: 'FACEBOOK_PAGE',
-          platformCommentId: d.commentId,
-          authorPlatformId: d.authorId,
-          authorName: d.authorName,
-          rawText: d.text,
-          platformCreatedAt: new Date(d.createdAt),
-          webhookEventId: e.id,
-          isSimulated: e.isSimulated,
-        },
-        new Date(this.clock.now()),
-      );
+      const comment = {
+        livestreamId: row.id,
+        platform: 'FACEBOOK_PAGE' as const,
+        platformCommentId: d.commentId,
+        authorPlatformId: d.authorId,
+        authorName: d.authorName,
+        rawText: d.text,
+        platformCreatedAt: new Date(d.createdAt),
+        webhookEventId: e.id,
+        isSimulated: e.isSimulated,
+      };
+      await this.processor.lockComments(t, row.id, [comment]);
+      const { redacted } = await this.processor.intake(t, actor, comment, new Date(this.clock.now()));
       if (redacted) await this.live.redactWebhookEvent(t, e.id);
       await this.processor.processPending(t, actor, row.id);
       await this.live.markWebhookEvent(t, e.id, 'processed');
@@ -337,17 +335,21 @@ export class ResolveReviewItem {
     const newOrder = decision.action === 'CREATE_ITEM' && decision.newOrder;
     if (newOrder && decision.note && containsContactData(decision.note)) throw invalid('CONTACT_DATA_IN_NOTE');
     return this.tx.inTenant(auth, async (t) => {
+      // Which comment and livestream an item is about never changes, so that is looked up first. Then they are locked in the order of comment
+      // processing (LO-3, ADR-023 §2), and everything that can change is read after that.
+      const about = await this.live.getReview(t, id);
+      const where = about && (await this.live.getComment(t, about.commentId));
+      if (!where) throw notFound();
+      const live = decision.action === 'CREATE_ITEM' ? await this.processor.lockLive(t, where.livestreamId) : undefined;
+      const comment = await this.live.getComment(t, where.id, true);
       const item = await this.live.getReview(t, id, true);
-      if (!item) throw notFound();
+      if (!comment || !item) throw notFound();
       if (item.status !== 'OPEN') throw conflict('REVIEW_ALREADY_CLOSED', { status: item.status });
-      const comment = await this.live.getComment(t, item.commentId, true);
-      if (!comment) throw notFound();
       if (decision.editSeq !== undefined && decision.editSeq !== comment.editSeq) throw conflict('COMMENT_CHANGED');
       const actor = { tenantId: auth.tenantId, userId: auth.userId };
       let order: ReviewResolution['order'] = null;
       if (decision.action === 'CREATE_ITEM') {
         if (item.kind === 'COMMENT_PARSE' ? comment.parseStatus === 'ORDERED' : !newOrder) throw conflict('REVIEW_NOT_ORDERABLE');
-        const live = await this.processor.lockLive(t, comment.livestreamId);
         if (!live) throw notFound();
         await this.assertAllowed(t, live.id, comment.parseResult, decision.variantId);
         const line = { variantId: decision.variantId, quantity: decision.quantity };

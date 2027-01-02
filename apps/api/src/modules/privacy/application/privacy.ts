@@ -132,8 +132,9 @@ export class RunRetention {
     return this.tx.inTenant(actor, async (t) => {
       const policy = await this.policies.get(t, 'retention');
       const runs: [RetentionCategory, Date, () => Promise<number>][] = [
-        ['LIVE_COMMENT_TEXT', months(now, policy.value.liveCommentMonths), () => this.repo.redactCommentsBefore(t, months(now, policy.value.liveCommentMonths))],
+        // The events before the comments, as the processing of an event locks them (LO-3, ADR-023 §2).
         ['WEBHOOK_PAYLOAD', months(now, policy.value.webhookPayloadMonths), () => this.repo.redactWebhooksBefore(t, months(now, policy.value.webhookPayloadMonths))],
+        ['LIVE_COMMENT_TEXT', months(now, policy.value.liveCommentMonths), () => this.repo.redactCommentsBefore(t, months(now, policy.value.liveCommentMonths))],
         [
           'MESSAGE_BODY',
           months(now, policy.value.messageMonths),

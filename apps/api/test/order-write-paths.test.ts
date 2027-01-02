@@ -427,7 +427,7 @@ describe('the write paths of an order (11.D steps 3 and 4: CV-01 to 03, 06 to 08
       });
       expect(matching(/\.(orderLine|laterOrderLine)\(/g)).toEqual({
         'modules/live/application/apply-ai-review.ts': 1, // a proposal of the AI that a person has accepted
-        'modules/live/application/comment-processor.ts': 2, // a comment that the rules read, or the AI
+        'modules/live/application/comment-processor.ts': 1, // a comment that the rules have read, or the AI
         'modules/live/application/use-cases.ts': 2, // a review: into an order that is there, or into a new one
       });
     });
@@ -481,6 +481,29 @@ describe('the write paths of an order (11.D steps 3 and 4: CV-01 to 03, 06 to 08
         'order.item_removed',
         'order.item_updated',
         'order.opened_later, review.resolved', // a person opens one more order for a buyer whose orders take nothing any more
+      ]);
+    });
+
+    it('LOR-12 every transaction of the flows above took its locks in one order: livestream, comments, orders, stock; and a review item only after its comment (ADR-023 §2, LO-3)', () => {
+      const firstLock = (statements: readonly Statement[], table: string) => statements.findIndex(({ text }) => new RegExp(`^UPDATE ${table}\\b|\\bFROM ${table}\\b.*\\bFOR (NO KEY )?UPDATE( NOWAIT)?$`).test(text));
+      const seen = new Set<string>();
+      for (const statements of recorded.committed) {
+        const at = Object.fromEntries(['livestreams', 'live_comments', 'orders', 'product_variants', 'review_queue_items'].map((t) => [t, firstLock(statements, t)])) as Record<string, number>;
+        const order = [at.livestreams!, at.live_comments!, at.orders!, at.product_variants!].filter((i) => i >= 0);
+        expect(order, nameOf(statements)).toEqual(order.toSorted((a, b) => a - b));
+        if (at.review_queue_items! >= 0) expect(at.live_comments, nameOf(statements)).toSatisfy((comment: number) => comment >= 0 && comment < at.review_queue_items!);
+        if (at.live_comments! >= 0 && order.length > 1) seen.add(nameOf(statements));
+      }
+      expect([...seen].sort()).toEqual([
+        '', // comments that lead to no line
+        'customer.created, order.item_added',
+        'live.consolidated',
+        'live.consolidated, order.stock_reallocated',
+        'order.item_added',
+        'order.item_added, review.resolved',
+        'order.item_added, review.resolved_by_ai_proposal',
+        'order.opened_later, review.resolved',
+        'privacy.customer_erased',
       ]);
     });
 

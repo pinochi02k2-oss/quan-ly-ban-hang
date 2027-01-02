@@ -151,6 +151,8 @@ export abstract class LiveRepository {
   abstract insertComment(tx: Tx, c: NewComment): Promise<string | undefined>;
   abstract getComment(tx: Tx, id: string, lock?: boolean): Promise<CommentRow | undefined>;
   abstract findComment(tx: Tx, platform: SocialPlatform, platformCommentId: string, lock?: boolean): Promise<CommentRow | undefined>;
+  /** Locks the comments with these platform ids, as far as they are stored, and the PENDING ones of the livestream: by livestream, then in replay order. */
+  abstract lockComments(tx: Tx, livestreamId: string, named: readonly Pick<NewComment, 'platform' | 'platformCommentId'>[]): Promise<void>;
   /** The text was removed by an erasure or by retention; it must not come back. */
   abstract isRedacted(tx: Tx, commentId: string): Promise<boolean>;
   /** Appends to live_comment_edits and updates the text; `reparse` puts the comment back to PENDING. */

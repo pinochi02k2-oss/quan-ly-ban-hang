@@ -26,6 +26,13 @@ export interface Actor {
 }
 
 const IDENTITY_PLATFORM: Record<SocialPlatform, IdentityPlatform> = { FACEBOOK_PAGE: 'FACEBOOK_PAGE', TIKTOK_SHOP: 'TIKTOK', MANUAL: 'MANUAL' };
+const accountOf = (c: Pick<CommentRow, 'platform' | 'authorPlatformId'>) => `${IDENTITY_PLATFORM[c.platform]} ${c.authorPlatformId}`;
+
+/** What the rules or the AI make of a comment. `result` is stored with the comment, unless an order takes its line. */
+type Reading =
+  | { kind: 'NO_INTENT'; result: object }
+  | { kind: 'REVIEW'; reasons: string[]; result: object | null }
+  | { kind: 'ORDER'; line: { variantId: string; quantity: number }; via: 'parser' | 'ai'; extra?: Record<string, unknown>; result: object };
 
 export type IntakeOutcome = 'new' | 'duplicate' | 'edited' | 'edited_after_order';
 
@@ -88,6 +95,14 @@ export class CommentProcessor {
     const live = await this.live.getLivestream(tx, livestreamId, true);
     if (live) await this.orders.lockPaymentPolicies(tx);
     return live;
+  }
+
+  /**
+   * Locks the comments that a flow is about to store again or to process, those that wait included, in the order in which they are processed
+   * (LO-3, ADR-023 §2). Whoever has a comment locked has its review items too: nobody locks one of them without it.
+   */
+  lockComments(tx: Tx, livestreamId: string, incoming: readonly Pick<NewComment, 'platform' | 'platformCommentId'>[]): Promise<void> {
+    return this.live.lockComments(tx, livestreamId, incoming);
   }
 
   async resolveCustomer(tx: Tx, actor: Actor, c: CommentRow): Promise<string> {
@@ -220,41 +235,39 @@ export class CommentProcessor {
   }
 
   /**
-   * Processes every PENDING comment of a livestream, oldest platform time first. Serialized per livestream. The orders its buyers
-   * already have are locked first (X-2); consolidation, which goes on to every order of the livestream, has them all locked.
+   * Processes every PENDING comment of a livestream, oldest platform time first. Serialized per livestream. It reads them all before it writes
+   * anything. Then it is known what they need, and all of that is locked before the first line: new customers by their account, the orders that
+   * the buyers have (X-2), and the stock (LO-3, ADR-023 §2). A consolidation goes on to every order of the livestream, so it gets them all
+   * locked, and the stock of their goods too.
    */
   async processPending(tx: Tx, actor: Actor, livestreamId: string, lockAllOrders = false): Promise<{ ordered: number; review: number; noIntent: number }> {
     const live = await this.lockLive(tx, livestreamId);
     if (!live) throw new Error(`livestream ${livestreamId} not found`);
-    const stats = { ordered: 0, review: 0, noIntent: 0 };
     const pending = await this.live.pendingComments(tx, livestreamId);
     const buyers = await this.holdBuyers(tx, pending);
-    await this.orders.lockLiveOrders(tx, livestreamId, lockAllOrders ? undefined : buyers);
-    if (pending.length === 0) return stats;
-    const lineup = await this.lineup(tx, livestreamId);
-    for (const c of pending) {
-      // Received while LIVE (even if processed after the end, e.g. at consolidation) → valid.
-      const inTime = live.status === 'LIVE' || (live.status === 'ENDED' && live.endedAt !== null && c.receivedAt.getTime() <= live.endedAt.getTime());
-      if (!inTime) {
-        await this.toReview(tx, actor, c, ['LIVESTREAM_NOT_LIVE'], null);
-        stats.review++;
-        continue;
-      }
-      const r = parseComment(c.rawText, lineup);
+    const lineup = pending.length > 0 ? await this.lineup(tx, livestreamId) : [];
+    const readings: { c: CommentRow; r: Reading }[] = [];
+    for (const c of pending) readings.push({ c, r: await this.read(tx, actor, live, c, lineup) });
+
+    const lines = readings.flatMap(({ c, r }) => (r.kind === 'ORDER' ? [{ c, variantId: r.line.variantId }] : []));
+    const customers = await this.customersOf(tx, actor, lines.map((l) => l.c));
+    await this.orders.lockLiveOrders(tx, livestreamId, lockAllOrders ? undefined : [...buyers, ...customers.values()]);
+    const inOrders = lockAllOrders ? await this.live.liveOrderItems(tx, livestreamId) : [];
+    await this.orders.lockStock(tx, [...lines, ...inOrders].map((l) => l.variantId));
+
+    const stats = { ordered: 0, review: 0, noIntent: 0 };
+    for (const { c, r } of readings) {
       if (r.kind === 'NO_INTENT') {
-        await this.live.setParse(tx, c.id, { status: 'NO_INTENT', result: { parser: PARSER_VERSION, ...r } });
+        await this.live.setParse(tx, c.id, { status: 'NO_INTENT', result: r.result });
         stats.noIntent++;
       } else if (r.kind === 'REVIEW') {
-        // 9.2: the rules are unsure — ask the AI for a proposal (applied only through orderLine, never touching payments).
-        const viaAi = await this.withAi(tx, actor, live, c, r, lineup);
-        if (viaAi === 'ordered') stats.ordered++;
-        else if (viaAi === 'no_intent') stats.noIntent++;
-        else stats.review++;
+        await this.toReview(tx, actor, c, r.reasons, r.result);
+        stats.review++;
       } else {
-        const done = await this.orderLine(tx, actor, live, c, { variantId: r.variantId, quantity: r.quantity }, 'parser');
+        const done = await this.orderLine(tx, actor, live, { ...c, customerId: customers.get(accountOf(c)) ?? null }, r.line, r.via, r.extra);
         if (done.ok) stats.ordered++;
         else {
-          await this.toReview(tx, actor, c, [done.reason], { parser: PARSER_VERSION, ...r });
+          await this.toReview(tx, actor, c, [done.reason], r.via === 'ai' ? { ...r.result, reasons: [done.reason] } : r.result);
           stats.review++;
         }
       }
@@ -263,41 +276,52 @@ export class CommentProcessor {
   }
 
   /**
+   * The customers of these comments by account, made where there is none yet. Always in the order of the accounts, so that two livestreams
+   * that get the same new buyers at the same moment do not wait for each other.
+   */
+  private async customersOf(tx: Tx, actor: Actor, comments: readonly CommentRow[]): Promise<Map<string, string>> {
+    const byAccount = Map.groupBy(comments, accountOf);
+    const customers = new Map<string, string>();
+    for (const account of [...byAccount.keys()].sort()) customers.set(account, await this.resolveCustomer(tx, actor, byAccount.get(account)![0]!));
+    return customers;
+  }
+
+  /** Reads a comment by the rules, and asks the AI for a proposal when they are unsure (9.2). */
+  private async read(tx: Tx, actor: Actor, live: LivestreamRow, c: CommentRow, lineup: readonly LineupEntry[]): Promise<Reading> {
+    // Received while LIVE (even if processed after the end, e.g. at consolidation) → valid.
+    const inTime = live.status === 'LIVE' || (live.status === 'ENDED' && live.endedAt !== null && c.receivedAt.getTime() <= live.endedAt.getTime());
+    if (!inTime) return { kind: 'REVIEW', reasons: ['LIVESTREAM_NOT_LIVE'], result: null };
+    const r = parseComment(c.rawText, lineup);
+    if (r.kind === 'REVIEW') return this.askAi(tx, actor, c, r, lineup);
+    const result = { parser: PARSER_VERSION, ...r };
+    return r.kind === 'ORDER' ? { kind: 'ORDER', line: { variantId: r.variantId, quantity: r.quantity }, via: 'parser', result } : { kind: 'NO_INTENT', result };
+  }
+
+  /**
    * AI assistance for a comment the rules could not settle (ADR-009, FR-AI-1). The AI proposes an intent
    * (code, quantity, variant words); the proposal is turned back into text and resolved by the same rule
    * parser against the lineup, so prices, variants and stock come from the catalogue, never from the AI.
    * Payments are out of reach: a comment saying "đã chuyển khoản" can at most become an order line (AI-01).
    */
-  private async withAi(tx: Tx, actor: Actor, live: LivestreamRow, c: CommentRow, rules: Extract<ParseResult, { kind: 'REVIEW' }>, lineup: LineupEntry[]): Promise<'ordered' | 'no_intent' | 'review'> {
+  private async askAi(tx: Tx, actor: Actor, c: CommentRow, rules: Extract<ParseResult, { kind: 'REVIEW' }>, lineup: readonly LineupEntry[]): Promise<Reading> {
     const base = { parser: PARSER_VERSION, ...rules };
+    const review = (ai: object, ...more: string[]): Reading => ({ kind: 'REVIEW', reasons: [...rules.reasons, ...more], result: { ...base, reasons: [...rules.reasons, ...more], ai } });
     const p = await this.ai.extractOrderIntent(tx, actor, { comment: c.rawText, knownNames: [c.authorName], subject: { type: 'live_comment', id: c.id } });
-    if (p.outcome === 'NO_PROVIDER' || p.outcome === 'ERROR' || p.outcome === 'REJECTED') {
-      await this.toReview(tx, actor, c, rules.reasons, { ...base, ai: { outcome: p.outcome, requestId: p.requestId } });
-      return 'review';
-    }
-    if (p.outcome === 'INVALID_OUTPUT') {
-      await this.toReview(tx, actor, c, [...rules.reasons, 'AI_INVALID_OUTPUT'], { ...base, reasons: [...rules.reasons, 'AI_INVALID_OUTPUT'], ai: { outcome: p.outcome, requestId: p.requestId, reviewId: p.reviewId } });
-      return 'review';
-    }
-    if (p.outcome === 'REVIEW') {
-      await this.toReview(tx, actor, c, [...rules.reasons, 'AI_LOW_CONFIDENCE'], { ...base, reasons: [...rules.reasons, 'AI_LOW_CONFIDENCE'], ai: { outcome: p.outcome, requestId: p.requestId, reviewId: p.reviewId, proposal: p.output, confidence: p.confidence } });
-      return 'review';
-    }
-    if (p.outcome !== 'AUTO_ACCEPTED') return 'review'; // unreachable: every other outcome is handled above
-    const ai ={ outcome: p.outcome, requestId: p.requestId, confidence: p.confidence };
-    if (!p.output.isOrder) {
-      await this.live.setParse(tx, c.id, { status: 'NO_INTENT', result: { ...base, ai } });
-      return 'no_intent';
-    }
+    if (p.outcome === 'INVALID_OUTPUT') return review({ outcome: p.outcome, requestId: p.requestId, reviewId: p.reviewId }, 'AI_INVALID_OUTPUT');
+    if (p.outcome === 'REVIEW') return review({ outcome: p.outcome, requestId: p.requestId, reviewId: p.reviewId, proposal: p.output, confidence: p.confidence }, 'AI_LOW_CONFIDENCE');
+    if (p.outcome !== 'AUTO_ACCEPTED') return review({ outcome: p.outcome, requestId: p.requestId });
+    const ai = { outcome: p.outcome, requestId: p.requestId, confidence: p.confidence };
+    if (!p.output.isOrder) return { kind: 'NO_INTENT', result: { ...base, ai } };
+    const proposed = { ...ai, proposal: p.output };
     const resolved = this.resolveIntent(p.output, lineup);
-    if (resolved.kind !== 'ORDER') {
-      await this.toReview(tx, actor, c, [...rules.reasons, 'AI_PROPOSAL_UNRESOLVED'], { ...base, reasons: [...rules.reasons, 'AI_PROPOSAL_UNRESOLVED'], ai: { ...ai, proposal: p.output } });
-      return 'review';
-    }
-    const done = await this.orderLine(tx, actor, live, c, { variantId: resolved.variantId, quantity: resolved.quantity }, 'ai', { aiRequestId: p.requestId, aiConfidence: p.confidence });
-    if (done.ok) return 'ordered';
-    await this.toReview(tx, actor, c, [done.reason], { ...base, reasons: [done.reason], ai: { ...ai, proposal: p.output } });
-    return 'review';
+    if (resolved.kind !== 'ORDER') return review(proposed, 'AI_PROPOSAL_UNRESOLVED');
+    return {
+      kind: 'ORDER',
+      line: { variantId: resolved.variantId, quantity: resolved.quantity },
+      via: 'ai',
+      extra: { aiRequestId: p.requestId, aiConfidence: p.confidence },
+      result: { ...base, ai: proposed },
+    };
   }
 
   /** An AI intent → the same rule parser, on a canonical text built from the intent only. */

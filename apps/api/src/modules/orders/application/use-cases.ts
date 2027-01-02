@@ -91,6 +91,7 @@ export class CreateOrder {
         if (!winner) throw new Error('order insert skipped without a conflicting order');
         return replay(winner.id);
       }
+      await this.service.lockStock(t, p.items.map((i) => i.variantId)); // the lines keep their order
       const statuses: string[] = [];
       for (const item of p.items) statuses.push((await this.service.addItem(t, auth, id, item)).status);
       const order = await finish(t, auth, { audit: this.audit, outbox: this.outbox, service: this.service }, id, 'order.created', 'order.created', {
