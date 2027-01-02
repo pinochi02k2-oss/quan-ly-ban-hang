@@ -78,7 +78,7 @@ describe('migration 0042: the dedicated carrier roles reach existing tenants and
     await db.query("DELETE FROM roles WHERE tenant_id = $1 AND code = 'carrier_file_submitter'", [id]);
   }, 60_000);
 
-  it('after 0042 every tenant has the three roles with no member, and no membership gained or lost a permission', async () => {
+  it('TRN-03 after 0042 every tenant has the three roles with no member, and no membership gained or lost a permission', async () => {
     await tenant([['order_staff'], ['shop_manager'], ['shop_admin', 'auditor'], ['customer_service']]);
     await tenant([['shop_manager', 'order_staff'], ['finance_reviewer']]);
     const before = await effective();
