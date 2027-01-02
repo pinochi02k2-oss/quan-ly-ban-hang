@@ -3,6 +3,7 @@ import { fillPath, formatVnd, label, VERSION_STATUS_LABEL, vnTime } from '../../
 import { api, type Me } from '../../../../lib/session';
 import { DispatchPanel } from './dispatch-panel';
 import { isManualResult } from '../../../../lib/carrier-outcome';
+import { mayImportResults } from '../../../../lib/file-b';
 import { CarrierResolutionPanel, type ManualResult } from '../carrier-resolution-panel';
 import { FileBPanel, type ImportSummary } from '../file-b-panel';
 import { ReviewTable, type ReviewItem } from './review-table';
@@ -91,6 +92,8 @@ export default async function BatchPage({ params }: { params: Promise<{ id: stri
   const shipped = new Map((subs?.status === 200 ? subs.body.results : []).map((r) => [r.exportItemId, { status: r.status, waybill: r.waybill, errorCode: r.lastErrorCode }]));
   const outcomes = new Map(approval.body.items.map((i) => [i.exportItemId, i]));
   const items: ReviewItem[] = v.items.map((i) => ({ ...i, outcome: outcomes.get(i.id)?.outcome ?? null, outcomeReason: outcomes.get(i.id)?.reason ?? null, shipping: shipped.get(i.id) ?? null }));
+  const operatorShops = perms.includes('shipments.dispatch') ? await api<{ items: { tenantId: string }[] }>('/api/v1/ops/shops') : null;
+  const canImport = me.status === 200 && mayImportResults(perms, me.body.tenantId, operatorShops?.status === 200 ? operatorShops.body.items : []);
   const canDispatch = perms.includes('shipments.dispatch') && approval.body.decision?.effectiveState === 'EFFECTIVE';
   const imports = subs ? await api<ImportsBody>(fillPath('/api/v1/export-versions/{id}/carrier-results/imports', { id: versionId })) : null;
   const importSummaries: ImportSummary[] = (imports?.status === 200 ? imports.body.items : []).map((i) => ({ id: i.id, filename: i.filename, carrierCode: i.carrierCode, rowCount: i.rowCount, matchedCount: i.matchedCount, reviewCount: i.reviewCount, createdAt: i.createdAt, review: i.rows.filter((r) => r.outcome !== 'MATCHED').slice(0, 50).map((r) => ({ lineNo: r.lineNo, orderRef: r.orderRef, outcome: r.outcome, detail: r.detail })) }));
@@ -192,8 +195,8 @@ export default async function BatchPage({ params }: { params: Promise<{ id: stri
       {canDispatch && v.status === 'PARTIALLY_SUBMITTED' && <DispatchPanel versionId={v.id} mode="retry" accounts={[]} />}
       {v.status === 'SUBMITTING' && <p data-testid="submitting">Đang gửi đơn sang hãng vận chuyển… (tải lại trang để cập nhật)</p>}
 
-      {subs && fileBStatuses.includes(v.status) && (perms.includes('batches.submit_file_b') || perms.includes('shipments.dispatch') || importSummaries.length > 0) && (
-        <FileBPanel key={v.id} versionId={v.id} accounts={fileBAccounts} canStart={perms.includes('batches.submit_file_b') && ['APPROVED', 'PARTIALLY_APPROVED'].includes(v.status)} canImport={perms.includes('shipments.dispatch')} imports={importSummaries} />
+      {subs && fileBStatuses.includes(v.status) && (perms.includes('batches.submit_file_b') || canImport || importSummaries.length > 0) && (
+        <FileBPanel key={v.id} versionId={v.id} accounts={fileBAccounts} canStart={perms.includes('batches.submit_file_b') && ['APPROVED', 'PARTIALLY_APPROVED'].includes(v.status)} canImport={canImport} imports={importSummaries} />
       )}
       {manualUnread > 0 && (
         <p role="alert" className="error" data-testid="manual-unread">
