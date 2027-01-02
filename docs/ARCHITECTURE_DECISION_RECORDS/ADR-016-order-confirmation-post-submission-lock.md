@@ -1158,7 +1158,7 @@ Founder Decision of 2026-12-22. The founder approved this text as recommended ("
   - The caller cannot choose the flag: neither form gains a field or a column for it.
   - A comment without a platform id keeps `platform = 'MANUAL'` and still takes the account's flag. A comment typed by hand into a simulated livestream is therefore simulated.
   - An account of platform `MANUAL` is never simulated (`MANUAL_ACCOUNTS_ARE_REAL`), so its comments stay real.
-- **G-2. Webhooks** are unchanged. With `NODE_ENV=production` no webhook source is bound (`integrations.module.ts:17–18`). That holds for production. Staging binds the simulated one since 13.I (ADR-010 point 3a), but nobody outside reaches its webhook route.
+- **G-2. Webhooks** are unchanged. With `NODE_ENV=production` no webhook source is bound (`integrations.module.ts:17–18`). That holds for production and for staging.
 - **G-3. The account stays the authority.** The export version, the banner and the refusal `SIMULATED_DATA_TO_REAL_CARRIER` keep reading the account. No gate may start relying on the comment's flag, because older rows can be wrong (G-4).
 - **G-4. Existing rows are not changed.**
   - A comment imported before this step keeps its stored value. On a simulated account, that value may be `false` although the comment is simulated.

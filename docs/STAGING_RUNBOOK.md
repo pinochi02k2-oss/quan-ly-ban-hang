@@ -195,7 +195,7 @@ Then, in this order:
      reached.
    - `provision-role` and `migrate` connect as the superuser `postgres`, which is what ADR-018 asks for.
 4. `oneoff ../../packages/db/src/cli/load-admin-units.ts`.
-5. Label the database as staging. Without it no service, command of the application or schedule starts (below). It prints `[{"environment":"staging"}]`:
+5. Label the database as staging. Without it no service starts, and no command that starts the application (below). It prints `[{"environment":"staging"}]`:
    `oneoff -e "const {Client}=require('pg');const c=new Client({connectionString:process.env.DATABASE_ADMIN_URL});c.connect().then(()=>c.query(\"UPDATE deployment_environment SET environment='staging' RETURNING environment\")).then(r=>console.log(JSON.stringify(r.rows))).then(()=>c.end())"`
 
 Each must print exit code `0`.
@@ -203,8 +203,8 @@ Each must print exit code `0`.
 **Staging uses the simulators** for the carrier, the comments of a platform, messages and AI, until there is a sandbox
 (Founder Decision 2027-01-01, Q12 of Phase 13; ADR-010 point 3a). No message leaves LSC, and no real parcel is made.
 - It takes two things: `APP_ENV=staging`, which `infra/staging` gives to every task, and the label of point 5. If they
-  differ, the process ends with `APP_ENV is "staging", but the database is labelled …`. The commands of points 1 to 4
-  belong to the database package and do not ask.
+  differ, the process ends with `APP_ENV is "staging", but the database is labelled …`. Commands that only work on the
+  database do not ask: points 1 to 4, `audit-verify`, `job-schedules` and the seed. They send nothing anywhere.
 - A simulated key service and a simulated anchor store stay refused.
 - Comments are typed in. Those of the simulated platform come through a webhook, and nobody outside reaches the API.
 
@@ -234,11 +234,12 @@ for i in $(seq 31); do curl -s -o /dev/null -w '%{http_code} ' -X POST -H 'Conte
 | What is seen | Meaning |
 |---|---|
 | The 31st is refused (429), the other network is not | Right |
-| The 31st is refused, and so is the other network | `LSC_TRUSTED_PROXIES` is too small, or the two sides have different secrets. All visitors share one counter |
-| Nothing is refused | **`LSC_TRUSTED_PROXIES` is too large: visitors choose their address. Correct it at once** |
+| The 31st is refused, and so is the other network | All visitors share one counter: a setting is missing, or the two sides have different secrets |
+| Nothing is refused | `LSC_TRUSTED_PROXIES` is wrong. Wait a minute and send the 31 again **without** the line `X-Forwarded-For` |
+| … and now the 31st is refused | **The number is too large: visitors choose their address. Correct it at once** |
+| … and still nothing is refused | The number is too small: what is counted is the machines of CloudFront, which change |
 
-When in doubt, begin with the smaller number. The web says once in its log when a setting is missing, and the API when a
-proof is wrong.
+The web says once in its log when a setting is missing, and the API when a proof is wrong.
 
 **A newer build later, without a migration** (done once, on 2027-01-01). Read `DEPLOYMENT_AND_OPERATIONS.md` §3, from
 point 5 on, whether this build asks for more. Build the image (step 3), put its tag into `staging.auto.tfvars`, plan and
@@ -283,8 +284,8 @@ aws logs tail /lsc-staging/oneoff --since 15m --format short --log-stream-name-p
   e-mail is already a user (`EMAIL_TAKEN`). Running the same command again is refused as `SLUG_TAKEN`: a second run
   never makes a second shop.
 - Exit code `2`: an argument is invalid (the line names the field, never its value); nothing was written, run again.
-- Exit code `1`: another error. If the label of the database is not `staging`, the line begins with `APP_ENV is`, and
-  nothing was written (step 5). Read the line before running again: if the error came after the commit (for example
+- Exit code `1`: another error. If the label of the database is not `staging`, the log says `EnvironmentMismatch: APP_ENV is …`
+  and has no JSON line; nothing was written (step 5). Read the line before running again: if the error came after the commit (for example
   while making the data key), the shop and owner exist and a new run is refused as `SLUG_TAKEN`. That is safe: the
   application makes a missing data key itself at the shop's first use.
 - **Run part 1 (the password) once per shop.** A second run of part 1 replaces the secret's value with a password that

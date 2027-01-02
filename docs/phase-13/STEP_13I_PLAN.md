@@ -50,7 +50,7 @@ If the database cannot be reached, a process with `APP_ENV` does not start eithe
 ### 2.3 One place that answers
 - `shared/infrastructure/simulator-rule.ts`: the class `SimulatorRule` with one question, `allows(port)`. Nobody can make one without the check: its constructor is private, and the only way to get one reads the setting, and the label when the setting is there.
 - `SharedModule` makes it once, asynchronously. Nest builds nothing that needs it before it is there. The adapters, the registry, the key service and the anchor store take the rule instead of `NODE_ENV`, so the compiler finds a place that was forgotten.
-- **The API, the worker and every command** start the same `AppModule`, so none of them can go around it. `npm run openapi` gives its own configuration without `APP_ENV` and still needs no database.
+- **The API, the worker and every command that binds an adapter** start the same `AppModule`, so none of them can go around it. (`audit-verify`, `job-schedules` and the seed work on the database alone.) `npm run openapi` gives its own configuration without `APP_ENV` and still needs no database.
 - The ports that staging may simulate are a list of four words in that file. `kms` and `audit-anchor` are not in it. A new port is refused until somebody adds it.
 - `Redis`, the key for the data keys, the check for the superuser, HSTS, secure cookies and the page with the API documentation keep asking `NODE_ENV`.
 

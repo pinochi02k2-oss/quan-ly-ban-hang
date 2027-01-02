@@ -8,10 +8,10 @@ Decision: the founder approved Phase 13 on 2027-01-01, with Q12 (staging may use
 The first run of staging ([Task Record](2027-01-01-staging-first-run.md)) showed two things that a real test of a shop needs first. Nobody could send a parcel there, because no simulator was bound. And the login limit counted the whole site as one person, so a stranger could lock everybody out.
 
 ## What changed
-1. **Staging has a simulated carrier, comments, messages and AI.** It takes the setting `APP_ENV=staging` and the label `staging` of the database. If they differ, the API, the worker and every command refuse to start. A simulated key service and a simulated anchor store stay refused.
+1. **Staging has a simulated carrier, comments, messages and AI.** It takes the setting `APP_ENV=staging` and the label `staging` of the database. If they differ, the API, the worker and every command that starts the application refuse to start. Three commands that only work on the database do not ask (`audit-verify`, `job-schedules`, the seed); they send nothing anywhere. A simulated key service and a simulated anchor store stay refused.
 2. **One class decides what may be simulated** (`SimulatorRule`). Before, five modules asked `NODE_ENV`, each for itself.
 3. **`APP_ENV=production`** allows nothing more. It refuses to start on a database that nobody has labelled `production`.
-4. **The limits by address count visitors:** logins, MFA codes and refreshes. The web names the visitor, and the API believes it only with a secret that both have. Without the secret everything counts as before; a limit never goes away.
+4. **The limits by address count visitors:** logins and MFA codes (and refreshes, which the web does not use yet). The web names the visitor, and the API believes it only with a secret that both have. Without the secret everything counts as before; a limit never goes away.
 5. **`X-Forwarded-For` is no longer in the log of the API.**
 6. **The limiter in memory forgets counters whose window is over.** Before, it kept them until the process ended. The simulated message channel keeps its last 100 texts.
 
@@ -36,7 +36,11 @@ Without the new settings nothing changes except points 5 and 6.
 - **With a database:** only on CI; the result is in the pull request.
 - **Not run:** anything on staging, and `tofu` (it is not on this machine), so the three files of `infra/staging` were only read.
 
+## Review
+One read-only review by a second agent (Sonnet) of the whole change. It found no way to bind a simulator in production or with another label, and none for a visitor to choose the address. Every point was checked in the code. Worked in: the runbook described an output of the bootstrap task that does not exist; "every command" was too wide (above); the check of the proxies read a number that is too small as one that is too large; the test of the worker did not show that the label was the cause. The corrections were not reviewed again.
+
 ## Limits
+- **`audit-verify` still decides by `NODE_ENV`** whether it reads the simulated anchor store when nothing is set. It only reads, and it was so before.
 - **Whether the visitor is the second entry from the end** is documented by AWS, not yet seen on staging. The runbook (step 6) has the check, and it has to be done after the release.
 - **Somebody with many addresses gets as many limits.** Then only the limit for each account protects. A limit in front of the web belongs to the plan for production.
 - **The simulated platform cannot send its comments to staging,** because nobody outside reaches the webhook route. They are typed in.
