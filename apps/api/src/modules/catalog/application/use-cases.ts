@@ -1,9 +1,9 @@
 import { Injectable } from '@nestjs/common';
 import type { AuthContext } from '../../../shared/domain/auth-context';
-import { AppError, notFound } from '../../../shared/application/errors';
+import { AppError, conflict, invalid, notFound } from '../../../shared/application/errors';
 import { TransactionRunner } from '../../../shared/application/transaction';
 import { AuditLog } from '../../audit/application/audit-log.port';
-import { CatalogRepository, type CatalogStatus, type NewVariant, type ProductView, type VariantView } from './ports';
+import { CatalogRepository, MOST_PIECES, type CatalogStatus, type NewVariant, type ProductQuery, type ProductView, type VariantPatch, type VariantView } from './ports';
 
 const versionConflict = () => new AppError('PRECONDITION_FAILED', 'VERSION_CONFLICT', 'The resource was changed by someone else');
 
@@ -41,8 +41,8 @@ export class ListProducts {
     private readonly catalog: CatalogRepository,
   ) {}
 
-  execute(auth: AuthContext, p: { status?: CatalogStatus; limit: number }): Promise<ProductView[]> {
-    return this.tx.inTenant(auth, (t) => this.catalog.listProducts(t, p));
+  execute(auth: AuthContext, { q, ...p }: Omit<ProductQuery, 'words'> & { q: string | null }): Promise<{ items: ProductView[]; next: string | null }> {
+    return this.tx.inTenant(auth, (t) => this.catalog.listProducts(t, { ...p, words: q?.split(/\s+/) ?? null }));
   }
 }
 
@@ -116,16 +116,19 @@ export class UpdateVariant {
     private readonly audit: AuditLog,
   ) {}
 
-  execute(
-    auth: AuthContext,
-    id: string,
-    expectedVersion: number,
-    patch: Parameters<CatalogRepository['updateVariant']>[3],
-  ): Promise<VariantView> {
+  execute(auth: AuthContext, id: string, expectedVersion: number, patch: VariantPatch): Promise<VariantView> {
+    const { stockChange } = patch;
     return this.tx.inTenant(auth, async (t) => {
       const before = await this.catalog.getVariant(t, id);
       if (!before) throw notFound();
-      if (!(await this.catalog.updateVariant(t, id, expectedVersion, patch))) throw versionConflict();
+      if (!(await this.catalog.updateVariant(t, id, expectedVersion, patch))) {
+        // Nothing was written. With the right version it was the stock.
+        const now = await this.catalog.getVariant(t, id);
+        if (now?.version !== expectedVersion || stockChange === undefined) throw versionConflict();
+        throw stockChange < 0 ? conflict('INSUFFICIENT_STOCK', { sku: now.sku, requested: -stockChange }) : invalid('STOCK_TOO_LARGE', { max: MOST_PIECES });
+      }
+      const after = await this.catalog.getVariant(t, id);
+      if (!after) throw notFound();
       await this.audit.record(t, {
         tenantId: auth.tenantId,
         actorUserId: auth.userId,
@@ -135,11 +138,11 @@ export class UpdateVariant {
         data: {
           ...(patch.price ? { price: { before: before.price.toString(), after: patch.price.toString() } } : {}),
           ...(patch.sellableQty !== undefined ? { sellableQty: { before: before.sellableQty, after: patch.sellableQty } } : {}),
+          // Orders may have taken pieces since `before` was read; the row is ours since the change.
+          ...(stockChange !== undefined ? { sellableQty: { before: after.sellableQty - stockChange, after: after.sellableQty, change: stockChange } } : {}),
           fields: Object.keys(patch),
         },
       });
-      const after = await this.catalog.getVariant(t, id);
-      if (!after) throw notFound();
       return after;
     });
   }

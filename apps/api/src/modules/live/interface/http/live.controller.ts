@@ -14,6 +14,7 @@ import {
   GetLivestream,
   ImportComments,
   ListComments,
+  ListLivestreamChannels,
   ListLivestreams,
   parseCommentsCsv,
   ResolveReviewItem,
@@ -46,7 +47,16 @@ const importBody = z.union([
   z.object({ csv: z.string().min(1).max(500_000) }),
 ]);
 const listQuery = z.object({ status: z.enum(['SCHEDULED', 'LIVE', 'ENDED']).optional(), limit: z.coerce.number().int().min(1).max(200).default(50) });
-const commentsQuery = z.object({ status: z.enum(['PENDING', 'NO_INTENT', 'NEEDS_REVIEW', 'ORDERED', 'DISMISSED']).optional(), limit: z.coerce.number().int().min(1).max(500).default(200) });
+const commentsQuery = z
+  .object({
+    status: z.enum(['PENDING', 'NO_INTENT', 'NEEDS_REVIEW', 'ORDERED', 'DISMISSED']).optional(),
+    limit: z.coerce.number().int().min(1).max(500).default(200),
+    /** Without it the oldest come first, and there are no pages. */
+    order: z.literal('newest').optional(),
+    /** `nextCursor` of the page before. */
+    cursor: z.uuid().optional(),
+  })
+  .refine((q) => q.cursor === undefined || q.order === 'newest', { message: 'only with order=newest', path: ['cursor'] });
 const reviewQuery = z.object({ status: z.enum(['OPEN', 'RESOLVED', 'DISMISSED']).default('OPEN'), cursor: cursorParam.optional(), limit: z.coerce.number().int().min(1).max(200).default(100) });
 const goodsQuery = z.object({ q: z.string().trim().min(1).max(100).optional() });
 /** The `editSeq` of the comment that the person has read: 409 COMMENT_CHANGED when it says something else by now. */
@@ -73,6 +83,7 @@ export class LiveController {
   constructor(
     private readonly createLivestream: CreateLivestream,
     private readonly listLivestreams: ListLivestreams,
+    private readonly listChannels: ListLivestreamChannels,
     private readonly getLivestream: GetLivestream,
     private readonly changeStatus: ChangeLivestreamStatus,
     private readonly addCode: AddLiveCode,
@@ -85,6 +96,14 @@ export class LiveController {
     private readonly listRuns: ListConsolidationRuns,
     private readonly listGoods: ListGoodsForOrder,
   ) {}
+
+  /** Where a livestream can be made: the active accounts of the shop, by name, and nothing else about them. */
+  @Get('livestream-channels')
+  @TenantCollection()
+  @RequirePermission('live.manage')
+  async channels(@Auth() auth: AuthContext) {
+    return { items: await this.listChannels.execute(auth) };
+  }
 
   @Get('livestreams')
   @TenantCollection()
@@ -145,11 +164,15 @@ export class LiveController {
     return this.importComments.execute(auth, id, 'csv' in b ? parseCommentsCsv(b.csv) : b.comments.map((c) => ({ ...c })));
   }
 
+  /** The oldest first, or with `order=newest` the newest first and in pages. */
   @Get('livestreams/:id/comments')
   @TenantResource('livestream')
   @RequirePermission('live.manage')
   async comments(@Auth() auth: AuthContext, @Param('id', ParseUUIDPipe) id: string, @Query() query: unknown) {
-    return { items: await this.listComments.execute(auth, id, parseInput(commentsQuery, query)) };
+    const { order, cursor, ...p } = parseInput(commentsQuery, query);
+    if (order === undefined) return { items: await this.listComments.execute(auth, id, p) };
+    const { items, next } = await this.listComments.newest(auth, id, { ...p, after: cursor ?? null });
+    return { items, nextCursor: next };
   }
 
   /** Starts a MANUAL consolidation run of an ENDED livestream (the automatic one runs on `livestream.ended`). */

@@ -8,6 +8,7 @@ import { Auth, RequirePermission, TenantCollection, TenantCreate, TenantResource
 import { ApiProblems, ApiZodBody } from '../../../../shared/interface/openapi';
 import { parseInput } from '../../../../shared/interface/validation';
 import { requireIfMatch, setEtag } from '../../../../shared/interface/versioning';
+import { MOST_PIECES } from '../../application/ports';
 import { AddVariant, CreateProduct, GetProduct, ListProducts, UpdateProduct, UpdateVariant } from '../../application/use-cases';
 
 /** Money on the wire: a decimal string of whole đồng (ADR-003). JSON numbers are rejected. */
@@ -18,7 +19,7 @@ const variantBody = z.object({
   attributes: attributes.default({}),
   price: vnd,
   weightG: z.number().int().min(1).max(100_000).nullable().default(null),
-  sellableQty: z.number().int().min(0).max(1_000_000).default(0),
+  sellableQty: z.number().int().min(0).max(MOST_PIECES).default(0),
 });
 const productBody = z.object({
   name: z.string().trim().min(1).max(200),
@@ -30,10 +31,26 @@ const productPatch = z
   .partial()
   .refine((p) => Object.keys(p).length > 0, 'nothing to update');
 const variantPatch = z
-  .object({ price: vnd, sellableQty: z.number().int().min(0).max(1_000_000), status: z.enum(['active', 'archived']), attributes, weightG: z.number().int().min(1).max(100_000).nullable() })
+  .object({
+    price: vnd,
+    /** What is left, as a number that somebody has counted. Orders that take pieces meanwhile are lost in it; `stockChange` keeps them. */
+    sellableQty: z.number().int().min(0).max(MOST_PIECES),
+    /** Pieces more or less than what is left at that moment. */
+    stockChange: z.number().int().min(-MOST_PIECES).max(MOST_PIECES).refine((n) => n !== 0, 'a number other than 0'),
+    status: z.enum(['active', 'archived']),
+    attributes,
+    weightG: z.number().int().min(1).max(100_000).nullable(),
+  })
   .partial()
-  .refine((p) => Object.keys(p).length > 0, 'nothing to update');
-const listQuery = z.object({ status: z.enum(['active', 'archived']).optional(), limit: z.coerce.number().int().min(1).max(200).default(100) });
+  .refine((p) => Object.keys(p).length > 0, 'nothing to update')
+  .refine((p) => p.sellableQty === undefined || p.stockChange === undefined, { message: 'not together with sellableQty', path: ['stockChange'] });
+const listQuery = z.object({
+  status: z.enum(['active', 'archived']).optional(),
+  q: z.string().trim().min(1).max(100).optional(),
+  /** `nextCursor` of the page before. */
+  cursor: z.uuid().optional(),
+  limit: z.coerce.number().int().min(1).max(200).default(100),
+});
 
 const toNewVariant = (v: z.infer<typeof variantBody>) => ({ ...v, price: Money.parse(v.price) });
 
@@ -50,11 +67,14 @@ export class CatalogController {
     private readonly updateVariant: UpdateVariant,
   ) {}
 
+  /** By name. `q`: every word has to stand in the name, or in the name, SKU and attributes of one variant; accents are ignored. */
   @Get('products')
   @TenantCollection()
   @RequirePermission('catalog.read')
   async list(@Auth() auth: AuthContext, @Query() query: unknown) {
-    return { items: await this.listProducts.execute(auth, parseInput(listQuery, query)) };
+    const { q, cursor, ...rest } = parseInput(listQuery, query);
+    const { items, next } = await this.listProducts.execute(auth, { ...rest, q: q ?? null, after: cursor ?? null });
+    return { items, nextCursor: next };
   }
 
   @Post('products')
@@ -104,6 +124,7 @@ export class CatalogController {
     return v;
   }
 
+  /** `stockChange` adds to what is left now, or takes away: 409 INSUFFICIENT_STOCK below 0, and then nothing of the call happens. */
   @Patch('variants/:id')
   @ApiZodBody(variantPatch)
   @TenantResource('variant', { exampleBody: { sellableQty: 1 }, exampleHeaders: { 'If-Match': '"1"' } })

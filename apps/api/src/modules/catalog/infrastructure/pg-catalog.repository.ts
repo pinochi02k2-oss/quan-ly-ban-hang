@@ -4,7 +4,8 @@ import { Money } from '../../../shared/domain/money';
 import { conflict } from '../../../shared/application/errors';
 import type { Tx } from '../../../shared/application/transaction';
 import { execute, queryMany, queryOne } from '../../../shared/infrastructure/db/sql';
-import { CatalogRepository, type CatalogStatus, type NewVariant, type ProductView, type VariantView } from '../application/ports';
+import { hasWordsSql } from '../../../shared/infrastructure/db/unaccented';
+import { CatalogRepository, MOST_PIECES, type CatalogStatus, type NewVariant, type ProductQuery, type ProductView, type VariantPatch, type VariantView } from '../application/ports';
 
 const variantRow = z
   .object({
@@ -82,10 +83,23 @@ export class PgCatalogRepository extends CatalogRepository {
     return { ...p, variants: (await this.variantsFor(tx, [p.id])).get(p.id) ?? [] };
   }
 
-  async listProducts(tx: Tx, p: { status?: CatalogStatus; limit: number }): Promise<ProductView[]> {
-    const rows = await queryMany(tx, productRow, `${PRODUCT_SELECT} WHERE ($1::text IS NULL OR status = $1) ORDER BY lower(name), id LIMIT $2`, [p.status ?? null, p.limit]);
-    const variants = await this.variantsFor(tx, rows.map((r) => r.id));
-    return rows.map((r) => ({ ...r, variants: variants.get(r.id) ?? [] }));
+  async listProducts(tx: Tx, p: ProductQuery): Promise<{ items: ProductView[]; next: string | null }> {
+    const rows = await queryMany(
+      tx,
+      productRow,
+      `${PRODUCT_SELECT} p
+        WHERE ($1::text IS NULL OR status = $1)
+          AND ($2::uuid IS NULL OR (lower(name), id) > (SELECT lower(l.name), l.id FROM products l WHERE l.id = $2))
+          AND ($3::text[] IS NULL OR ${hasWordsSql('p.name', '$3')} OR EXISTS (
+                SELECT 1 FROM product_variants v
+                 WHERE v.tenant_id = p.tenant_id AND v.product_id = p.id
+                   AND ${hasWordsSql(`concat_ws(' ', p.name, v.sku, (SELECT string_agg(a.key || ' ' || a.value, ' ') FROM jsonb_each_text(v.attributes) a))`, '$3')}))
+        ORDER BY lower(name), id LIMIT $4`,
+      [p.status ?? null, p.after, p.words, p.limit + 1],
+    );
+    const page = rows.slice(0, p.limit);
+    const variants = await this.variantsFor(tx, page.map((r) => r.id));
+    return { items: page.map((r) => ({ ...r, variants: variants.get(r.id) ?? [] })), next: rows.length > p.limit ? page[page.length - 1]!.id : null };
   }
 
   async updateProduct(tx: Tx, id: string, expectedVersion: number, patch: { name?: string; description?: string | null; status?: CatalogStatus }): Promise<boolean> {
@@ -104,19 +118,15 @@ export class PgCatalogRepository extends CatalogRepository {
     return queryOne(tx, variantRow, `${VARIANT_SELECT} WHERE id = $1`, [id]);
   }
 
-  async updateVariant(
-    tx: Tx,
-    id: string,
-    expectedVersion: number,
-    patch: { price?: Money; sellableQty?: number; status?: CatalogStatus; attributes?: Record<string, string>; weightG?: number | null },
-  ): Promise<boolean> {
+  async updateVariant(tx: Tx, id: string, expectedVersion: number, patch: VariantPatch): Promise<boolean> {
     const n = await execute(
       tx,
-      `UPDATE product_variants SET price = coalesce($3::numeric, price), sellable_qty = coalesce($4, sellable_qty),
+      `UPDATE product_variants SET price = coalesce($3::numeric, price), sellable_qty = coalesce($4, sellable_qty + $9::int, sellable_qty),
               status = coalesce($5, status), attributes = coalesce($6::jsonb, attributes),
               weight_g = CASE WHEN $7::boolean THEN $8 ELSE weight_g END,
               version = version + 1, updated_at = now()
-        WHERE id = $1 AND version = $2`,
+        WHERE id = $1 AND version = $2
+          AND ($9::int IS NULL OR CASE WHEN $9 < 0 THEN sellable_qty + $9 >= 0 ELSE sellable_qty + $9 <= ${MOST_PIECES} END)`,
       [
         id,
         expectedVersion,
@@ -126,6 +136,7 @@ export class PgCatalogRepository extends CatalogRepository {
         patch.attributes ? JSON.stringify(patch.attributes) : null,
         patch.weightG !== undefined,
         patch.weightG ?? null,
+        patch.stockChange ?? null,
       ],
     );
     return n === 1;

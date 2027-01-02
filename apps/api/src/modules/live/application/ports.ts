@@ -160,7 +160,10 @@ export abstract class LiveRepository {
   /** PENDING comments in replay order: platform time (or flagged arrival time), then platform id. */
   abstract pendingComments(tx: Tx, livestreamId: string): Promise<CommentRow[]>;
   abstract setParse(tx: Tx, id: string, p: { status: ParseStatus; result: unknown; customerId?: string | null; orderItemId?: string | null }): Promise<void>;
+  /** In the order in which they were written. */
   abstract listComments(tx: Tx, p: { livestreamId: string; status?: ParseStatus; limit: number }): Promise<CommentRow[]>;
+  /** The newest first. `after`: the comment of this livestream after which the page begins. */
+  abstract newestComments(tx: Tx, p: { livestreamId: string; status?: ParseStatus; after: string | null; limit: number }): Promise<{ items: CommentRow[]; next: string | null }>;
 
   /** No-op when an OPEN item of that kind already exists for the comment. */
   abstract openReview(tx: Tx, p: { tenantId: string; kind: ReviewKind; commentId: string; reasons: string[] }): Promise<void>;

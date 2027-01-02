@@ -35,21 +35,40 @@ export interface NewVariant {
   sellableQty: number;
 }
 
+export interface ProductQuery {
+  status?: CatalogStatus;
+  words: string[] | null;
+  after: string | null;
+  limit: number;
+}
+
+/** `stockChange` adds to what is left at that moment; `sellableQty` takes its place. Never both. */
+export interface VariantPatch {
+  price?: Money;
+  sellableQty?: number;
+  stockChange?: number;
+  status?: CatalogStatus;
+  attributes?: Record<string, string>;
+  weightG?: number | null;
+}
+/** More pieces than this cannot be entered for one variant. */
+export const MOST_PIECES = 1_000_000;
+
 export abstract class CatalogRepository {
   abstract createProduct(tx: Tx, p: { tenantId: string; name: string; description: string | null; createdBy: string }): Promise<string>;
   /** Throws a conflict for a duplicate SKU within the tenant. */
   abstract addVariant(tx: Tx, p: NewVariant & { tenantId: string; productId: string }): Promise<string>;
   abstract getProduct(tx: Tx, id: string): Promise<ProductView | undefined>;
-  abstract listProducts(tx: Tx, p: { status?: CatalogStatus; limit: number }): Promise<ProductView[]>;
+  /**
+   * By name. With `words`: products of which one variant has all of them somewhere in name, SKU or attributes, accents ignored. `after`: the
+   * product after which the page begins.
+   */
+  abstract listProducts(tx: Tx, p: ProductQuery): Promise<{ items: ProductView[]; next: string | null }>;
   /** Returns false when the version does not match (optimistic concurrency). */
   abstract updateProduct(tx: Tx, id: string, expectedVersion: number, patch: { name?: string; description?: string | null; status?: CatalogStatus }): Promise<boolean>;
   abstract getVariant(tx: Tx, id: string): Promise<VariantView | undefined>;
-  abstract updateVariant(
-    tx: Tx,
-    id: string,
-    expectedVersion: number,
-    patch: { price?: Money; sellableQty?: number; status?: CatalogStatus; attributes?: Record<string, string>; weightG?: number | null },
-  ): Promise<boolean>;
+  /** Returns false when the version does not match, or when `stockChange` would leave less than 0 or more than `MOST_PIECES`. */
+  abstract updateVariant(tx: Tx, id: string, expectedVersion: number, patch: VariantPatch): Promise<boolean>;
 
   /**
    * Moves `quantity` units out of sellable stock, atomically: returns false (and changes nothing) when

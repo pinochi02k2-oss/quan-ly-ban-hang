@@ -292,6 +292,19 @@ export class PgLiveRepository extends LiveRepository {
     ]);
   }
 
+  async newestComments(tx: Tx, p: { livestreamId: string; status?: ParseStatus; after: string | null; limit: number }): Promise<{ items: CommentRow[]; next: string | null }> {
+    const rows = await queryMany(
+      tx,
+      commentRow,
+      `${COMMENT_SELECT} WHERE livestream_id = $1 AND ($2::text IS NULL OR parse_status = $2)
+          AND ($3::uuid IS NULL OR (order_key, platform_comment_id) < (SELECT l.order_key, l.platform_comment_id FROM live_comments l WHERE l.id = $3 AND l.livestream_id = $1))
+        ORDER BY order_key DESC, platform_comment_id DESC LIMIT $4`,
+      [p.livestreamId, p.status ?? null, p.after, p.limit + 1],
+    );
+    const items = rows.slice(0, p.limit);
+    return { items, next: rows.length > p.limit ? items[items.length - 1]!.id : null };
+  }
+
   async openReview(tx: Tx, p: { tenantId: string; kind: ReviewKind; commentId: string; reasons: string[] }): Promise<void> {
     await execute(
       tx,

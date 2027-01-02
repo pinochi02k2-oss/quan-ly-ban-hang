@@ -8,7 +8,7 @@ import { conflict, invalid, notFound } from '../../../shared/application/errors'
 import { TransactionRunner, type Tx } from '../../../shared/application/transaction';
 import { AuditLog } from '../../audit/application/audit-log.port';
 import { CatalogRepository } from '../../catalog/application/ports';
-import { SocialAccountRepository } from '../../integrations/application/ports';
+import { SocialAccountRepository, type SocialPlatform } from '../../integrations/application/ports';
 import { Outbox } from '../../outbox/application/outbox.port';
 import { fold } from '../domain/comment-parser';
 import { allowedVariants } from '../domain/review-variants';
@@ -36,6 +36,30 @@ export class CreateLivestream {
       if (!row) throw notFound();
       return { ...row, lineup: [] };
     });
+  }
+}
+
+/** An account in which a livestream can be made, for somebody who may not see the accounts themselves. */
+export interface LivestreamChannel {
+  id: string;
+  name: string;
+  platform: SocialPlatform;
+  isSimulated: boolean;
+}
+
+@Injectable()
+export class ListLivestreamChannels {
+  constructor(
+    private readonly tx: TransactionRunner,
+    private readonly accounts: SocialAccountRepository,
+  ) {}
+
+  async execute(auth: AuthContext): Promise<LivestreamChannel[]> {
+    const accounts = await this.tx.inTenant(auth, (t) => this.accounts.list(t));
+    return accounts
+      .filter((a) => a.status === 'active')
+      .map((a) => ({ id: a.id, name: a.displayName, platform: a.platform, isSimulated: a.isSimulated }))
+      .sort((a, b) => a.name.localeCompare(b.name, 'vi') || a.id.localeCompare(b.id));
   }
 }
 
@@ -289,6 +313,13 @@ export class ListComments {
     return this.tx.inTenant(auth, async (t) => {
       if (!(await this.live.getLivestream(t, livestreamId))) throw notFound();
       return this.live.listComments(t, { livestreamId, ...p });
+    });
+  }
+
+  newest(auth: AuthContext, livestreamId: string, p: { status?: ParseStatus; after: string | null; limit: number }): Promise<{ items: CommentRow[]; next: string | null }> {
+    return this.tx.inTenant(auth, async (t) => {
+      if (!(await this.live.getLivestream(t, livestreamId))) throw notFound();
+      return this.live.newestComments(t, { livestreamId, ...p });
     });
   }
 }
