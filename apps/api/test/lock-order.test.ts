@@ -176,6 +176,16 @@ describe('one order for the locks of comments, orders and stock (LOR-12 to 18)',
       expect(await stock(s)).toEqual(['48', '48']);
     });
 
+    it('a cancellation that gives two products back, and a new order with the same two, both finish', async () => {
+      const s = await shop();
+      const goods = [(await s.goods('B7')).variants[0]!, (await s.goods('C8')).variants[0]!];
+      const old = await s.ok(s.order(await s.customer('Chị Hoa'), ...goods));
+      const mai = await s.customer('Chị Mai');
+      const held = holdNext(h.app.get(CatalogRepository), 'returnStock');
+      done(...(await meet(held, () => s.post(`/orders/${String(old.id)}/cancel`, { reason: 'khách đổi ý' }, old.version), () => s.order(mai, ...goods))));
+      expect(await stock(s)).toEqual(['49', '49']);
+    });
+
     it('the lines of an order still get their goods in the order in which they were written', async () => {
       const s = await shop();
       const [few, many] = [(await s.goods('B7', 1, 2)).variants[0]!, (await s.goods('C8')).variants[0]!];
