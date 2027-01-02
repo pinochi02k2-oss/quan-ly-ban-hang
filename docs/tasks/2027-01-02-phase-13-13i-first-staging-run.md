@@ -33,7 +33,8 @@ Without the new settings nothing changes except points 5 and 6.
 ## Tests actually executed
 - **Tests first** (commit `f8f8afa`): without the change the no-database tests and four tests of the web failed. On CI that commit stopped at the type check, because the settings and classes did not exist. **So the tests that need a database (SIM-06, SIM-07, RATE-05 with a login) were not seen failing.**
 - **In the worktree, 2027-01-02:** API without a database 32 files / 759 passed; web 24 files / 233 passed; types, lint, architecture check and OpenAPI check without a finding. With as many workers as the machine allows, IDEM-10, a test that this step does not touch, ran into its limit of five seconds; with four workers it passes.
-- **With a database:** only on CI; the result is in the pull request.
+- **With a database, on CI** (run 715, commit `546e1da`): API 163 files, 2,524 passed, 1 failed; database package 286 passed; web 233 passed. The one that failed is DOC-01: the two lines of the founder are missing. The corrections after the review changed tests and documents only.
+- **Not run yet, because DOC-01 stops CI before them:** the jobs for the end-to-end tests, the images, the load and the mutation tests.
 - **Not run:** anything on staging, and `tofu` (it is not on this machine), so the three files of `infra/staging` were only read.
 
 ## Review
