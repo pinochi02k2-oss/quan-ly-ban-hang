@@ -17,6 +17,7 @@ const ITEMS: { href: string; label: string; requires?: string; operatorOnly?: bo
   { href: '/app/audit', label: 'Nhật ký kiểm toán', requires: 'audit.read' },
   { href: '/app/batches', label: 'Duyệt đơn xuất', requires: 'batches.read' },
   { href: '/app/shipments', label: 'Vận chuyển', requires: 'shipments.read' },
+  { href: '/app/cod-exceptions', label: 'COD cần xử lý', requires: 'shipments.read' },
   { href: '/app/carrier-reconciliation', label: 'Chờ đối soát hãng', requires: 'shipments.dispatch' },
   { href: '/app/order-holds', label: 'Hold đơn', requires: 'shipments.reconciliation.read_evidence' },
   { href: '/app/ops', label: 'Trung tâm vận hành', operatorOnly: true },

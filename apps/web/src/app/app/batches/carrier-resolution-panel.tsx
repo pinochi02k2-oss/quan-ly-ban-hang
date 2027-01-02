@@ -3,6 +3,7 @@
 import { useRouter } from 'next/navigation';
 import { useRef, useState } from 'react';
 import { CARRIER_OUTCOME_LABEL, CARRIER_OUTCOMES, carrierOutcomeErrorText, outcomeInputError } from '../../../lib/carrier-outcome';
+import { carrierCodeText } from '../../../lib/carrier-words';
 import { checkEvidence, isTotpCode, toBase64 } from '../../../lib/evidence';
 
 export interface ManualResult {
@@ -83,7 +84,7 @@ export function CarrierResolutionPanel({ row, canRequest, canResolve }: { row: M
       <p>
         <strong>{row.clientOrderCode}</strong> · {row.carrierCode} · <span className="badge">{row.statusLabel}</span>
       </p>
-      {row.openRequest ? <p className="muted">Yêu cầu đối soát đang mở: {row.openRequest.reason}</p> : <p className="muted">Chưa có yêu cầu đối soát.</p>}
+      {row.openRequest ? <p className="muted">Yêu cầu đối soát đang mở: {carrierCodeText(row.openRequest.reason)}</p> : <p className="muted">Chưa có yêu cầu đối soát.</p>}
       {row.awaitingIndependentResolver && (
         <p role="status" data-testid="awaiting-resolver">
           Chưa có người độc lập đủ điều kiện giải quyết; ca này chờ người có vai trò và không bị loại bởi tách biệt nhiệm vụ.

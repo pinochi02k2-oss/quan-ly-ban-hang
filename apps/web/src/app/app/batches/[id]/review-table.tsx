@@ -4,6 +4,7 @@ import Link from 'next/link';
 import { useRouter } from 'next/navigation';
 import { useState } from 'react';
 import { approvalErrorText, exceptionsText, isOldVersion, reasonText, withoutAddressText } from '../../../../lib/approval-words';
+import { carrierCodeText } from '../../../../lib/carrier-words';
 import { formatVnd, label, PAYMENT_STATUS_LABEL } from '../../../../lib/format';
 
 export interface ReviewItem {
@@ -151,7 +152,7 @@ export function ReviewTable({ versionId, contentHash, items, canDecide }: { vers
                       <>
                         <span className="badge">{SHIPPING_LABEL[i.shipping.status] ?? i.shipping.status}</span>
                         {i.shipping.waybill && <code data-testid="waybill">{i.shipping.waybill}</code>}
-                        {i.shipping.errorCode && i.shipping.status !== 'SUCCEEDED' && <div className="muted">Mã lỗi: {i.shipping.errorCode}</div>}
+                        {i.shipping.errorCode && i.shipping.status !== 'SUCCEEDED' && <div className="muted">Mã lỗi: {carrierCodeText(i.shipping.errorCode)}</div>}
                       </>
                     )}
                   </td>

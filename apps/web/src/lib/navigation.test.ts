@@ -21,6 +21,10 @@ describe('role-based navigation', () => {
     expect(buildNavigation(['shipments.reconciliation.read_evidence'], { isOperator: false }).map((i) => i.href)).toEqual(['/app', '/app/notifications', '/app/order-holds']);
   });
 
+  it('NAV-07 the parcels and the COD that needs a person need shipments.read (closing one needs shipments.dispatch, enforced by the API)', () => {
+    expect(buildNavigation(['shipments.read'], { isOperator: false }).map((i) => i.href)).toEqual(['/app', '/app/notifications', '/app/shipments', '/app/cod-exceptions']);
+  });
+
   it('NAV-06 the comments that wait for a person need orders.manage, as the API route does', () => {
     expect(buildNavigation(['orders.manage'], { isOperator: false }).map((i) => i.href)).toEqual(['/app', '/app/notifications', '/app/review-queue']);
   });

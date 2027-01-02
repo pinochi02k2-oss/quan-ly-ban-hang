@@ -1,3 +1,4 @@
+import Link from 'next/link';
 import { formatVnd, label, PAYMENT_STATUS_LABEL, SHIPMENT_STATUS_LABEL, VERSION_STATUS_LABEL } from '../../lib/format';
 import { api, type Me } from '../../lib/session';
 
@@ -83,7 +84,7 @@ export default async function Dashboard() {
               <h3>Vận chuyển</h3>
               <CountList counts={d.body.shipping.shipmentsByStatus} labels={SHIPMENT_STATUS_LABEL} testId="dash-shipments" />
               <p>
-                COD đơn đã giao: {formatVnd(d.body.shipping.deliveredCod)} · Ngoại lệ đang mở: <strong>{sum(d.body.shipping.openExceptionsByKind)}</strong> · Đơn đứng yên cần người xử lý:{' '}
+                COD đơn đã giao: {formatVnd(d.body.shipping.deliveredCod)} · <Link href="/app/cod-exceptions">Ngoại lệ</Link> đang mở: <strong>{sum(d.body.shipping.openExceptionsByKind)}</strong> · Đơn đứng yên cần người xử lý:{' '}
                 <strong>{d.body.followUps.HANDED_TO_STAFF ?? 0}</strong>
               </p>
               <p>
