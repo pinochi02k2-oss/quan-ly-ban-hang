@@ -6,6 +6,7 @@ import { TransactionRunner, type Tx } from '../../../shared/application/transact
 import { AuditLog } from '../../audit/application/audit-log.port';
 import { FileStore } from '../../exports/application/ports';
 import { SubmissionGate } from '../../exports/application/submission-gate';
+import { ImportWarnings } from '../../operations/application/import-warning';
 import { Outbox } from '../../outbox/application/outbox.port';
 import { clientOrderCode } from '../domain/carrier';
 import { parseResultCsv, ResultFileError } from '../domain/result-import';
@@ -32,6 +33,7 @@ export class ImportCarrierResults {
     private readonly audit: AuditLog,
     private readonly outbox: Outbox,
     private readonly block: ImportBlockRepository,
+    private readonly warnings: ImportWarnings,
   ) {}
 
   async execute(auth: AuthContext, versionId: string, p: { carrierCode: string; filename: string; csv: string }): Promise<ResultImportView> {
@@ -278,6 +280,7 @@ export class ImportCarrierResults {
     // otherwise it stays SUBMITTING. A STALE or SUPERSEDED version keeps its status (OD-7 (4)).
     if (state.isCurrent && state.status === 'SUBMITTING' && waiting === 0 && matches.length > 0)
       await this.gate.finishSubmission(t, { tenantId: auth.tenantId, userId: auth.userId }, versionId, 'SUBMITTED', `${matches.length} File B placeholder(s) completed from ${p.carrierCode} portal results`);
+    await this.warnings.endIfOver(t, auth, 'ROWS_OR_BLOCK');
     await this.audit.record(t, {
       tenantId: auth.tenantId,
       actorUserId: auth.userId,
@@ -293,16 +296,21 @@ export class ImportCarrierResults {
 
   /** O-36: the refusal is audited in its own transaction (the import's transaction wrote nothing), then thrown. */
   private async refuse(auth: AuthContext, versionId: string, reason: ImportRefusal, assignmentId: string | null): Promise<never> {
-    await this.tx.inTenant(auth, (t) =>
-      this.audit.record(t, {
+    await this.tx.inTenant(auth, async (t) => {
+      if (reason === 'IDENTITY_UNVERIFIED') {
+        // OD-8: whoever can lift the block is told that rows wait. Under the lock again, because it may have been lifted meanwhile.
+        await this.block.lockAuthorizationsShared(t, auth.tenantId);
+        await this.warnings.open(t, auth, 'IMPORT_REFUSED');
+      }
+      await this.audit.record(t, {
         tenantId: auth.tenantId,
         actorUserId: auth.userId,
         action: 'carrier.import_refused',
         entityType: 'export_version',
         entityId: versionId,
         data: { reason, actorKind: auth.actor.kind, assignmentId: assignmentId ?? (auth.actor.kind === 'operator' ? auth.actor.assignmentId : null) },
-      }),
-    );
+      });
+    });
     throw forbidden(reason);
   }
 }

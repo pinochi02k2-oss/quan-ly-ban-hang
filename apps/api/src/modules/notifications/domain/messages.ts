@@ -2,8 +2,8 @@
  * In-app notification texts and recipients per event (AUTOMATION_WORKFLOWS §8). Pure.
  * Texts carry references and counts only: never a buyer's name, phone or address.
  */
-export const NOTIFICATION_KINDS = ['APPROVAL_REQUIRED', 'APPROVAL_DECIDED', 'APPROVAL_INVALIDATED', 'FOLLOWUP_HANDED_TO_STAFF', 'CHANGE_REQUESTED', 'CHANGE_REQUEST_DECIDED', 'CHANGE_REQUEST_ENDED'] as const;
-/** Must match the notifications.kind CHECK (migrations 0025, 0035, 0065, 0066). */
+export const NOTIFICATION_KINDS = ['APPROVAL_REQUIRED', 'APPROVAL_DECIDED', 'APPROVAL_INVALIDATED', 'FOLLOWUP_HANDED_TO_STAFF', 'CHANGE_REQUESTED', 'CHANGE_REQUEST_DECIDED', 'CHANGE_REQUEST_ENDED', 'IMPORT_BLOCKED', 'IMPORT_POSSIBLE'] as const;
+/** Must match the notifications.kind CHECK (migrations 0025, 0035, 0065, 0066, 0071). */
 export type NotificationKind = (typeof NOTIFICATION_KINDS)[number];
 
 export interface VersionFacts {
@@ -117,4 +117,24 @@ const ENDED_BODY: Record<string, string> = { APPLIED: 'Đơn đã được huỷ
 /** An approved cancellation has come to its end. */
 export function cancellationEnded(r: ChangeRequestFacts): Message {
   return { kind: 'CHANGE_REQUEST_ENDED', title: r.status === 'APPLIED' ? 'Đơn đã được huỷ' : 'Không huỷ được đơn', body: ENDED_BODY[r.status]!, link: requestLink(r) };
+}
+
+/** OD-8: the batch of the version that has waited longest, and how many rows wait. */
+export interface ImportWarningFacts {
+  open: boolean;
+  waiting: number;
+  batchId: string;
+}
+
+export function importBlocked(w: ImportWarningFacts): Message {
+  return {
+    kind: 'IMPORT_BLOCKED',
+    title: 'Chưa nhập được kết quả của hãng',
+    body: `${w.waiting} đơn đã nộp lên cổng của hãng đang chờ vận đơn, nhưng không ai nhập được tệp kết quả khi shop đang cho LSC quyền gửi hàng. Mở lô để xem quyền đó hết hạn lúc nào và cách gỡ.`,
+    link: `/app/batches/${w.batchId}`,
+  };
+}
+
+export function importPossible(w: ImportWarningFacts): Message {
+  return { kind: 'IMPORT_POSSIBLE', title: 'Đã nhập được kết quả của hãng', body: `${w.waiting} đơn vẫn đang chờ vận đơn. Giờ có thể nhập tệp kết quả lấy từ cổng của hãng.`, link: `/app/batches/${w.batchId}` };
 }

@@ -165,6 +165,8 @@ describe('WRK-28 every handler finishes on one database connection', () => {
       'webhook.received': nothing,
       'approval.rejected': nothing,
       'approval.invalidated': nothing,
+      'shipping.import_blocked': { warningId: randomUUID() },
+      'shipping.import_possible': { warningId: randomUUID() },
       'followup.handed_to_staff': { followupId: randomUUID(), shipmentId: shipment[0]!.id, waybill: shipment[0]!.waybill, carrierCode: 'GHN', reason: 'NO_CHANNEL', level: 1 },
       'ai.review_decided': { reviewId: randomUUID(), task: 'extractOrderIntent', subjectType: 'live_comment', subjectId: randomUUID(), decision: 'ACCEPTED', decidedBy: world.a.owner.id },
     };

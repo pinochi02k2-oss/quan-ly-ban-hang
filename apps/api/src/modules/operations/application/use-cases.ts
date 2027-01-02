@@ -5,6 +5,7 @@ import { forbidden, invalid, notFound } from '../../../shared/application/errors
 import { TransactionRunner } from '../../../shared/application/transaction';
 import { AuditLog } from '../../audit/application/audit-log.port';
 import { UsageReader } from '../../billing/application/billing';
+import { ImportWarnings } from './import-warning';
 import { OperationsRepository, type OperatorShopView, type ServiceAuthorizationView, type ShopSummaryView } from './ports';
 
 const MAX_AUTHORIZATION_DAYS = 366;
@@ -21,6 +22,7 @@ export class GrantServiceAuthorization {
     private readonly tx: TransactionRunner,
     private readonly ops: OperationsRepository,
     private readonly audit: AuditLog,
+    private readonly warnings: ImportWarnings,
   ) {}
 
   /**
@@ -49,6 +51,7 @@ export class GrantServiceAuthorization {
         reason: p.reason,
         previousAuthorizationId: previous,
       });
+      await this.warnings.open(t, auth, 'AUTHORIZATION_GRANTED'); // rows of a File B may wait for an import that is blocked from now on (OD-8)
       await this.audit.record(t, {
         tenantId: auth.tenantId,
         actorUserId: auth.userId,
@@ -81,6 +84,7 @@ export class RevokeServiceAuthorization {
     private readonly tx: TransactionRunner,
     private readonly ops: OperationsRepository,
     private readonly audit: AuditLog,
+    private readonly warnings: ImportWarnings,
   ) {}
 
   /** O-42: a reason is required; the update takes the shop's authorization lock exclusively (trigger of 0045). */
@@ -93,6 +97,7 @@ export class RevokeServiceAuthorization {
       const revoked = existing.status === 'revoked' ? existing : await this.ops.revokeAuthorization(t, id, auth.userId, reason);
       if (!revoked) throw notFound();
       if (existing.status !== 'revoked') {
+        await this.warnings.endIfOver(t, auth, 'ROWS_OR_BLOCK');
         await this.audit.record(t, { tenantId: auth.tenantId, actorUserId: auth.userId, action: 'service_authorization.revoked', entityType: 'service_authorization', entityId: id, data: { reason, scopes: existing.scopes } });
       }
       return revoked;

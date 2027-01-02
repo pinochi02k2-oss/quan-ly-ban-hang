@@ -7,7 +7,8 @@ import { RefreshOrderSummaries } from './modules/orders/application/use-cases';
 import { CreateBatchForRun, MarkStaleVersions } from './modules/exports/application/versions';
 import { GenerateExportFiles } from './modules/exports/application/files';
 import { OpenApprovalRequest } from './modules/exports/application/approvals';
-import { NotifyApprovalEvent, NotifyChangeDecided, NotifyChangeEnded, NotifyChangeRequested, NotifyFollowUpHandedToStaff } from './modules/notifications/application/notifications';
+import { NotifyApprovalEvent, NotifyChangeDecided, NotifyChangeEnded, NotifyChangeRequested, NotifyFollowUpHandedToStaff, NotifyImportWarning } from './modules/notifications/application/notifications';
+import { SweepImportWarning } from './modules/operations/application/import-warning';
 import { FinishCancellation } from './modules/order-changes/application/cancellation-use-cases';
 import { RecordShipmentOutcome } from './modules/risk/application/risk';
 import { RunFollowUps, StopFollowUps } from './modules/shipping/application/followup';
@@ -24,6 +25,7 @@ export function buildHandlers(app: INestApplicationContext): OutboxHandlers {
   const livestreamEvent = z.object({ livestreamId: z.uuid() });
   const orderEvent = z.object({ orderId: z.uuid() });
   const changeRequestEvent = z.object({ changeRequestId: z.uuid() });
+  const warningEvent = z.object({ warningId: z.uuid() });
   const runEvent = z.object({ runId: z.uuid(), livestreamId: z.uuid() });
   const versionEvent = z.object({ versionId: z.uuid() });
   const decisionEvent = z.object({ decisionId: z.uuid(), versionId: z.uuid() });
@@ -162,8 +164,17 @@ export function buildHandlers(app: INestApplicationContext): OutboxHandlers {
     'privacy.retention': async (event) => {
       await app.get(RunRetention).execute({ tenantId: event.tenantId });
     },
-    // 13.F (F-5): scheduled daily per shop: the COD check of every order that is at a carrier, for an event that was lost.
+    // 13.F (OD-8): rows of a File B wait for an import that is blocked; and the import is possible again.
+    'shipping.import_blocked': async (event) => {
+      await app.get(NotifyImportWarning).execute(event.tenantId, { id: event.id, ...warningEvent.parse(event.payload), blocked: true });
+    },
+    'shipping.import_possible': async (event) => {
+      await app.get(NotifyImportWarning).execute(event.tenantId, { id: event.id, ...warningEvent.parse(event.payload), blocked: false });
+    },
+    // 13.F (F-5): scheduled daily per shop: the COD check of every order that is at a carrier, for an event that was lost; before it, the
+    // end of a warning whose authorization expired.
     'shipping.cod_sweep': async (event) => {
+      await app.get(SweepImportWarning).execute(event.tenantId);
       await app.get(CheckPostSubmissionChangeForTenant).execute({ tenantId: event.tenantId, userId: null }, 'SWEEP');
     },
     // 10.7: scheduled per shop (hourly is the proposed setting): copy the audit head to the write-once store (ADR-015).

@@ -4,7 +4,7 @@ import type { Tx } from '../../../shared/application/transaction';
 import { parcelAtCarrier } from '../../../shared/infrastructure/db/secondary-shipment';
 import { execute, queryMany, queryOne } from '../../../shared/infrastructure/db/sql';
 import { NotificationRepository, type NotificationRow } from '../application/notifications';
-import { NOTIFICATION_KINDS, type Message, type VersionFacts } from '../domain/messages';
+import { NOTIFICATION_KINDS, type ImportWarningFacts, type Message, type VersionFacts } from '../domain/messages';
 
 const row: z.ZodType<NotificationRow> = z.object({
   id: z.string(),
@@ -95,6 +95,20 @@ export class PgNotificationRepository extends NotificationRepository {
 
   owners(tx: Tx): Promise<string[]> {
     return this.activeMembers(tx, "bool_or(r.code = 'shop_owner')");
+  }
+
+  ownersAndManagers(tx: Tx): Promise<string[]> {
+    return this.activeMembers(tx, "bool_or(r.code IN ('shop_owner', 'shop_manager'))");
+  }
+
+  importWarningFacts(tx: Tx): Promise<ImportWarningFacts | undefined> {
+    return queryOne(
+      tx,
+      z.object({ open: z.boolean(), waiting: z.number().int(), batchId: z.string() }),
+      `SELECT EXISTS (SELECT 1 FROM import_block_warnings WHERE ended_at IS NULL) AS open, (count(*) OVER ())::int AS waiting, v.batch_id AS "batchId"
+         FROM carrier_batch_results r JOIN order_export_versions v ON v.tenant_id = r.tenant_id AND v.id = r.version_id
+        WHERE r.status = 'MANUAL_SUBMITTING' ORDER BY r.created_at, r.id LIMIT 1`,
+    );
   }
 
   async isActiveMember(tx: Tx, userId: string): Promise<boolean> {

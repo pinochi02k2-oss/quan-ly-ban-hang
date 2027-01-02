@@ -1,6 +1,7 @@
 import Link from 'next/link';
 import { formatVnd, label, PAYMENT_STATUS_LABEL, SHIPMENT_STATUS_LABEL, VERSION_STATUS_LABEL } from '../../lib/format';
 import { api, type Me } from '../../lib/session';
+import { ImportWarning } from './batches/import-warning';
 
 export const dynamic = 'force-dynamic';
 
@@ -48,6 +49,7 @@ export default async function Dashboard() {
       <p>
         Shop: <strong>{me.body.tenantName}</strong> · Xác thực 2 lớp: {me.body.totpEnabled ? 'đã bật' : 'chưa bật'}
       </p>
+      <ImportWarning me={me.body} />
       {d && d.status === 200 ? (
         <section data-testid="dashboard">
           <h2>Tổng quan 30 ngày</h2>

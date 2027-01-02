@@ -5,6 +5,7 @@ import { DispatchPanel } from './dispatch-panel';
 import { isManualResult } from '../../../../lib/carrier-outcome';
 import { mayImportResults } from '../../../../lib/file-b';
 import { CarrierResolutionPanel, type ManualResult } from '../carrier-resolution-panel';
+import { ImportWarning } from '../import-warning';
 import { FileBPanel, type ImportSummary } from '../file-b-panel';
 import { ReviewTable, type ReviewItem } from './review-table';
 
@@ -138,6 +139,8 @@ export default async function BatchPage({ params }: { params: Promise<{ id: stri
       <p className="muted">
         Tạo lúc {vnTime(v.generatedAt)} · tính tiền {v.calcVersion} · mã băm <code data-testid="content-hash">{v.contentHash.slice(0, 12)}</code>
       </p>
+
+      {me.status === 200 && <ImportWarning me={me.body} batchId={id} />}
 
       <section className="totals" data-testid="totals" aria-label="Tổng hợp">
         <div>

@@ -2,7 +2,7 @@ import { Injectable } from '@nestjs/common';
 import type { AuthContext } from '../../../shared/domain/auth-context';
 import { notFound } from '../../../shared/application/errors';
 import { TransactionRunner, type Tx } from '../../../shared/application/transaction';
-import { approvalDecided, approvalInvalidated, approvalRequired, cancellationEnded, changeDecided, changeRequested, followUpHandedToStaff, type ChangeRequestFacts, type Message, type NotificationKind, type PermissionMessage, type VersionFacts } from '../domain/messages';
+import { approvalDecided, approvalInvalidated, approvalRequired, cancellationEnded, changeDecided, changeRequested, followUpHandedToStaff, importBlocked, importPossible, type ChangeRequestFacts, type ImportWarningFacts, type Message, type NotificationKind, type PermissionMessage, type VersionFacts } from '../domain/messages';
 
 export interface NotificationRow {
   id: string;
@@ -30,6 +30,9 @@ export abstract class NotificationRepository {
   /** Who can decide about a change of a sent order now (ADR-016 §3.6): the role for it, owner or manager, and a second factor. Active members only. */
   abstract changeApprovers(tx: Tx): Promise<string[]>;
   abstract owners(tx: Tx): Promise<string[]>;
+  abstract ownersAndManagers(tx: Tx): Promise<string[]>;
+  /** Undefined when no row of a File B waits any more. `open`: whether a warning of the shop is open now. */
+  abstract importWarningFacts(tx: Tx): Promise<ImportWarningFacts | undefined>;
   abstract isActiveMember(tx: Tx, userId: string): Promise<boolean>;
   /** Idempotent per (source event, recipient). Returns how many rows were new. */
   abstract insert(tx: Tx, p: { tenantId: string; recipients: string[]; message: Message; entityType: string; entityId: string; sourceEventId: string }): Promise<number>;
@@ -162,6 +165,27 @@ export class NotifyChangeDecided extends NotifyRequester {
 export class NotifyChangeEnded extends NotifyRequester {
   constructor(tx: TransactionRunner, repo: NotificationRepository) {
     super(tx, repo, cancellationEnded);
+  }
+}
+
+/**
+ * `shipping.import_blocked` and `shipping.import_possible` consumer (step 13.F, OD-8): the owners and the managers. Nothing is said that is
+ * no longer so. Idempotent per event and recipient.
+ */
+@Injectable()
+export class NotifyImportWarning {
+  constructor(
+    private readonly tx: TransactionRunner,
+    private readonly repo: NotificationRepository,
+  ) {}
+
+  execute(tenantId: string, event: { id: string; warningId: string; blocked: boolean }): Promise<{ created: number }> {
+    return this.tx.inTenant({ tenantId }, async (t) => {
+      const w = await this.repo.importWarningFacts(t);
+      if (w?.open !== event.blocked) return { created: 0 };
+      const message = event.blocked ? importBlocked(w) : importPossible(w);
+      return { created: await this.repo.insert(t, { tenantId, recipients: await this.repo.ownersAndManagers(t), message, entityType: 'import_block_warning', entityId: event.warningId, sourceEventId: event.id }) };
+    });
   }
 }
 

@@ -49,6 +49,8 @@ export const TOPIC_ROUTES: Readonly<Record<string, QueueName>> = {
   'carrier.exception_opened': 'events',
   'carrier.absence_declaration_incident': 'events',
   'shipping.dispatch_completed': 'events',
+  'shipping.import_blocked': 'events',
+  'shipping.import_possible': 'events',
   'shipment.status_changed': 'events',
   'shipment.exception_opened': 'events',
   'followup.handed_to_staff': 'events',

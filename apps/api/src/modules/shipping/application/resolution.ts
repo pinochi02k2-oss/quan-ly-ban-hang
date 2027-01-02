@@ -9,6 +9,7 @@ import { AuditLog } from '../../audit/application/audit-log.port';
 import { FileStore } from '../../exports/application/ports';
 import { SubmissionGate } from '../../exports/application/submission-gate';
 import { StepUpVerifier } from '../../identity/application/use-cases/step-up';
+import { ImportWarnings } from '../../operations/application/import-warning';
 import { Outbox } from '../../outbox/application/outbox.port';
 import { clientOrderCode } from '../domain/carrier';
 import { resolverRoleRefusal, type ResolverRefusal } from '../domain/resolution';
@@ -128,6 +129,7 @@ export class ResolveCarrierOutcome {
     private readonly audit: AuditLog,
     private readonly outbox: Outbox,
     private readonly clock: Clock,
+    private readonly warnings: ImportWarnings,
   ) {}
 
   async execute(auth: AuthContext, resultId: string, input: ResolveInput): Promise<OutcomeResolved> {
@@ -186,6 +188,8 @@ export class ResolveCarrierOutcome {
           : await this.resolutions.applyResolution(t, resultId, { resolutionId, outcome: 'CONFIRMED_ABSENT', at: new Date(this.clock.now()) });
         if (!applied) throw conflict('RESULT_NOT_RESOLVABLE');
         await this.resolutions.closeRequest(t, request.id, { resolvedBy: auth.userId, resolutionId });
+        // OD-8. Before the version, whose end may be audited. Without the lock of O-42, which would have to be the first one here.
+        await this.warnings.endIfOver(t, auth, 'ROWS');
         await this.settleVersion(t, auth, row.versionId);
 
         const payload = { resultId, versionId: row.versionId, exportItemId: row.exportItemId, status: found ? 'SUCCEEDED' : 'FAILED_FINAL', orderId: row.orderId, late };
