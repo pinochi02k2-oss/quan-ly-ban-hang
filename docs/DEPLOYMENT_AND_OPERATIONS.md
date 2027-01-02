@@ -256,7 +256,7 @@ Status: the use case (`RunDueLookups`) and the schedule rules are built and test
 **Signals to watch (no alert exists yet; each is a task for the monitoring work).**
 - The unit failed or exit code 1 (a shop errored); the `errorCode` lines on stderr.
 - No run for more than 2 minutes (the timer stopped).
-- `outcomes.ERROR` greater than 0 repeatedly: a row whose lookup keeps failing; it is deferred one hour (`LOOKUP_DEFER_MS`) and the rows behind it continue.
+- `outcomes.ERROR` greater than 0 repeatedly: a row whose lookup keeps failing inside LSC; it is deferred one hour (`LOOKUP_DEFER_MS`) and the rows behind it continue. The log names the row with the class and code of the error. Past 24 hours the row becomes a `MANUAL_RECONCILIATION` case (`LOOKUP_THRESHOLD_ERROR`), and so does one whose account or adapter cannot be used (`LOOKUP_THRESHOLD_NO_ACCOUNT`).
 - Rows in `UNKNOWN_NEEDS_RECONCILIATION` older than 24 hours, or any `MANUAL_RECONCILIATION` row: a person must resolve them (`ResolveCarrierOutcome`; the batch page lists manual rows).
 
 **Turning it off.** Stop the timer or remove the cron lines. Nothing else changes: rows stay UNKNOWN and no resend happens (Z-6). The R-13 switch (`R13_SWITCHED_ON`) is independent of this job and stays off.
