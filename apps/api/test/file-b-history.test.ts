@@ -40,8 +40,8 @@ describe('the history of a batch and the start of its File B (13.F)', () => {
     const r = await h.http().post(`/members/${membershipId}/dedicated-roles/revoke`).set(bearer(owner)).send({ role, reason: 'đổi người' });
     expect(r.status, JSON.stringify(r.body)).toBe(200);
   };
-  const submitter = async (name: string, base: string) => {
-    const user = await addShopMember(admin, world.a.id, name, [base]);
+  const submitter = async (name: string, ...base: string[]) => {
+    const user = await addShopMember(admin, world.a.id, name, base);
     await grant(user.membershipId, 'carrier_file_submitter');
     return { user, token: (await login(h, user, world.a.slug)).accessToken };
   };
@@ -157,8 +157,8 @@ describe('the history of a batch and the start of its File B (13.F)', () => {
 
   it('ONE-39 a version that the system made has no creator: whoever ran the consolidation by hand may start it', async () => {
     const s = await pending();
-    // A second owner runs the consolidation by hand; the batch and its version come from the consumer, as in the worker.
-    const { user: second, token: secondToken } = await submitter('owner2', 'shop_owner');
+    // Somebody of the staff who also runs the livestreams does the consolidation by hand; the batch and its version come from the consumer, as in the worker.
+    const { user: second, token: secondToken } = await submitter('host', 'order_staff', 'live_operator');
     const run = await h.http().post(`/livestreams/${s.live}/consolidate`).set(bearer(secondToken));
     expect(run.status, JSON.stringify(run.body)).toBeLessThan(300);
     const { CreateBatchForRun } = await import('../src/modules/exports/application/versions');
