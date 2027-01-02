@@ -39,23 +39,23 @@ function pgCode(err: unknown): string | undefined {
   return typeof err === 'object' && err !== null && 'code' in err && typeof err.code === 'string' ? err.code : undefined;
 }
 
-/** The variants whose stock one transaction has locked. It has to get them from the lowest id to the highest. */
+/** The variants whose stock one transaction has locked. It has to ask for them from the lowest id to the highest. */
 class StockLocks {
-  private readonly ids = new Set<string>();
+  private readonly held = new Set<string>();
   private highest = '';
 
   has(id: string): boolean {
-    return this.ids.has(id);
+    return this.held.has(id);
   }
 
   /** Before a lock: a transaction that has a higher id already could wait for one that waits for it. */
-  assertInOrder(id: string): void {
-    if (id < this.highest && !this.ids.has(id)) throw new Error('the stock of several variants is locked by ascending id, all of them before the first change (lockVariants)');
+  ask(id: string): void {
+    if (id < this.highest && !this.held.has(id)) throw new Error('the stock of several variants is locked by ascending id, all of them before the first change (lockVariants)');
+    if (id > this.highest) this.highest = id;
   }
 
   add(id: string): void {
-    this.ids.add(id);
-    if (id > this.highest) this.highest = id;
+    this.held.add(id);
   }
 }
 
@@ -154,13 +154,13 @@ export class PgCatalogRepository extends CatalogRepository {
   }
 
   async lockVariants(tx: Tx, variantIds: readonly string[]): Promise<void> {
-    const held = this.locksOf(tx);
-    const wanted = variantIds.map((id) => id.toLowerCase()).filter((id) => !held.has(id)); // stored ids are lowercase, in the order of the database
+    const locks = this.locksOf(tx);
+    const wanted = [...new Set(variantIds.map((id) => id.toLowerCase()))].filter((id) => !locks.has(id)).sort(); // the order of the database
     if (wanted.length === 0) return;
-    for (const id of wanted) held.assertInOrder(id);
+    for (const id of wanted) locks.ask(id);
     // Not FOR UPDATE: a transaction that only refers to a variant, such as a new line that waits for stock, goes on.
     const rows = await queryMany(tx, z.object({ id: z.string() }), 'SELECT id FROM product_variants WHERE id = ANY($1::uuid[]) ORDER BY id FOR NO KEY UPDATE', [wanted]);
-    for (const { id } of rows) held.add(id);
+    for (const { id } of rows) locks.add(id);
   }
 
   async takeStock(tx: Tx, variantId: string, quantity: number): Promise<boolean> {
@@ -173,17 +173,17 @@ export class PgCatalogRepository extends CatalogRepository {
   }
 
   private async changeStock(tx: Tx, variantId: string, sql: string, quantity: number): Promise<boolean> {
-    const held = this.locksOf(tx);
-    held.assertInOrder(variantId);
+    const locks = this.locksOf(tx);
+    locks.ask(variantId);
     const changed = (await execute(tx, sql, [variantId, quantity])) === 1;
-    if (changed) held.add(variantId); // without a change the row is not locked
+    if (changed) locks.add(variantId); // without a change the row is locked only if the statement had to wait for it
     return changed;
   }
 
   /** The handle of a transaction is never used again, so nothing is left over from an earlier one. */
   private locksOf(tx: Tx): StockLocks {
-    const held = this.stockLocks.get(tx) ?? new StockLocks();
-    this.stockLocks.set(tx, held);
-    return held;
+    const locks = this.stockLocks.get(tx) ?? new StockLocks();
+    this.stockLocks.set(tx, locks);
+    return locks;
   }
 }

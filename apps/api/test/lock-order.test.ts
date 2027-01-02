@@ -131,8 +131,11 @@ describe('one order for the locks of comments, orders and stock (LOR-12 to 18)',
 
     it('(e) a consolidation with a product that is not in the lineup, and an order made by hand', async () => {
       const s = await shop();
-      const [hat, customer] = [(await s.goods('MU', 1, 0)).variants[0]!, await s.customer('Chị Hoa')];
-      const live = await s.live({ C8: await s.goods('C8', 1, 0) });
+      const customer = await s.customer('Chị Hoa');
+      // Its lines need the goods in this order: first those of the lineup, and then the hat, which has the lower id.
+      const [low, high] = [await s.goods('MU', 1, 0), await s.goods('C8', 1, 0)].toSorted((a, b) => (a.variants[0]! < b.variants[0]! ? -1 : 1));
+      const hat = low!.variants[0]!;
+      const live = await s.live({ C8: high! });
       await s.ok(s.batch(live.id, [['Mai', 'chốt C8']]));
       const mai = (await admin.query<{ id: string; version: number }>('SELECT id, version FROM orders WHERE tenant_id = $1', [s.tenantId])).rows[0]!;
       await s.ok(s.post(`/orders/${mai.id}/items`, { variantId: hat, quantity: 1 }, mai.version));
@@ -145,7 +148,7 @@ describe('one order for the locks of comments, orders and stock (LOR-12 to 18)',
       expect([await lines(s), await stock(s)]).toEqual([Array(4).fill('1 ACTIVE'), ['48', '48']]);
     });
 
-    it.each(['a batch of comments', 'an erasure'])('(f) %s comes first, and the other one has the same two comments in opposite order: the batch finishes, and the erasure finishes or says that the customer is busy', async (who) => {
+    it.each(['a batch of comments', 'an erasure'])('(f) %s comes first, and the other one needs the same two comments. The customer keeps them apart: the batch finishes, and the erasure finishes or says that the customer is busy', async (who) => {
       const s = await shop();
       const live = await s.live({ B7: 1 });
       const [first, last] = [newId(), newId()];
@@ -298,11 +301,12 @@ describe('one order for the locks of comments, orders and stock (LOR-12 to 18)',
     it('meets a file that names the same old comments in another order', async () => {
       const s = await shop();
       const live = await s.live({ B7: 1 });
-      const [first, last] = [newId(), newId()];
-      await s.ok(s.batch(live.id, [['Lan', 'shop ơi', first], ['Mai', 'đẹp quá', last]]));
+      const old: [author: string, text: string, id: string, secondsAgo: number][] = [['Mai', 'đẹp quá', newId(), 30], ['Hoa', 'shop ơi', newId(), 60], ['Lan', 'đẹp quá', newId(), 90]];
+      for (const c of old) await s.ok(s.batch(live.id, [c])); // so the table has them the other way round, too
       let both!: Promise<[Answer, Record<string, number>]>;
-      await holding('SELECT 1 FROM live_comments WHERE platform_comment_id', last, async (holder) => {
-        const importing = s.batch(live.id, [['Mai', 'đẹp quá shop', last], ['Lan', 'shop ơi, còn không', first]]);
+      // The one in the middle is held: whoever begins at the other end has got a comment by then that the other side still needs.
+      await holding('SELECT 1 FROM live_comments WHERE platform_comment_id', old[1]![2], async (holder) => {
+        const importing = s.batch(live.id, old.map(([author, text, id, ago]) => [author, `${text} shop`, id, ago]));
         const importer = await waitsFor(holder);
         both = Promise.all([importing, cleanUp(s)()]);
         both.catch(() => undefined); // it is looked at below
@@ -310,9 +314,9 @@ describe('one order for the locks of comments, orders and stock (LOR-12 to 18)',
       });
       const [imported, cleaned] = await both;
       done(imported);
-      expect(imported.body).toMatchObject({ outcomes: ['edited', 'edited'] });
-      expect(cleaned).toMatchObject({ LIVE_COMMENT_TEXT: 2 });
-      expect(await texts(s)).toEqual(['[đã xoá]', '[đã xoá]']);
+      expect(imported.body).toMatchObject({ outcomes: ['edited', 'edited', 'edited'] });
+      expect(cleaned).toMatchObject({ LIVE_COMMENT_TEXT: 3 });
+      expect(await texts(s)).toEqual(Array(3).fill('[đã xoá]'));
     });
   });
 
@@ -323,7 +327,7 @@ describe('one order for the locks of comments, orders and stock (LOR-12 to 18)',
       { does: 'locks the lower id only after the higher one', refused: true, work: async (c, t, low, high) => (await c.lockVariants(t, [high]), await c.lockVariants(t, [low])) },
       { does: 'takes the lower id first', refused: false, work: async (c, t, low, high) => (await c.takeStock(t, low, 1), await c.takeStock(t, high, 1), await c.returnStock(t, low, 1)) },
       { does: 'locks both first, and then takes them in any order', refused: false, work: async (c, t, low, high) => (await c.lockVariants(t, [high.toUpperCase(), low, high]), await c.takeStock(t, high, 1), await c.takeStock(t, low, 1)) },
-      { does: 'gets nothing of the higher id, so it has not locked it', refused: false, work: async (c, t, low, high) => (await c.takeStock(t, high, 51), await c.takeStock(t, low, 1)) },
+      { does: 'asks for the higher id and gets nothing, and then takes the lower one', refused: true, work: async (c, t, low, high) => (await c.takeStock(t, high, 51), await c.takeStock(t, low, 1)) },
     ];
     it.each(cases)('a transaction that $does: refused $refused', async ({ refused, work }) => {
       const s = await shop();

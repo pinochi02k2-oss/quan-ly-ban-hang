@@ -181,7 +181,7 @@ export class PgPrivacyRepository extends PrivacyRepository {
     const lock = async (rows: string, param: unknown = customerId) =>
       (await queryMany(tx, z.object({ id: z.string() }), `SELECT id FROM ${rows} FOR NO KEY UPDATE NOWAIT`, [param])).map((r) => r.id);
     try {
-      // In the same order as comment processing (LO-3, ADR-023 §2).
+      // The order of comment processing (LO-3, ADR-023 §2), although nothing here waits.
       const webhookEventIds = await lock(`webhook_events WHERE redacted_at IS NULL AND ${EVENT_OF_CUSTOMER}`);
       const commentIds = await lock(`live_comments WHERE redacted_at IS NULL AND ${COMMENT_OF_CUSTOMER}`);
       await lock('review_queue_items WHERE comment_id = ANY($1::uuid[])', commentIds);

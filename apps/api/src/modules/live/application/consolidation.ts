@@ -14,7 +14,7 @@ import { LiveRepository, type ConsolidationRunRow, type LiveOrderItem } from './
 export interface ReallocationStats {
   promoted: number;
   demoted: number;
-  /** Promotions that could not take stock any more (sold elsewhere meanwhile). */
+  /** Promotions that could not take stock any more. 0 since LO-3: nobody else gets at the goods of the livestream while it runs. */
   shortfalls: number;
   ordersChanged: number;
 }
@@ -22,7 +22,8 @@ export interface ReallocationStats {
 /**
  * Post-livestream consolidation (EXCEL_EXPORT_SPECIFICATION §2, AUTOMATION_WORKFLOWS §3).
  * Runs under the livestream row lock, so comment processing still in flight finishes first, and locks every order of the
- * livestream before it reads one (X-2, ADR-016 §3.1), so a change by staff either counts or waits. Steps:
+ * livestream before it reads one (X-2, ADR-016 §3.1), and then the stock of their goods (LO-3, ADR-023 §2). So a change by staff either
+ * counts or waits. Steps:
  *  1. process PENDING comments received while LIVE;
  *  2. reallocate stock first come, first served by platform time among DRAFT orders (CONFIRMED
  *     orders keep what they hold): a comment that arrived late but was written earlier wins back
@@ -59,7 +60,7 @@ export class ConsolidateLivestream {
         if (!existing) throw new Error('automatic consolidation run vanished');
         return existing;
       }
-      // Locks every order of the livestream first: what the next steps read stays true until the commit.
+      // Locks every order of the livestream and the stock of its goods first: what the next steps read stays true until the commit.
       const comments = await this.processor.processPending(t, actor, livestreamId, true);
       const realloc = await this.reallocate(t, actor, livestreamId);
       const orders = await this.orders.livestreamOrders(t, livestreamId);

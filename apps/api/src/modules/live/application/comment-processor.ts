@@ -235,10 +235,10 @@ export class CommentProcessor {
   }
 
   /**
-   * Processes every PENDING comment of a livestream, oldest platform time first. Serialized per livestream. It reads them all before it writes
-   * anything. Then it is known what they need, and all of that is locked before the first line: new customers by their account, the orders that
-   * the buyers have (X-2), and the stock (LO-3, ADR-023 §2). A consolidation goes on to every order of the livestream, so it gets them all
-   * locked, and the stock of their goods too.
+   * Processes every PENDING comment of a livestream, oldest platform time first. Serialized per livestream. It reads them all first. Then it
+   * knows what they need, and locks that before the first line: the new customers by their account, the orders that the buyers have (X-2), and
+   * the stock (LO-3, ADR-023 §2). A consolidation goes on to every order of the livestream, so it gets them all locked, and the stock of their
+   * goods too.
    */
   async processPending(tx: Tx, actor: Actor, livestreamId: string, lockAllOrders = false): Promise<{ ordered: number; review: number; noIntent: number }> {
     const live = await this.lockLive(tx, livestreamId);

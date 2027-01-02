@@ -63,15 +63,15 @@ export async function openLiveShop(h: Harness, admin: pg.Pool, label: string) {
     await ok(post(`/livestreams/${id}/start`));
     return { id, platformLiveId, variants };
   };
-  /** Comments [author, text, id of the platform], in the order they were written. */
-  const batch = (liveId: string, comments: [author: string, text: string, id?: string][]) =>
+  /** Comments [author, text, id of the platform, how many seconds ago they were written]: in the order they were written, unless the seconds say otherwise. */
+  const batch = (liveId: string, comments: [author: string, text: string, id?: string, secondsAgo?: number][]) =>
     post(`/livestreams/${liveId}/comments/import`, {
-      comments: comments.map(([author, text, id], i) => ({
+      comments: comments.map(([author, text, id, secondsAgo], i) => ({
         platformCommentId: id ?? `c-${randomUUID()}`,
         authorPlatformId: author,
         authorName: author,
         text,
-        platformCreatedAt: new Date(Date.now() - 60_000 + i * 1000).toISOString(),
+        platformCreatedAt: new Date(Date.now() - (secondsAgo ?? 60 - i) * 1000).toISOString(),
       })),
     });
   /** A signed event as the platform delivers it: stored, not processed yet. */
