@@ -391,8 +391,9 @@ describe('the write paths of an order (11.D steps 3 and 4: CV-01 to 03, 06 to 08
         'modules/privacy/infrastructure/pg-privacy.repository.ts': 1, // the erasure
       });
       expect(matching(/\b(INSERT\s+INTO|UPDATE|DELETE\s+FROM|MERGE\s+INTO)\s+(ONLY\s+)?(public\.)?"?order_items\b/gi)).toEqual({ 'modules/orders/infrastructure/pg-order.repository.ts': 2 }); // addItem, updateItem
-      // The table is put in at run time, so the lists above cannot see it: the other sealed columns of a key rotation (`orders` goes through its function).
-      expect(matching(/\b(INSERT\s+INTO|UPDATE|DELETE\s+FROM|MERGE\s+INTO)\s+"?\$\{/gi)).toEqual({ 'modules/keys/infrastructure/pg-sealed-columns.repository.ts': 1 });
+      // The table is put in at run time, so the lists above cannot see it: the other sealed columns of a key rotation (`orders` goes through its function),
+      // and the two tables of exceptions (0070).
+      expect(matching(/\b(INSERT\s+INTO|UPDATE|DELETE\s+FROM|MERGE\s+INTO)\s+"?\$\{/gi)).toEqual({ 'modules/keys/infrastructure/pg-sealed-columns.repository.ts': 1, 'modules/shipping/infrastructure/pg-cod-exception.repository.ts': 2 });
       expect(matching(/\.(insertOrder|updateOrder|confirmDrafts|bumpVersion|addItem|updateItem|setAllocation|ensureLiveDraft)\(/g)).toEqual({
         'modules/exports/application/approvals.ts': 1, // an approval: confirmDrafts
         'modules/live/application/comment-processor.ts': 3, // a comment, a review (also with a new order), an AI proposal: ensureLiveDraft, addItem, bumpVersion

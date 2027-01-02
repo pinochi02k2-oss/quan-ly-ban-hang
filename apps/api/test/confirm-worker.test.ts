@@ -75,8 +75,8 @@ describe('approved orders and the worker (11.D step 4: CNF-01, CNF-20)', { timeo
       (
         await admin.query<{ status: string; kind: string; sent: string; live: string }>(
           `SELECT r.status, x.kind, x.detail->>'carrierCodSent' AS sent, x.detail->>'liveFinalCod' AS live
-             FROM carrier_result_exceptions x JOIN carrier_batch_results r ON r.id = x.result_id ORDER BY array_position($1::text[], r.status), x.created_at`,
-          [LIVE_ROWS.map((r) => r.status)],
+             FROM carrier_result_exceptions x JOIN carrier_batch_results r ON r.id = x.result_id WHERE x.tenant_id = $2 ORDER BY array_position($1::text[], r.status), x.created_at`,
+          [LIVE_ROWS.map((r) => r.status), world.a.id],
         )
       ).rows;
     await drain();
