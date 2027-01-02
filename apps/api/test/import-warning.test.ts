@@ -178,6 +178,23 @@ describe('ONE-72 rows of a File B that wait because the import is blocked', () =
     expect(await told(last.id), 'nor, by now, that it was not').toEqual([]);
   });
 
+  it('a new authorization after one that expired: the old warning ends, and the owners and managers are told again', async () => {
+    const s = await started();
+    const g = await grant();
+    const old = (await records()).at(-1)!;
+    await deliver(old.id);
+    await admin.query("UPDATE service_authorizations SET valid_until = clock_timestamp() - interval '1 second', valid_from = valid_from - interval '1 day' WHERE id = $1", [g.id]);
+    const again = await grant();
+    const [ended, opened] = (await records()).slice(-2);
+    expect([ended, opened]).toEqual([{ ...old, end_reason: 'NOT_BLOCKED' }, expect.objectContaining({ cause: 'AUTHORIZATION_GRANTED', end_reason: null })]);
+    await deliver(old.id);
+    expect((await told(old.id)).map((n) => n.kind), 'nobody is told that it is possible: by now it is not').toEqual(['IMPORT_BLOCKED', 'IMPORT_BLOCKED']);
+    await deliver(opened!.id);
+    expect((await told(opened!.id)).map((n) => n.kind)).toEqual(['IMPORT_BLOCKED', 'IMPORT_BLOCKED']);
+    await revoke(again.id);
+    await finish(s);
+  });
+
   it('the last row is decided by a person while the import is blocked: that ends it', async () => {
     const s = await started();
     const resolver = await addShopMember(admin, world.a.id, 'resolver', ['shop_manager']);

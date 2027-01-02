@@ -2,6 +2,7 @@ import { randomUUID } from 'node:crypto';
 import type pg from 'pg';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { SubmissionGate } from '../src/modules/exports/application/submission-gate';
+import { SubmitApprovedItem } from '../src/modules/shipping/application/submit-approved-item';
 import { CheckPostSubmissionChange, CheckPostSubmissionChangeForTenant, CreateShipment } from '../src/modules/shipping/application/tracking';
 import { buildHandlers } from '../src/worker-handlers';
 import { insertCarrierRow } from './support/carrier-rows';
@@ -104,12 +105,46 @@ describe('exceptions about the COD (13.F)', () => {
   };
   const audits = async (action: string, entityId: string) => (await admin.query<{ data: Record<string, unknown>; actor_user_id: string | null }>('SELECT data, actor_user_id FROM audit_logs WHERE tenant_id = $1 AND action = $2 AND entity_id = $3 ORDER BY seq', [world.a.id, action, entityId])).rows;
 
-  it('ONE-60 every success of a carrier row leads to the check, not only a late one', async () => {
+  const submit = async (s: Scenario) => h.app.get(SubmitApprovedItem).execute(actor(), { approvalItemId: s.deposit.id, shippingAccountId: accountId });
+  /** The worker for the event of the success as the code itself wrote it. An event made by the test would hide what is missing in the real one. */
+  const succeed = async (s: Scenario) => {
+    const { rows } = await admin.query<{ id: string; payload: Record<string, unknown> }>(
+      "SELECT o.id, o.payload FROM outbox_events o JOIN carrier_batch_results r ON r.id = (o.payload->>'resultId')::uuid WHERE o.tenant_id = $1 AND o.topic = 'carrier.item_succeeded' AND r.order_id = $2",
+      [world.a.id, s.orders.deposit],
+    );
+    expect(rows).toHaveLength(1);
+    await buildHandlers(h.app)['carrier.item_succeeded']!({ id: rows[0]!.id, tenantId: world.a.id, topic: 'carrier.item_succeeded', payload: rows[0]!.payload } as never);
+  };
+  const CHANGED = { place: 'PARCEL', kind: 'POST_SUBMISSION_FINANCIAL_CHANGE', liveCod: '200000', codSent: '300000', codAccepted: '300000' };
+
+  it('ONE-60 every success leads to the check, not only a late one: after a sending and after an import of the result file', async () => {
+    const sentByApi = await scenario();
+    expect(await submit(sentByApi)).toMatchObject({ outcome: 'SUCCEEDED', codAccepted: '300000' });
+    await pay(sentByApi, '100000');
+    await succeed(sentByApi);
+    expect(await open(sentByApi)).toMatchObject([CHANGED]);
+
+    const imported = await scenario();
+    const ref = (await admin.query<{ r: string }>('SELECT order_ref AS r FROM order_export_items WHERE version_id = $1 AND order_id = $2', [imported.versionId, imported.orders.deposit])).rows[0]!.r;
+    const csv = ['Ma don hang,Ma van don,Tien thu ho (COD)', `${ref},VTP${randomUUID().replace(/-/g, '').slice(0, 10)},300000`].join('\n');
+    const r = await h.http().post(`/export-versions/${imported.versionId}/carrier-results/import`).set(bearer(owner)).set('Idempotency-Key', randomUUID()).send({ carrierCode: 'VTP', filename: 'kq.csv', csv });
+    expect(r.status, JSON.stringify(r.body)).toBe(201);
+    await pay(imported, '100000');
+    await succeed(imported);
+    expect(await open(imported)).toMatchObject([CHANGED]);
+  });
+
+  it('ONE-60 an exception that was closed while nobody knew what the carrier has comes back when a lookup finds the old COD', async () => {
     const s = await scenario();
-    const resultId = await row(s);
+    await h.http().post(`/shipping-accounts/${accountId}/simulator/faults`).set(bearer(owner)).send({ faults: ['TIMEOUT_AFTER_CREATE'] });
+    expect(await submit(s)).toMatchObject({ outcome: 'UNKNOWN_NEEDS_RECONCILIATION' });
     await pay(s, '100000');
-    await buildHandlers(h.app)['carrier.item_succeeded']!({ id: randomUUID(), tenantId: world.a.id, topic: 'carrier.item_succeeded', payload: { resultId, orderId: s.orders.deposit } } as never);
-    expect(await open(s)).toMatchObject([{ place: 'PARCEL', kind: 'POST_SUBMISSION_FINANCIAL_CHANGE', liveCod: '200000', codSent: '300000', codAccepted: '300000' }]);
+    expect(await check(s)).toEqual({ opened: 1 });
+    expect(await closeOpen(s, '200000')).toMatchObject({ place: 'CARRIER_ROW', codAccepted: null });
+    expect(await check(s)).toEqual({ opened: 0 });
+    expect(await submit(s)).toMatchObject({ outcome: 'SUCCEEDED', codAccepted: '300000' }); // looked up, not sent again
+    await succeed(s);
+    expect(await open(s)).toMatchObject([CHANGED]);
   });
 
   it('ONE-60 an exception that was opened on the row is the same one after the parcel exists; closed on the row, it counts for the parcel', async () => {
@@ -311,7 +346,7 @@ describe('exceptions about the COD (13.F)', () => {
     expect([await done, await checking]).toEqual([201, { opened: 0 }]);
 
     await pay(s, '50000');
-    const first = holdNext(gate, 'lockOrderShared', (args) => args[1] === s.orders.deposit);
+    const first = holdNext(gate, 'lockOrderExclusive', (args) => args[1] === s.orders.deposit);
     const opening = check(s);
     const holder = await first.pid;
     await expect(admin.query('SELECT 1 FROM orders WHERE id = $1 FOR UPDATE NOWAIT', [s.orders.deposit])).rejects.toMatchObject({ code: '55P03' });
@@ -321,5 +356,24 @@ describe('exceptions about the COD (13.F)', () => {
     expect(await opening).toEqual({ opened: 1 });
     await paying;
     expect((await close((await open(s))[0]!.id, '150000')).body).toMatchObject({ code: 'COD_CHANGED', meta: { liveCod: '140000' } });
+  });
+
+  it('ONE-77 two checks at the same moment, and the parcel that is made between them: one exception, on the row', async () => {
+    const s = await scenario();
+    const resultId = await row(s);
+    await pay(s, '100000');
+    const gate = h.app.get(SubmissionGate);
+    const first = holdNext(gate, 'lockOrderExclusive', (args) => args[1] === s.orders.deposit);
+    const checking = check(s);
+    const holder = await first.pid;
+    // The parcel, and a check that would find it: both wait until the first check has written its exception.
+    const parcel = h.app.get(CreateShipment).execute(actor(), resultId);
+    await lockProbe(admin).waitsFor(holder);
+    const second = check(s);
+    first.release();
+    expect([await checking, await second]).toEqual([{ opened: 1 }, { opened: 0 }]);
+    await parcel;
+    expect(await check(s)).toEqual({ opened: 0 });
+    expect(await open(s)).toMatchObject([{ place: 'CARRIER_ROW' }]);
   });
 });
