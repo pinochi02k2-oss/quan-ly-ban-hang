@@ -88,7 +88,7 @@ Secrets: secret manager + KMS · Observability: OTel collector → logs/metrics/
    - **Back to the build before:** turn the schedules off (§8.2) and follow runbook 11 again. The table and the function stay, unused.
 17. **Step 13.I (limits that count visitors, simulators on staging), into use and back:** no migration.
    - **Before, on staging:** put `WEB_API_SECRET` into the secret of the application (runbook step 4); without it ECS cannot start the API and the web. Check that the label of the database is `staging` (runbook step 5); otherwise nothing starts.
-   - **Into use:** an ordinary deployment. Elsewhere nothing changes as long as the new settings are left out. They are `APP_ENV` (API, worker and every command) and, for the limits, `WEB_API_SECRET` (the same for the API and the web) with `LSC_TRUSTED_PROXIES` (the web).
+   - **Into use:** an ordinary deployment. Elsewhere nothing changes as long as the new settings are left out. They are `APP_ENV` (the API, the worker and every command that starts the application) and, for the limits, `WEB_API_SECRET` (the same for the API and the web) with `LSC_TRUSTED_PROXIES` (the web).
    - **Then check the number of proxies** as in runbook step 6. Too large a number is the dangerous side: visitors could choose their address and would have no limit by address.
    - **Both builds side by side for a moment:** no harm. Who comes through an older web or to an older API counts as before, in the one counter of the site.
    - **With `APP_ENV` a process needs the database at its start,** because it reads the label. Without it the API starts and waits for its database, as before.

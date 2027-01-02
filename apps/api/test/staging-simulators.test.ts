@@ -6,6 +6,7 @@ import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from 'vitest
 import type { AppConfig } from '../src/config';
 import * as relay from '../src/modules/outbox/infrastructure/outbox-relay';
 import { AdapterRegistry } from '../src/shared/infrastructure/adapter-registry';
+import { SimulatorRule } from '../src/shared/infrastructure/simulator-rule';
 import * as health from '../src/worker-health';
 import * as queues from '../src/worker-queues';
 import { runWorker } from '../src/worker-run';
@@ -107,8 +108,11 @@ describe('staging binds four simulators, and only on a database that says stagin
     const exit = vi.spyOn(process, 'exit').mockImplementation((code) => {
       throw new Error(`the process ended with ${code}`);
     });
+    const asked = vi.spyOn(SimulatorRule, 'of');
     await expect(runWorker()).rejects.toThrow('the process ended with 1');
     expect(exit).toHaveBeenCalled();
+    // It ended because of the label, and not because something else did not work.
+    await expect(asked.mock.results[0]!.value).rejects.toThrow('APP_ENV is "staging", but the database is labelled "production"');
     for (const started of [health.startHealthReports, schedule.startLookupSchedule, queues.startQueueWorkers, relay.relayTurn]) expect(started).not.toHaveBeenCalled();
   });
 

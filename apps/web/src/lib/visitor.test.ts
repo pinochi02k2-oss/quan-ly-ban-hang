@@ -52,6 +52,7 @@ describe('the web tells the API who the visitor is (RATE-07)', () => {
   it('names the address that our own proxies have added', async () => {
     expect(await named({ 'x-forwarded-for': `${VISITOR}, ${EDGE}` })).toEqual([VISITOR, SECRET]);
     expect(await named({ 'x-forwarded-for': `2001:db8::7,${EDGE}` })).toEqual(['2001:db8::7', SECRET]);
+    expect(await named({ 'x-forwarded-for': `203.0.113.1 ,\t ${VISITOR}  ,   ${EDGE} ` })).toEqual([VISITOR, SECRET]);
   });
 
   it('an invented X-Forwarded-For changes nothing, however long it is', async () => {
@@ -71,6 +72,8 @@ describe('the web tells the API who the visitor is (RATE-07)', () => {
     ['fewer entries than proxies', { 'x-forwarded-for': VISITOR }],
     ['a word instead of an address', { 'x-forwarded-for': `unknown, ${EDGE}` }],
     ['an address with a port', { 'x-forwarded-for': `${VISITOR}:443, ${EDGE}` }],
+    ['an IPv6 address with a port', { 'x-forwarded-for': `[2001:db8::7]:443, ${EDGE}` }],
+    ['two addresses without a comma', { 'x-forwarded-for': `203.0.113.1 ${VISITOR}, ${EDGE}` }],
     ['an empty entry', { 'x-forwarded-for': `, ${EDGE}` }],
   ])('names nobody: %s', async (_name, headers) => {
     expect(await named(headers as Record<string, string>)).toEqual(NOBODY);
