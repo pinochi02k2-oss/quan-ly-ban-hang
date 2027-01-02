@@ -4,6 +4,13 @@ export const CSV_MAX_CHARS = 2_000_000;
 /** The API takes a 3 MB JSON body; Vietnamese text takes up to 3 bytes a character, so the file is also capped in bytes. */
 export const CSV_MAX_BYTES = 2_500_000;
 
+/**
+ * Whether the import form is shown. Somebody who is assigned to this shop as an operator gets none, as the API refuses them (O-36), also as a
+ * member of the shop (O-39). `operatorShops` is the answer of `/ops/shops`: the shops this person is assigned to.
+ */
+export const mayImportResults = (permissions: readonly string[], tenantId: string, operatorShops: readonly { tenantId: string }[]): boolean =>
+  permissions.includes('shipments.dispatch') && !operatorShops.some((s) => s.tenantId === tenantId);
+
 export type CsvCheck = { ok: true } | { ok: false; code: 'CSV_EMPTY' | 'CSV_TOO_LARGE' | 'CSV_NOT_TEXT' };
 
 /** The result file is sent as text (CSV, UTF-8, header row first). */

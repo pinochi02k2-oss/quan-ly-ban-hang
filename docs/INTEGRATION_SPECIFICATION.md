@@ -112,6 +112,7 @@ type CarrierCreateResult =
       - After missed slots there is one catch-up lookup, then the next future slot.
       - Rows are claimed with SKIP LOCKED and a 2-minute lease.
     - **Threshold:** past 24 hours from `uncertain_at`, a failed lookup moves the row to MANUAL_RECONCILIATION (`LOOKUP_THRESHOLD`). The first lookup of the latest send keeps it UNKNOWN for one more slot.
+    - **No lookup possible (step 13.F, ONE-75, ONE-76):** when the account or its adapter cannot be used (`LOOKUP_NOT_POSSIBLE`), or the lookup fails inside LSC (`LOOKUP_ERROR`), the row notes it as its last error and waits an hour. Past the same 24 hours the second attempt that could not decide moves it to MANUAL_RECONCILIATION with a request (`LOOKUP_THRESHOLD_NO_ACCOUNT`, `LOOKUP_THRESHOLD_ERROR`). Nothing is sent, and it is no evidence that the parcel is absent.
     - **Dispatch round:** the round no longer waits for an UNKNOWN item, and "retry failed" no longer picks one (founder decision Q2).
     - **Version status:** a version with an unknown item is PARTIALLY_SUBMITTED. It becomes SUBMITTED when the lookup finds the last unknown item.
     - **Unknown count:** `unknownCount` is reported in `GET /export-versions/{id}/submissions` and in the round audit.
