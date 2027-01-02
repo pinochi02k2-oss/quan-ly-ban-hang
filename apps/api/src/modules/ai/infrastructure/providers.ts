@@ -1,11 +1,11 @@
-import type { AppConfig } from '../../../config';
+import type { SimulatorRule } from '../../../shared/infrastructure/simulator-rule';
 import { AiProvider, AiProviders, type ProviderAnswer } from '../application/ports';
 import type { TaskName } from '../domain/tasks';
 
 /**
  * A scripted AI provider for tests and demos (ADR-010). It answers from a queue of scripted outputs and
  * records the prompts it received (AI-06 checks them). With an empty script it is "not configured", so the
- * system behaves as with no provider at all. Never bound in production.
+ * system behaves as with no provider at all. Bound only where `SimulatorRule` allows it.
  */
 export class SimulatedAiProvider extends AiProvider {
   readonly name = 'simulated';
@@ -30,15 +30,15 @@ export class SimulatedAiProvider extends AiProvider {
 
 /**
  * Providers bound in an environment. No real provider is bound (no account, and no consent decision to send
- * customer text outside): the system runs on its rules (AI-05). The simulator is bound outside production
- * and counts as configured only while it has scripted answers.
+ * customer text outside): the system runs on its rules (AI-05). The simulator is bound where it may be (never in
+ * production) and counts as configured only while it has scripted answers.
  */
 export class BoundAiProviders extends AiProviders {
   readonly simulator: SimulatedAiProvider | undefined;
 
-  constructor(environment: AppConfig['NODE_ENV']) {
+  constructor(rule: SimulatorRule) {
     super();
-    this.simulator = environment === 'production' ? undefined : new SimulatedAiProvider();
+    this.simulator = rule.allows('ai') ? new SimulatedAiProvider() : undefined;
   }
 
   current(): AiProvider | undefined {

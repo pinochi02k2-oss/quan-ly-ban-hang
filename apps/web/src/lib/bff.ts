@@ -1,7 +1,9 @@
 import 'server-only';
+import { headers as incoming } from 'next/headers';
 import { NextResponse, type NextRequest } from 'next/server';
 import { isSameOrigin } from './same-origin';
 import { API_URL, COOKIE, cookieOptions } from './session';
+import { visitorHeaders } from './visitor';
 
 /** CSRF defence for cookie-authenticated BFF routes: same-origin only (plus SameSite=Strict cookies). */
 export const sameOrigin = (req: NextRequest): boolean => isSameOrigin(req.headers.get('origin'), req.headers.get('host'));
@@ -9,7 +11,7 @@ export const sameOrigin = (req: NextRequest): boolean => isSameOrigin(req.header
 export const forbiddenOrigin = () => NextResponse.json({ code: 'FORBIDDEN_ORIGIN' }, { status: 403 });
 
 export async function forward(path: string, init: { method: string; body?: unknown; token?: string; shop?: string }) {
-  const headers: Record<string, string> = { Accept: 'application/json' };
+  const headers: Record<string, string> = { Accept: 'application/json', ...visitorHeaders(await incoming()) };
   if (init.body !== undefined) headers['Content-Type'] = 'application/json';
   if (init.token) headers.Authorization = `Bearer ${init.token}`;
   if (init.shop) headers['X-Tenant-Id'] = init.shop;

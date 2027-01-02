@@ -1,6 +1,6 @@
 import { Module } from '@nestjs/common';
-import { APP_CONFIG, type AppConfig } from '../../config';
 import { AdapterRegistry } from '../../shared/infrastructure/adapter-registry';
+import { SimulatorRule } from '../../shared/infrastructure/simulator-rule';
 import { OutboxModule } from '../outbox/outbox.module';
 import { PoliciesModule } from '../policies/policies.module';
 import { AiReviewLookup, AiReviewQueue, ProposeWithAi } from './application/ai';
@@ -20,11 +20,11 @@ import { AiReviewsController } from './interface/http/ai-reviews.controller';
     { provide: AiRepository, useClass: PgAiRepository },
     {
       provide: AiProviders,
-      inject: [APP_CONFIG, AdapterRegistry],
-      useFactory: (config: AppConfig, registry: AdapterRegistry): AiProviders => {
-        const p = new BoundAiProviders(config.NODE_ENV);
+      inject: [SimulatorRule, AdapterRegistry],
+      useFactory: (rule: SimulatorRule, registry: AdapterRegistry): AiProviders => {
+        const p = new BoundAiProviders(rule);
         if (p.simulator && !registry.list().some((b) => b.port === 'ai' && b.provider === 'simulated')) registry.register({ port: 'ai', provider: 'simulated', simulated: true });
-        registry.assertSafeFor(config.NODE_ENV);
+        registry.assertSafeFor(rule);
         return p;
       },
     },

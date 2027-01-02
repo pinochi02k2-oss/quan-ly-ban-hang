@@ -26,8 +26,8 @@ export const REDACT_PATHS = [
   '*.address',
 ];
 
-/** Headers a request line may carry. Any other header is left out: a Referer can hold a search, a custom header anything. */
-const LOGGED_HEADERS = ['host', 'user-agent', 'content-type', 'content-length', 'x-forwarded-for', 'authorization'] as const;
+/** Headers a request line may carry. Any other header is left out: a Referer can hold a search, X-Forwarded-For the visitor's address, a custom header anything. */
+const LOGGED_HEADERS = ['host', 'user-agent', 'content-type', 'content-length', 'authorization'] as const;
 
 /** `name=…` with a plain name. Anything else may be (part of) a value, as in `?q=Tom&Jerry`, so it prints as `[other]`. */
 const NAMED = /^([A-Za-z][A-Za-z_]{0,39})=/;

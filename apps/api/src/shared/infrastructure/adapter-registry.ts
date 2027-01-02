@@ -1,7 +1,9 @@
+import type { SimulatorRule } from './simulator-rule';
+
 /**
  * Registry of external-provider adapters (ADR-010). Every binding states whether it is a
- * simulator. Production refuses to start with any simulator bound (SIM-01); the database
- * additionally rejects simulated rows in production (SIM-02).
+ * simulator. Nothing starts with a simulator that `SimulatorRule` refuses: in production that is every one (SIM-01),
+ * on staging all but four kinds (SIM-06). The database additionally rejects simulated rows in production (SIM-02).
  */
 export interface AdapterBinding {
   /** Port name, e.g. "carrier", "comment_source", "ai". */
@@ -13,7 +15,7 @@ export interface AdapterBinding {
 
 export class SimulatorInProductionError extends Error {
   constructor(bindings: AdapterBinding[]) {
-    super(`Refusing to start in production with simulated adapters: ${bindings.map((b) => `${b.port}:${b.provider}`).join(', ')}`);
+    super(`Refusing to start with simulated adapters: ${bindings.map((b) => `${b.port}:${b.provider}`).join(', ')}`);
     this.name = 'SimulatorInProductionError';
   }
 }
@@ -32,9 +34,9 @@ export class AdapterRegistry {
     return this.bindings;
   }
 
-  /** Call at boot. Throws in production if any simulator is bound. */
-  assertSafeFor(environment: string): void {
-    const simulated = this.bindings.filter((b) => b.simulated);
-    if (environment === 'production' && simulated.length) throw new SimulatorInProductionError(simulated);
+  /** Call at boot. Throws if a simulator is bound that may not be simulated here. */
+  assertSafeFor(rule: SimulatorRule): void {
+    const refused = this.bindings.filter((b) => b.simulated && !rule.allows(b.port));
+    if (refused.length) throw new SimulatorInProductionError(refused);
   }
 }

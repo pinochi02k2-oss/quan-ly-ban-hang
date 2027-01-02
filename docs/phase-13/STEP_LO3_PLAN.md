@@ -1,6 +1,6 @@
 # One order for the locks of comments, orders and stock (LO-3): step plan
 
-**Status: PROPOSAL, written on 2027-01-01. No code before the founder approves it.** The two rules are accepted (founder, 2027-01-01, question 5 of the [report of Phase 12](../phase-12/PHASE_12_REPORT.md) §8). Their text stands in [ADR-023](../ARCHITECTURE_DECISION_RECORDS/ADR-023-audit-entries-last.md) §2, LO-3; what led to them in the [proposal](../phase-12/ADR_LOCK_ORDER_PROPOSAL.md). This plan says how each flow follows them. It puts one question to the founder (§3, P-1).
+**Status: APPROVED by the founder on 2027-01-01 ("Đồng ý cả 14 câu"), with yes to P-1.** Written the same day. The two rules were accepted before (founder, 2027-01-01, question 5 of the [report of Phase 12](../phase-12/PHASE_12_REPORT.md) §8). Their text stands in [ADR-023](../ARCHITECTURE_DECISION_RECORDS/ADR-023-audit-entries-last.md) §2, LO-3; what led to them in the [proposal](../phase-12/ADR_LOCK_ORDER_PROPOSAL.md). This plan says how each flow follows them. It put one question to the founder (§3, P-1).
 
 **In short.** When two actions need the same two things and take them in opposite order, each waits for the other. PostgreSQL notices that after a second and ends one of them. The person gets an error and has to press again; nothing wrong is stored. Three such cases are left around comments. With one fixed order for everybody they cannot happen any more.
 
@@ -58,7 +58,7 @@ What can still go wrong between them, each seen or forced before: a batch of com
 | Deadlocks over stock | Closed | Closed |
 | When a comment is not clear and an AI is asked | Nothing special | The whole lineup, because the AI can name any product of it |
 
-**Proposed answer: yes.** It changes one sentence of an accepted rule, so it is the founder's decision. With a no the step is built as accepted; everything else in this plan stays the same.
+**Proposed answer: yes.** It changes one sentence of an accepted rule, so it is the founder's decision. With a no the step is built as accepted; everything else in this plan stays the same. **Answered on 2027-01-01: yes.**
 
 **P-2. New buyers of a batch are created first, sorted by platform and account** (technical, decided by the agent). ADR-023 names one case that LO-3 leaves open: two livestreams that get the same two new buyers in opposite order at the same moment. Once the batch has read its comments before the first change, it knows who will order, and can create these buyers in one fixed order before it locks the orders. Only for comments that lead to a line; nobody becomes a customer because of a "hello". A product that is archived at that very moment can then leave a customer without an order, which is harmless. **Where an AI is asked, this does not help:** nobody knows before its answer whether the comment is an order, so such a buyer is created in the loop, as today. The case is closed completely only when the answers are fetched before the locks (§2.3).
 

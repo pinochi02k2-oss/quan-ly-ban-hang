@@ -14,6 +14,7 @@ import { Clock } from '../src/shared/application/clock';
 import { TransactionRunner } from '../src/shared/application/transaction';
 import { AdapterRegistry, SimulatorInProductionError } from '../src/shared/infrastructure/adapter-registry';
 import { adminPool, appPool, bearer, createHarness, login, type Harness } from './support/harness';
+import { ruleFor } from './support/simulator-rule';
 import { createWorld, type World } from './support/world';
 
 describe('audit head anchoring (10.7, ADR-015)', () => {
@@ -141,11 +142,12 @@ describe('audit head anchoring (10.7, ADR-015)', () => {
       DATA_KEKS: `prod-1:${Buffer.alloc(32, 5).toString('base64')}`,
     };
     const prod = loadConfig(env);
+    const rule = await ruleFor('production');
     expect(prod.AUDIT_ANCHOR_STORE).toBe('disabled');
     expect(loadConfig({ ...env, NODE_ENV: 'development' }).AUDIT_ANCHOR_STORE).toBe('simulated');
-    expect(() => anchorStoreFor({ ...prod, AUDIT_ANCHOR_STORE: 'simulated' }, new AdapterRegistry())).toThrow(SimulatorInProductionError);
+    expect(() => anchorStoreFor({ ...prod, AUDIT_ANCHOR_STORE: 'simulated' }, new AdapterRegistry(), rule)).toThrow(SimulatorInProductionError);
 
-    const disabled = anchorStoreFor(prod, new AdapterRegistry());
+    const disabled = anchorStoreFor(prod, new AdapterRegistry(), rule);
     expect(disabled.enabled).toBe(false);
     const [tx, audit] = [h.app.get(TransactionRunner), h.app.get(AuditLog)];
     const off = new AnchorAuditHead(tx, audit, disabled, h.app.get(Clock));

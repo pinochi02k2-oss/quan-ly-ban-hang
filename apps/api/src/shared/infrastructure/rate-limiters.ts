@@ -3,26 +3,51 @@ import { Redis } from 'ioredis';
 import type { Clock } from '../application/clock';
 import { RateLimiter, type RateDecision } from '../application/rate-limiter';
 
-/** Single-process limiter for development and tests. Not shared across instances. */
+interface Window {
+  start: number;
+  end: number;
+  count: number;
+}
+
+/** How often the limiter in memory looks for counters whose window is over. */
+const SWEEP_MS = 60_000;
+
+/**
+ * Single-process limiter: for development and tests, and while Redis cannot be reached. Not shared across instances. A counter is gone a
+ * minute after its window at the latest (or with the next hit after it): its name can hold the address of a visitor.
+ */
 export class MemoryRateLimiter extends RateLimiter {
-  private readonly windows = new Map<string, { start: number; count: number }>();
+  private readonly windows = new Map<string, Window>();
+  private sweptAt = 0;
 
   constructor(private readonly clock: Clock) {
     super();
   }
 
-  private current(key: string, windowSeconds: number): { start: number; count: number } {
+  /** Counters that are kept now. */
+  get size(): number {
+    return this.windows.size;
+  }
+
+  private sweep(now: number): void {
+    if (now - this.sweptAt < SWEEP_MS) return;
+    this.sweptAt = now;
+    for (const [key, w] of this.windows) if (now >= w.end) this.windows.delete(key);
+  }
+
+  private current(key: string, windowSeconds: number): Window {
     const now = this.clock.now();
+    this.sweep(now);
     const w = this.windows.get(key);
     if (!w || now - w.start >= windowSeconds * 1000) {
-      const fresh = { start: now, count: 0 };
+      const fresh = { start: now, end: now + windowSeconds * 1000, count: 0 };
       this.windows.set(key, fresh);
       return fresh;
     }
     return w;
   }
 
-  private decision(w: { start: number; count: number }, limit: number, windowSeconds: number): RateDecision {
+  private decision(w: Window, limit: number, windowSeconds: number): RateDecision {
     const retry = Math.max(1, Math.ceil((w.start + windowSeconds * 1000 - this.clock.now()) / 1000));
     return { allowed: w.count <= limit, count: w.count, retryAfterSeconds: retry };
   }

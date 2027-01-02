@@ -13,8 +13,13 @@ locals {
     { name = "DATABASE_ADMIN_URL", valueFrom = "${aws_secretsmanager_secret.admin.arn}:DATABASE_ADMIN_URL::" },
     { name = "APP_DB_PASSWORD", valueFrom = "${aws_secretsmanager_secret.admin.arn}:APP_DB_PASSWORD::" },
   ]
+  # Only for the API and the web: with it the API believes the visitor's address that the web passes on (login limits).
+  web_api_secret = { name = "WEB_API_SECRET", valueFrom = "${aws_secretsmanager_secret.app.arn}:WEB_API_SECRET::" }
+  # APP_ENV allows the simulated carrier, comments, messages and AI. It has to match the label of the database
+  # (runbook, step 5), or nothing starts.
   app_environment = [
     { name = "NODE_ENV", value = "production" },
+    { name = "APP_ENV", value = "staging" },
     { name = "LOG_LEVEL", value = "info" },
     { name = "KMS_PROVIDER", value = "local" },
     { name = "AUDIT_ANCHOR_STORE", value = "disabled" },
@@ -60,7 +65,7 @@ resource "aws_ecs_task_definition" "api" {
     command                = ["--enable-source-maps", "dist/main.js"]
     portMappings           = [{ name = "http", containerPort = 3000, protocol = "tcp", appProtocol = "http" }]
     environment            = concat(local.app_environment, [{ name = "PORT", value = "3000" }])
-    secrets                = local.app_secrets
+    secrets                = concat(local.app_secrets, [local.web_api_secret])
     readonlyRootFilesystem = true
     mountPoints            = [{ sourceVolume = "tmp", containerPath = "/tmp" }]
     logConfiguration       = local.logs["api"]
@@ -116,7 +121,11 @@ resource "aws_ecs_task_definition" "web" {
       { name = "NODE_ENV", value = "production" },
       { name = "PORT", value = "3001" },
       { name = "LSC_API_URL", value = "http://api.lsc:3000/api/v1" },
+      # CloudFront and the load balancer each add one entry to X-Forwarded-For. Too large a number lets visitors choose
+      # their address: check it after each change of what stands in front of the web (runbook, step 6).
+      { name = "LSC_TRUSTED_PROXIES", value = "2" },
     ]
+    secrets                = [local.web_api_secret]
     readonlyRootFilesystem = true
     mountPoints = [
       { sourceVolume = "tmp", containerPath = "/tmp" },

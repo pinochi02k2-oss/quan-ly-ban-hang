@@ -71,7 +71,7 @@ type CarrierCreateResult =
   - the pickup contact is sealed (PII field `shipping.pickup`);
   - a **real account is refused** (`409 INTEGRATION_NOT_VERIFIED`) until that carrier is SANDBOX_VERIFIED and an adapter is bound. Today GHN and GHTK are DOCUMENTED, so only simulated accounts exist.
 - **Port:** `CarrierAdapter` with `validate`, `createOrder` and `findByClientCode`. `quote`, `cancel`, `label` and webhooks are added with the step that needs them.
-- **Simulator** (`SimulatedCarrier`, providers `ghn-sim` / `ghtk-sim`, never bound in production):
+- **Simulator** (`SimulatedCarrier`, providers `ghn-sim` / `ghtk-sim`, never bound in production; on staging it is, §8):
   - it behaves like a carrier **without** an idempotency key: a second create with the same client order code is REJECTED `DUPLICATE_CLIENT_ORDER_CODE`, so our side must look it up;
   - its accepted orders live in `carrier_sim_orders`;
   - scripted faults (`POST /shipping-accounts/{id}/simulator/faults`, simulated accounts only) are consumed in order: `TIMEOUT_AFTER_CREATE` (created, answer lost), `TIMEOUT_BEFORE_CREATE`, `HTTP_5XX`, `REJECT`, `MALFORMED`, `COD_MISMATCH` (+1,000đ accepted), `LOOKUP_UNAVAILABLE`;
@@ -200,11 +200,15 @@ type AiResult<T> = { ok: true; value: T; confidence: number; provider: string; m
   3. Reveal the account's webhook secret through the vault (logged).
   4. Verify the HMAC over the **exact raw body** in constant time. Then enforce a ±5-minute window on the signed `sentAt`.
   5. Store once per (tenant, provider, provider event id), then emit the `webhook.received` outbox event. Step 6.4 turns events into comments.
-- **Simulator `facebook_page_sim`:** our own Facebook-like format, not Meta's. It is documented in its adapter file. It is bound only outside production (`webhookSourcesFor`).
+- **Simulator `facebook_page_sim`:** our own Facebook-like format, not Meta's. It is documented in its adapter file. It is never bound in production (`webhookSourcesFor`). Staging binds it (§8), but nobody outside reaches the route there.
 - **No real provider is bound.** Facebook webhook delivery of live comments is still **not assumed** (§4).
 - **Credential vault:** secrets are write-only through the API, sealed with `CREDENTIAL_ENCRYPTION_KEY`, and readable only through `credential_reveal()`, which writes `credential_access_log`. Disconnecting an account revokes its secrets.
 
 ## 8. Simulators (ADR-010)
+- **Where they are bound** (`SimulatorRule`, the one place that decides):
+  - with `NODE_ENV` `development` or `test`: all of them;
+  - with `NODE_ENV=production`: none;
+  - with `NODE_ENV=production` and `APP_ENV=staging`, when the database has the label `staging` too: carrier, comments of a platform, messages and AI. Not the key service and not the anchor store. If setting and label differ, nothing starts.
 - **Imported comments (11.G, ADR-016 §3.9):** a comment pasted as CSV or typed in takes the flag of its livestream's social account; the caller cannot choose it.
   - Comments imported before 11.G keep the value they were stored with, so no gate may rely on the comment's flag. The export version, the banner and the refusal `SIMULATED_DATA_TO_REAL_CARRIER` read the account.
   - In a database labelled `production`, importing into a simulated account is refused as a whole with `409 SIMULATION_NOT_ALLOWED`.

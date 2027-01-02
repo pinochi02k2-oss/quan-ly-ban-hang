@@ -116,9 +116,9 @@ APP_PW=$(openssl rand -base64 30 | tr -d '/+=')
 k() { openssl rand -base64 32; }
 jq -n --arg db "postgres://lsc_app:$APP_PW@$DB:5432/lsc?sslmode=no-verify" --arg redis "rediss://$REDIS:6379" \
       --arg jwt "$(openssl rand -base64 48)" --arg totp "$(k)" --arg pii "$(k)" --arg hmac "$(k)" --arg cred "$(k)" \
-      --arg keks "k1:$(k)" \
+      --arg keks "k1:$(k)" --arg web "$(openssl rand -hex 32)" \
   '{DATABASE_URL:$db, REDIS_URL:$redis, JWT_SECRET:$jwt, TOTP_ENCRYPTION_KEY:$totp, PII_ENCRYPTION_KEY:$pii,
-    PII_HMAC_KEY:$hmac, CREDENTIAL_ENCRYPTION_KEY:$cred, DATA_KEKS:$keks}' > /tmp/app.json
+    PII_HMAC_KEY:$hmac, CREDENTIAL_ENCRYPTION_KEY:$cred, DATA_KEKS:$keks, WEB_API_SECRET:$web}' > /tmp/app.json
 jq -n --arg admin "postgres://postgres:$SUPER_PW@$DB:5432/lsc?sslmode=no-verify" --arg app "$APP_PW" \
   '{DATABASE_ADMIN_URL:$admin, APP_DB_PASSWORD:$app}' > /tmp/admin.json
 aws secretsmanager put-secret-value --secret-id "$(tofu output -raw secret_app_arn)" --secret-string file:///tmp/app.json
@@ -130,6 +130,18 @@ shred -u /tmp/app.json /tmp/admin.json; unset SUPER_PW APP_PW
   stated staging limit.
 - Both generated passwords contain only letters and digits, so they need no URL encoding.
 - The keys are new and made up. Staging must never hold a production key.
+
+**Adding one key later.** These lines add `WEB_API_SECRET` to a secret that was made without it, as on 2027-01-01, and
+change nothing else. They refuse when the key is already there. **Run them before the apply of a build that needs the
+key:** without it ECS cannot start the API and the web. Not tried yet.
+```sh
+cd ~/lsc/infra/staging; umask 077; A=$(tofu output -raw secret_app_arn)
+aws secretsmanager get-secret-value --secret-id "$A" --query SecretString --output text > /tmp/old.json
+jq -e --arg v "$(openssl rand -hex 32)" 'if has("WEB_API_SECRET") then error("it is already there") else . + {WEB_API_SECRET:$v} end' /tmp/old.json > /tmp/new.json \
+  && aws secretsmanager put-secret-value --secret-id "$A" --secret-string file:///tmp/new.json --query VersionId
+jq -r 'to_entries[] | "\(.key) \(.value | length)"' /tmp/new.json     # one name more than before, no value
+shred -u /tmp/old.json /tmp/new.json
+```
 
 ## 5. Database: role, migrations, address data (one-off tasks)
 **First the image:** in `staging.auto.tfvars` set `image_tag` to the tag of step 3, leave the three counts at 0, then plan
@@ -183,16 +195,18 @@ Then, in this order:
      reached.
    - `provision-role` and `migrate` connect as the superuser `postgres`, which is what ADR-018 asks for.
 4. `oneoff ../../packages/db/src/cli/load-admin-units.ts`.
-5. Label the database as staging (needed for §6.1 and §8). It prints `[{"environment":"staging"}]`:
+5. Label the database as staging. Without it no service starts, and no command that starts the application (below). It prints `[{"environment":"staging"}]`:
    `oneoff -e "const {Client}=require('pg');const c=new Client({connectionString:process.env.DATABASE_ADMIN_URL});c.connect().then(()=>c.query(\"UPDATE deployment_environment SET environment='staging' RETURNING environment\")).then(r=>console.log(JSON.stringify(r.rows))).then(()=>c.end())"`
 
 Each must print exit code `0`.
 
-**No simulated carrier runs here.** The database takes simulated rows, because only the label `production` refuses them.
-But the images run with `NODE_ENV=production`, and then the application binds no simulator: no carrier, no comments from a
-platform (typing them in needs no simulator), no messages, no AI. A parcel to a simulated account is refused with
-`CARRIER_ADAPTER_UNAVAILABLE`. Whether staging may use the simulators until there is a sandbox is a question for the
-founder.
+**Staging uses the simulators** for the carrier, the comments of a platform, messages and AI, until there is a sandbox
+(Founder Decision 2027-01-01, Q12 of Phase 13; ADR-010 point 3a). No message leaves LSC, and no real parcel is made.
+- It takes two things: `APP_ENV=staging`, which `infra/staging` gives to every task, and the label of point 5. If they
+  differ, the process ends with `APP_ENV is "staging", but the database is labelled …`. Commands that only work on the
+  database do not ask: points 1 to 4, `audit-verify`, `job-schedules` and the seed. They send nothing anywhere.
+- A simulated key service and a simulated anchor store stay refused.
+- Comments are typed in. Those of the simulated platform come through a webhook, and nobody outside reaches the API.
 
 ## 6. Start the services
 ```sh
@@ -209,6 +223,23 @@ curl -s -X POST -H 'Content-Type: application/json' -H 'Origin: https://evil.exa
   `Host` header of the request, so whatever stands in front of it has to pass `Host` on unchanged. CloudFront and the
   load balancer do.
 - There is no user yet: step 6.1 creates the first shop and its owner.
+
+**Check that the limits count visitors,** once after the first build with `WEB_API_SECRET`, and after each change of what
+stands in front of the web (not run yet). Send 31 wrong codes within a minute, each with another made-up address, and then
+at once one more from **another network** (a phone without Wi-Fi, for example):
+```sh
+for i in $(seq 31); do curl -s -o /dev/null -w '%{http_code} ' -X POST -H 'Content-Type: application/json' -H "Origin: $U" \
+  -H "X-Forwarded-For: 198.51.100.$i" -d '{"mfaToken":"wrong","code":"000000"}' "$U/bff/login/mfa"; done; echo
+```
+| What is seen | Meaning |
+|---|---|
+| The 31st is refused (429), the other network is not | Right |
+| The 31st is refused, and so is the other network | All visitors share one counter: a setting is missing, or the two sides have different secrets |
+| Nothing is refused | `LSC_TRUSTED_PROXIES` is wrong. Wait a minute and send the 31 again **without** the line `X-Forwarded-For` |
+| … and now the 31st is refused | **The number is too large: visitors choose their address. Correct it at once** |
+| … and still nothing is refused | The number is too small: what is counted is the machines of CloudFront, which change |
+
+The web says once in its log when a setting is missing, and the API when a proof is wrong.
 
 **A newer build later, without a migration** (done once, on 2027-01-01). Read `DEPLOYMENT_AND_OPERATIONS.md` §3, from
 point 5 on, whether this build asks for more. Build the image (step 3), put its tag into `staging.auto.tfvars`, plan and
@@ -249,12 +280,12 @@ aws logs tail /lsc-staging/oneoff --since 15m --format short --log-stream-name-p
 - Exit code `0`: the log has one line, `{"tenantId":"…","slug":"…"}`. The shop has every system role and its
   permissions, the owner is its `shop_owner`, the audit holds `tenant.provisioned`, the owner's role record and
   `tenant.bootstrapped`, and the shop has its first data key.
-- Exit code `3` (refused, nothing written; the line says why): the database has no label or one other than
-  `staging`, `development` or `test`, `production` included (`ENVIRONMENT`), the slug is taken (`SLUG_TAKEN`), or the
+- Exit code `3` (refused, nothing written; the line says why): the slug is taken (`SLUG_TAKEN`), or the
   e-mail is already a user (`EMAIL_TAKEN`). Running the same command again is refused as `SLUG_TAKEN`: a second run
   never makes a second shop.
 - Exit code `2`: an argument is invalid (the line names the field, never its value); nothing was written, run again.
-- Exit code `1`: another error. Read the line before running again: if the error came after the commit (for example
+- Exit code `1`: another error. If the label of the database is not `staging`, the log says `EnvironmentMismatch: APP_ENV is …`
+  and has no JSON line; nothing was written (step 5). Read the line before running again: if the error came after the commit (for example
   while making the data key), the shop and owner exist and a new run is refused as `SLUG_TAKEN`. That is safe: the
   application makes a missing data key itself at the shop's first use.
 - **Run part 1 (the password) once per shop.** A second run of part 1 replaces the secret's value with a password that
@@ -282,9 +313,10 @@ the application requires TOTP from the first login:
 Set `jobs_host_enabled = true` in `staging.auto.tfvars`, then plan and apply. Check the log group `/lsc-staging/jobs`: one line per
 shop every 30 s. To stop it, set it back to `false` and apply.
 
-Not tried yet. Settle one thing before: the ten made-up shops of §8 are still in the database, with 10,000 parcels whose
-result is unknown, and their simulated account has no adapter here. The job would put each of them off by an hour, again
-and again. That harms nothing, but it hides the lines of a shop that somebody really tests with.
+Not tried yet. Know one thing before: the ten made-up shops of §8 are still in the database, with 10,000 parcels whose
+result is unknown. The job asks the simulated carrier about them, at most 50 in a run for each shop, and the carrier knows
+none. So it closes these attempts as `FAILED_RETRYABLE`. Nothing is sent. For the first runs the lines of these shops
+stand between those of a shop that somebody really tests with.
 
 ## 8. The ONE-06 restore drill (founder decision D1, 2026-12-20)
 The R-13 switch stays off until this drill has run here (`FOUNDER_DECISIONS_NON_CODE.md` D1). It fills the staging
@@ -293,8 +325,8 @@ same host, and checks the copy. Each step writes to a persistent database or run
 gives `db:*` on a persistent database its own gate).
 
 **Run on 2027-01-01: passed, with one remark.** The copy has the same digest as the source, and all 36 checks of the
-regression pass. Ten of them (R3) need the simulated carrier, so they passed only after the regression was run with
-`NODE_ENV=development` for that one task (8.4). The filled-in report is in the
+regression pass. Ten of them (R3) need the simulated carrier, which staging did not have then, so they passed only after
+the regression was run with `NODE_ENV=development` for that one task. Now it has one (step 5). The filled-in report is in the
 [Task Record](tasks/2027-01-01-staging-first-run.md). The generated shops stay in the database, so the drill can only
 run again on a re-created one.
 
@@ -364,13 +396,12 @@ oneoff ../../packages/db/src/cli/on-database.ts lsc_drill_copy preflight-0041   
 oneoff ../../packages/db/src/cli/on-database.ts lsc_drill_copy preflight-o08    # exit 0: O1 = 0 (every row is newer than 0048)
 oneoff dist/cli/one06-drill.js summary --database lsc_drill_copy                # the same digest as 8.2
 # exit 0, "result":"PASS" (--database is required; `lsc` itself is refused):
-SHOW=40 TASK_ENV='[{"name":"NODE_ENV","value":"development"}]' oneoff dist/cli/one06-drill.js regression --database lsc_drill_copy
+SHOW=40 oneoff dist/cli/one06-drill.js regression --database lsc_drill_copy
 ```
-**Why `NODE_ENV=development` here, and only here.** R3 submits a parcel again that a simulated account has sent already.
-With `NODE_ENV=production` the application binds no simulated carrier and refuses before it looks at the old result
-(`CARRIER_ADAPTER_UNAVAILABLE`). That is the rule for production, and it stays. The setting counts for this one task on
-the copy. A regression that failed has written refusals into the copy: restore it again (`dropdb`, then 8.3 without the
-dump) before the next one.
+**No special setting any more.** R3 submits a parcel again that a simulated account has sent already, so it needs the
+simulated carrier, and staging has it now. The copy brings its label `staging` along. `NODE_ENV=development`, which the
+first run used here, would be refused next to `APP_ENV`. Not run again since the change. A regression that failed has
+written refusals into the copy: restore it again (`dropdb`, then 8.3 without the dump) before the next one.
 
 `migrate-status` also prints the system identifier and the database oid of the copy. Note both: the copy has the
 host's system identifier and a new database oid, and the behaviour of the migration guard records after a restore is
@@ -460,9 +491,7 @@ untested.
 
 ## What is not covered yet
 - **The state file is only in CloudShell's home folder** and copies of it beside it. An S3 backend would end that.
-- **Simulators** (step 5), so nobody can send a parcel here before a carrier sandbox exists.
-- **The login limit counts the whole site as one person.** The API allows 50 logins in 15 minutes for each client
-  address. The web calls it from its own address and passes none on, so the 50 are for everybody together, and a
-  stranger can use them up. Harmless with made-up data; it has to be settled before a real shop.
+- **Real carriers and platforms.** Staging has only the simulated ones (step 5).
+- **The simulated platform cannot send its comments here,** because nobody outside reaches the webhook route of the API.
 - Signing the images, and attaching their SBOM. ECR scans each pushed image; nobody reads the result yet.
 - Alerts beyond the budget.
