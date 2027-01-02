@@ -25,6 +25,8 @@ export interface ImportWarningView {
 export abstract class ImportWarningRepository {
   /** The lock of O-42, shared: no authorization of the shop is granted or revoked until the commit. Comes before every other lock. */
   abstract lockAuthorizationsShared(tx: Tx, tenantId: string): Promise<void>;
+  /** The same without waiting: false when an authorization is being granted or revoked in this moment. */
+  abstract tryLockAuthorizationsShared(tx: Tx, tenantId: string): Promise<boolean>;
   abstract openWarning(tx: Tx): Promise<{ id: string; cause: WarningCause; openedAt: Date } | undefined>;
   /** The same one, locked until the commit. */
   abstract lockOpenWarning(tx: Tx): Promise<string | undefined>;
@@ -61,6 +63,14 @@ export class ImportWarnings {
     if ((await this.repo.countWaiting(t)) === 0 || (await this.repo.blockedUntil(t)) === null) return;
     const id = await this.repo.insert(t, actor.tenantId, cause);
     if (id) await this.tell(t, actor, id, 'shipping.import_blocked', 'import_warning.opened', { cause });
+  }
+
+  /**
+   * An import was refused. In a transaction of its own, so the block may have been lifted meanwhile. It does not wait for a grant or a
+   * revocation that runs in this moment: the grant opens the warning itself, and after a revocation the next refusal does, if there is one.
+   */
+  async openAfterRefusal(t: Tx, actor: Actor): Promise<void> {
+    if (await this.repo.tryLockAuthorizationsShared(t, actor.tenantId)) await this.open(t, actor, 'IMPORT_REFUSED');
   }
 
   /**

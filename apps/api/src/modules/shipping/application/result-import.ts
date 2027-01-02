@@ -297,11 +297,7 @@ export class ImportCarrierResults {
   /** O-36: the refusal is audited in its own transaction (the import's transaction wrote nothing), then thrown. */
   private async refuse(auth: AuthContext, versionId: string, reason: ImportRefusal, assignmentId: string | null): Promise<never> {
     await this.tx.inTenant(auth, async (t) => {
-      if (reason === 'IDENTITY_UNVERIFIED') {
-        // OD-8: whoever can lift the block is told that rows wait. Under the lock again, because it may have been lifted meanwhile.
-        await this.block.lockAuthorizationsShared(t, auth.tenantId);
-        await this.warnings.open(t, auth, 'IMPORT_REFUSED');
-      }
+      if (reason === 'IDENTITY_UNVERIFIED') await this.warnings.openAfterRefusal(t, auth); // OD-8: whoever can lift the block is told that rows wait
       await this.audit.record(t, {
         tenantId: auth.tenantId,
         actorUserId: auth.userId,

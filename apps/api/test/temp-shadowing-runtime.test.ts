@@ -964,7 +964,7 @@ describe('temporary-table shadowing of database functions (migration 0040)', () 
   });
 
   it('SHD-02 0040 changes no trigger binding', () => {
-    // "After" is everything pending, so later migrations may add triggers (0042, 0043, 0045 and 0046 add three each, 0044 eight, 0047 and 0048 one each, 0050 six, 0052 six, 0055 eight, 0057 two, 0060 six, 0062 one, 0063 three). Every binding that
+    // "After" is everything pending, so later migrations may add triggers (0042, 0043, 0045 and 0046 add three each, 0044 eight, 0047 and 0048 one each, 0050 six, 0052 six, 0055 eight, 0057 two, 0060 six, 0062 one, 0063 three, 0070 two, 0071 one). Every binding that
     // existed before is unchanged, and the only new ones are those named here: a new one must be added on purpose.
     const key = (t: unknown) => JSON.stringify(t);
     const before = new Set(catalogs.before.triggers.map(key));
@@ -996,6 +996,9 @@ describe('temporary-table shadowing of database functions (migration 0040)', () 
       'customer_addresses_customer_not_erased', // 0060
       'customer_addresses_stay_erased', // 0060
       'customer_identities_customer_not_erased', // 0060
+      'exception_closing_guard', // 0070 (shipment_exceptions)
+      'exception_closing_guard', // 0070 (carrier_result_exceptions)
+      'import_block_warnings_guard', // 0071
       'late_waybill_adoptions_append_only', // 0055
       'late_waybill_adoptions_commit_check', // 0055
       'late_waybill_adoptions_guard', // 0055

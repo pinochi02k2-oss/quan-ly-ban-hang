@@ -13,6 +13,10 @@ export class PgImportWarningRepository extends ImportWarningRepository {
     await execute(tx, "SELECT pg_advisory_xact_lock_shared(hashtextextended('svc-auth:' || $1::uuid::text, 0))", [tenantId]);
   }
 
+  async tryLockAuthorizationsShared(tx: Tx, tenantId: string): Promise<boolean> {
+    return (await queryOne(tx, z.object({ ok: z.boolean() }), "SELECT pg_try_advisory_xact_lock_shared(hashtextextended('svc-auth:' || $1::uuid::text, 0)) AS ok", [tenantId]))?.ok ?? false;
+  }
+
   openWarning(tx: Tx) {
     return queryOne(tx, z.object({ id: z.string(), cause: z.enum(['IMPORT_REFUSED', 'AUTHORIZATION_GRANTED']), openedAt: z.date() }), 'SELECT id, cause, opened_at AS "openedAt" FROM import_block_warnings WHERE ended_at IS NULL');
   }
