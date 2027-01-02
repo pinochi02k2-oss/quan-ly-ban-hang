@@ -92,7 +92,7 @@ describe('shop dashboard (9.6, FR-ANA-1)', () => {
     expect(d.shipping.shipmentsByStatus).toEqual(await counts(`SELECT status AS k, count(*)::int AS n FROM shipments WHERE ${inP('created_at')} GROUP BY status`, P));
     expect(d.shipping.deliveredCod).toBe(await scalar(`SELECT coalesce(sum(cod_amount), 0)::text AS v FROM shipments WHERE status = 'DELIVERED' AND ${inP('created_at')}`, P));
     expect(d.shipping.openExceptionsByKind).toEqual(
-      await counts("SELECT kind AS k, count(*)::int AS n FROM shipment_exceptions WHERE tenant_id = $1 AND status = 'OPEN' GROUP BY kind", [world.a.id]),
+      await counts("SELECT kind AS k, count(*)::int AS n FROM (SELECT kind, tenant_id, status FROM shipment_exceptions UNION ALL SELECT kind, tenant_id, status FROM carrier_result_exceptions) x WHERE tenant_id = $1 AND status = 'OPEN' GROUP BY kind", [world.a.id]),
     );
     expect(d.ai.openReviews).toBe(Number(await scalar("SELECT count(*)::int AS v FROM ai_review_items WHERE tenant_id = $1 AND status = 'OPEN'", [world.a.id])));
     // The scenario is really there (the figures are not trivially empty).

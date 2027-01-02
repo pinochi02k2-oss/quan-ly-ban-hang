@@ -15,6 +15,7 @@ const SCHEDULES = {
   'followup.tick': { everySeconds: 15 * MINUTE, origin: MIDNIGHT_UTC },
   'audit.anchor': { everySeconds: HOUR, origin: MIDNIGHT_UTC },
   'privacy.retention': { everySeconds: DAY, origin: '1970-01-01T19:00:00Z' }, // 02:00 in Vietnam
+  'shipping.cod_sweep': { everySeconds: DAY, origin: '1970-01-01T18:00:00Z' }, // 01:00 in Vietnam
 } as const;
 
 export type CommandTopic = keyof typeof SCHEDULES;

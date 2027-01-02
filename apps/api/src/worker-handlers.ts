@@ -37,7 +37,7 @@ export function buildHandlers(app: INestApplicationContext): OutboxHandlers {
     const { orderId } = orderEvent.parse(event.payload);
     await app.get(MarkStaleVersions).execute(actor, { orderId }, cause);
     // 8.4: an order that already shipped and changed its money needs a person (POST_SUBMISSION_FINANCIAL_CHANGE).
-    await app.get(CheckPostSubmissionChange).execute(actor, orderId);
+    await app.get(CheckPostSubmissionChange).execute(actor, orderId, true);
   };
   // Step E2 of 11.E: something happened that the approved cancellation of an order may have waited for.
   const finishCancellation = async (event: { tenantId: string; payload: unknown }) => {
@@ -110,12 +110,12 @@ export function buildHandlers(app: INestApplicationContext): OutboxHandlers {
     // 8.2: carrier submission outcomes. Consumers (tracking, notifications, COD alerts) arrive in 8.3–8.4.
     // 8.4: every successful submission becomes a shipment (a COD mismatch opens an exception there).
     'carrier.item_succeeded': async (event) => {
-      const p = z.object({ resultId: z.uuid(), orderId: z.uuid().optional(), late: z.boolean().optional() }).parse(event.payload);
+      const p = z.object({ resultId: z.uuid(), orderId: z.uuid().optional() }).parse(event.payload);
       const actor = { tenantId: event.tenantId, userId: null };
       await app.get(CreateShipment).execute(actor, p.resultId);
-      // 11.B.7 (OD-7 (5), O-07): a File B result that arrived after its approval stopped being effective; once the
-      // shipment exists, a COD that changed since the start opens POST_SUBMISSION_FINANCIAL_CHANGE.
-      if (p.late && p.orderId) await app.get(CheckPostSubmissionChange).execute(actor, p.orderId);
+      // ADR-016 N-2 (ONE-60), OD-7 (5): once the parcel exists, a COD that changed while the carrier was asked, or while a File B result
+      // was on its way, opens POST_SUBMISSION_FINANCIAL_CHANGE.
+      if (p.orderId) await app.get(CheckPostSubmissionChange).execute(actor, p.orderId);
     },
     'carrier.item_failed': () => Promise.resolve(),
     'carrier.cod_mismatch': () => Promise.resolve(),
@@ -161,6 +161,10 @@ export function buildHandlers(app: INestApplicationContext): OutboxHandlers {
     // 10.5: scheduled daily per shop: redact raw personal text past its retention period.
     'privacy.retention': async (event) => {
       await app.get(RunRetention).execute({ tenantId: event.tenantId });
+    },
+    // 13.F (F-5): scheduled daily per shop: the COD check of every order that is at a carrier, for an event that was lost.
+    'shipping.cod_sweep': async (event) => {
+      await app.get(CheckPostSubmissionChangeForTenant).execute({ tenantId: event.tenantId, userId: null }, 'SWEEP');
     },
     // 10.7: scheduled per shop (hourly is the proposed setting): copy the audit head to the write-once store (ADR-015).
     'audit.anchor': async (event) => {

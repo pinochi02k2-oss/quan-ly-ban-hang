@@ -15,6 +15,7 @@ export const TOPIC_ROUTES: Readonly<Record<string, QueueName>> = {
   'tracking.poll': 'tracking',
   'followup.tick': 'followup',
   'privacy.retention': 'retention',
+  'shipping.cod_sweep': 'retention',
   'audit.anchor': 'retention',
 
   'membership.roles_changed': 'events',

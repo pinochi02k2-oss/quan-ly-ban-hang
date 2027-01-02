@@ -7,6 +7,8 @@ import { AuditLog } from '../../audit/application/audit-log.port';
 import { SubmissionGate } from '../../exports/application/submission-gate';
 import { Outbox } from '../../outbox/application/outbox.port';
 import { classifyEvent, TERMINAL, type EventOutcome, type ShipmentStatus } from '../domain/tracking';
+import { codExceptionDue, codProblem, isMoneyException, PAYMENT_REVIEWS } from '../domain/cod-exception';
+import { CodExceptionRepository, type CodHolding } from './cod-exception-ports';
 import { CarrierAdapters, CarrierResultRepository, ShippingAccountRepository, type RawTrackingEvent } from './ports';
 import { ShipmentRepository, type ShipmentEventRow, type ShipmentExceptionRow, type ShipmentRow } from './shipment-ports';
 
@@ -180,69 +182,99 @@ export class PollActiveShipments {
 }
 
 /**
- * ORDER_APPROVAL §6: an order that already shipped and then changes its money (a payment verified, a
- * refund) is not re-approved — staff must fix it with the carrier. Opens POST_SUBMISSION_FINANCIAL_CHANGE
- * when the live final COD differs from what the carrier collects.
+ * ORDER_APPROVAL §6, ADR-016 §3.2 N-2 and OD-4: an order that is at a carrier and then changes its money (a payment verified, a refund) is not
+ * approved again, a person has to settle it with the carrier. Opens POST_SUBMISSION_FINANCIAL_CHANGE when the live final COD differs from
+ * what the carrier collects, and again when it changes after such an exception was closed (`codExceptionDue`).
+ *
+ * One is open for a parcel at a time. One that was opened on the carrier row before there was a parcel is that of the parcel, and while it is
+ * open the live COD in it is brought up to date. Nothing here closes one.
+ *
+ * The order is locked `FOR SHARE`: a closing and a change of the money wait, two checks do not.
  */
 @Injectable()
 export class CheckPostSubmissionChange {
   constructor(
     private readonly tx: TransactionRunner,
-    private readonly shipments: ShipmentRepository,
+    private readonly cod: CodExceptionRepository,
     private readonly gate: SubmissionGate,
     private readonly audit: AuditLog,
     private readonly outbox: Outbox,
   ) {}
 
-  execute(actor: Actor, orderId: string): Promise<{ opened: number }> {
+  /** `byEvent`: an event of the order or of its payments led here, so a payment that needs review is recorded (ONE-63). */
+  execute(actor: Actor, orderId: string, byEvent = false): Promise<{ opened: number }> {
     return this.tx.inTenant(actor, async (t) => {
-      // ADR-016 K-7: a secondary shipment of an order whose late waybill was kept is ignored (the kept shipment carries the COD).
-      const list = (await this.shipments.forOrder(t, orderId)).filter((s) => s.status !== 'CANCELLED' && s.status !== 'RETURNED' && !s.secondary);
-      // O-07: every other live carrier row of the order counts too, with or without a shipment.
-      const rows = await this.shipments.liveRowsWithoutShipment(t, orderId);
-      if (list.length === 0 && rows.length === 0) return { opened: 0 };
-      const live = await this.gate.liveFinalCod(t, actor, orderId);
-      let opened = 0;
-      for (const r of rows) {
-        if (live === undefined || (live === r.codSent && (r.codAccepted === null || live === r.codAccepted))) continue;
-        const detail = { carrierCodSent: r.codSent, carrierCodAccepted: r.codAccepted, liveFinalCod: live, resultStatus: r.status };
-        if (await this.shipments.openResultException(t, { tenantId: actor.tenantId, resultId: r.id, orderId, detail, dedupeKey: `COD:${live}:${r.codSent}:${r.codAccepted ?? '-'}` })) {
-          opened++;
-          await this.audit.record(t, { tenantId: actor.tenantId, actorUserId: actor.userId, action: 'carrier.post_submission_change', entityType: 'carrier_result', entityId: r.id, data: detail });
-          await this.outbox.enqueue(t, actor.tenantId, 'carrier.exception_opened', { resultId: r.id, orderId, kind: 'POST_SUBMISSION_FINANCIAL_CHANGE' });
+      await this.gate.lockOrderShared(t, orderId);
+      const holdings = await this.cod.holdings(t, orderId);
+      if (holdings.length === 0) return { opened: 0 };
+      const money = await this.gate.liveMoney(t, actor, orderId);
+      if (!money) return { opened: 0 };
+      const live = money.finalCod;
+      const cases = await this.cod.cases(t, orderId);
+      // The audit log is one lock for the whole shop, so everything else comes first (Round 27).
+      const renamed: { id: string; from: string | null }[] = [];
+      const opened: { holding: CodHolding; detail: Record<string, unknown> }[] = [];
+      for (const holding of holdings) {
+        const { place, resultId, shipmentId, sent, accepted } = holding;
+        const own = cases.filter((c) => c.resultId === resultId || (shipmentId !== null && c.shipmentId === shipmentId));
+        const open = own.filter((c) => c.closing === null);
+        const change = open.find((c) => c.kind === 'POST_SUBMISSION_FINANCIAL_CHANGE');
+        if (change) {
+          if (await this.cod.rename(t, change, live)) renamed.push({ id: change.id, from: change.named });
+          continue;
+        }
+        // The carrier accepted another COD than was sent, and the order has not changed: that is open already.
+        if (place === 'PARCEL' && live === sent && open.length > 0) continue;
+        const last = own.find((c) => c.closing !== null);
+        if (!codExceptionDue(place, { live, sent, accepted }, last?.closing ?? null)) continue;
+        const detail =
+          place === 'ROW'
+            ? { carrierCodSent: sent, carrierCodAccepted: accepted, liveFinalCod: live, resultStatus: holding.resultStatus }
+            : { carrierCod: accepted, liveFinalCod: live, shipmentStatus: holding.shipmentStatus };
+        if (await this.cod.open(t, { tenantId: actor.tenantId, holding, orderId, detail, dedupeKey: `COD:after:${last?.id ?? 'none'}` })) opened.push({ holding, detail });
+      }
+
+      const record = (action: string, entityType: string, entityId: string, data: Record<string, unknown>) => this.audit.record(t, { tenantId: actor.tenantId, actorUserId: actor.userId, action, entityType, entityId, data });
+      for (const r of renamed) await record('shipping.cod_exception_updated', 'cod_exception', r.id, { orderId, from: r.from, to: live });
+      for (const { holding, detail } of opened) {
+        const kind = 'POST_SUBMISSION_FINANCIAL_CHANGE';
+        if (holding.shipmentId === null) {
+          await record('carrier.post_submission_change', 'carrier_result', holding.resultId, detail);
+          await this.outbox.enqueue(t, actor.tenantId, 'carrier.exception_opened', { resultId: holding.resultId, orderId, kind });
+        } else {
+          await record('shipment.post_submission_change', 'shipment', holding.shipmentId, detail);
+          await this.outbox.enqueue(t, actor.tenantId, 'shipment.exception_opened', { shipmentId: holding.shipmentId, kind });
         }
       }
-      for (const s of list) {
-        if (live === undefined || live === s.codAmount) continue;
-        const detail = { carrierCod: s.codAmount, liveFinalCod: live, shipmentStatus: s.status };
-        if (await this.shipments.openException(t, { tenantId: actor.tenantId, shipmentId: s.id, kind: 'POST_SUBMISSION_FINANCIAL_CHANGE', detail, dedupeKey: `COD:${live}` })) {
-          opened++;
-          await this.audit.record(t, { tenantId: actor.tenantId, actorUserId: actor.userId, action: 'shipment.post_submission_change', entityType: 'shipment', entityId: s.id, data: detail });
-          await this.outbox.enqueue(t, actor.tenantId, 'shipment.exception_opened', { shipmentId: s.id, kind: 'POST_SUBMISSION_FINANCIAL_CHANGE' });
-        }
-      }
-      return { opened };
+      // ONE-63: the COD is right as far as anybody knows, and still nobody may take the payment for settled.
+      if (byEvent && PAYMENT_REVIEWS.includes(money.paymentStatus) && !holdings.some((x) => codProblem(x.place, { live, sent: x.sent, accepted: x.accepted })))
+        await record('order.payment_review_after_sending', 'order', orderId, { paymentStatus: money.paymentStatus, liveFinalCod: live });
+      return { opened: opened.length };
     });
   }
 }
 
-/** CNF-20: after a policy activation, every order with a live carrier row is checked (each in its own transaction). */
+/**
+ * The check of many orders, each in its own transaction: after a policy activation every order with a live carrier row (CNF-20), and once a day
+ * the orders whose COD is still at a carrier (F-5, `shipping.cod_sweep`), for an event that was lost.
+ */
 @Injectable()
 export class CheckPostSubmissionChangeForTenant {
   constructor(
     private readonly tx: TransactionRunner,
     private readonly shipments: ShipmentRepository,
+    private readonly cod: CodExceptionRepository,
     private readonly check: CheckPostSubmissionChange,
   ) {}
 
-  /** Every order with a live row, in pages by order id. One failing order does not stop the others; the first error is thrown at the end. */
-  async execute(actor: Actor): Promise<{ orders: number; opened: number }> {
+  /** In pages by order id. One failing order does not stop the others; the first error is thrown at the end. */
+  async execute(actor: Actor, which: 'ALL' | 'SWEEP' = 'ALL'): Promise<{ orders: number; opened: number }> {
     let after: string | null = null;
     let orders = 0;
     let opened = 0;
     let failure: unknown;
     for (;;) {
-      const page: string[] = await this.tx.inTenant(actor, (t) => this.shipments.ordersWithLiveRows(t, after, 200));
+      const page: string[] = await this.tx.inTenant(actor, (t) => (which === 'SWEEP' ? this.cod.ordersToSweep(t, after, 200) : this.shipments.ordersWithLiveRows(t, after, 200)));
       for (const id of page) {
         try {
           opened += (await this.check.execute(actor, id)).opened;
@@ -302,6 +334,8 @@ export class ResolveShipmentException {
       const x = await this.shipments.getException(t, id, true);
       if (!x) throw notFound();
       if (x.status !== 'OPEN') throw conflict('EXCEPTION_ALREADY_RESOLVED');
+      // OD-4: an exception about money is closed with a file (`CloseCodException`).
+      if (isMoneyException(x.kind)) throw conflict('COD_EXCEPTION_NEEDS_EVIDENCE');
       await this.shipments.resolveException(t, id, auth.userId, resolution);
       await this.audit.record(t, { tenantId: auth.tenantId, actorUserId: auth.userId, action: 'shipment.exception_resolved', entityType: 'shipment_exception', entityId: id, data: { kind: x.kind, resolution } });
       const after = await this.shipments.getException(t, id);

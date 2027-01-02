@@ -129,13 +129,13 @@ describe('post-submission change on carrier result rows (11.B.11: ONE-25, CNF-20
     expect(await exceptionsOf(s.orders.deposit)).toHaveLength(1);
   });
 
-  it('the exception table can only be read and inserted by the application role (database)', async () => {
+  it('the application role cannot delete an exception, and may update only what a closing and the live COD need (database)', async () => {
     const s = await scenario();
     const id = await insertRow(s, 'REQUESTING');
     await s.pay(s.orders.deposit, '100000', 'DEPOSIT');
     await h.app.get(CheckPostSubmissionChange).execute(actor(), s.orders.deposit);
     expect((await exceptionsOf(s.orders.deposit)).map((x) => x.result_id)).toEqual([id]);
-    const priv = (await admin.query("SELECT has_table_privilege('lsc_app', 'carrier_result_exceptions', 'DELETE') AS d, has_table_privilege('lsc_app', 'carrier_result_exceptions', 'TRUNCATE') AS t, has_table_privilege('lsc_app', 'carrier_result_exceptions', 'UPDATE') AS u, has_column_privilege('lsc_app', 'carrier_result_exceptions', 'status', 'UPDATE') AS cu, has_table_privilege('lsc_app', 'carrier_result_exceptions', 'INSERT') AS i")).rows[0];
-    expect(priv).toEqual({ d: false, t: false, u: false, cu: false, i: true });
+    const priv = (await admin.query("SELECT has_table_privilege('lsc_app', 'carrier_result_exceptions', 'DELETE') AS d, has_table_privilege('lsc_app', 'carrier_result_exceptions', 'TRUNCATE') AS t, has_table_privilege('lsc_app', 'carrier_result_exceptions', 'UPDATE') AS u, (SELECT array_agg(column_name::text ORDER BY column_name::text) FROM information_schema.column_privileges WHERE grantee = 'lsc_app' AND table_name = 'carrier_result_exceptions' AND privilege_type = 'UPDATE') AS cu, has_table_privilege('lsc_app', 'carrier_result_exceptions', 'INSERT') AS i")).rows[0];
+    expect(priv).toEqual({ d: false, t: false, u: false, cu: ['closed_cod_accepted', 'closed_cod_sent', 'closed_live_cod', 'detail', 'evidence_storage_key', 'resolution', 'resolved_at', 'resolved_by', 'status'], i: true });
   });
 });

@@ -31,6 +31,7 @@ const RULES: Record<CommandTopic | typeof LOOKUPS, { every: number; limit: numbe
   'followup.tick': { every: 15 * MIN, limit: 4 * 15 * MIN, origin: 0 },
   'audit.anchor': { every: 60 * MIN, limit: 4 * 60 * MIN, origin: 0 },
   'privacy.retention': { every: 24 * 60 * MIN, limit: 4 * 24 * 60 * MIN, origin: 19 * 60 * MIN },
+  'shipping.cod_sweep': { every: 24 * 60 * MIN, limit: 4 * 24 * 60 * MIN, origin: 18 * 60 * MIN },
 };
 const TOPICS = Object.keys(RULES) as (keyof typeof RULES)[];
 const COMMAND_TOPICS = TOPICS.filter((t): t is CommandTopic => t !== LOOKUPS);
@@ -261,6 +262,7 @@ describe('schedules through the outbox', { timeout: 60_000 }, () => {
       ).rows[0]!;
       expect(Number(row.next)).toBe((Math.floor((Number(row.made) - origin) / every) + 1) * every + origin);
       if (topic === 'privacy.retention') expect(row.vietnam).toBe('02:00:00');
+      if (topic === 'shipping.cod_sweep') expect(row.vietnam).toBe('01:00:00');
     });
   });
 

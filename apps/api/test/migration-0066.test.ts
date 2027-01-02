@@ -40,7 +40,10 @@ describe('migration 0066 on a shop with sent orders', { timeout: 120_000 }, () =
     expect((await migrateWithRunLock(adminUrl, { stopBeforeHeld: true, extraHeld: HOLD })).at(-1)).toBe('0065_order_change_requests.sql');
     await loadAdminUnits(adminUrl);
     db = new pg.Pool({ connectionString: adminUrl, max: 4 });
-    // The application of today names two columns that come with 0066, and a table that comes with 0067. Until then they are empty.
+    // The application of today names two columns that come with 0066, a table that comes with 0067 and the columns of 0070. Until then they are empty.
+    const closing = ['closed_live_cod', 'closed_cod_sent', 'closed_cod_accepted'];
+    const exceptions = ['shipment_exceptions', 'carrier_result_exceptions'];
+    for (const table of exceptions) await db.query(`ALTER TABLE ${table} ${closing.map((c) => `ADD COLUMN ${c} numeric(19,0)`).join(', ')}`);
     await db.query('CREATE TABLE later_orders (tenant_id uuid, order_id uuid, original_order_id uuid, no int, review_item_id uuid, created_by uuid, created_at timestamptz); GRANT SELECT ON later_orders TO lsc_app');
     await db.query('ALTER TABLE shipments ADD COLUMN end_unconfirmed_since timestamptz; GRANT UPDATE (end_unconfirmed_since) ON shipments TO lsc_app; ALTER TABLE order_change_request_events ADD COLUMN parcel_end text');
     h = await createHarness({ databaseUrl: appUrl });
@@ -54,6 +57,7 @@ describe('migration 0066 on a shop with sent orders', { timeout: 120_000 }, () =
     await x.carrierSays((await x.parcelOf(cancelledByCarrier.id)).id, ['cancelled']);
     for (const o of [onItsWay, waiting, cancelledByCarrier]) await x.work(o.id);
     await db.query('ALTER TABLE shipments DROP COLUMN end_unconfirmed_since; ALTER TABLE order_change_request_events DROP COLUMN parcel_end; DROP TABLE later_orders');
+    for (const table of exceptions) await db.query(`ALTER TABLE ${table} ${closing.map((c) => `DROP COLUMN ${c}`).join(', ')}`);
   }, 300_000);
   afterAll(async () => {
     await h?.close();
@@ -61,12 +65,12 @@ describe('migration 0066 on a shop with sent orders', { timeout: 120_000 }, () =
     await dropDatabase(database);
   });
 
-  /** Every row of every shop, without the two new columns. */
+  /** Every row of every shop, without the two new columns and those of 0070. */
   const rows = async () => {
     const tables = (await db.query<{ name: string }>("SELECT table_name AS name FROM information_schema.columns c JOIN information_schema.tables t USING (table_schema, table_name) WHERE table_schema = 'public' AND table_type = 'BASE TABLE' AND column_name = 'tenant_id' ORDER BY 1")).rows;
     const all: Record<string, string> = {};
     for (const { name } of tables)
-      all[name] = (await db.query<{ is: string }>(`SELECT count(*) || ' ' || coalesce(md5(string_agg(r, '' ORDER BY r)), '-') AS is FROM (SELECT (to_jsonb(t) - 'end_unconfirmed_since' - 'parcel_end')::text AS r FROM ${name} t) q`)).rows[0]!.is;
+      all[name] = (await db.query<{ is: string }>(`SELECT count(*) || ' ' || coalesce(md5(string_agg(r, '' ORDER BY r)), '-') AS is FROM (SELECT (to_jsonb(t) - ARRAY['end_unconfirmed_since', 'parcel_end', 'closed_live_cod', 'closed_cod_sent', 'closed_cod_accepted', 'evidence_storage_key'])::text AS r FROM ${name} t) q`)).rows[0]!.is;
     return all;
   };
 

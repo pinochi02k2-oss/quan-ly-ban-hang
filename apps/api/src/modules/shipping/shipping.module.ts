@@ -17,6 +17,10 @@ import { RemittancesController } from './interface/http/remittances.controller';
 import { ImportBlockRepository, ResultImportRepository } from './application/result-import-ports';
 import { PgImportBlockRepository, PgResultImportRepository } from './infrastructure/pg-result-import.repository';
 import { CheckPostSubmissionChange, CheckPostSubmissionChangeForTenant, CreateShipment, IngestTrackingEvents, PollActiveShipments, ReadShipments, RefreshShipment, ResolveShipmentException } from './application/tracking';
+import { CloseCodException, ListCodExceptions, ListPaymentReviewsAtCarrier, ReadCodEvidence } from './application/cod-exceptions';
+import { CodExceptionRepository } from './application/cod-exception-ports';
+import { PgCodExceptionRepository } from './infrastructure/pg-cod-exception.repository';
+import { CodExceptionsController } from './interface/http/cod-exceptions.controller';
 import { PgOrderHoldRepository } from './infrastructure/pg-order-hold.repository';
 import { PgShipmentRepository } from './infrastructure/pg-shipment.repository';
 import { FollowUpRepository, ListFollowUps, ResolveFollowUp, RunFollowUps, StopFollowUps } from './application/followup';
@@ -57,12 +61,17 @@ import { ShippingAccountsController } from './interface/http/shipping-accounts.c
 /** Shipping (Phase 8): accounts and the carrier port (8.1); submission of approved items (8.2). Every bound adapter is declared in the registry (ADR-010). */
 @Module({
   imports: [AuditModule, OutboxModule, ExportsModule, PoliciesModule, IdentityModule],
-  controllers: [ShippingAccountsController, DispatchController, ShipmentsController, RemittancesController, FollowUpsController, ResolutionsController, OrderHoldsController, ReconciliationListsController],
+  controllers: [ShippingAccountsController, DispatchController, ShipmentsController, RemittancesController, FollowUpsController, ResolutionsController, OrderHoldsController, ReconciliationListsController, CodExceptionsController],
   providers: [
     { provide: ShippingAccountRepository, useClass: PgShippingAccountRepository },
     { provide: CarrierResultRepository, useClass: PgCarrierResultRepository },
     { provide: DispatchRepository, useClass: PgDispatchRepository },
     { provide: ShipmentRepository, useClass: PgShipmentRepository },
+    { provide: CodExceptionRepository, useClass: PgCodExceptionRepository },
+    ListCodExceptions,
+    ListPaymentReviewsAtCarrier,
+    CloseCodException,
+    ReadCodEvidence,
     { provide: OrderHoldRepository, useClass: PgOrderHoldRepository },
     OpenOrderHold,
     ReportLateSuccess,

@@ -60,6 +60,7 @@ describe('WRK-11 the route table', () => {
       'tracking.poll': 'tracking',
       'followup.tick': 'followup',
       'privacy.retention': 'retention',
+      'shipping.cod_sweep': 'retention',
       'audit.anchor': 'retention',
     });
     expect(Object.keys(JOBS_AT_ONCE).sort()).toEqual([...QUEUES].sort());

@@ -128,8 +128,8 @@ describe('WRK-32 the arguments of the command', () => {
     }
   });
 
-  it('the four topics of the D2 host and no other; without DATABASE_ADMIN_URL it refuses with exit 1', async () => {
-    expect([...COMMAND_TOPICS].sort()).toEqual(['audit.anchor', 'followup.tick', 'privacy.retention', 'tracking.poll']);
+  it('the five topics of the D2 host and no other; without DATABASE_ADMIN_URL it refuses with exit 1', async () => {
+    expect([...COMMAND_TOPICS].sort()).toEqual(['audit.anchor', 'followup.tick', 'privacy.retention', 'shipping.cod_sweep', 'tracking.poll']);
     for (const topic of COMMAND_TOPICS) expect(await run(['--topic', topic], undefined)).toEqual({ code: 1, out: [], err: ['DATABASE_ADMIN_URL is required to read the shops'] });
   });
 

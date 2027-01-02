@@ -115,7 +115,7 @@ describe('WRK-28 every handler finishes on one database connection', () => {
     await drain();
     expect(await results()).toEqual(['SUCCEEDED', 'SUCCEEDED']);
     expect((await admin.query('SELECT status FROM shipments WHERE id = $1', [shipment[0]!.id])).rows).toEqual([{ status: 'AT_DELIVERY_HUB' }]);
-    for (const topic of ['followup.tick', 'privacy.retention', 'audit.anchor']) await enqueue(topic);
+    for (const topic of ['followup.tick', 'privacy.retention', 'audit.anchor', 'shipping.cod_sweep']) await enqueue(topic);
     await drain();
     expect((await admin.query('SELECT status, level FROM shipment_followups WHERE shipment_id = $1', [shipment[0]!.id])).rows).toEqual([{ status: 'ACTIVE', level: 1 }]);
 

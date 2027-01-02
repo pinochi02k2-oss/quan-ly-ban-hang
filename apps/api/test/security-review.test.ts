@@ -28,6 +28,7 @@ const REFUSED: Readonly<Record<string, (text: string) => object>> = {
   'POST /export-versions/{id}/approval-decisions': (reason) => ({ decision: 'REJECT_VERSION', contentHashSeen: HASH, reason }),
   'POST /carrier-results/{id}/reconciliation-requests': (reason) => ({ reason }),
   'POST /shipment-exceptions/{id}/resolve': (resolution) => ({ resolution }),
+  'POST /cod-exceptions/{id}/closing': (reason) => ({ liveCod: '0', reason, evidence: { contentType: 'application/pdf', base64: 'JVBERi0=' } }),
   'POST /shipment-followups/{id}/resolve': (note) => ({ note }),
   'POST /ai-reviews/{id}/decide': (note) => ({ decision: 'REJECT', note }),
   'POST /customers/{id}/risk-events': (reason) => ({ reason }),

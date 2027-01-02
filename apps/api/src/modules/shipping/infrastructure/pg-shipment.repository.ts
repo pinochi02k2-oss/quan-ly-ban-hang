@@ -3,7 +3,7 @@ import { Injectable } from '@nestjs/common';
 import { z } from 'zod';
 import type { Tx } from '../../../shared/application/transaction';
 import { execute, queryMany, queryOne } from '../../../shared/infrastructure/db/sql';
-import { ShipmentRepository, type ExceptionKind, type LiveCarrierRow, type ShipmentEventRow, type ShipmentExceptionRow, type ShipmentRow } from '../application/shipment-ports';
+import { ShipmentRepository, type ExceptionKind, type ShipmentEventRow, type ShipmentExceptionRow, type ShipmentRow } from '../application/shipment-ports';
 import { SHIPMENT_STATUSES, TERMINAL, WATCHED_DAYS, type ShipmentStatus } from '../domain/tracking';
 
 const status = z.enum(SHIPMENT_STATUSES);
@@ -159,32 +159,6 @@ export class PgShipmentRepository extends ShipmentRepository {
       `INSERT INTO shipment_exceptions (tenant_id, shipment_id, kind, detail, dedupe_key) VALUES ($1, $2, $3, $4::jsonb, $5)
        ON CONFLICT (tenant_id, shipment_id, dedupe_key) DO NOTHING RETURNING id`,
       [e.tenantId, e.shipmentId, e.kind, JSON.stringify(e.detail), e.dedupeKey.slice(0, 200)],
-    );
-    return r !== undefined;
-  }
-
-  liveRowsWithoutShipment(tx: Tx, orderId: string): Promise<LiveCarrierRow[]> {
-    return queryMany(
-      tx,
-      z.object({ id: z.string(), status: z.string(), codSent: z.string(), codAccepted: z.string().nullable() }),
-      `SELECT r.id, r.status, r.cod_sent::text AS "codSent", r.cod_accepted::text AS "codAccepted"
-         FROM carrier_batch_results r
-        WHERE r.order_id = $1
-          AND r.status IN ('REQUESTING', 'SUCCEEDED', 'FAILED_RETRYABLE', 'UNKNOWN_NEEDS_RECONCILIATION', 'MANUAL_RECONCILIATION', 'MANUAL_SUBMITTING')
-          AND NOT EXISTS (SELECT 1 FROM shipments s WHERE s.tenant_id = r.tenant_id AND s.result_id = r.id)
-        ORDER BY r.id`,
-      [orderId],
-    );
-  }
-
-  async openResultException(tx: Tx, e: { tenantId: string; resultId: string; orderId: string; detail: Record<string, unknown>; dedupeKey: string }): Promise<boolean> {
-    const r = await queryOne(
-      tx,
-      z.object({ id: z.string() }),
-      `INSERT INTO carrier_result_exceptions (tenant_id, result_id, order_id, kind, detail, dedupe_key)
-       VALUES ($1, $2, $3, 'POST_SUBMISSION_FINANCIAL_CHANGE', $4::jsonb, $5)
-       ON CONFLICT (tenant_id, result_id, dedupe_key) DO NOTHING RETURNING id`,
-      [e.tenantId, e.resultId, e.orderId, JSON.stringify(e.detail), e.dedupeKey.slice(0, 200)],
     );
     return r !== undefined;
   }
